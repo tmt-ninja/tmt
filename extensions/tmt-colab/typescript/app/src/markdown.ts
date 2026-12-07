@@ -5,10 +5,11 @@ import { shortLocation, shortLocationPrefix, validPagePrefix } from './short-lin
  * A small, safe Markdown subset for comment and Chat bodies (#4112). The parser outputs a tree, never
  * HTML: the renderer turns it into React elements, so no author text is ever parsed as markup.
  *
- * Blocks: paragraph, fenced code, block quote, bullet and numbered lists (nested to `MAX_DEPTH`).
- * Inline: `code`, **strong**, *emphasis* and `[text](link)`. Everything else stays literal text: raw
- * HTML, entities as typed, headings, tables, images and any other syntax. A source over `MAX_SOURCE`
- * characters, or a tree over `MAX_NODES`, falls back to plain paragraphs.
+ * Blocks: paragraph, `#` to `###` headings, fenced code, block quote, bullet and numbered lists
+ * (nested to `MAX_DEPTH`), thematic breaks and pipe tables (a header row, a delimiter row, then body rows; up to
+ * `MAX_COLUMNS` columns; alignment colons are read and not kept). Inline: `code`, **strong**, *emphasis* and `[text](link)`. Everything else
+ * stays literal text: raw HTML, entities as typed, deeper headings, images and any other syntax. A
+ * source over `MAX_SOURCE` characters, or a tree over `MAX_NODES`, falls back to plain paragraphs.
  */
 export type Inline =
   | { kind: 'text'; value: string }
@@ -17,13 +18,17 @@ export type Inline =
   | { kind: 'link'; href: string; authoredHref?: string; children: Inline[] };
 export type Block =
   | { kind: 'paragraph'; children: Inline[] }
+  | { kind: 'heading'; level: 1 | 2 | 3; children: Inline[] }
   | { kind: 'code'; value: string }
+  | { kind: 'divider' }
   | { kind: 'quote'; children: Block[] }
-  | { kind: 'list'; ordered: boolean; start: number; items: Block[][] };
+  | { kind: 'list'; ordered: boolean; items: { number?: number; blocks: Block[] }[] }
+  | { kind: 'table'; head: Inline[][]; rows: Inline[][][] };
 
 export const MAX_SOURCE = 20_000;
 export const MAX_DEPTH = 3;
 export const MAX_NODES = 4_000;
+export const MAX_COLUMNS = 16;
 const MAX_HREF = 2_048;
 
 class Overflow extends Error {}
@@ -33,6 +38,8 @@ interface MarkdownOptions {
   /** An index can admit targets against its current page and mount context. */
   classifyLink?: (href: string) => HrefKind;
   shell?: boolean;
+  /** Structured paste keeps standalone rule text as it did before message dividers. */
+  thematicBreaks?: boolean;
 }
 interface Budget extends MarkdownOptions {
   nodes: number;
@@ -99,8 +106,60 @@ export function parseMarkdown(source: string, origin: string, options?: Markdown
 const FENCE = /^ {0,3}(`{3,}|~{3,})[^`]*$/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])[ \t]+(\S.*)$/;
+const HEADING = /^ {0,3}(#{1,3})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const blank = (line: string) => line.trim() === '';
-const startsBlock = (line: string) => FENCE.test(line) || QUOTE.test(line) || ITEM.test(line);
+
+/** A table row's cells: split on each `|` that is not escaped, without the outer pipes. A `\|`
+ * stays in the cell's source, where the inline parser reads it as a literal pipe. */
+function cells(line: string): string[] {
+  const parts: string[] = [];
+  let cell = '';
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!;
+    if (char === '\\' && line[i + 1] === '|') {
+      cell += '\\|';
+      i++;
+    } else if (char === '|') {
+      parts.push(cell);
+      cell = '';
+    } else cell += char;
+  }
+  parts.push(cell);
+  const trimmed = line.trim();
+  if (trimmed.startsWith('|')) parts.shift();
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) parts.pop();
+  return parts.map((part) => part.trim());
+}
+
+/** The column count when `lines[at]` opens a table: a row with a pipe, then a delimiter row with the
+ * same number of cells, at most `MAX_COLUMNS`; otherwise 0. */
+function tableAt(lines: readonly string[], at: number): number {
+  const head = lines[at]!;
+  const delimiter = lines[at + 1];
+  if (
+    !head.includes('|') ||
+    delimiter === undefined ||
+    !delimiter.includes('|') ||
+    !DELIMITER.test(delimiter)
+  )
+    return 0;
+  const columns = cells(head).length;
+  return columns <= MAX_COLUMNS && cells(delimiter).length === columns ? columns : 0;
+}
+
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+const startsBlock = (lines: readonly string[], at: number) => {
+  const line = lines[at]!;
+  return (
+    FENCE.test(line) ||
+    QUOTE.test(line) ||
+    ITEM.test(line) ||
+    HEADING.test(line) ||
+    tableAt(lines, at) > 0
+  );
+};
 
 function blocks(lines: string[], depth: number, budget: Budget, origin: string): Block[] {
   const out: Block[] = [];
@@ -137,16 +196,53 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       );
       continue;
     }
+    // A thematic break takes precedence over a list marker at the start of a block.
+    if (budget.thematicBreaks !== false && THEMATIC_BREAK.test(line)) {
+      i++;
+      spend(budget);
+      out.push({ kind: 'divider' });
+      continue;
+    }
     const item = ITEM.exec(line);
     if (item) {
       i = list(lines, i, depth, budget, origin, out);
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading) {
+      i++;
+      spend(budget);
+      out.push({
+        kind: 'heading',
+        level: heading[1]!.length as 1 | 2 | 3,
+        children: inline(heading[2] ?? '', 0, budget, origin),
+      });
+      continue;
+    }
+    const columns = tableAt(lines, i);
+    if (columns) {
+      const row = (source: string) => {
+        const values = cells(source);
+        return Array.from({ length: columns }, (_, column) => {
+          spend(budget);
+          return inline(values[column] ?? '', 0, budget, origin);
+        });
+      };
+      spend(budget);
+      const head = row(line);
+      const rows: Inline[][][] = [];
+      i += 2;
+      // Body rows run to a blank line or the start of another block.
+      while (i < lines.length && !blank(lines[i]!) && !startsBlock(lines, i))
+        rows.push(row(lines[i++]!));
+      out.push({ kind: 'table', head, rows });
       continue;
     }
     const paragraph: string[] = [];
     while (
       i < lines.length &&
       !blank(lines[i]!) &&
-      (paragraph.length === 0 || !startsBlock(lines[i]!))
+      (paragraph.length === 0 || !startsBlock(lines, i))
     )
       paragraph.push(lines[i++]!);
     spend(budget);
@@ -166,7 +262,7 @@ function list(
   const first = ITEM.exec(lines[start]!)!;
   const ordered = /\d/.test(first[2]!);
   const base = first[1]!.length;
-  const items: Block[][] = [];
+  const items: Extract<Block, { kind: 'list' }>['items'] = [];
   let i = start;
   while (i < lines.length) {
     const match = ITEM.exec(lines[i]!);
@@ -192,15 +288,16 @@ function list(
       i++;
     }
     spend(budget);
-    items.push(
-      depth >= MAX_DEPTH
-        ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
-        : blocks(content, depth + 1, budget, origin),
-    );
+    items.push({
+      number: ordered ? Number.parseInt(match[2]!, 10) : undefined,
+      blocks:
+        depth >= MAX_DEPTH
+          ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
+          : blocks(content, depth + 1, budget, origin),
+    });
   }
-  const number = ordered ? Number.parseInt(first[2]!, 10) : 1;
   spend(budget);
-  out.push({ kind: 'list', ordered, start: Number.isFinite(number) ? number : 1, items });
+  out.push({ kind: 'list', ordered, items });
   return i;
 }
 
@@ -380,4 +477,77 @@ function inline(source: string, depth: number, budget: Budget, origin: string, l
   }
   flush();
   return out;
+}
+
+/** Phrasing without links: text, `code`, strong and emphasis. */
+export type PhrasingInline =
+  | Exclude<Inline, { kind: 'link' | 'strong' | 'emphasis' }>
+  | {
+      kind: 'strong' | 'emphasis';
+      children: PhrasingInline[];
+    };
+
+/**
+ * A body as one line of phrasing, for a preview (a notification, an answered strip): every block's
+ * words in order, a space between blocks and for each newline, a link as its words and a code
+ * block as inline code. No structure survives.
+ */
+export function markdownLine(source: string, origin: string): PhrasingInline[] {
+  const out: PhrasingInline[] = [];
+  const gap = () => {
+    if (out.length) out.push({ kind: 'text', value: ' ' });
+  };
+  const line = (value: string) => value.replace(/\s*\n\s*/g, ' ');
+  const inlines = (nodes: readonly Inline[]): PhrasingInline[] =>
+    nodes.flatMap((node): PhrasingInline[] => {
+      switch (node.kind) {
+        case 'text':
+          return [{ kind: 'text', value: line(node.value) }];
+        case 'code':
+          return [{ kind: 'code', value: line(node.value) }];
+        case 'link':
+          return inlines(node.children);
+        case 'strong':
+        case 'emphasis':
+          return [{ kind: node.kind, children: inlines(node.children) }];
+      }
+    });
+  const blocks = (nodes: readonly Block[]) => {
+    for (const node of nodes)
+      switch (node.kind) {
+        case 'paragraph':
+        case 'heading':
+          gap();
+          out.push(...inlines(node.children));
+          break;
+        case 'code':
+          gap();
+          out.push({ kind: 'code', value: line(node.value) });
+          break;
+        case 'divider':
+          break;
+        case 'quote':
+          blocks(node.children);
+          break;
+        case 'list':
+          for (const item of node.items) blocks(item.blocks);
+          break;
+        case 'table':
+          for (const row of [node.head, ...node.rows])
+            for (const cell of row) {
+              gap();
+              out.push(...inlines(cell));
+            }
+          break;
+      }
+  };
+  blocks(parseMarkdown(source, origin));
+  return out;
+}
+
+/** A body's words as plain text on one line: what `markdownLine` shows, without its marks. */
+export function markdownPlainText(source: string, origin: string): string {
+  const words = (nodes: readonly PhrasingInline[]): string =>
+    nodes.map((node) => ('value' in node ? node.value : words(node.children))).join('');
+  return words(markdownLine(source, origin)).trim();
 }

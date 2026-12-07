@@ -288,7 +288,7 @@ it('reads fixed weekly allowance for every range, sharing the selected 7d read a
     expect(report.allowance!.limits).toEqual(mockDocument('7d').limits);
     expect(read.mock.calls.filter(([target]) => target === 'digest/7d')).toHaveLength(1);
     // What Digest saved is read for the range asked for, beside the report.
-    expect(read).toHaveBeenCalledWith(`digest/savings/${range}`, signal);
+    expect(read).toHaveBeenCalledWith(`digest/savings/${range}/5m`, signal);
     expect(report.savings!.range).toBe(range);
     expect(read).toHaveBeenCalledTimes(range === '7d' ? 3 : 4);
     expect(read.mock.calls.every(([, actual]) => actual === signal)).toBe(true);
@@ -329,30 +329,40 @@ it('reuses one weekly read across switches, including in-flight requests, and re
   const third = source.report('7d');
   expect(read.mock.calls.map(([target]) => target)).toEqual([
     'digest/24h',
-    'digest/savings/24h',
+    'digest/savings/24h/5m',
     'digest/7d',
     'limits',
     'digest/30d',
-    'digest/savings/30d',
-    'digest/savings/7d',
+    'digest/savings/30d/5m',
+    'digest/savings/7d/5m',
   ]);
   release();
   const results = await Promise.all([first, second, third]);
   expect(results.every((report) => report.allowance === results[0]!.allowance)).toBe(true);
   read.mockClear();
   await source.report('24h');
-  expect(read.mock.calls.map(([target]) => target)).toEqual(['digest/24h', 'digest/savings/24h']);
+  expect(read.mock.calls.map(([target]) => target)).toEqual([
+    'digest/24h',
+    'digest/savings/24h/5m',
+  ]);
   read.mockClear();
   // The weekly report is shared; what Digest saved over the week is still read again.
   await source.report('7d');
-  expect(read.mock.calls.map(([target]) => target)).toEqual(['digest/savings/7d']);
+  expect(read.mock.calls.map(([target]) => target)).toEqual(['digest/savings/7d/5m']);
   read.mockClear();
   await source.report('30d', undefined, true);
   expect(read.mock.calls.map(([target]) => target)).toEqual([
     'digest/30d',
-    'digest/savings/30d',
+    'digest/savings/30d/5m',
     'digest/7d',
     'limits',
+  ]);
+  read.mockClear();
+  // Another interval is another savings read; the usage beside it is the range's (#7347).
+  await source.report('24h', undefined, false, '10m');
+  expect(read.mock.calls.map(([target]) => target)).toEqual([
+    'digest/24h',
+    'digest/savings/24h/10m',
   ]);
   read.mockReset();
   read.mockResolvedValue({ state: 'unreachable' });
@@ -360,58 +370,142 @@ it('reuses one weekly read across switches, including in-flight requests, and re
   await failedSource.report('24h');
   read.mockClear();
   const failed = await failedSource.report('30d');
-  expect(read.mock.calls.map(([target]) => target)).toEqual(['digest/30d', 'digest/savings/30d']);
+  expect(read.mock.calls.map(([target]) => target)).toEqual([
+    'digest/30d',
+    'digest/savings/30d/5m',
+  ]);
   expect(failed.allowanceUnavailable).toContain('Allowance could not be read');
   read.mockClear();
   await createDigestSource().report('24h');
   expect(read.mock.calls.map(([target]) => target)).toEqual([
     'digest/24h',
-    'digest/savings/24h',
+    'digest/savings/24h/5m',
     'digest/7d',
     'limits',
   ]);
 });
 
-it('reads what Digest saved from the shared vector: figures, plain names, the price table (#6751 D)', () => {
-  const report = savingsFromAnswer('7d', answerOf('savings: the delivery report passes'));
+it('reads what Digest saved and its simulation from the shared vector (#6751 D, #7347)', () => {
+  const report = savingsFromAnswer(
+    '24h',
+    '5m',
+    answerOf('simulation: the recomputed report passes'),
+  );
   expect(report.unavailable).toBeUndefined();
   expect(report.document).toEqual({
-    since: '7d',
+    since: '24h',
+    interval: '5m',
     members: [
       {
         id: '00000000-0000-4000-8000-000000000001',
         name: 'worker',
         complete: true,
-        messages: 6,
-        deliveries: 3,
-        turnsSaved: 3,
-        measuredSaved: 1,
-        delay: { median: 15000, p90: 40000, max: 40000 },
+        messages: 4,
+        deliveries: 4,
+        turnsSaved: 0,
+        // Below zero: Digest added a wake-up.
+        measuredSaved: -1,
+        delay: { median: 5000, p90: 16500, max: 16500 },
+        recomputed: { deliveries: 1, delay: { median: 240000, p90: 300000, max: 300000 } },
         avoidedCost: {
-          usdMicros: null,
-          lowerBound: null,
-          reason: 'wake_turns_unavailable',
+          usdMicros: -260000,
+          lowerBound: true,
+          reason: null,
           covered: null,
           unpriced: null,
         },
+        wakeUps: {
+          delivered: 5,
+          measured: 2,
+          partial: 1,
+          tokensMedian: 12000,
+          cost: { usdMicros: 260000, lowerBound: true, reason: null },
+        },
+        arrivals: { idle: 3, working: 0, waiting: 1, unknown: 0 },
+        setting: { mode: 'auto', inherited: true, maxWaitMs: null, maxCount: null },
+        commands: { set: 'tmt digest worker 5m', restore: 'tmt digest worker default' },
       },
     ],
     total: {
-      messages: 6,
-      deliveries: 3,
-      turnsSaved: 3,
-      measuredSaved: 1,
+      messages: 4,
+      deliveries: 4,
+      turnsSaved: 0,
+      measuredSaved: -1,
       delay: null,
+      recomputed: { deliveries: 1, delay: null },
       avoidedCost: {
-        usdMicros: null,
-        lowerBound: null,
-        reason: 'wake_turns_unavailable',
+        usdMicros: -260000,
+        lowerBound: true,
+        reason: null,
         covered: [],
         unpriced: [],
       },
     },
     pricing: { version: '2026-11-27', asOf: '2026-11-27', origin: 'built-in' },
+    notes: [
+      "Estimated from arrival times only: Core's readiness wait is not modelled, so a recomputed delay is a lower bound.",
+      'Use it to compare intervals, not as a prediction.',
+    ],
   });
+});
+
+it('offers only a Digest setting command for copying, and reads an unknown setting as null (#7347)', () => {
+  const answer = (setting: unknown, commands: unknown, name: unknown = 'worker') =>
+    savingsFromAnswer('24h', '5m', {
+      state: 'ok',
+      observedAtMs: 1,
+      payload: {
+        since: '24h',
+        interval: '5m',
+        report: {
+          since: '24h',
+          recompute: { intervalMs: 300000 },
+          members: [{ id: 'a', name, setting, commands }],
+          total: {},
+        },
+      },
+    }).document!.members[0]!;
+  const own = answer(
+    { mode: 'auto', inherited: false, maxWaitMs: 90000, maxCount: 3 },
+    {
+      set: 'tmt digest worker 5m',
+      restore: 'tmt digest worker auto --max-wait 90s --max-count 3',
+    },
+  );
+  expect(own.setting).toEqual({ mode: 'auto', inherited: false, maxWaitMs: 90000, maxCount: 3 });
+  expect(own.commands).toEqual({
+    set: 'tmt digest worker 5m',
+    restore: 'tmt digest worker auto --max-wait 90s --max-count 3',
+  });
+  // Text that is not a Digest setting command is never put on the clipboard.
+  expect(
+    answer(null, { set: 'tmt digest worker 5m; rm -rf ~', restore: 'tmt digest worker default' })
+      .commands,
+  ).toBe(null);
+  // Only this row's own pair: another member's commands, or a set for another interval, offer none.
+  expect(
+    answer(null, { set: 'tmt digest other 5m', restore: 'tmt digest other default' }).commands,
+  ).toBe(null);
+  expect(
+    answer(null, { set: 'tmt digest worker 5m', restore: 'tmt digest other default' }).commands,
+  ).toBe(null);
+  expect(
+    answer(null, { set: 'tmt digest worker 10m', restore: 'tmt digest worker default' }).commands,
+  ).toBe(null);
+  // A name the shell would not pass through is named by the ID, as Digest writes it.
+  expect(
+    answer(null, { set: 'tmt digest a 5m', restore: 'tmt digest a default' }, 'two words').commands,
+  ).toEqual({ set: 'tmt digest a 5m', restore: 'tmt digest a default' });
+  expect(
+    answer(null, { set: 'tmt digest a 5m', restore: 'tmt digest a default' }, '-rf').commands,
+  ).toEqual({ set: 'tmt digest a 5m', restore: 'tmt digest a default' });
+  expect(answer(null, { set: 'tmt digest worker 5m', restore: 'curl example.test' }).commands).toBe(
+    null,
+  );
+  expect(answer(null, { restore: 'tmt digest -rf default' }).commands).toBe(null);
+  // Settings Digest could not read are null, never a guessed default.
+  expect(answer(null, null)).toMatchObject({ setting: null, commands: null });
+  expect(answer({ mode: 'auto' }, {}).setting).toBe(null);
 });
 
 it('shows a bad count as unknown and never coerces it; a negative measured saving stays (#6752)', () => {
@@ -425,12 +519,18 @@ it('shows a bad count as unknown and never coerces it; a negative measured savin
     avoidedCost: { usdMicros: Number.NaN, reason: 7 },
     coverage: null,
   };
-  const report = savingsFromAnswer('24h', {
+  const report = savingsFromAnswer('24h', '5m', {
     state: 'ok',
     observedAtMs: 1,
     payload: {
       since: '24h',
-      report: { since: '24h', members: [member, { name: 'no id' }, null], total: null },
+      interval: '5m',
+      report: {
+        since: '24h',
+        recompute: { intervalMs: 300000 },
+        members: [member, { name: 'no id' }, null],
+        total: null,
+      },
     },
   });
   expect(report.document!.members).toEqual([
@@ -444,6 +544,7 @@ it('shows a bad count as unknown and never coerces it; a negative measured savin
       turnsSaved: null,
       measuredSaved: -2,
       delay: null,
+      recomputed: null,
       avoidedCost: {
         usdMicros: null,
         lowerBound: null,
@@ -451,35 +552,54 @@ it('shows a bad count as unknown and never coerces it; a negative measured savin
         covered: null,
         unpriced: null,
       },
+      wakeUps: null,
+      arrivals: null,
+      setting: null,
+      commands: null,
     },
   ]);
   expect(report.document!.total.messages).toBeNull();
   expect(report.document!.pricing).toBeNull();
 });
 
-it('says why what Digest saved is unavailable, and never shows another range (#6751 D)', () => {
+it('says why what Digest saved is unavailable, and never shows another range or interval (#6751 D)', () => {
   expect(
-    savingsFromAnswer('24h', answerOf('savings: the Digest extension is absent')).unavailable,
+    savingsFromAnswer('24h', '5m', answerOf('simulation: the Digest extension is absent'))
+      .unavailable,
   ).toContain('tmt extension install digest');
   expect(
-    savingsFromAnswer('30d', answerOf('savings: the report command fails')).unavailable,
+    savingsFromAnswer(
+      '24h',
+      '5m',
+      answerOf('simulation: a report recomputed with another interval is not accepted'),
+    ).unavailable,
   ).toContain('tmt digest decisions --report');
-  expect(savingsFromAnswer('24h', { state: 'no-session' }).unavailable).toContain(
+  expect(savingsFromAnswer('24h', '5m', { state: 'no-session' }).unavailable).toContain(
     'Pair it from Remote',
   );
   expect(
-    savingsFromAnswer('24h', { state: 'unavailable', observedAtMs: 1, reason: 'unknown' })
+    savingsFromAnswer('24h', '5m', { state: 'unavailable', observedAtMs: 1, reason: 'unknown' })
       .unavailable,
   ).toContain('not available right now');
-  const week = savingsFromAnswer('24h', answerOf('savings: the delivery report passes'));
-  expect(week.document).toBeUndefined();
-  expect(week.unavailable).toContain('not available right now');
+  const passing = answerOf('simulation: the recomputed report passes');
+  for (const [range, interval] of [
+    ['7d', '5m'],
+    ['24h', '10m'],
+  ] as const) {
+    const other = savingsFromAnswer(range, interval, passing);
+    expect(other.document).toBeUndefined();
+    expect(other.unavailable).toContain('not available right now');
+  }
+  // A payload that names the interval but carries a report recomputed at another one.
+  const mixed = structuredClone(passing);
+  if (mixed.state === 'ok') (mixed.payload as { interval: string }).interval = '10m';
+  expect(savingsFromAnswer('24h', '10m', mixed).document).toBeUndefined();
 });
 
-it('reads the savings route of the range asked for', async () => {
+it('reads the simulation route of the range and interval asked for', async () => {
   read.mockReset();
   read.mockResolvedValue({ state: 'no-session' });
   const signal = new AbortController().signal;
-  await readSavings('30d', signal);
-  expect(read).toHaveBeenCalledWith('digest/savings/30d', signal);
+  await readSavings('30d', '15m', signal);
+  expect(read).toHaveBeenCalledWith('digest/savings/30d/15m', signal);
 });

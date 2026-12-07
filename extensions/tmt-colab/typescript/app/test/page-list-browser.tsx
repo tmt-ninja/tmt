@@ -149,6 +149,50 @@ const workHomeTodos = [
   },
 ];
 
+/** Team Work pages (#7314): a lead's page, a sub-lead's page under it, another squad and a page
+ * under no team. */
+function teamPages(): PageSummary[] {
+  const minutes = (count: number) => listNow - count * 60_000;
+  const todo = (n: number, assignee: string, checked: boolean, ask?: 'needs-you') => ({
+    id: `d${String(n).padStart(7, '0')}-1111-4111-8111-000000000001`,
+    text: `To-do ${n}`,
+    checked,
+    assignee,
+    ...(ask ? { ask } : {}),
+  });
+  return [
+    page(101, 'GUI squad', [], {
+      lastUpdateAtMs: minutes(3),
+      summary: {
+        ...idle,
+        needsYou: 1,
+        fields: { team: 'tmt-gui' },
+        todoCount: { done: 4, total: 6 },
+        todos: [
+          todo(1, 'accessibility-and-interaction-review-coordinator', true),
+          todo(2, 'accessibility-and-interaction-review-coordinator', false),
+        ],
+      },
+    }),
+    page(102, 'Side panel and Chat', [], {
+      lastUpdateAtMs: minutes(5),
+      summary: {
+        ...idle,
+        needsYou: 1,
+        fields: { team: 'gui-4' },
+        parent: { page: id(101), index: 0 },
+        todoCount: { done: 3, total: 5 },
+        todos: [todo(3, 'gui-4a', true), todo(4, 'gui-4b', false, 'needs-you')],
+      },
+    }),
+    page(103, 'Core tracker', [], {
+      lastUpdateAtMs: minutes(60),
+      summary: { ...idle, fields: { team: 'tmt-core' }, todoCount: { done: 2, total: 5 } },
+    }),
+    page(104, 'Loose notes', [], { lastUpdateAtMs: minutes(600), summary: idle }),
+  ];
+}
+
 function workHomePages(withOrder = false): PageSummary[] {
   const agents: Record<string, string> = {};
   const agent = (name: string) => ({
@@ -384,14 +428,23 @@ export async function mountPageList(
     | 'owner-activity'
     | 'work-home'
     | 'work-order'
+    /** Team Work pages (#7314): a lead, a sub-lead under it, another squad, a loose page. */
+    | 'team'
     /** Twenty-two projects of one page each; page n is n hours old, so Project 01 is the newest. */
     | 'projects'
     /**
      * Sixty pages with real-looking titles of about 45 characters, every other one numbered; one
      * page is in eight projects (#6665).
      */
-    | 'titles' = 'few',
-  hash = '/',
+    | 'titles'
+    /**
+     * Home's longest rows (#7113): two pages that need you, with long Latin and wide titles, long
+     * project names and a long author, and a long title among the recent pages.
+     */
+    | 'home-long'
+    /** Two thousand pages over the stages and forty projects, for the list measurements. */
+    | 'scale' = 'few',
+  hash = '/work/list',
   /**
    * The owner's pinned projects. Left out, the source reports none (every project is in the menu);
    * `'automatic'` is the owner's default until it writes a list; names are a list the owner wrote.
@@ -483,159 +536,206 @@ export async function mountPageList(
               summary: { ...idle, work: work('in-progress', 0, 2) },
             }),
           ]
-        : size === 'work-home' || size === 'work-order'
-          ? workHomePages(size === 'work-order')
-          : size === 'titles'
-            ? Array.from({ length: 60 }, (_, n) =>
-                page(
-                  n + 1,
-                  `${['Delta', 'Atlas', 'Orbit', 'Cedar'][n % 4]} ${60 - n} — ${
-                    [
-                      'Review unresolved comments on plan',
-                      'Ship the pairing flow to the beta',
-                      'Draft the release notes for v1.2',
-                    ][n % 3]
-                  }`,
-                  n === 0
-                    ? ['pm', 'spec', 'blog', 'design', 'docs', 'ops', 'web', 'core']
-                    : n % 3
-                      ? [['spec', 'blog', 'pm'][n % 3]!]
-                      : [],
-                  {
-                    ...(n % 2 ? {} : { workNumber: `COLAB-${200 + n}` }),
-                    summary: {
-                      comments: 0,
-                      waiting: false,
-                      needsYou: 0,
-                      // The real list's Author column is empty in every row (#6665).
-                      work: work((['discussion', 'in-progress', 'done'] as const)[n % 3]!, 1, 2),
+        : size === 'team'
+          ? teamPages()
+          : size === 'work-home' || size === 'work-order'
+            ? workHomePages(size === 'work-order')
+            : size === 'titles'
+              ? Array.from({ length: 60 }, (_, n) =>
+                  page(
+                    n + 1,
+                    `${['Delta', 'Atlas', 'Orbit', 'Cedar'][n % 4]} ${60 - n} — ${
+                      [
+                        'Review unresolved comments on plan',
+                        'Ship the pairing flow to the beta',
+                        'Draft the release notes for v1.2',
+                      ][n % 3]
+                    }`,
+                    n === 0
+                      ? ['pm', 'spec', 'blog', 'design', 'docs', 'ops', 'web', 'core']
+                      : n % 3
+                        ? [['spec', 'blog', 'pm'][n % 3]!]
+                        : [],
+                    {
+                      ...(n % 2 ? {} : { workNumber: `COLAB-${200 + n}` }),
+                      summary: {
+                        comments: 0,
+                        waiting: false,
+                        needsYou: 0,
+                        // The real list's Author column is empty in every row (#6665).
+                        work: work((['discussion', 'in-progress', 'done'] as const)[n % 3]!, 1, 2),
+                      },
                     },
-                  },
-                ),
-              )
-            : size === 'work' || size === 'work-pinned'
-              ? [
-                  ...Array.from({ length: 75 }, (_, n) => {
+                  ),
+                )
+              : size === 'scale'
+                ? Array.from({ length: 2000 }, (_, n) => {
                     const stage = (['discussion', 'in-progress', 'done'] as const)[n % 3];
                     return page(
                       n + 1,
-                      // CJK is necessary fixture data for the requested mixed-script visual check.
-                      size === 'work-pinned' && n === 0
-                        ? '夜のレビュー：共有ページと進捗'
-                        : size === 'work-pinned' && n === 2
-                          ? 'A deliberately long page title that must truncate cleanly without pushing other columns outside the list'
-                          : `${['Spec', 'Review', 'Plan', 'Notes', 'Report'][n % 5]} ${n + 1}`,
-                      size === 'work-pinned' && n === 2
-                        ? ['pm', 'spec', 'blog']
-                        : n % 4
-                          ? [['spec', 'blog', 'pm'][n % 3]]
-                          : [],
+                      `${['Spec', 'Review', 'Plan', 'Notes', 'Report'][n % 5]} ${n + 1}`,
+                      n % 4 ? [`project ${n % 40}`] : [],
                       {
-                        ...(size === 'work-pinned' && n < 3 ? { pinned: true } : {}),
-                        ...(size === 'work-pinned' && n === 0 ? { sharing: 'link' as const } : {}),
-                        ...(size === 'work' && n === 0 ? { workNumber: 'COLAB-128' } : {}),
-                        // The long title beside a work number (#6646).
-                        ...(size === 'work-pinned' && n === 2 ? { workNumber: 'COLAB-119' } : {}),
                         summary: {
                           comments: n % 6,
-                          waiting: n === 1,
-                          needsYou: n === 1 ? (size === 'work-pinned' ? 3 : 1) : 0,
+                          waiting: false,
+                          needsYou: 0,
                           author: n % 2 ? 'Ada' : 'feat-1',
-                          ...(size === 'work' && n === 0
-                            ? {
-                                fields: {
-                                  owner: {
-                                    id: '20000000-0000-4000-8000-000000000088',
-                                    name: 'gui-3',
-                                  },
-                                  priority: 'high' as const,
-                                  next: 'Review the mockup',
-                                  blocked: 'Waiting for Core',
-                                },
-                              }
-                            : {}),
-                          ...(size === 'work-pinned' && (n === 0 || n === 2)
-                            ? {}
-                            : { work: work(stage, stage === 'done' ? 4 : n % 4, 4) }),
+                          work: work(stage, stage === 'done' ? 4 : n % 4, 4),
                         },
                       },
                     );
-                  }),
-                  page(76, 'Archived spec', ['spec'], { archived: true, summary: idle }),
-                ]
-              : size === 'quiet'
-                ? [
-                    page(1, 'Gamma notes', ['design'], { summary: idle }),
-                    page(2, 'Zeta notes', [], { summary: idle }),
-                  ]
-                : size === 'cold'
-                  ? [page(1, 'Gamma notes', ['design']), page(2, 'Zeta notes', [])]
-                  : size === 'bulk'
-                    ? [
-                        ...Array.from({ length: 130 }, (_, n) =>
-                          page(n + 1, `Bulk ${String(n + 1).padStart(3, '0')}`, ['old']),
-                        ),
-                        page(131, 'Bulk archived', ['old', 'z'], { archived: true }),
-                      ]
-                    : size === 'none'
-                      ? []
-                      : [
-                          // The longest names the owner admits: 32 wide characters, 32 letters, a long creator.
-                          ...(size === 'long'
-                            ? [
-                                page(6, 'Long names', ['漢'.repeat(32), 'W'.repeat(32)], {
-                                  summary: {
-                                    comments: 0,
-                                    waiting: false,
-                                    needsYou: 0,
-                                    author: 'W'.repeat(120),
-                                  },
-                                }),
-                              ]
-                            : []),
-                          // A page already in the most projects it can be, and one project it is not in.
-                          ...(size === 'full'
-                            ? [
-                                page(
-                                  7,
-                                  'Full page',
-                                  Array.from({ length: 8 }, (_, n) => `p${n + 1}`),
-                                ),
-                                page(8, 'Extra page', ['extra']),
-                              ]
-                            : []),
-                          ...(size === 'shells'
-                            ? [page(9, 'Reading shell', [], { pageType: 'shell' })]
-                            : []),
-                          page(
-                            1,
-                            'Alpha plan',
-                            size === 'groups'
-                              ? ['design', 'q4 plan', 'research', 'ops']
-                              : ['design', 'q4 plan'],
-                            {
-                              summary: {
-                                comments: 3,
-                                waiting: true,
-                                needsYou: 1,
-                                author: 'Studio agent',
-                                // Its icon and to-dos (#6997).
-                                icon: '🚀',
-                                todoCount: { done: 3, total: 5 },
-                              },
+                  })
+                : size === 'work' || size === 'work-pinned'
+                  ? [
+                      ...Array.from({ length: 75 }, (_, n) => {
+                        const stage = (['discussion', 'in-progress', 'done'] as const)[n % 3];
+                        return page(
+                          n + 1,
+                          // CJK is necessary fixture data for the requested mixed-script visual check.
+                          size === 'work-pinned' && n === 0
+                            ? '夜のレビュー：共有ページと進捗'
+                            : size === 'work-pinned' && n === 2
+                              ? 'A deliberately long page title that must truncate cleanly without pushing other columns outside the list'
+                              : `${['Spec', 'Review', 'Plan', 'Notes', 'Report'][n % 5]} ${n + 1}`,
+                          size === 'work-pinned' && n === 2
+                            ? ['pm', 'spec', 'blog']
+                            : n % 4
+                              ? [['spec', 'blog', 'pm'][n % 3]]
+                              : [],
+                          {
+                            ...(size === 'work-pinned' && n < 3 ? { pinned: true } : {}),
+                            ...(size === 'work-pinned' && n === 0
+                              ? { sharing: 'link' as const }
+                              : {}),
+                            ...(size === 'work' && n === 0 ? { workNumber: 'COLAB-128' } : {}),
+                            // The long title beside a work number (#6646).
+                            ...(size === 'work-pinned' && n === 2
+                              ? { workNumber: 'COLAB-119' }
+                              : {}),
+                            summary: {
+                              comments: n % 6,
+                              waiting: n === 1,
+                              needsYou: n === 1 ? (size === 'work-pinned' ? 3 : 1) : 0,
+                              author: n % 2 ? 'Ada' : 'feat-1',
+                              ...(size === 'work' && n === 0
+                                ? {
+                                    fields: {
+                                      owner: {
+                                        id: '20000000-0000-4000-8000-000000000088',
+                                        name: 'gui-3',
+                                      },
+                                      priority: 'high' as const,
+                                      next: 'Review the mockup',
+                                      blocked: 'Waiting for Core',
+                                    },
+                                  }
+                                : {}),
+                              ...(size === 'work-pinned' && (n === 0 || n === 2)
+                                ? {}
+                                : { work: work(stage, stage === 'done' ? 4 : n % 4, 4) }),
                             },
-                          ),
-                          page(2, 'Beta review', ['design'], {
-                            summary: { comments: 1, waiting: false, needsYou: 0, author: 'Ada' },
-                          }),
-                          // No summary yet: the row shows only what the list already knows.
-                          page(3, 'Gamma notes', []),
-                          page(4, 'Delta ops', ['ops'], {
-                            summary: { comments: 0, waiting: false, needsYou: 0 },
-                          }),
-                          page(5, 'Archived spec', ['design'], { archived: true }),
-                        ],
+                          },
+                        );
+                      }),
+                      page(76, 'Archived spec', ['spec'], { archived: true, summary: idle }),
+                    ]
+                  : size === 'quiet'
+                    ? [
+                        page(1, 'Gamma notes', ['design'], { summary: idle }),
+                        page(2, 'Zeta notes', [], { summary: idle }),
+                      ]
+                    : size === 'cold'
+                      ? [page(1, 'Gamma notes', ['design']), page(2, 'Zeta notes', [])]
+                      : size === 'bulk'
+                        ? [
+                            ...Array.from({ length: 130 }, (_, n) =>
+                              page(n + 1, `Bulk ${String(n + 1).padStart(3, '0')}`, ['old']),
+                            ),
+                            page(131, 'Bulk archived', ['old', 'z'], { archived: true }),
+                          ]
+                        : size === 'none'
+                          ? []
+                          : [
+                              // The longest names the owner admits: 32 wide characters, 32 letters, a long creator.
+                              ...(size === 'long'
+                                ? [
+                                    page(6, 'Long names', ['漢'.repeat(32), 'W'.repeat(32)], {
+                                      summary: {
+                                        comments: 0,
+                                        waiting: false,
+                                        needsYou: 0,
+                                        author: 'W'.repeat(120),
+                                      },
+                                    }),
+                                  ]
+                                : []),
+                              // A page already in the most projects it can be, and one project it is not in.
+                              ...(size === 'full'
+                                ? [
+                                    page(
+                                      7,
+                                      'Full page',
+                                      Array.from({ length: 8 }, (_, n) => `p${n + 1}`),
+                                    ),
+                                    page(8, 'Extra page', ['extra']),
+                                  ]
+                                : []),
+                              ...(size === 'shells'
+                                ? [page(9, 'Reading shell', [], { pageType: 'shell' })]
+                                : []),
+                              page(
+                                1,
+                                'Alpha plan',
+                                size === 'groups'
+                                  ? ['design', 'q4 plan', 'research', 'ops']
+                                  : ['design', 'q4 plan'],
+                                {
+                                  summary: {
+                                    comments: 3,
+                                    waiting: true,
+                                    needsYou: 1,
+                                    author: 'Studio agent',
+                                    // Its icon and to-dos (#6997).
+                                    icon: '🚀',
+                                    todoCount: { done: 3, total: 5 },
+                                  },
+                                },
+                              ),
+                              page(2, 'Beta review', ['design'], {
+                                summary: {
+                                  comments: 1,
+                                  waiting: false,
+                                  needsYou: 0,
+                                  author: 'Ada',
+                                },
+                              }),
+                              // No summary yet: the row shows only what the list already knows.
+                              page(3, 'Gamma notes', []),
+                              page(4, 'Delta ops', ['ops'], {
+                                summary: { comments: 0, waiting: false, needsYou: 0 },
+                              }),
+                              page(5, 'Archived spec', ['design'], { archived: true }),
+                            ],
   };
+  if (size === 'home-long')
+    state.pages = [
+      page(
+        1,
+        'Review the unresolved comments on the pairing plan before the beta release train leaves on Friday',
+        ['W'.repeat(32)],
+        { summary: { comments: 2, waiting: true, needsYou: 1, author: 'W'.repeat(60) } },
+      ),
+      page(2, '漢'.repeat(48), ['漢'.repeat(32), 'design'], {
+        summary: { comments: 1, waiting: false, needsYou: 1, author: 'Ada', status: 'blocked' },
+      }),
+      page(
+        3,
+        'Draft the release notes for every door, extension and provider that changed this week',
+        ['docs'],
+        { summary: { comments: 0, waiting: false, needsYou: 0, author: 'W'.repeat(60) } },
+      ),
+    ];
   window.__reportTasks = () => {
     state.pages = state.pages.map((p, index) =>
       p.summary

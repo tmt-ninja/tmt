@@ -1,4 +1,4 @@
-import { backToPageList, homeList } from '../test/home-list.js';
+import { backToPageList, homeList, listUrl } from '../test/home-list.js';
 import { pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -149,7 +149,7 @@ async function mount(
 test('space home opens a local page, scripts run, source stays in trusted chrome', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(listUrl('/'));
   await expect(homeList(page)).toBeVisible();
   await page.screenshot({ path: '/tmp/1187-home.png', fullPage: true });
   await page.getByRole('link', { name: /A shared page/ }).click();
@@ -191,7 +191,7 @@ test('space home opens a local page, scripts run, source stays in trusted chrome
 test('opaque frame cannot read app storage, cookies, native keys or bridge; no network/top/popup/form authority', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(listUrl('/'));
   await page.evaluate(async () => {
     localStorage.setItem('app-secret', 'do-not-expose');
     document.cookie = 'app-session=secret; SameSite=Strict';
@@ -275,7 +275,7 @@ test('selection mode annotates a link before ordinary link interception', async 
 test('self-navigation can leak one request, then tears down the frame and never resumes it', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(listUrl('/'));
   await mount(
     page,
     `<button onclick="location.href='${origin}/self-navigation'">Leave frame</button>`,

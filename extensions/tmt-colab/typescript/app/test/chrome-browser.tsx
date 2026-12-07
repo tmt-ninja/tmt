@@ -166,8 +166,11 @@ export async function mount(screen: Screen, failure: RecoveryFailure = 'uncertai
             ? '/missing'
             : screen === 'pages'
               ? // The list opens on In progress, and these pages have not reported their tasks.
-                '/?stage=all'
-              : '/';
+                '/work/list?stage=all'
+              : // The archived and empty lists are the list too; a bare address opens Home (#7113).
+                screen === 'archived' || screen === 'empty'
+                ? '/work/list'
+                : '/';
     root.render(<RouterProvider router={router} />);
   }
 }

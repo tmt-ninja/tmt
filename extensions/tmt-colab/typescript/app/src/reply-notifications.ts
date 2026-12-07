@@ -1,5 +1,6 @@
 import type { PageAsk } from './ask-panel.js';
 import { conversationRecordKey } from './conversation-record-key.js';
+import { markdownPlainText } from './markdown.js';
 import { conversationAsks } from './thread-store.js';
 import {
   anchorContext,
@@ -20,6 +21,7 @@ export interface ReplyNotification {
   destination: 'Chat' | 'Thread' | 'Answer';
   questionId?: string;
   firstLine: string;
+  previewMarkdown?: string;
   quote?: string;
   thread?: DiscussionRef;
   recordKey: string;
@@ -33,11 +35,11 @@ const threadKey = (thread: DiscussionRef) => JSON.stringify([thread.writer, thre
 const askId = (ask: PageAsk) =>
   JSON.stringify(['reply', ask.writer, ask.operationId, ask.requestId]);
 const commentId = (writer: string, id: string) => JSON.stringify(['comment', writer, id]);
-const firstLine = (body: string) =>
-  body
-    .split(/\r?\n/u)
-    .find((line) => line.trim())
-    ?.trim() ?? text.askEmptyReply;
+function replyPreview(body: string) {
+  const line = body.split(/\r?\n/u).find((part) => part.trim());
+  const firstLine = line && markdownPlainText(line, globalThis.location?.origin ?? '');
+  return firstLine ? { firstLine, previewMarkdown: line } : { firstLine: text.askEmptyReply };
+}
 
 /** Consumes admitted projections only. Display names, author HTML and Send outcomes
  * cannot establish participation or an Ask/comment association. */
@@ -79,7 +81,7 @@ export function projectReplyNotifications(
       candidates.set(id, {
         id,
         destination,
-        firstLine: firstLine(ask.reply),
+        ...replyPreview(ask.reply),
         ...(destination === 'Answer'
           ? { questionId: classification.questionThreads!.get(threadKey(thread!.ref))! }
           : {}),
@@ -108,7 +110,7 @@ export function projectReplyNotifications(
       candidates.set(id, {
         id,
         destination,
-        firstLine: firstLine(comment.body),
+        ...replyPreview(comment.body),
         ...(destination === 'Answer'
           ? { questionId: classification.questionThreads!.get(threadKey(thread.ref))! }
           : {}),

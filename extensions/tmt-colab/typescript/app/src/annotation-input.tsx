@@ -1,3 +1,4 @@
+import type { FromPage } from './thread-records.js';
 import './annotation-composer.css';
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
@@ -104,7 +105,10 @@ export function AnnotationInput({
   showCancel = false,
   card = false,
   committed,
+  fromPage,
 }: {
+  /** A Work page's Chat opened on a page under it: the page each turn was said on (#7314). */
+  fromPage?: FromPage;
   binding?: AskBinding;
   discussion?: ThreadBinding;
   anchor: ThreadAnchor | null;
@@ -457,7 +461,9 @@ export function AnnotationInput({
         threadRevision: thread?.revision,
         title,
         conversation: captureConversation(thread, asks),
-        url: location.href,
+        // A Work page's Chat on a page under it (#7314): this address names the page it was said
+        // on, so the Ask links the Work page from the origin alone.
+        url: fromPage ? `${location.origin}${location.pathname}` : location.href,
       };
       sending.current = true;
       ownsSend = true;
@@ -542,10 +548,20 @@ export function AnnotationInput({
       }
       const attach = prepared.attach;
       stage = 'record';
+      // A Work page's Chat turn said on a page under it names that page (#7314).
+      const from = chat ? fromPage : undefined;
       origin = captured.thread
-        ? await discussion!.reply(captured.thread, captured.value, captured.threadRevision, attach)
+        ? await discussion!.reply(
+            captured.thread,
+            captured.value,
+            captured.threadRevision,
+            attach,
+            undefined,
+            undefined,
+            from,
+          )
         : chat
-          ? await discussion!.createChat(captured.value, attach)
+          ? await discussion!.createChat(captured.value, attach, from)
           : await discussion!.create(captured.value, captured.anchor, attach);
       if (retained) void pendingMessages?.clear(retained).catch(() => {});
       if (retention === 'failed') {

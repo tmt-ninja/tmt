@@ -23,6 +23,9 @@ export interface BrowserDialogProps extends Omit<
   focusFallback?(): HTMLElement | null;
   /** Navigation may hand focus to its destination instead of the old opener. */
   restoreFocus?: boolean;
+  /** While the host applies a change that must land first, Close stays focusable but does
+   * nothing, and Escape and the backdrop do not dismiss. */
+  dismissBusy?: boolean;
 }
 
 /** A content-fitting modal surface; values, commands and admission remain with the host. */
@@ -38,6 +41,7 @@ export function BrowserDialog({
   initialFocus,
   focusFallback,
   restoreFocus,
+  dismissBusy = false,
   className = '',
   ...attributes
 }: BrowserDialogProps) {
@@ -45,7 +49,9 @@ export function BrowserDialog({
   const scope = useDsScope();
   const { scoped, ...modal } = useModalDialog({
     open,
-    onDismiss,
+    onDismiss: (reason, event) => {
+      if (!dismissBusy) onDismiss(reason, event);
+    },
     initialFocus,
     focusFallback,
     restoreFocus,
@@ -62,7 +68,7 @@ export function BrowserDialog({
           data-tmt-ds-scrim=""
           onClick={(event) => {
             event.stopPropagation();
-            if (event.isTrusted) onDismiss('backdrop', event);
+            if (event.isTrusted && !dismissBusy) onDismiss('backdrop', event);
           }}
         />
       )}
@@ -89,6 +95,7 @@ export function BrowserDialog({
             tooltipLabel={`Close ${title} · Esc`}
             ariaKeyShortcuts="Escape"
             icon={<X />}
+            busy={dismissBusy}
             onActivate={(event) => {
               if (event.isTrusted) onDismiss('close', event);
             }}

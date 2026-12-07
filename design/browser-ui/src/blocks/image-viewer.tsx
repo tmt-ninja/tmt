@@ -78,6 +78,7 @@ export function ImageViewer({
   onMove,
   onClose,
   onCloseAutoFocus,
+  onDownload,
 }: {
   images: readonly BlockImage[];
   index: number;
@@ -86,11 +87,19 @@ export function ImageViewer({
   onClose(): void;
   /** The host returns focus to the image that opened the viewer. */
   onCloseAutoFocus(): void;
+  /** A host that verifies what it saves (a Chat attachment) downloads the image itself; otherwise
+   * Download saves the drawn source under its filename. */
+  onDownload?(index: number): void;
 }) {
   const current = images[Math.min(index, images.length - 1)];
-  const canvas = useRef<HTMLDivElement>(null);
+  // The canvas mounts with the dialog's content, which a host may open after the viewer mounts, so
+  // its measuring starts when the canvas itself arrives.
+  const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
   const [box, setBox] = useState<Size>();
-  const [natural, setNatural] = useState<Size>();
+  // The drawn image's natural size, for the source it was read from: another source has none yet,
+  // without an effect that could clear a size read in the same commit (a data URL is complete at once).
+  const [loaded, setLoaded] = useState<{ src: string; size: Size }>();
+  const natural = current && loaded?.src === current.src ? loaded.size : undefined;
   // `undefined` while fitted: the fit follows the canvas as it resizes.
   const [zoomed, setZoomed] = useState<View>();
   const [dragging, setDragging] = useState(false);
@@ -102,17 +111,16 @@ export function ImageViewer({
   >(undefined);
 
   useLayoutEffect(() => {
-    const node = canvas.current;
+    const node = canvas;
     if (!node) return;
     const measure = () => setBox({ width: node.clientWidth, height: node.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [current?.src]);
+  }, [canvas, current?.src]);
   // Another image opens fitted.
   useEffect(() => {
-    setNatural(undefined);
     setZoomed(undefined);
   }, [current?.src]);
 
@@ -158,10 +166,10 @@ export function ImageViewer({
   const wheel = useRef<(event: WheelEvent) => void>(() => {});
   wheel.current = (event) => {
     event.preventDefault();
-    if (!ready || !view || !canvas.current) return;
+    if (!ready || !view || !canvas) return;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? ready.box.height : 1;
     if (event.ctrlKey || event.metaKey) {
-      const bounds = canvas.current.getBoundingClientRect();
+      const bounds = canvas.getBoundingClientRect();
       zoomTo(view.scale * Math.exp((-event.deltaY * unit) / 200), {
         x: event.clientX - bounds.left,
         y: event.clientY - bounds.top,
@@ -169,15 +177,15 @@ export function ImageViewer({
     } else pan(-event.deltaX * unit, -event.deltaY * unit);
   };
   useEffect(() => {
-    const node = canvas.current;
+    const node = canvas;
     if (!node) return;
     const listener = (event: WheelEvent) => wheel.current(event);
     node.addEventListener('wheel', listener, { passive: false });
     return () => node.removeEventListener('wheel', listener);
-  }, [current?.src]);
+  }, [canvas]);
 
   const local = (event: { clientX: number; clientY: number }): Point => {
-    const bounds = canvas.current!.getBoundingClientRect();
+    const bounds = canvas!.getBoundingClientRect();
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   };
   const pinch = () => {
@@ -291,7 +299,7 @@ export function ImageViewer({
     >
       <DialogTitle>{current?.caption || current?.alt || 'Image viewer'}</DialogTitle>
       <div
-        ref={canvas}
+        ref={setCanvas}
         className="tmt-block-image-viewer-canvas"
         data-pannable={pannable || undefined}
         data-dragging={dragging || undefined}
@@ -314,10 +322,10 @@ export function ImageViewer({
               role="group"
               aria-label={current.alt}
             >
-              <span>
-                {current.status === 'not-found'
-                  ? current.notice || 'File not found'
-                  : '× Failed to load'}
+              {/* A host's notice says what to do (try again), so it is announced as it arrives. */}
+              <span role={current.notice ? 'alert' : undefined}>
+                {current.notice ||
+                  (current.status === 'not-found' ? 'File not found' : '× Failed to load')}
               </span>
             </div>
           ) : (
@@ -328,12 +336,18 @@ export function ImageViewer({
               draggable={false}
               ref={(node) => {
                 if (node?.complete && node.naturalWidth && !natural)
-                  setNatural({ width: node.naturalWidth, height: node.naturalHeight });
+                  setLoaded({
+                    src: current.src,
+                    size: { width: node.naturalWidth, height: node.naturalHeight },
+                  });
               }}
               onLoad={(event) =>
-                setNatural({
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
+                setLoaded({
+                  src: current.src,
+                  size: {
+                    width: event.currentTarget.naturalWidth,
+                    height: event.currentTarget.naturalHeight,
+                  },
                 })
               }
               style={
@@ -407,16 +421,29 @@ export function ImageViewer({
         >
           {zoomed ? 'Fit' : '1:1'}
         </Button>
-        {current?.src && (
-          <Button variant="outline" size="xs" asChild>
-            <a
-              href={current.src}
-              download={current.filename || 'image'}
-              aria-label={`Download ${current.filename || 'image'}`}
-            >
-              Download
-            </a>
+        {/* A verifying host reads the file itself, so its Download works before the image draws. */}
+        {current && !unavailable && onDownload ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label={`Download ${current.filename || 'image'}`}
+            onClick={() => onDownload(index)}
+          >
+            Download
           </Button>
+        ) : (
+          current?.src && (
+            <Button variant="outline" size="xs" asChild>
+              <a
+                href={current.src}
+                download={current.filename || 'image'}
+                aria-label={`Download ${current.filename || 'image'}`}
+              >
+                Download
+              </a>
+            </Button>
+          )
         )}
       </div>
     </DialogContent>

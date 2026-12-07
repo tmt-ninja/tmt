@@ -140,7 +140,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const opening = '<script>private Chat turn</script> Explain this page.';
     await input.fill(opening);
     await first
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await openChat(first);
@@ -378,7 +378,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     const draft = 'A different unsent draft.';
     await input.fill(draft);
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
 
@@ -402,7 +402,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
       });
     }
     // The rail only opens and closes the To-dos tab (#7157): pressing it again and again sends nothing.
-    const sidePanel = page.locator('.tmt-side-panel');
+    const sidePanel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
     const todos = sidePanel.getByRole('region', { name: 'Review release notes', exact: true });
     for (let press = 0; press < 3; press += 1) {
       await tidy.click();
@@ -524,7 +524,7 @@ ${foreign}`;
       await expect(chip).toHaveAccessibleName('Jump to Release criteria');
     }
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
 

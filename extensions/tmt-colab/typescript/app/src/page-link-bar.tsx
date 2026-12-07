@@ -1,7 +1,8 @@
 import { BrowserAction } from '@tmt/browser-ui/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   classifyPageLink,
+  shownLink,
   type PageLinkRequest,
   type PageLinkTarget,
 } from './page-link-request.js';
@@ -11,13 +12,24 @@ import './page-link-bar.css';
 interface PendingLink {
   request: PageLinkRequest;
   target: PageLinkTarget;
+  surface?: HTMLElement;
 }
 interface LinkContext {
   base(): string;
   space?: string;
   navigate?(route: string, anchor?: string): void;
   inset(): number;
+  pageSurface?(): HTMLElement | null;
 }
+
+/** An outside URL a message body links (#4083, #7113): it goes to the page's link bar, which shows
+ * the whole URL and opens it in a new tab only when the person confirms. Undefined where no page
+ * owns a bar; the body then keeps the URL as inert text. */
+export const OutsideLinkContext = createContext<
+  ((href: string, trigger: HTMLElement) => void) | undefined
+>(undefined);
+
+let outsideRequests = 0;
 
 /** The parent owns disclosure and navigation. Frame claims never authenticate a gesture. */
 export function usePageLinks(context: LinkContext) {
@@ -42,23 +54,39 @@ export function usePageLinks(context: LinkContext) {
       // noopener returns null on success too: never infer a blocked popup from that result.
       window.open(value.target.href, '_blank', 'noopener,noreferrer');
     };
+    const request = (request: PageLinkRequest, active: boolean, trigger?: HTMLElement) => {
+      if (held.current || used.current === request.renderId) return;
+      const target = classifyPageLink(request.href, latest.current.base(), latest.current.space);
+      const surface =
+        trigger?.closest<HTMLElement>('.tmt-side-panel-body') ?? latest.current.pageSurface?.();
+      const value = { request, target, surface: surface ?? undefined };
+      if (target.kind === 'internal' && active && latest.current.navigate) open(value);
+      else {
+        held.current = value;
+        setPending(value);
+      }
+    };
     return {
       reset,
-      request(request: PageLinkRequest, active: boolean) {
-        if (held.current || used.current === request.renderId) return;
-        const target = classifyPageLink(request.href, latest.current.base(), latest.current.space);
-        const value = { request, target };
-        if (target.kind === 'internal' && active && latest.current.navigate) open(value);
-        else {
-          held.current = value;
-          setPending(value);
-        }
-      },
+      request,
       confirm(value: PendingLink) {
         if (held.current === value) open(value);
       },
       cancel(value: PendingLink) {
         if (held.current === value) reset();
+      },
+      /** A message body's outside link: always held for the bar, never opened here. */
+      outside(href: string, trigger: HTMLElement) {
+        request(
+          {
+            type: 'colab.render.link',
+            renderId: `message-${++outsideRequests}`,
+            href,
+            newTab: true,
+          },
+          false,
+          trigger,
+        );
       },
     };
   }, []);
@@ -94,8 +122,8 @@ function PageLinkBar({
   open(): void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const currentInset = useRef(inset);
-  currentInset.current = inset;
+  const placement = useRef({ inset, cancel });
+  placement.current = { inset, cancel };
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const target = pending.target;
@@ -107,28 +135,74 @@ function PageLinkBar({
     : internal
       ? text.pageLink.internal
       : text.pageLink.external;
+  const surface = pending.surface;
+  const fromPanel = surface?.classList.contains('tmt-side-panel-body');
   useEffect(() => {
     const node = root.current!;
+    const pageChrome = fromPanel
+      ? []
+      : [...(surface?.closest('.page')?.querySelectorAll('.tmt-side-rail, .tmt-side-panel') ?? [])];
     const place = () => {
-      node.style.top = `${Math.max(0, currentInset.current())}px`;
+      const insetTop = Math.max(0, placement.current.inset());
+      if (!surface) {
+        node.style.top = `${insetTop}px`;
+        return true;
+      }
+      const rect = surface.getBoundingClientRect();
+      const viewport = node.ownerDocument.documentElement;
+      const left = Math.max(0, rect.left);
+      const top = Math.max(fromPanel ? 0 : insetTop, rect.top);
+      let right = Math.min(viewport.clientWidth, rect.right);
+      let bottom = Math.min(viewport.clientHeight, rect.bottom);
+      for (const chrome of pageChrome) {
+        const box = chrome.getBoundingClientRect();
+        if (
+          !box.width ||
+          !box.height ||
+          box.left >= right ||
+          box.right <= left ||
+          box.top >= bottom ||
+          box.bottom <= top
+        )
+          continue;
+        // Desktop tools sit at the right of the page; the phone sheet and rail sit below it.
+        if (box.left > left && box.height > box.width) right = box.left;
+        else bottom = box.top;
+      }
+      if (!surface.isConnected || right <= left || bottom <= top) {
+        placement.current.cancel();
+        return false;
+      }
+      node.style.setProperty('--colab-link-top', `${top}px`);
+      node.style.setProperty('--colab-link-right', `${viewport.clientWidth - right}px`);
+      node.style.setProperty('--colab-link-width', `${right - left}px`);
+      node.style.setProperty('--colab-link-height', `${bottom - top}px`);
+      return true;
     };
-    place();
+    if (!place()) return;
     node.showPopover();
     node.querySelector<HTMLButtonElement>('button')?.focus();
+    let resize: ResizeObserver | undefined;
+    if (surface) {
+      resize = new ResizeObserver(place);
+      resize.observe(surface);
+      for (const chrome of pageChrome) resize.observe(chrome);
+    }
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => {
+      resize?.disconnect();
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
       if (node.matches(':popover-open')) node.hidePopover();
     };
-  }, []);
+  }, [surface, fromPanel]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const url = !refused && !internal ? new URL(href) : undefined;
+  const shown = !refused && !internal ? shownLink(href) : undefined;
   return (
     <div
       ref={root}
@@ -136,6 +210,7 @@ function PageLinkBar({
       role="dialog"
       aria-label={title}
       className="page-link-bar"
+      data-surface={surface ? (fromPanel ? 'panel' : 'page') : undefined}
       onToggle={(event) => {
         if (event.newState === 'closed') cancel();
       }}
@@ -157,8 +232,8 @@ function PageLinkBar({
             target.label
           ) : (
             <>
-              <span>{url!.origin}</span>
-              {href.slice(url!.origin.length)}
+              <span>{shown!.origin}</span>
+              {shown!.rest}
             </>
           )}
         </p>

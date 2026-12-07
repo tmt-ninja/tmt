@@ -70,6 +70,11 @@
   padding: 0;
   list-style: none;
 }
+@media (width > 760px) {
+  [data-team-tree] > .work-home-overview {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .work-home-overview > li {
   display: grid;
   align-content: start;

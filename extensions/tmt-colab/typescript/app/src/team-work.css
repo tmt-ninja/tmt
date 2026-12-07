@@ -1,0 +1,175 @@
+/* The team tree on Work home and a Work page's My team (#7314). Tokens only; no top band. */
+.team-work-tree,
+.team-work-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-work-tree {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+  overflow: clip;
+}
+.team-work-row {
+  display: grid;
+  --team-work-member-columns: 28px minmax(0, 1fr) 132px 96px 56px;
+  grid-template-columns: 24px var(--team-work-member-columns);
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  min-height: 52px;
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-m);
+  padding-inline-start: calc(var(--tmt-ui-space-m) + var(--team-work-depth, 0) * 28px);
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.team-work-tree > li:first-child > .team-work-row {
+  border-top: 0;
+}
+.team-work-row[data-depth='1'] {
+  --team-work-depth: 1;
+}
+.team-work-row[data-depth='2'] {
+  --team-work-depth: 2;
+}
+.team-work-row[data-depth='3'] {
+  --team-work-depth: 3;
+}
+.team-work-toggle button {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
+  cursor: pointer;
+}
+.team-work-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+.team-work-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-2);
+  font-weight: 600;
+}
+.team-work-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+.team-work-name a {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.team-work-name a:hover {
+  text-decoration: underline;
+}
+.team-work-leads,
+.team-work-detail,
+.team-work-age,
+.team-work-caption,
+.team-work-up,
+.team-work-mine h2 > span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-ref-size-2);
+  font-weight: 400;
+}
+.team-work-detail {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-work-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.team-work-progress[data-empty] {
+  color: var(--tmt-ui-color-secondary);
+}
+.team-work-needs > span {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-waiting-soft);
+  color: var(--tmt-ui-color-waiting);
+  font-size: var(--tmt-ui-ref-size-1);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.team-work-age {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.team-work-mine {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin-block: var(--tmt-ui-space-m);
+}
+/* The flat card has no expandable rows. Only the Work home tree reserves a toggle column. */
+.team-work-mine .team-work-row {
+  grid-template-columns: var(--team-work-member-columns);
+}
+.team-work-mine .team-work-toggle {
+  display: none;
+}
+.team-work-mine .team-work-name {
+  flex-wrap: nowrap;
+}
+.team-work-mine .team-work-leads {
+  flex: none;
+  white-space: nowrap;
+}
+/* On a Work page, My team keeps the blocks' column: their inset and their comment lane. */
+.structured-page-stage > .team-work-mine {
+  margin-inline: var(--colab-block-inset) var(--colab-lane);
+}
+/* The cards, the caption and the tree stand apart, as on the rest of Work home. */
+.team-work[data-team-tree] {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
+.team-work-mine h2 {
+  margin: 0;
+  font-size: var(--tmt-ui-ref-size-5);
+}
+.team-work-up,
+.team-work-caption {
+  margin: 0;
+}
+/* A phone keeps the name, progress and the needs-you count (#7314 Ⓓ). */
+@media (max-width: 640px) {
+  .team-work-row {
+    /* Fixed progress and needs-you tracks, so every row's columns line up. */
+    --team-work-member-columns: minmax(0, 1fr) 48px 92px;
+    padding-inline-start: calc(var(--tmt-ui-space-s) + var(--team-work-depth, 0) * 16px);
+  }
+  .team-work-name a {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .team-work-mark,
+  .team-work-age,
+  .team-work-detail,
+  .team-work-progress .tmt-ui-progress-bar {
+    display: none;
+  }
+}

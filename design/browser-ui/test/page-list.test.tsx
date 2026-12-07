@@ -13,6 +13,7 @@ import {
   PageListError,
 } from '../src/data-table/page-list.js';
 import { PageListTable } from '../src/data-table/index.js';
+import { tableColumns } from '../src/data-table/data-table.js';
 import { UiTheme } from '../src/ui/theme.js';
 
 it('renders a pinned page with its supplied link, project chips and stage', () => {
@@ -46,39 +47,78 @@ it('renders project and stage chips with their supplied accessible text', () => 
   expect(stage).toContain('In progress');
 });
 
-it('renders the six page columns, progress and real link in the shared table', () => {
+const listRow = {
+  id: 'p1',
+  name: 'A long page',
+  title: <a href="/page/p1">A long page</a>,
+  projects: ['design'],
+  stage: { id: 'in-progress', label: 'In progress' },
+  progress: <span data-progress="">7/11</span>,
+  details: '3 of 5 sub-pages done',
+  waiting: 2,
+  updated: '2 min ago',
+  author: 'sample-author',
+  access: 'Private',
+  private: true,
+};
+
+/** The grid's column headers, in order. */
+const headers = (html: string) =>
+  [...html.matchAll(/role="columnheader"[^>]*><span class="tmt-data-table-text">([^<]+)</g)].map(
+    (match) => match[1],
+  );
+
+it('renders the five page-list columns, with stage, author and access left to the row menu', () => {
   const html = renderToStaticMarkup(
     <UiTheme>
-      <PageListTable
-        rows={[
-          {
-            id: 'p1',
-            name: 'A long page',
-            title: <a href="/page/p1">A long page</a>,
-            projects: ['design'],
-            stage: { id: 'in-progress', label: 'In progress' },
-            progress: '3 of 5 sub-pages done',
-            updated: '2 min ago',
-            author: 'sample',
-            access: 'Private',
-            private: true,
-          },
-        ]}
-      />
+      <PageListTable rows={[listRow]} menu={() => null} />
     </UiTheme>,
   );
-  for (const label of [
-    'Title',
-    'Project',
-    'Stage',
-    'Updated',
-    'Author',
-    'Access',
-    '3 of 5 sub-pages done',
-  ])
-    expect(html).toContain(label);
+  expect(headers(html)).toEqual(['Page', 'Project', 'Progress', 'Needs you', 'Updated']);
+  // Compared down the list: progress, the waiting count and the title's second line.
+  expect(html).toContain('<span data-progress="">7/11</span>');
+  expect(html).toContain('aria-label="2 waiting on you"');
+  expect(html).toContain('3 of 5 sub-pages done');
+  // Looked up for one page: in the closed row menu, not on the row.
+  for (const fact of ['In progress', 'sample-author', 'Private']) expect(html).not.toContain(fact);
+  expect(html).toContain('aria-label="More for A long page"');
   expect(html).toContain('href="/page/p1"');
   expect(html).toContain('data-page-id="p1"');
+  expect(html).toContain('class="tmt-data-table tmt-page-list-table"');
+});
+
+it('shows a dash with a spoken word where a page has no to-dos or nothing waiting', () => {
+  const html = renderToStaticMarkup(
+    <UiTheme>
+      <PageListTable rows={[{ ...listRow, progress: undefined, waiting: 0 }]} />
+    </UiTheme>,
+  );
+  expect(html).not.toContain('tmt-page-list-waiting');
+  expect(html.match(/<span aria-hidden="true">—<\/span>/g)).toHaveLength(2);
+  expect(html).toContain('No to-dos');
+  expect(html).toContain('Nothing waiting on you');
+});
+
+it('puts menu-only columns in the row menu at every width and phone-menu ones only when narrow', () => {
+  const column = (id: string, extra: object = {}) => ({
+    id,
+    header: id,
+    role: 'text' as const,
+    ...extra,
+  });
+  const declared = [
+    column('title', { role: 'primary' as const }),
+    column('stage', { menuOnly: true }),
+    column('updated', { phone: 'menu' as const }),
+    column('author', { menuOnly: true }),
+  ];
+  const ids = (list: readonly { id: string }[]) => list.map((item) => item.id);
+  const wide = tableColumns(declared, false);
+  expect(ids(wide.columns)).toEqual(['title', 'updated']);
+  expect(ids(wide.facts)).toEqual(['stage', 'author']);
+  const narrow = tableColumns(declared, true);
+  expect(ids(narrow.columns)).toEqual(['title', 'updated']);
+  expect(ids(narrow.facts)).toEqual(['stage', 'updated', 'author']);
 });
 
 it('shows page-view labels and counts with the supplied actions', () => {
@@ -139,7 +179,8 @@ it('keeps read-only rows out of bulk selection', () => {
     </UiTheme>,
   );
   expect(html).toMatch(/<button(?=[^>]*aria-label="Select Read only")(?=[^>]*disabled)[^>]*>/);
-  expect(html).toContain('Read-only');
+  // Access is a fact in the row menu (#7113), so the row does not repeat it.
+  expect(html).not.toContain('Read-only');
 });
 
 it('shows the approved bulk and read-only row actions', () => {

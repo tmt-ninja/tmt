@@ -36,7 +36,7 @@ export async function mountOpenedPages() {
   const transport = localTransport('Space', snapshots);
   window.__openedTransport = transport;
   const router = createAppRouter(transport, openedSpace);
-  location.hash = `space=${openedSpace}&path=${encodeURIComponent('/')}`;
+  location.hash = `space=${openedSpace}&path=${encodeURIComponent('/work/list')}`;
   root.render(<RouterProvider router={router} />);
 }
 

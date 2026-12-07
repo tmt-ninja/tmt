@@ -38,7 +38,8 @@ for (const width of [1440, 390])
     await expect(thumbnail).toBeVisible();
     expect(await radius(thumbnail)).toEqual(all('10px'));
     await thumbnail.click();
-    const viewer = page.locator('.attachment-viewer');
+    // A Chat image opens in the design system's image viewer, a surface-radius layer.
+    const viewer = page.locator('.tmt-block-image-viewer');
     await expect(viewer).toBeVisible();
     expect(await radius(viewer)).toEqual(all('18px'));
     await page.keyboard.press('Escape');

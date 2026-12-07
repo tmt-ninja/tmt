@@ -34,6 +34,7 @@ import { WORK_HOME_PATH, WORK_LIST_PATH, isListPath } from './list-history.js';
 import type { PageSummary, PageTransport } from './transport.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
+import { ShellNotices } from './shell-notices.js';
 
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
 export const ShellHostSlot = createContext<ShellSlot | null>(null);
@@ -124,9 +125,10 @@ export function ColabShell({
     const shown = (listed ?? NO_PAGES).filter((page) => !page.archived);
     const settings = location.pathname === '/settings';
     const templatesRoute = location.pathname === '/templates';
-    // Work home (#6474) is the shell's Home; no Colab menu row is current there.
+    // Work home (#6474) and Home (`/`, #7113): no list or shortcut row is current there.
     const workRoute = location.pathname === WORK_HOME_PATH;
-    const workMenu = workRoute || isListPath(location.pathname);
+    const homeRoute = location.pathname === '/';
+    const workMenu = workRoute || homeRoute || isListPath(location.pathname);
     // A dashboard selects its own row, ahead of the shortcut its list showed.
     const shells = shown
       .filter((page) => page.pageType === 'shell')
@@ -139,10 +141,10 @@ export function ColabShell({
         current: location.pathname === `/pages/${page.id}`,
       }));
     const dashboard = shells.some((row) => row.current);
-    const activeList = !settings && !templatesRoute && !workRoute && !dashboard;
+    const activeList = !settings && !templatesRoute && !workRoute && !homeRoute && !dashboard;
     const rows = shortcutRows(
       shortcuts.items,
-      settings || dashboard || templatesRoute || workRoute ? undefined : shortcutId,
+      settings || dashboard || templatesRoute || workRoute || homeRoute ? undefined : shortcutId,
       (item) => href(WORK_LIST_PATH, { ...item.search, shortcut: item.id }),
       listed,
     );
@@ -280,7 +282,9 @@ export function ColabShell({
     return false;
   };
   const content = (
-    <ShortcutMenuRequestSlot value={shortcutRequest}>{children}</ShortcutMenuRequestSlot>
+    <ShortcutMenuRequestSlot value={shortcutRequest}>
+      <ShellNotices>{children}</ShellNotices>
+    </ShortcutMenuRequestSlot>
   );
   return hostSlot ? (
     <HostedShell slot={hostSlot} menu={view.menu} select={select}>

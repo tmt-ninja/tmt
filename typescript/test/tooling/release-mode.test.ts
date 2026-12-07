@@ -385,6 +385,7 @@ describe('deferred release cadence', () => {
       runs: [origin, deferred] as ReturnType<typeof workflowRun>[],
       visible: true,
       exposeOnDispatch: true,
+      hiddenReads: 0,
       timer: 55,
       branches: [{ type: 'branch', name: 'main' }],
       unreadable: '',
@@ -421,7 +422,8 @@ describe('deferred release cadence', () => {
         return '{"workflow_run_id":999}';
       }
       if (route === 'actions/workflows/release.yml/runs') {
-        const runs = state.visible ? state.runs : state.runs.filter(({ id }) => id !== 999);
+        const hidden = !state.visible || (state.posts > 0 && state.hiddenReads-- > 0);
+        const runs = hidden ? state.runs.filter(({ id }) => id !== 999) : state.runs;
         return JSON.stringify({ total_count: runs.length, workflow_runs: runs });
       }
       const request = /^actions\/runs\/(\d+)\/attempts\/(\d+)(\/jobs)?$/.exec(route);
@@ -516,6 +518,18 @@ describe('deferred release cadence', () => {
     expect(() => resumeDeferred(resumeInput, execute)).toThrow('no cut admission evidence');
     state.unreadable = 'actions/runs/10/attempts/1/jobs';
     expect(() => resumeDeferred(resumeInput, execute)).toThrow('API unavailable');
+  });
+
+  it('waits out a listing that trails the dispatch, then reports it without dispatching again', async () => {
+    const { state, execute } = fixture();
+    state.visible = false;
+    state.hiddenReads = 6;
+    const waits: number[] = [];
+    expect(
+      await enqueueDeferred(originInput, execute, async (ms: number) => void waits.push(ms))
+    ).toMatchObject({ id: 999, display_title: 'Release cut (deferred 10/1)' });
+    expect(state.posts).toBe(1);
+    expect(waits).toEqual([1_000, 2_000, 3_000, 4_000, 5_000, 10_000]);
   });
 
   it('reports dispatch confirmation failure without dispatching again', async () => {

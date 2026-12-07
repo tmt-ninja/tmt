@@ -9,6 +9,7 @@ import { runPackedCommand } from './packed-command.mjs';
 const MAIN = 'refs/heads/main';
 const CADENCE_MS = 55 * 60_000;
 const HISTORY_WINDOW_MS = 3 * 60 * 60_000;
+const VISIBILITY_WAITS_MS = [1_000, 2_000, 3_000, 4_000, 5_000, 10_000, 10_000, 10_000];
 const LIVE_ADMISSION = 'Admit live release cut';
 const CUT_JOB = 'Cut releases from main';
 const MODE_STEP = 'Decide whether this run changes anything';
@@ -234,9 +235,11 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
   ]);
   if (!Number.isSafeInteger(dispatch?.workflow_run_id) || dispatch.workflow_run_id <= 0)
     throw new Error('Deferred release dispatch did not return a run identity.');
-  // Confirm visibility through the same listing that the next serialized skip will use.
-  for (let read = 0; read < 4; read++) {
-    if (read > 0) await delay(1_000);
+  // Confirm visibility through the same listing that the next serialized skip will use. The
+  // runs listing can trail a returned dispatch by well over 3 s (#7392), so reads back off up to
+  // ~45 s in all, inside the 180 s REST history budget.
+  for (let read = 0; read <= VISIBILITY_WAITS_MS.length; read++) {
+    if (read > 0) await delay(VISIBILITY_WAITS_MS[read - 1]);
     const queued = pendingDeferred(history);
     if (!queued) continue;
     if (

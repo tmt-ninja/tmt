@@ -123,6 +123,40 @@ fn space_work(space: &Space<'_>, decoder: &mut Decoder) -> crate::Result<work_in
     )
 }
 
+/// The other page that already holds `team`, if any (#7314). A page that cannot be read now is
+/// not counted.
+fn team_holder<'a>(found: &'a work_index::Found, page: &str, team: &str) -> Option<&'a str> {
+    found.iter().find_map(|(id, work)| {
+        let held = work.as_ref()?.fields.get("team")?.as_str()?;
+        (id != page && held == team).then_some(id.as_str())
+    })
+}
+
+/// A team has one Work page (#7314): naming a team another page holds is refused, by the CLI's
+/// `page set --team` and the browser's `page.set` alike. Clearing a team needs no admission.
+pub fn admit_team(
+    layout: &Layout,
+    store: &Store,
+    key: &Keyring,
+    decoder: &mut Decoder,
+    page: &str,
+    team: &str,
+) -> crate::Result<()> {
+    let pages = inspection::all_page_ids(store, key)?;
+    let found = work_index::scan_with_live(layout, store, key, decoder, &pages, Some(&pages))?;
+    match team_holder(&found, page, team) {
+        Some(other) => Err(Box::new(Refused {
+            code: "COLAB_TEAM_TAKEN",
+            message: format!(
+                "{team} already has a Work page, {}; a team has one. Clear it there first, or name another team.",
+                short(other)
+            ),
+            reason: Some("team-taken"),
+        })),
+        None => Ok(()),
+    }
+}
+
 /// Shared by the CLI and the browser's `subpage.create`, before either makes a page.
 pub fn admit_creation(space: &Space<'_>, decoder: &mut Decoder, page: &str) -> crate::Result<()> {
     let found = space_work(space, decoder)?;
@@ -166,4 +200,39 @@ pub fn admit(
         _ => invalid("That page is not a sub-page here; tmt colab subpage ls shows the list."),
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn work(fields: Value) -> Option<work_index::PageWork> {
+        Some(work_index::PageWork {
+            fields,
+            state: "todo".to_owned(),
+            children: Vec::new(),
+            legacy: false,
+        })
+    }
+
+    #[test]
+    fn a_team_has_one_page_and_the_holder_keeps_it() {
+        let found: work_index::Found = [
+            ("gui".to_owned(), work(json!({"team": "tmt-gui"}))),
+            (
+                "core".to_owned(),
+                work(json!({"team": "tmt-core", "priority": "high"})),
+            ),
+            ("plain".to_owned(), work(json!({}))),
+            ("shell".to_owned(), None),
+        ]
+        .into_iter()
+        .collect();
+        // Another page naming a held team is refused, with the holder named.
+        assert_eq!(team_holder(&found, "plain", "tmt-gui"), Some("gui"));
+        // The holder may write its own team again; a free team is free.
+        assert_eq!(team_holder(&found, "gui", "tmt-gui"), None);
+        assert_eq!(team_holder(&found, "plain", "tmt-remote"), None);
+    }
 }

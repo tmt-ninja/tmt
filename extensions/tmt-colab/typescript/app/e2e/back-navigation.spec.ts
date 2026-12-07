@@ -17,19 +17,19 @@ for (const scope of [undefined, 'design'])
   test(`Back from a page lands on the list (${scope ? 'a remembered scope' : 'no scope'})`, async ({
     page,
   }) => {
-    await mount(page, '/colab/', scope);
+    await mount(page, '/colab/?work=list', scope);
     await app(page).getByRole('link', { name: 'Page 1' }).click();
     await expect(body(page, 1)).toBeVisible();
     await expect(page).toHaveURL(/\/p\/c0000001$/);
     await page.goBack();
-    await expect(page).toHaveURL(/\/colab\/$/);
+    await expect(page).toHaveURL(/\/colab\/\?work=list$/);
     await expect(app(page).getByRole('link', { name: 'Page 1' })).toBeVisible();
     await expect(app(page).getByRole('alert')).toHaveCount(0);
   });
 
 // The tab and filters live in the history entry (#4052), so a reload of an owner address must not
 // find them in it: the list is `#space=…` and never a `path=` the router cannot read back.
-for (const start of ['/colab/', `/r/abcdefghijklmnop/x/colab/#space=${'a'.repeat(32)}`])
+for (const start of ['/colab/?work=list', `/r/abcdefghijklmnop/x/colab/#space=${'a'.repeat(32)}`])
   test(`the list search never reaches the address (${start.startsWith('/colab/') ? 'public' : 'owner'})`, async ({
     page,
   }) => {
@@ -39,9 +39,9 @@ for (const start of ['/colab/', `/r/abcdefghijklmnop/x/colab/#space=${'a'.repeat
         fixture,
         path,
       });
-    const bare = await address('/');
-    expect(await address('/?stage=all')).toBe(bare);
-    expect(await address('/?archived=true&q=notes&project=design')).toBe(bare);
+    const bare = await address('/work/list');
+    expect(await address('/work/list?stage=all')).toBe(bare);
+    expect(await address('/work/list?archived=true&q=notes&project=design')).toBe(bare);
   });
 
 test('Back from a list opened through a page entry keeps the whole trail', async ({ page }) => {
@@ -51,7 +51,7 @@ test('Back from a list opened through a page entry keeps the whole trail', async
   await app(page).getByRole('link', { name: 'Page 2' }).click();
   await expect(body(page, 2)).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(/\/colab\/$/);
+  await expect(page).toHaveURL(/\/colab\/\?work=list$/);
   await expect(app(page).getByRole('link', { name: 'Page 2' })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/p\/c0000001$/);

@@ -90,6 +90,8 @@ export interface ListItemBlockProps {
   marker?: 'bullet' | 'number';
   number?: number;
   indent?: 0 | 1 | 2;
+  /** `li` inside a list element, for text that keeps its list semantics (a Markdown body). */
+  as?: 'div' | 'li';
   children?: ReactNode;
 }
 
@@ -120,15 +122,16 @@ export function ListItemBlock({
   marker = 'bullet',
   number = 1,
   indent = 0,
+  as: Tag = 'div',
   children,
 }: ListItemBlockProps) {
   return (
-    <div data-slot="list-item" className="tmt-block-list" data-marker={marker} data-indent={indent}>
+    <Tag data-slot="list-item" className="tmt-block-list" data-marker={marker} data-indent={indent}>
       <span className="tmt-block-list-marker" aria-hidden="true">
         {marker === 'number' ? `${numberedMarker(number, indent)}.` : null}
       </span>
       <div className="tmt-block-list-text">{children}</div>
-    </div>
+    </Tag>
   );
 }
 

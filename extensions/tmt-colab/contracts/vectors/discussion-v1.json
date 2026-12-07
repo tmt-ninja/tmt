@@ -1332,5 +1332,15 @@
         ]
       }
     ]
-  }
+  },
+  "fromPageCases": [
+    { "name": "a sub-page", "fromPage": { "pageId": "00000000-0000-4000-8000-000000000021" }, "valid": true },
+    { "name": "a sub-page block", "fromPage": { "pageId": "00000000-0000-4000-8000-000000000021", "blockId": "00000000-0000-4000-8000-000000000022" }, "valid": true },
+    { "name": "the record's own page", "fromPage": { "pageId": "00000000-0000-4000-8000-000000000001" }, "valid": false },
+    { "name": "not a page ID", "fromPage": { "pageId": "page" }, "valid": false },
+    { "name": "no page", "fromPage": { "blockId": "00000000-0000-4000-8000-000000000022" }, "valid": false },
+    { "name": "an unknown key", "fromPage": { "pageId": "00000000-0000-4000-8000-000000000021", "quote": "x" }, "valid": false },
+    { "name": "explicit null", "fromPage": null, "valid": false },
+    { "name": "a null block", "fromPage": { "pageId": "00000000-0000-4000-8000-000000000021", "blockId": null }, "valid": false }
+  ]
 }

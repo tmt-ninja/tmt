@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BrowserNotification } from '@tmt/browser-ui/react';
 import { ChatSeen } from './chat-unread.js';
+import { InlineMarkdownText } from './components/markdown-text.js';
 import type { ConversationReading, ReplyReveal } from './reply-notification-context.js';
 import {
   answerNotificationDestination,
@@ -220,6 +221,9 @@ export function useReplyNotifications({
     if (!arrivals.length) return;
     const events = arrivals.map((event): BrowserNotification => ({
       ...event,
+      preview: event.previewMarkdown
+        ? createElement(InlineMarkdownText, { value: event.previewMarkdown })
+        : undefined,
       onActivate: () => {
         if (matches(event, pageKey)) setActivation({ pageKey, event });
       },

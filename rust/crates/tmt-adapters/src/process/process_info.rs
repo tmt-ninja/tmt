@@ -44,7 +44,7 @@ pub(super) fn observe(pid: u64, deadline: Instant) -> Option<ProcessObservation>
 }
 
 /// Observes a batch of PIDs natively. On Linux this reads `/proc/stat` `btime`
-/// once for the batch instead of once per PID; macOS stays per-PID `bsd_info`.
+/// once for the batch instead of once per PID; macOS stays per-PID `process_record`.
 pub(super) fn observe_batch(pids: &[u64], deadline: Instant) -> Option<Vec<ProcessObservation>> {
     if Instant::now() >= deadline {
         return Some(vec![ProcessObservation::Unknown; pids.len()]);
@@ -195,19 +195,24 @@ fn observation(pid: u64, seconds: u64, state: u8) -> Option<ProcessObservation> 
 #[cfg(target_os = "macos")]
 mod platform {
 
+    // One owner for macOS links: the kernel record ps reads (`sysctl KERN_PROC_PID`), which
+    // the kernel answers for every user's process. `proc_pidinfo` refuses root's processes
+    // and PID 1 to a caller that is not root (#7372).
     pub(super) fn parent(pid: i32) -> Option<u64> {
-        Some(u64::from(tmt_sys::bsd_info(pid)?.pbi_ppid))
+        u64::try_from(tmt_sys::process_record(pid).ok()?.parent).ok()
     }
 
     pub(super) fn info(pid: i32) -> Option<super::Info> {
-        let info = tmt_sys::bsd_info(pid)?;
-        if info.pbi_pid != pid as u32 || info.pbi_start_tvsec == 0 {
+        // A gone or unreadable record is no link; `observe` asks the kernel (ESRCH) whether the
+        // process is gone, so an unreadable record is never taken for a gone one.
+        let record = tmt_sys::process_record(pid).ok()?;
+        if record.start_seconds <= 0 {
             return None;
         }
-        // Darwin sys/proc.h states; proc_pidinfo returns the same BSD process
-        // start timeval used by ps. The token keeps whole seconds, as ps
-        // does; only the ancestry start order uses the microseconds.
-        let state = match info.pbi_status {
+        // Darwin sys/proc.h states, from the same record ps reads for stat and lstart. The
+        // token keeps whole seconds, as ps does; only the ancestry start order uses the
+        // microseconds.
+        let state = match record.status {
             1 => return None, // SIDL: defer process creation to ps
             2 => b'R',        // SRUN
             3 => b'S',        // SSLEEP
@@ -216,12 +221,12 @@ mod platform {
             _ => return None,
         };
         Some(super::Info {
-            seconds: info.pbi_start_tvsec,
-            micros: u32::try_from(info.pbi_start_tvusec)
+            seconds: u64::try_from(record.start_seconds).ok()?,
+            micros: u32::try_from(record.start_micros)
                 .ok()
                 .filter(|micros| *micros < 1_000_000),
             state,
-            parent: u64::from(info.pbi_ppid),
+            parent: u64::try_from(record.parent).ok()?,
         })
     }
 }
@@ -484,5 +489,37 @@ mod tests {
         assert_eq!(platform::parse_stat(42, stat), Some((b'S', 12345, 7)));
         assert_eq!(platform::parse_stat(43, stat), None);
         assert_eq!(platform::parse_stat(42, b"42 (comm) S 7"), None);
+    }
+
+    /// #7372: a root-owned ancestor (such as `/usr/bin/login` under Terminal.app or iTerm2
+    /// without tmux) and PID 1 have native links for a caller that is not root, as ps reads
+    /// them, so a verified native chain through them does not fail closed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_root_owned_process_and_pid_one_have_native_links() {
+        let output = std::process::Command::new("ps")
+            .args(["-A", "-o", "pid=,uid=,ppid="])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let (root, parent) = text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pid = fields.next()?.parse::<u64>().ok()?;
+                let uid = fields.next()?;
+                let parent = fields.next()?.parse::<u64>().ok()?;
+                (pid > 1 && uid == "0").then_some((pid, parent))
+            })
+            .next()
+            .expect("a root process");
+        let root_link = link(root, deadline).expect("a root-owned process has a native link");
+        assert_eq!(root_link.parent, parent);
+        assert!(matches!(root_link.observation, ProcessObservation::Live(_)));
+        assert_eq!(
+            link(1, deadline).expect("PID 1 has a native link").parent,
+            0
+        );
     }
 }

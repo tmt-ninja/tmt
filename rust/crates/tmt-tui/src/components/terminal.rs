@@ -3,8 +3,9 @@
 //! host's snapshot), so a snapshot and the output after it read the same way. Nothing here does
 //! I/O or knows the stream that carries the bytes.
 //!
-//! The model keeps no scrollback: the screen is what the program has drawn. A cell's colours and
-//! attributes are `tmt_cli_style::foreign`'s, the program's own, painted at the terminal's depth by
+//! The model keeps the lines the program scrolled off the top, up to the limit it was opened with,
+//! from when this model began: a snapshot carries only the screen. A reader may scroll back
+//! through them; new output keeps the reader's place. A cell's colours and attributes are `tmt_cli_style::foreign`'s, the program's own, painted at the terminal's depth by
 //! `foreign::style`; they are not TMT's design tokens.
 
 use std::num::NonZeroU16;
@@ -88,6 +89,21 @@ pub struct Frame {
     /// where it takes text, which is where an input method draws what is not yet committed.
     pub caret: Option<(u16, u16)>,
     pub modes: Modes,
+    /// How many lines back through the history the view is; zero shows the live screen.
+    pub scrolled: usize,
+}
+
+/// A move through the history the reader asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    /// Older lines, by this many.
+    Back(usize),
+    /// Newer lines, by this many.
+    Forward(usize),
+    /// The oldest line kept.
+    Top,
+    /// The live screen.
+    Bottom,
 }
 
 impl Frame {
@@ -127,20 +143,41 @@ fn dimensions(rows: u16, cols: u16) -> (NonZeroU16, NonZeroU16) {
 }
 
 impl Screen {
-    /// An empty screen of `cols` by `rows`; each is at least one.
-    pub fn new(cols: u16, rows: u16) -> Self {
+    /// An empty screen of `cols` by `rows`, each at least one, keeping up to `history` lines
+    /// that scroll off its top.
+    pub fn new(cols: u16, rows: u16, history: usize) -> Self {
         let (rows, cols) = dimensions(rows, cols);
         Self {
-            parser: vt100::Parser::new(rows, cols, 0),
+            parser: vt100::Parser::new(rows, cols, history),
         }
     }
 
     /// The screen a snapshot describes: `bytes` are the escape sequences that turn an empty
-    /// terminal of this size into it.
-    pub fn from_snapshot(cols: u16, rows: u16, bytes: &[u8]) -> Self {
-        let mut screen = Self::new(cols, rows);
+    /// terminal of this size into it. History starts here; the snapshot holds none.
+    pub fn from_snapshot(cols: u16, rows: u16, history: usize, bytes: &[u8]) -> Self {
+        let mut screen = Self::new(cols, rows, history);
         screen.feed(bytes);
         screen
+    }
+
+    /// Moves the view through the history; it never goes past the oldest line kept or the live
+    /// screen. Returns whether the view moved.
+    pub fn scroll(&mut self, by: Scroll) -> bool {
+        let screen = self.parser.screen_mut();
+        let before = screen.scrollback();
+        let to = match by {
+            Scroll::Back(lines) => before.saturating_add(lines),
+            Scroll::Forward(lines) => before.saturating_sub(lines),
+            Scroll::Top => usize::MAX,
+            Scroll::Bottom => 0,
+        };
+        screen.set_scrollback(to);
+        screen.scrollback() != before
+    }
+
+    /// How many lines back the view is; zero is the live screen.
+    pub fn scrolled(&self) -> usize {
+        self.parser.screen().scrollback()
     }
 
     /// Output the program produced, applied on top of what is shown.
@@ -214,9 +251,11 @@ impl Screen {
                 );
             }
         }
+        // Scrolled back, the rows shown are history: the cursor is on the live screen, not here.
+        let scrolled = screen.scrollback();
         let (cursor_row, cursor_column) = screen.cursor_position();
-        let caret =
-            (cursor_row < rows && cursor_column < cols).then_some((cursor_column, cursor_row));
+        let caret = (scrolled == 0 && cursor_row < rows && cursor_column < cols)
+            .then_some((cursor_column, cursor_row));
         Frame {
             cols,
             rows,
@@ -224,6 +263,7 @@ impl Screen {
             cursor: caret.filter(|_| !screen.hide_cursor()),
             caret,
             modes: self.modes(),
+            scrolled,
         }
     }
 }

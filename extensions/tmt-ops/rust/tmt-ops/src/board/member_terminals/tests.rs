@@ -710,7 +710,7 @@ mod board {
             Some("You can type when the terminal is ready.")
         );
 
-        let screen = Screen::new(40, 6);
+        let screen = Screen::new(40, 6, 0);
         assert!(app.apply_terminal(1, StreamEvent::Screen(Arc::new(screen.frame()))));
         assert_eq!(app.focus, 0, "a screen must not enter typing");
         assert_eq!(app.terminals.typing(), None);
@@ -753,7 +753,7 @@ mod board {
             select(&mut app, &member, 1);
             assert!(app.terminal_sync());
             if reconnect {
-                let screen = Screen::new(40, 6);
+                let screen = Screen::new(40, 6, 0);
                 assert!(app.apply_terminal(1, StreamEvent::Screen(Arc::new(screen.frame()))));
             }
             if framed {
@@ -799,7 +799,7 @@ mod board {
 
         let (mut app, member) = listed_board();
         let screen = |text: &[u8]| {
-            let mut program = Screen::new(40, 6);
+            let mut program = Screen::new(40, 6, 0);
             program.feed(text);
             StreamEvent::Screen(Arc::new(program.frame()))
         };
@@ -1044,7 +1044,7 @@ mod board {
         let (mut app, member) = listed_board();
         app.terminal.set_connect(Box::new(move |epoch, address| {
             let events = events.clone();
-            Stream::open_with(address, quick(), move |event| {
+            Stream::open_with(address, quick(), 0, move |event| {
                 let _ = events.send((epoch, event));
             })
         }));
@@ -1142,7 +1142,7 @@ mod board {
 
         assert!(app.terminal_sync());
         assert_eq!(hints(&app, 200).as_deref(), connecting);
-        let screen = Screen::new(40, 6);
+        let screen = Screen::new(40, 6, 0);
         assert!(app.apply_terminal(1, StreamEvent::Screen(Arc::new(screen.frame()))));
         assert_eq!(
             hints(&app, 200).as_deref(),

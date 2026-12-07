@@ -1030,7 +1030,7 @@ for (const width of [1440, 390])
         .locator('.tmt-side-rail')
         .getByRole('button', { name: /^Comments/ })
         .click();
-      await expect(page.locator('.tmt-side-panel')).toBeVisible();
+      await expect(page.locator('.tmt-side-panel[aria-label="Page panel"]')).toBeVisible();
       await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
       const viewer = page.getByRole('dialog', { name: 'Release sketch' });
       await expect(viewer).toBeVisible();
@@ -3003,8 +3003,7 @@ test('#6741 warns before leaving while a draft write is pending', async () => {
 });
 
 // #6449: the comment remains anchored after a real page reload. #6611: text selected in a block
-// offers Annotate as on an HTML page, without Selection mode; a block without text is still
-// annotated whole from Selection mode.
+// offers Annotate as on an HTML page. Comment on block can annotate a block without text.
 test('a comment on a structured block survives reopening', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -3145,11 +3144,13 @@ test('a comment on a structured block survives reopening', async () => {
     await annotation
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    // The sent text can still be a saved draft until retention resolves. Assert that it
-    // appears in the conversation itself and that it leaves the composer before reload.
-    const sent = annotation.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]');
-    await expect(sent.getByText(message, { exact: true })).toBeVisible();
-    await expect(composer).toHaveText('');
+    // Once the first comment is admitted, the composer hands off to the saved Discussion.
+    const discussion = discussionThread(page);
+    await expect(
+      discussion.getByTestId('comment-entry').getByText(message, { exact: true }),
+    ).toBeVisible();
+    await expect(annotation).toHaveCount(0);
+    await expect(commentsRegion(page).getByRole('combobox', { name: 'Message' })).toHaveText('');
     // Wait for the admitted thread before navigating away.
     await expect(block.getByRole('button', { name: 'Open comment 1' })).toBeAttached();
     await expect(
@@ -3165,21 +3166,20 @@ test('a comment on a structured block survives reopening', async () => {
       }),
     ).toBeVisible();
     await commentsClose(page, 'discussion').click();
-    await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
-    // In Selection mode the same drag quotes the dragged text at a phone width too (#6636).
+    await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
+    // The same drag quotes the selected text at phone width.
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
+    await page.getByRole('button', { name: 'Annotate', exact: true }).click();
     const narrow = page.getByRole('dialog', { name: 'Annotate selection' });
     await expectNewWindow(narrow, 'Annotate the selection');
     await expect(narrow.locator('.annotation-quote')).toHaveText('release before');
     await page.keyboard.press('Escape');
     await expect(narrow).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 900 });
-    // Escape also left Selection mode; the mockup below is annotated in it.
-    const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
     const preview = page.locator(`[data-block-id="${mockup}"]`);
-    await preview.locator('.tmt-block-mockup-viewport').click();
+    await preview.hover();
+    await preview.getByRole('button', { name: 'Comment on block', exact: true }).click();
     const mockupComment = page.getByRole('dialog', { name: 'Annotate selection' });
     await expectNewWindow(mockupComment, 'Annotate the block');
     await mockupComment.getByRole('combobox', { name: 'Message' }).fill('Review this mockup.');
@@ -3706,7 +3706,7 @@ test('an agent edit keeps focus in Chat and never moves it into the page', async
     // Focus the person left on the empty page is not taken by the selected block either: a key
     // after the agent's next edit changes nothing on the page.
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await block.getByText('Second block.').click();
@@ -5191,15 +5191,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         '--text',
         'Review the checklist.',
       ]).blockIds[0];
-      const todo = cli([
-        'block',
-        'insert',
-        created.pageId,
-        '--type',
-        'todo',
-        '--text',
-        'Send the summary',
-      ]).blockIds[0];
+      cli(['block', 'insert', created.pageId, '--type', 'todo', '--text', 'Send the summary']);
       const page = await browser.context.newPage();
       await page.goto(new URL(created.path, door.address).href);
       const nav = page.getByRole('navigation', { name: 'Page outline' });
@@ -5306,7 +5298,6 @@ for (const task of ['heading actions', 'annotation'] as const)
           ).toHaveText('1/1');
         }
       } else {
-        // A heading selected from the outline first: Selection mode does not draw it (#6675).
         const outlineToggle = nav.locator('.page-outline-toggle, .page-outline-strip');
         await tabTo(page, outlineToggle);
         if ((await outlineToggle.getAttribute('aria-expanded')) === 'false')
@@ -5314,47 +5305,32 @@ for (const task of ['heading actions', 'annotation'] as const)
         await tabTo(page, nav.getByRole('button', { name: 'Details', exact: true }));
         await page.keyboard.press('Enter');
         await expect(page.locator('[data-selected]')).toHaveCount(1);
-        const select = page.getByRole('button', { name: 'Selection mode', exact: true });
-        await tabTo(page, select);
-        await page.keyboard.press('Enter');
-        await expect(select).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.locator('[data-selected]')).toHaveCount(0);
-        // The blocks come right before the rail (Chat, Comments, Selection mode; #7026): back from
-        // its first tool is the last block, then block by block, a to-do one stop (#6675).
-        await expect(select).toBeFocused();
-        const chat = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
-        await page.keyboard.press('Shift+Tab');
-        await page.keyboard.press('Shift+Tab');
-        await expect(chat).toBeFocused();
-        await page.keyboard.press('Shift+Tab');
-        await expect(page.locator(`[data-block-id="${todo}"]`)).toBeFocused();
-        await page.keyboard.press('Shift+Tab');
+        await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(
+          0,
+        );
         const block = page.locator(`[data-block-id="${paragraph}"]`);
-        await expect(block).toBeFocused();
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Tab');
-        await expect(chat).toBeFocused();
-        await page.keyboard.press('Shift+Tab');
-        await page.keyboard.press('Shift+Tab');
-        await expect(block).toBeFocused();
+        await expect(block).not.toBeFocused();
+        await block.focus();
+        await page.keyboard.press('Shift+F10');
+        const menu = page.getByRole('menu', { name: 'Block actions' });
+        await expect(menu.getByRole('menuitem', { name: 'Comment', exact: true })).toBeVisible();
+        await page.keyboard.press('Home');
+        for (
+          let i = 0;
+          i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith('comment');
+          i++
+        )
+          await page.keyboard.press('ArrowDown');
+        await expect(menu).toHaveAttribute('aria-activedescendant', /comment$/);
         await page.keyboard.press('Enter');
         const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
         await expectNewWindow(dialog, 'Annotate the block');
         await expect(dialog.locator('.annotation-quote')).toContainText('Review the checklist.');
         await page.keyboard.press('Escape');
-        await expect(block).toBeFocused();
-        // Selection mode stays on after the window closes (#6725). The window opened in Comments,
-        // which stays open (#7026): the next Escape closes it, as Escape closes an open panel first,
-        // and one more leaves the mode.
-        await expect(commentsRegion(page)).toBeVisible();
-        await page.keyboard.press('Escape');
-        await expect(commentsRegion(page)).toHaveCount(0);
-        await expect(select).toHaveAttribute('aria-pressed', 'true');
-        await page.keyboard.press('Escape');
-        await expect(select).toHaveAttribute('aria-pressed', 'false');
-        await expect(block).toBeFocused();
+        await expect(dialog).toHaveCount(0);
+        await commentsClose(page, 'discussion').click();
+        await block.focus();
         await page.keyboard.press('Enter');
-        // The editor opens on the block before the caret keys reach it.
         await expect(block.locator('[contenteditable="true"]')).toBeFocused();
         await page.keyboard.press('End');
         for (const _ of 'checklist.') await page.keyboard.press('Shift+ArrowLeft');

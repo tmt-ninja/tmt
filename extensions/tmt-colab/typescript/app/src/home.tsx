@@ -57,6 +57,7 @@ import {
   pageStage,
   stageCounts,
   takeStage,
+  listProgress,
   needsYou,
   statusTab,
   type PageStage,
@@ -72,7 +73,7 @@ import { PageOperationDialog } from './page-operation-dialog.js';
 import { runPageOperations, type PageOperation } from './page-operations.js';
 import { operationStatus } from './page-operation-status.js';
 import { usePageListKeys } from './page-list-keys.js';
-import { useShownRows } from './page-list-rows.js';
+import { useListTop } from './page-list-rows.js';
 import { NewPageDialog } from './new-page-dialog.js';
 import { pageTitle } from './page-index.js';
 import {
@@ -159,7 +160,7 @@ function StageEmpty({
   );
 }
 
-export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
+export function Home({ routeId }: { routeId: '/work/list' }) {
   const homeRoute = getRouteApi(routeId);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const phone = useMedia('(max-width: 760px)');
@@ -289,7 +290,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
   const filteredPages = filterPages(scoped, filter, sort);
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
   const section = useRef<HTMLElement>(null);
-  const listEnd = useRef<HTMLParagraphElement>(null);
   const controlsBoundary = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const compactFocus = useRef<string | undefined>(undefined);
@@ -305,9 +305,15 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     const boundary = controlsBoundary.current;
     if (!root || !boundary) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
-    const measure = () => {
-      const inset =
+    // The pill's inset is read when sizes change, not on every scroll: reading a style after the
+    // windowed rows changed forced a style recalculation per scroll step (gui-smooth).
+    let inset = 0;
+    const readInset = () => {
+      inset =
         Number.parseFloat(getComputedStyle(root).getPropertyValue('--tmt-ui-shell-pill-top')) || 0;
+    };
+    readInset();
+    const measure = () => {
       const next =
         boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + inset;
       const active = document.activeElement;
@@ -325,7 +331,10 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
     // An instant scroll can jump the marker from above to below a very short viewport
     // without changing its intersection ratio. The same geometry handles that jump.
     root.addEventListener('scroll', measure, { passive: true });
-    const resize = new ResizeObserver(measure);
+    const resize = new ResizeObserver(() => {
+      readInset();
+      measure();
+    });
     resize.observe(root);
     for (const node of root.querySelectorAll(
       '.colab-catalog-head, .tmt-page-list-pins, .tmt-ui-tabs-header',
@@ -338,7 +347,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       root.removeEventListener('scroll', measure);
     };
   }, [view, projectKey, space.pages]);
-  const drawn = useShownRows(section, listEnd, pages.length, JSON.stringify([view, filter, sort]));
+  useListTop(section, JSON.stringify([view, filter, sort]));
   const counts = projectCounts(scoped);
   const waiting = waitingCount(scoped);
   const showNeeds = waiting > 0 || filter.needsYou;
@@ -940,12 +949,16 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
           <UiTheme theme={theme}>
             <PageListTable
               className="page-list-table"
-              rows={pages.slice(0, drawn).map((page) => {
+              // Only the rows near the viewport are drawn; the rest keep their height (gui-smooth).
+              // A row is one line; a phone card is two (measured: 43px and 68 to 75px).
+              windowed={{ estimate: 44, phoneEstimate: 74 }}
+              rows={pages.map((page) => {
                 const name = pageTitle(page);
                 const stage = pageStage(page);
                 const waiting = needsYou(page);
                 const status = page.summary?.status;
                 const updated = pageUpdate(page.lastUpdateAtMs, now);
+                const progress = listProgress(page);
                 const projectNamesForPage = new Set(page.projects ?? []);
                 return {
                   id: page.id,
@@ -1015,32 +1028,24 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                           : stage
                             ? { id: stage, label: t.stageNames[stage] }
                             : undefined,
-                  progress: (
-                    <>
-                      {/* The page's to-dos as one continuous bar (#6997). */}
-                      {page.summary?.todoCount && (
-                        <span className="page-list-todos">
-                          <BrowserProgressBar
-                            size="s"
-                            share={page.summary.todoCount.done / page.summary.todoCount.total}
-                            label={t.todosDone(
-                              page.summary.todoCount.done,
-                              page.summary.todoCount.total,
-                            )}
-                          />
-                          <span aria-hidden="true">
-                            {page.summary.todoCount.done}/{page.summary.todoCount.total}
-                          </span>
-                        </span>
-                      )}
-                      <WorkFieldDetails fields={page.summary?.fields} />
-                      {page.summary?.work && page.summary.work.total > 0 && (
-                        <span className="page-list-subpages">
-                          {t.subpagesDone(page.summary.work.done, page.summary.work.total)}
-                        </span>
-                      )}
-                    </>
+                  // Sub-pages done, else to-dos done (#6997), as one bar in its column (#7113).
+                  progress: progress && (
+                    <span className="page-list-todos">
+                      <BrowserProgressBar
+                        size="s"
+                        share={progress.done / progress.total}
+                        label={(progress.kind === 'subpages' ? t.subpagesDone : t.todosDone)(
+                          progress.done,
+                          progress.total,
+                        )}
+                      />
+                      <span aria-hidden="true">
+                        {progress.done}/{progress.total} {t.progressCount[progress.kind]}
+                      </span>
+                    </span>
                   ),
+                  waiting: page.summary?.needsYou,
+                  details: <WorkFieldDetails fields={page.summary?.fields} />,
                   updated: updated.label,
                   updatedDateTime: updated.dateTime,
                   updatedTitle: updated.absolute,
@@ -1180,7 +1185,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
               )}
             />
           </UiTheme>
-          <p className="page-list-end" ref={listEnd} aria-hidden="true" />
         </div>
       ) : (
         <UiTheme theme={theme}>
@@ -1226,7 +1230,16 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                 </EmptyHeader>
                 <EmptyContent>
                   {port && <CopyCommand command={t.newPageCommand} enabled />}
-                  {newPageAction}
+                  {/* The card has room for the label at every width, unlike the header. */}
+                  <Button
+                    type="button"
+                    onClick={(event) => {
+                      if (event.nativeEvent.isTrusted) setNewPage(true);
+                    }}
+                  >
+                    <Plus aria-hidden="true" />
+                    {t.newPage}
+                  </Button>
                 </EmptyContent>
               </>
             )}

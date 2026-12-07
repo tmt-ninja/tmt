@@ -44,6 +44,31 @@ export function writeDevice(key: string, value: unknown): Promise<void> {
   );
 }
 const REGISTRY = 'remotes-v1';
+/**
+ * Read the registry without ever creating or changing this browser's store (#7354): open with no
+ * version, so an existing store never upgrades, and abort the upgrade a missing store would run, so
+ * none is left behind. One readonly get; `undefined` when nothing is saved.
+ */
+export function peekRegistry(): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open('tmt-remote');
+    opening.onupgradeneeded = () => opening.transaction!.abort();
+    opening.onblocked = () => reject(new Error('Device storage is blocked.'));
+    opening.onerror = () => reject(opening.error ?? new Error('Device storage failed.'));
+    opening.onsuccess = () => {
+      const database = opening.result;
+      try {
+        if (!database.objectStoreNames.contains('device')) return resolve(undefined);
+        const reading = database.transaction('device', 'readonly').objectStore('device');
+        request(() => reading.get(REGISTRY)).then(resolve, reject);
+      } catch (error) {
+        reject(error);
+      } finally {
+        database.close();
+      }
+    };
+  });
+}
 export async function readRegistry(): Promise<unknown> {
   const objects = await deviceObjects('readonly');
   try {

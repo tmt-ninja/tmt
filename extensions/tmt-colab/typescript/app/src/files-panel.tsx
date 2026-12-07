@@ -17,6 +17,7 @@ import { AttachmentChips } from './attachment-tray.js';
 import type { DocumentFiles } from './document-files.js';
 import { text } from './strings.js';
 import './attachment-tray.css';
+import { AttachmentPreview } from './attachment-preview.js';
 
 /** The most files one page document holds (mirrors the native bound). */
 const PAGE_FILES = 128;
@@ -239,35 +240,31 @@ export function FilesSurface({
           )}
         </div>
       </BrowserDrawer>
-      <BrowserDialog
-        open={open && overlay?.kind === 'preview'}
-        title={overlay?.filename ?? text.files}
-        restoreFocus={false}
-        onDismiss={closeOverlay}
-        className="files-preview-dialog"
-        actions={
-          <BrowserAction
-            type="button"
-            variant="secondary"
-            label={text.filesClose}
-            onActivate={closeOverlay}
-          />
-        }
-      >
-        {!selected || (overlay?.kind === 'preview' && overlay.lifetime !== opener.lifetime) ? (
-          <p role="alert">{text.attachmentReason.changed}</p>
-        ) : opener.failed.has(selected.attachmentId) ? (
-          <p role="alert">{text.attachmentReason[opener.failed.get(selected.attachmentId)!]}</p>
-        ) : opener.shown[selected.attachmentId] ? (
-          <div data-testid="file-preview">
-            <img src={opener.shown[selected.attachmentId]} alt={selected.filename} />
-          </div>
-        ) : (
-          <div role="status" aria-label={text.attachmentOpening}>
-            <BusyMark />
-          </div>
-        )}
-      </BrowserDialog>
+      {open && overlay?.kind === 'preview' && (
+        // The same image viewer Chat images and image blocks open in.
+        <AttachmentPreview
+          images={[selected ?? overlay]}
+          index={0}
+          url={
+            selected && overlay.lifetime === opener.lifetime
+              ? opener.shown[selected.attachmentId]
+              : undefined
+          }
+          error={
+            !selected || overlay.lifetime !== opener.lifetime
+              ? text.attachmentReason.changed
+              : opener.failed.has(selected.attachmentId)
+                ? text.attachmentReason[opener.failed.get(selected.attachmentId)!]
+                : undefined
+          }
+          trigger={overlay.trigger}
+          select={() => {}}
+          close={closeOverlay}
+          download={() => {
+            if (selected) void opener.download(selected);
+          }}
+        />
+      )}
       <BrowserDialog
         open={open && overlay?.kind === 'remove'}
         title={text.filesRemoveTitle(overlay?.filename ?? '')}

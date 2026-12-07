@@ -1,6 +1,6 @@
 # Keys and settings
 
-Read when you need the terminal's return key, the tmux wheel, or the board's `?` and `,` settings panel.
+Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board's `?` and `,` settings panel.
 
 ## Inspect board settings
 
@@ -94,6 +94,21 @@ tmt ops hotkeys rm                # clears the generated file and unbinds Ops ke
 Install prints the `source-file` line to add to your tmux configuration for future
 sessions. If you remove the keys, you can remove that line yourself. Install and
 remove operate on the generated file and Ops bindings on the running server.
+
+## Scrolling back in a terminal
+
+A member's terminal on the board keeps the lines that scroll off its top,
+counted from when the board attached; the earlier screen comes with it, its
+history does not. With the terminal focused, the wheel moves through them when
+the program does not take the wheel itself, and Shift+Page Up, Shift+Page Down,
+Shift+Home and Shift+End move by a page, to the oldest line and back to the
+live screen. A full-screen program keeps those keys and the wheel. While
+scrolled back, the top-right corner shows how many lines back you are; new
+output keeps your place, and typing or a paste returns to the live screen first.
+
+`[terminal] scrollback` in `ops.toml` sets how many lines a terminal keeps:
+10000 by default, 0 for none, at most 100000. It applies to terminals opened
+after the change and shows read-only in Settings.
 
 ## tmux wheel
 
