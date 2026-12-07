@@ -3052,13 +3052,21 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     after run 47657078428. go-3 owns native complete_binding and
     caller-session discovery needed by this/name/add before the first
     hook; independent hook startup admission is already ported.
-  - direct-session 14 (Codex fresh/remembered/hook-switch resume
-    addresses, the output-first flush, and the 10 'preserves successful
-    commands and admits only exact main sessions' rows): all need native's
-    direct provider conversation discovery (caller_session_command, the
-    `--caller-session` worker and caller-session-refusals.json), not ported
-    and not yet owned (run 47653800693). The 4 'refuses an unbound provider
-    or unrelated bound shell' rows pass and run on Go.
+  - direct-session 14: native direct provider conversation discovery is
+    go-2's (lead 12-07), in three slices. S1 (Claude) ports main.rs:199-203
+    observe, caller_session_command.rs observe/worker/verified_observation,
+    runtime/caller_refusals.rs (byte-identical shared file) and the
+    storage/context.rs prechecks: `internal/adapters/callersession`,
+    `storage/caller_session.go`, `cli/caller_session.go`. Pinned by
+    `TestRefusalsMatchNativeBytesAndBounds`, `TestSelectMarkerMatchesNativeCoordinates`,
+    `TestCallerSessionPrechecksMatchNative`, `TestCallerSessionSchedulingMatchesNative`
+    and the cross-runtime pair `TestCallerSessionRefusalCacheIsSharedWithNative`;
+    the output-first flush and the 3 Claude 'preserves successful commands'
+    rows are selected. Open: S2 Codex/Pi/Agy markers and provider readers
+    (the Codex resume-address and 7 Codex rows), external and built-in host
+    locators and keys, native's refused_start recording on the worker path,
+    and S3 complete_binding for explicit name/add. The 4 'refuses an
+    unbound provider or unrelated bound shell' rows pass and run on Go.
   - run-harness 'resumes a verified bound seat through its recorded
     wrapper, observed model and bounded preset': failed on Go.
   - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over

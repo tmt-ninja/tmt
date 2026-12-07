@@ -1144,6 +1144,10 @@ jobs:
                   ("test/e2e/transport-safety.e2e.test.ts", "reports uncertain paste and submit without replay in explicit detach mode"),
                   ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
                   ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
+                  ("test/e2e/direct-session.e2e.test.ts", "flushes the user result before an optional native probe may complete"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude main preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude hook-primary preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude spoofed-pid preserves successful commands and admits only exact main sessions"),
               ],
           }
           project = "/workspace/typescript"
