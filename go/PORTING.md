@@ -2246,6 +2246,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     now leaves `TMT_HOME` to the caller for that probe and its restart
     (`install/extension_remote_status.go` `remoteUpgradeEnvironment`); the
     row records what the child received. The isolated flavor is unchanged.
+  - [ ] An upgrade's skill refresh while the default root waits for its
+    move has no both-arm row: an upgrade needs a published release. Go's
+    discovery there is by reading native (`skills.rs` :166) only.
+  - [ ] Native reads the release's skills before it discovers the root in
+    `settle_publication`; Go discovers first. With an invalid release and
+    a refused discovery at once the two warnings differ. Unobserved.
+  - [ ] The managed-executable side of these rows (the root is moved
+    first, then the install proceeds) is not rowed; the rows run an
+    unmanaged executable, where the move is refused.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
