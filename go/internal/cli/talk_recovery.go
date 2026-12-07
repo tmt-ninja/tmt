@@ -29,8 +29,9 @@ type talkAvailability struct {
 	notAgent *string
 }
 
-// talkRecipientAvailability decides it from the reads talk already makes.
-// It returns the binding recovery may have committed.
+// talkRecipientAvailability decides it with native's status reads: one,
+// and for a present pane one more after recovery. It returns the binding
+// recovery may have committed.
 //
 // Talk asks only for a named recipient that is not passthrough. Native
 // reads status for a name and never for a pane target (preparation.rs
@@ -46,8 +47,10 @@ type talkAvailability struct {
 // refusals (hostTalkRefusal), and Offline for other hosts is still open in
 // PORTING.
 //
-// tmux commands, which native's counts bind (PORTING, talk preparation
-// status): this function adds none to the three reads named above.
+// tmux commands, which native's counts bind: each status read is one
+// filtered list-panes (and the probe's server identity read when the
+// listing is empty); TestNamedTalkPreparationMatchesNative holds both arms
+// to native's list per row.
 func (app application) talkRecipientAvailability(ctx context.Context, root home.Root, identity core.Identity,
 	binding *core.Binding,
 ) (*core.Binding, talkAvailability, error) {
