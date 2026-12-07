@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -283,10 +284,20 @@ IFS= read -r keep
 		}
 		return true, nil
 	})
-	for _, item := range []string{string(seen.ID) + ".json", generation} {
+	// The failure names what stayed and shows the launcher's own words, so a
+	// retained enrollment can be told from a missed wait (#7400).
+	var remained []string
+	for name, item := range map[string]string{"record": string(seen.ID) + ".json", "generation directory": generation} {
 		if _, err := os.Stat(filepath.Join(root.Dir, "channels", "codex", item)); !os.IsNotExist(err) {
-			t.Fatalf("channel lease or capability generation not withdrawn: %v", err)
+			remained = append(remained, fmt.Sprintf("%s (%v)", name, err))
 		}
+	}
+	if len(remained) != 0 {
+		slices.Sort(remained)
+		status, _ := os.ReadFile(filepath.Join(world, "run-exit"))
+		screen, _ := host.Capture(context.Background(), endpoint, ports.CaptureOpts{})
+		t.Fatalf("channel lease or capability generation not withdrawn: remained %s; run-exit %q; pane:\n%s",
+			strings.Join(remained, ", "), strings.TrimSpace(string(status)), screen.Text)
 	}
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
 		final, err := tx.Bindings().FindByIdentity(seen.IdentityID)

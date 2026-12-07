@@ -408,7 +408,8 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	for _, row := range pending {
 		cached, buffered := prefetched[row.Product]
 		delete(prefetched, row.Product)
-		applied, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress)
+		sender := &extensionProgressSender{output: progress, product: row.Product}
+		applied, _, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, sender, sender.filtered(false), nil)
 		if err != nil {
 			status = 1
 		}
@@ -417,13 +418,16 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	return report, status
 }
 
+// applyInstalledExtensionUpgrade upgrades one installed product. With a
+// deferred slot, an admitted Remote restart is stored there instead of run,
+// and a successful row's final progress line is returned unsent so it can
+// follow that restart (complete.rs held_settle). observe is the caller's:
+// a whole plan hands one that drops the replay of a download it already
+// showed while that download ran.
 func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefix string, row extensionUpgradePlanPending,
-	cached prefetchedExtensionUpgrade, buffered bool, progress io.Writer) (extensionUpgradeApplyRow, error) {
-	sender := extensionProgressSender{output: progress, product: row.Product}
-	var observe func(release.NativeProgress)
-	if progress != nil {
-		observe = sender.observe
-	}
+	cached prefetchedExtensionUpgrade, buffered bool, sender *extensionProgressSender, observe func(release.NativeProgress),
+	deferred *func() string,
+) (extensionUpgradeApplyRow, func(), error) {
 	acquire := app.publishedExtensionAcquirer()
 	if buffered {
 		acquire = cached.archive.Acquire
@@ -431,8 +435,10 @@ func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefi
 	var result install.PublishedExtensionUpgrade
 	err := cached.archive.Err
 	if err == nil {
+		hooks := app.remoteUpgradeHooks()
+		hooks.Deferred = deferred
 		result, err = install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
-			Version, acquire, app.remoteUpgradeHooks(), observe, cached.predecessor)
+			Version, acquire, hooks, observe, cached.predecessor)
 	}
 	applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
 	var warning bool
@@ -456,8 +462,11 @@ func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefi
 		}
 		applied.Details = &details
 	}
+	if err == nil && deferred != nil && *deferred != nil {
+		return applied, func() { sender.settle(false, warning) }, nil
+	}
 	sender.settle(err != nil, warning)
-	return applied, err
+	return applied, nil, err
 }
 
 func extensionUpgradeRestartHint(product, version string) string {
@@ -481,6 +490,11 @@ func describeExtensionUpgradeApplyError(product string, err error) *extensionUpg
 	const inspect = " Inspect with: tmt extension ls"
 	var conflict *install.LocalExtensionSlotConflict
 	var required *install.LocalExtensionCLIRequired
+	// Native failure() names one exact repair command for a release that
+	// fails verification, in a whole plan's rows too.
+	if repair := extensionRepairRequired(err); repair != nil {
+		return &extensionUpgradePlanError{Code: repair.Code, Message: repair.Message}
+	}
 	switch {
 	case errors.Is(err, install.ErrExtensionUpgradePlanChanged):
 		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_PLAN_INVALID", Message: fmt.Sprintf(

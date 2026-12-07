@@ -59,16 +59,24 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if refusal := platformRefusal("NATIVE_INSTALL_UNSUPPORTED"); refusal != nil {
 		return publish(stdout, stderr, refusal, invocation.json)
 	}
-	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
-		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
+	// Native warns before it inspects anything, in every output mode.
+	if invocation.has("allow-schema-ahead") {
+		if _, err := fmt.Fprintln(stderr, "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up."); err != nil {
+			return 1
+		}
 	}
 	readInstallation := install.ReadNativeInstallation
 	if flavor.NativeCompatible {
 		readInstallation = install.InspectNativeInstallation
 	}
+	// Native prepare_upgrade inspects the installation first, so an unmanaged
+	// executable is refused as such whatever channel was asked for.
 	current, err := readInstallation(app.hookFlusherExecutable)
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
+	}
+	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
+		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
 	}
 	if invocation.has("to") && exact == "" {
 		return publish(stdout, stderr, failedUpgrade(errors.New("Select a valid exact version or unpin, not both.")), invocation.json)
@@ -79,7 +87,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 	screen := app.upgradeScreen(invocation, stdout, stderr)
 	human := app.caller.mayPromptUpgrade(ctx, screen.interaction, os.Getpid())
-	report := upgradeReport{launcher: current.Launcher(), state: current.State(), before: current.State().Version, skippedPinned: selection.SkippedPinned}
+	report := upgradeReport{
+		launcher: current.Launcher(), state: current.State(), skippedPinned: selection.SkippedPinned,
+		before: installedUpgradeVersions(current.Prefix(), current.State().Version),
+		repeat: upgradeRepeatCommand(invocation, channel, exact),
+	}
 
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
@@ -107,7 +119,8 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			report.recordCompleteUpgrade(finishCompleteExtensionUpgrade(ctx, runner, env, current.Executable(), current.Prefix(), plan, consent, stdout, stderr, invocation.json))
 			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 
 	source := app.upgradeSource
@@ -122,7 +135,6 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	changed := next != current.State() || current.RequiresLayoutMove() && next.Version == metadata.Version
 	complete, failure := app.preparePublicCompleteUpgrade(ctx, current.Prefix(), false)
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
@@ -157,14 +169,15 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			}
 			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 	if next.Version != metadata.Version {
 		return finish(nil, current.Executable())
 	}
 
 	var progress *upgradeProgress
-	if changed || explicit {
+	if showUpgradeProgress(current.State().Version, next.Version, explicit) {
 		progress = newUpgradeProgress(stdout, invocation.json)
 		defer progress.close()
 	}
@@ -190,9 +203,18 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		}
 		failed := failedUpgrade(err)
 		report.failure, report.exitStatus = failed.failure, failed.exitStatus
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
+}
+
+// showUpgradeProgress is native execute_with_schema_consent's show_progress:
+// the Core block is drawn when the selected version differs from the installed
+// one or the selection was explicit. A same-version activation that only moves
+// the installation to the current layout draws none.
+func showUpgradeProgress(current, selected string, explicit bool) bool {
+	return selected != current || explicit
 }
 
 // The former installation is reported from directory entries alone. Its files,
@@ -244,7 +266,7 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 	if !flavor.NativeCompatible {
 		if ctx.Err() != nil {
 			progress.settle(true, false)
-			r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: "Binary installation completed; upgrade was interrupted.", Cause: ctx.Err().Error()}
+			r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: "Binary installation completed; upgrade was interrupted."}
 			r.exitStatus = 130
 		} else if r.changed {
 			progress.settle(false, false)
@@ -262,7 +284,7 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 		if r.skills != nil {
 			message = "Native binary installation completed; update was interrupted during managed skill refresh. Inspect the skill report."
 		}
-		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message, Cause: ctx.Err().Error()}
+		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message}
 		r.exitStatus = 130
 		return
 	}
@@ -315,14 +337,17 @@ func (r *upgradeReport) observePostUpgrade(ctx context.Context, runner ports.Pro
 }
 
 func (r *upgradeReport) observePostUpgradeWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string, env []string) {
+	// Native runs the three bounded workers whenever the upgrade has not
+	// failed (native_upgrade_command.rs execute_with_schema_consent and
+	// finish): an interrupt arriving here is reported by the extension phase
+	// and never cuts a worker short or skips the integrations.
+	ctx = context.WithoutCancel(ctx)
 	if flavor.NativeCompatible {
 		r.databaseRename = runUpgradeRename(ctx, runner, root, active, env)
 	}
 	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active, env)
-	if ctx.Err() == nil {
-		report := runUpgradeIntegrations(ctx, runner, root, active, env)
-		r.integrations = &report
-	}
+	report := runUpgradeIntegrations(ctx, runner, root, active, env)
+	r.integrations = &report
 }
 
 func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string, env []string) *upgradeRenameReport {

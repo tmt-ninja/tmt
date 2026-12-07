@@ -45,6 +45,11 @@ const (
 type RemoteUpgradeHooks struct {
 	ResolveRoot func() (home.Root, bool)
 	Runner      ports.Process
+	// Deferred, when set, receives the admitted restart of a replaced Remote
+	// that was observed running, instead of running it: a whole upgrade runs
+	// it once after its last item, so no other product waits behind it
+	// (native post_upgrade.rs DeferredRestart). It returns the restart hint.
+	Deferred *func() string
 }
 
 func (hooks *RemoteUpgradeHooks) observe(ctx context.Context, product string,
@@ -62,6 +67,15 @@ func (hooks *RemoteUpgradeHooks) observe(ctx context.Context, product string,
 	}
 	return func(result LocalExtensionInstallation) string {
 		if !isRemoteVersionReplacement(result) {
+			return ""
+		}
+		if hooks.Deferred != nil && before == RemoteUpgradeRunning {
+			// The restart still runs when a later item failed or the upgrade
+			// was interrupted (complete.rs Run::restart).
+			restart := context.WithoutCancel(ctx)
+			*hooks.Deferred = func() string {
+				return CompleteRemoteUpgrade(restart, selected.prefix, root, hooks.Runner, before, result)
+			}
 			return ""
 		}
 		return CompleteRemoteUpgrade(ctx, selected.prefix, root, hooks.Runner, before, result)
