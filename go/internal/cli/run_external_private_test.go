@@ -238,6 +238,50 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 	}
 }
 
+// TestRunAgyInHerdrPaneMatchesNative pins a managed Antigravity run in an
+// approved herdr pane (CLI-25/27): native prepares the launch with no host
+// gate (drivers/agy.rs prepare_launch), binds the caller's pane and admits
+// the launched Agy; its callbacks observe the caller through the herdr
+// host. A forged-scope start, the startup, one prompt and its Stop are
+// answered on both arms with the binding state after each.
+func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hag-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "agy"), "../../test/fixtures/fakeprovider")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	// Each arm's launcher writes its own launch observation variable.
+	launch := herdrLaunch{argv: "Member agy", started: "ag/provider-ready", running: true, typed: true, replies: true, session: true,
+		env: []string{"TMT_GO_AGY_DIGEST_FIXTURE=<world>/ag", "TMT_GO_AGY_MANAGED_SCOPE=" + hookLaunchEnv,
+			"ANTIGRAVITY_APP_DATA_DIR=<world>/agy-home"},
+		steps: []string{"ag/managed-forged", "ag/startup", "ag/managed-first", "ag/stop-activity-owned"}, stop: "ag/quit"}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--no-channel", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=agy-fixture-session",
+		"managed-forged=", "| startup=", "| managed-first=", "| stop-activity-owned="} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Antigravity run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Antigravity run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
+
 // TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
 // plain program in an approved herdr pane (CLI-25 L1): the same bind and
 // foreground as an agent, with a plain admission (run.rs). A long-lived
