@@ -2861,10 +2861,17 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     settlement uses the existing binding and batch fence and updates activity
     without resetting the remembered mode
     (`storage/hook_queue/capture.rs:404-433,926-943,996-1029`).
-  - [ ] Context read errors reach native's caller-failure diagnostic before
-    remembered-session admission, with storage, busy, or deadline detail
-    (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).
-    A Go display-read error remains quiet. Broader supervision remains open.
+  - [x] The initial scoped PreInvocation target read reports native's caller
+    storage, busy, or deadline detail before remembered-session admission.
+    The existing launch-note writer requires the exact live callback owner,
+    then the failed hook uses the usual lifecycle output
+    (`provider_hook_command.rs:1184-1192,1388-1413,184-219,2520-2538`).
+  - [ ] Agy PreInvocation `ReadRuntimeDisplay` performs an extra usage/account
+    read (`storage/resume.go`), absent from native's initial caller context
+    (`storage/context.rs:373-405`). Go still returns quietly on a display-read
+    failure. Reconcile the read boundaries before assigning native's caller
+    diagnostic there. Open failures and broader callback supervision also
+    remain open.
 - [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. Divergence for the final gap review (Ben decides): Go's

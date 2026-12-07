@@ -114,7 +114,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
 	target, identity, err := readAgyHookTarget(ctx, store, endpoint)
 	if err != nil {
-		return hookReport{}
+		return app.agyCallerReadFailure(ctx, root, body, launch, isPrompt, err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
@@ -990,6 +990,29 @@ func recordAgyMainEventNote(ctx context.Context, root home.Root, launch hookCoor
 	_, _ = record(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, core.DriverAgy)
+}
+
+// Native observe_main_event notes a caller storage failure and returns Err.
+// The note is best effort and needs the same live callback owner as an
+// unbound prompt. A failed read never supplies admission authority.
+func (app application) agyCallerReadFailure(ctx context.Context, root home.Root, body []byte,
+	launch *hookCoordinates, isPrompt bool, err error,
+) output.Report {
+	if launch == nil || !isPrompt {
+		return hookReport{}
+	}
+	refusal := digestCallerStorageRefusal(ctx, err)
+	if proveAgyCallbackOwner(ctx, launch.Owner) {
+		writer, err := openExistingHookStore(ctx, root)
+		if err == nil && writer != nil {
+			defer writer.Close()
+			_, _ = writer.RecordHookNote(ctx, core.HookCaptureLaunch{
+				IdentityID: launch.IdentityID, BindingID: launch.BindingID,
+				OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+			}, core.DriverAgy, "digest_stop:"+string(refusal))
+		}
+	}
+	return app.hookFailed("agy", body, refusal == "launch:deadline")
 }
 
 func recordAgyPromptWorkerFailure(ctx context.Context, root home.Root, binding core.Binding, owner core.ProcessIncarnation) {

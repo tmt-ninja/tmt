@@ -53,6 +53,10 @@ func TestManagedAgyUnobservedPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unobserved"})
 }
 
+func TestManagedAgyPreInvocationCallerReadFailureMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"preinvocation caller read failure"})
+}
+
 func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
@@ -3135,6 +3139,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
 		"PATH="+world+":"+clitest.ToolPath)
+	if scenario == "preinvocation caller read failure" {
+		env = append(env, "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1")
+	}
 	fixture := filepath.Join(private, "fixture")
 	if err := os.Mkdir(fixture, 0700); err != nil {
 		t.Fatal(err)
@@ -3401,6 +3408,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
+	if scenario == "preinvocation caller read failure" {
+		evidence += "\n" + assertAgyPromptCallerReadFailure(t, ctx, db, root, pane, native, callback, read, snapshot, write)
+	}
 	if scenario == "startup" {
 		const want = `{"executable":"agy","model":"gemini-2.5-pro-high","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
 		got := preset()
@@ -3886,6 +3896,68 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		t.Fatalf("Antigravity exit changed the wrong rows: %s", ended)
 	}
 	return evidence + "\n" + ended
+}
+
+func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, pane string, native bool,
+	callback, read func(string) string, snapshot func() string, write func(string, ...any),
+) string {
+	t.Helper()
+	row := func(query string) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	state := func() string {
+		return snapshot() + row(`SELECT json_array(driver_state,
+			(SELECT count(*) FROM capture_entries),(SELECT count(*) FROM request_turns),
+			(SELECT count(*) FROM provider_forms),(SELECT count(*) FROM hook_capture_receipts),
+			(SELECT count(*) FROM recent_responses))
+			FROM identity_session_preferences`)
+	}
+	const diagnostic = "SELECT json_array(status,step,reason,detail) FROM launch_observations"
+	before := state()
+	// Both existing hook openers validate _migrations. Hide a table used by
+	// the equivalent caller reads, leaving the launch-note table available.
+	write("ALTER TABLE identity_resume_records RENAME TO hidden_resume_records")
+	defer write("ALTER TABLE hidden_resume_records RENAME TO identity_resume_records")
+	if !native {
+		serverID := row("SELECT server_id FROM bindings")
+		reader, err := storage.OpenExistingCapture(ctx, root, 0)
+		if err != nil || reader == nil {
+			t.Fatalf("fixture failed before the caller read: %v", err)
+		}
+		target, _, readErr := readAgyHookTarget(ctx, reader, core.EndpointKey{Host: "tmux", ServerID: serverID, PaneID: pane})
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if target != nil || readErr == nil || !strings.Contains(readErr.Error(), "no such table: identity_resume_records") {
+			t.Fatalf("fixture did not fail the retained-session read: %+v, %v", target, readErr)
+		}
+		prior := row(diagnostic)
+		if got := callback("managed-forged-later"); got != "{}" || row(diagnostic) != prior || state() != before {
+			t.Fatalf("forged scoped caller output = %q, diagnostic/state changed or unexpected output", got)
+		}
+	}
+	if got := callback("later-context"); got != "{}" || state() != before {
+		t.Fatalf("failed caller read output = %q, binding/activity/capture state changed or unexpected output", got)
+	}
+	binary := flavor.Binary
+	if native {
+		binary = "tmt"
+	}
+	const warning = ": lifecycle context unavailable; continuing without context.\n"
+	if got := read("later-context-stderr"); got != binary+warning {
+		t.Fatalf("failed caller read stderr = %q, want %q", got, binary+warning)
+	}
+	const want = `["admitted","input","not_admitted","digest_stop:launch:caller:storage"]`
+	got := row(diagnostic)
+	if got != want {
+		t.Fatalf("failed caller read diagnostic = %s, want %s", got, want)
+	}
+	return got
 }
 
 func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB,
