@@ -188,12 +188,6 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	}
 }
 
-// liveDriver is the orch job advisory wake's screen-gated driver. It has no
-// native counterpart (see PORTING); the send path never reads the screen.
-func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
-	return app.liveDriverForInput(ctx, recipient, binding, pane, false, true)
-}
-
 // liveDriverForInput proves the recipient's endpoint and runtime and picks the
 // driver whose submit plan types the message. Like native host::driver::send
 // (host/driver.rs:293-325), delivery checks presence and the recorded

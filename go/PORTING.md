@@ -426,9 +426,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `liveSubmitPlan` checks presence and the recorded runtime only, so a blank
     or approval-prompt Claude screen still receives the talk (paired
     `talk-blank`/`talk-approval` modes in `TestResumeMoveMatchesNative`,
-    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). `liveDriver`, used only by
-    the Go orch job advisory wake, still classifies the screen; that wake
-    has no native counterpart. Native pastes into a visible Claude approval
+    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). The screen-classifying
+    `liveDriver` and its job-style advisory wake are removed (go-3, 12-07):
+    no native counterpart. Native pastes into a visible Claude approval
     prompt on tmux; parity kept; candidate upstream safety fix.
     - [x] Flake fixed (go-3, 12-03): TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved
       failed twice in 12-02 full runs with WORKSPACE_RESTORE_UNAVAILABLE "database is
@@ -501,9 +501,11 @@ state that did not follow an end (not produced by Codex hooks today) is now
 a transition instead of a refusal.
 
 A job run wakes its owner through the API dispatch wake, as native job
-execution calls dispatch::wake_direct (e925ef772f). mcp_direct still uses
-the job-style advisory wake in orch_job_wake.go; decide whether to keep it
-(lead final gap review).
+execution calls dispatch::wake_direct (e925ef772f). MCP tmt_send does too
+(go-3, 12-07, lead decision): native mcp_command.rs:66-72 runs it as
+api::Request::Dispatch, whose wake is dispatch::wake_direct
+(api/dispatch.rs:119), so mcp_direct uses the API dispatch wake and the
+job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,
