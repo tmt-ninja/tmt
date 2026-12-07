@@ -2,6 +2,7 @@
 use crate::{
     config::Config,
     core::{Core, SquadError},
+    management::Standing,
     squad::{Member, Squad},
 };
 use serde_json::{Value, json};
@@ -151,6 +152,26 @@ fn room(core: &Core, expected: &str) -> Result<Squad, SquadError> {
 }
 fn admit(core: &Core, selected: &Squad, actor: &CronActor) -> Result<Vec<Member>, SquadError> {
     crate::management::admit(core, selected, actor, &crate::management::CRON)
+}
+/// The denial for a member acting on a job that is not its own, naming who can.
+fn not_own(actor: &CronActor, selected: &Squad, roster: &[Member]) -> SquadError {
+    let leads: Vec<&str> = roster
+        .iter()
+        .filter(|member| member.is_lead())
+        .map(|member| member.name.as_str())
+        .collect();
+    let lead = if leads.is_empty() {
+        "this squad's lead".to_owned()
+    } else {
+        format!("the lead {}", leads.join(", "))
+    };
+    failure(
+        crate::management::CRON.denied,
+        &format!(
+            "{} can change only its own jobs in {}; the recorded user or {lead} can change this one.",
+            actor.name, selected.name
+        ),
+    )
 }
 fn owner(core: &Core, roster: &[Member], id: &str) -> Result<(), SquadError> {
     active_identity(core, id)?;
@@ -369,7 +390,21 @@ pub fn apply(
         Change::Existing { key, .. } => &key.room_id,
     };
     let selected = room(core, room_id)?;
-    let roster = admit(core, &selected, actor)?;
+    let (roster, standing) =
+        crate::management::standing(core, &selected, actor, &crate::management::CRON)?;
+    // A member changes only a job that it owns and that stays its own (#7420).
+    let own = |owner: Option<&str>| match standing {
+        Standing::Manager => Ok(()),
+        Standing::Member if owner == Some(actor.id.as_str()) => Ok(()),
+        Standing::Member => Err(not_own(actor, &selected, &roster)),
+        Standing::Outsider => Err(failure(
+            crate::management::CRON.denied,
+            crate::management::CRON.denial,
+        )),
+    };
+    if standing == Standing::Outsider {
+        own(None)?;
+    }
     let (before, mut after, action, mutation) = match change {
         Change::Add {
             room_id,
@@ -379,6 +414,7 @@ pub fn apply(
             paused,
             ..
         } => {
+            own(Some(&owner_id))?;
             owner(core, &roster, &owner_id)?;
             valid_message(&message)?;
             let mut job = Job::new(room_id, owner_id, message, schedule);
@@ -398,6 +434,7 @@ pub fn apply(
         } => {
             let mut current = canonical::selected(core, &key, expected_revision)?;
             let before = current.job.clone();
+            own(before.owner_id.as_deref())?;
             let mut job = before.clone();
             let (action, kind) = match mutation {
                 Mutation::Edit { message, schedule } => {
@@ -429,6 +466,7 @@ pub fn apply(
                     ("resumed", "job.resume")
                 }
                 Mutation::Reassign { owner_id } => {
+                    own(Some(&owner_id))?;
                     owner(core, &roster, &owner_id)?;
                     if job.pause.is_none()
                         && let Some(old) = &job.owner_id
@@ -494,6 +532,12 @@ pub fn apply(
         after = canonical::written(&applied["job"])?;
     }
     if changed {
+        // The lead hears of a change a member made to its own job.
+        let leads: Vec<&str> = roster
+            .iter()
+            .filter(|member| standing == Standing::Member && member.is_lead())
+            .map(|member| member.id.as_str())
+            .collect();
         warnings.extend(notices::changed(
             core,
             actor,
@@ -501,6 +545,7 @@ pub fn apply(
             &after,
             &selected.name,
             action,
+            &leads,
         ));
     }
     let job = match project(core, after.clone(), selected.name.clone(), 3, now_ms) {

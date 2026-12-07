@@ -4,6 +4,15 @@ use crate::cron_service::{list_jobs, test_support::*};
 const NOW: i64 = 1_700_000_000_000;
 
 fn add(f: &Fixture, actor: &str, message: &str) -> Result<String, crate::core::SquadError> {
+    add_for(f, actor, "worker", message)
+}
+
+fn add_for(
+    f: &Fixture,
+    actor: &str,
+    owner: &str,
+    message: &str,
+) -> Result<String, crate::core::SquadError> {
     run(
         &f.core,
         &f.config,
@@ -11,7 +20,7 @@ fn add(f: &Fixture, actor: &str, message: &str) -> Result<String, crate::core::S
             actor: f.actor(actor),
             squad: "product".into(),
             room_id: ROOM.into(),
-            owner: "worker".into(),
+            owner: owner.into(),
             message: message.into(),
             schedule: "every 30m".into(),
             zone: "UTC".into(),
@@ -165,7 +174,10 @@ fn stale_unauthorized_and_unknown_owner_submissions_write_nothing() {
             "33333333-3333-4333-8333-333333333333",
             &job,
             current,
-            Op::Resume,
+            // The worker owns this job, but may not hand it to someone else.
+            Op::Reassign {
+                owner: "Sol".into(),
+            },
         ),
         NOW,
     )
@@ -223,7 +235,7 @@ fn stale_unauthorized_and_unknown_owner_submissions_write_nothing() {
 }
 
 #[test]
-fn an_empty_message_and_a_member_adding_are_refused_without_a_job() {
+fn an_empty_message_and_a_member_adding_for_someone_else_are_refused_without_a_job() {
     let f = Fixture::new();
     assert_eq!(
         add(&f, USER, "   ").unwrap_err().code,
@@ -231,7 +243,7 @@ fn an_empty_message_and_a_member_adding_are_refused_without_a_job() {
     );
     let worker = "33333333-3333-4333-8333-333333333333";
     assert_eq!(
-        add(&f, worker, "m").unwrap_err().code,
+        add_for(&f, worker, "Sol", "m").unwrap_err().code,
         "SQUAD_CRON_PERMISSION_DENIED"
     );
     assert!(

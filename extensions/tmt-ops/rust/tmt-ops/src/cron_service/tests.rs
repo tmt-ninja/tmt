@@ -139,7 +139,7 @@ fn reads_are_unrestricted_and_actor_admission_never_falls_back_from_a_member() {
     let member = actor(&f.core, None).unwrap();
     assert_eq!(member.id, WORKER);
     assert_eq!(
-        f.add(&member, WORKER).err().unwrap().code,
+        f.add(&member, LEAD).err().unwrap().code,
         "SQUAD_CRON_PERMISSION_DENIED"
     );
     f.change_model(|m| m["caller"] = json!("ambiguous"));
@@ -695,4 +695,64 @@ fn a_failed_move_stops_the_deletion_and_keeps_the_room() {
         [format!("leave {LEAD}"), format!("leave {WORKER}")]
     );
     assert!(f.model()["roomRetired"].is_null());
+}
+
+#[test]
+fn a_member_manages_only_the_jobs_it_owns_and_the_lead_is_told() {
+    let f = Fixture::new();
+    let worker = f.actor(WORKER);
+    let told = |f: &Fixture| -> Vec<Value> {
+        f.model()["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|notice| notice["input"]["recipientIds"].clone())
+            .collect()
+    };
+    // Add, edit, pause, resume and remove: each reaches the lead, never the worker itself.
+    let job = f.add(&worker, WORKER).unwrap().job.job;
+    assert_eq!(job.owner_id.as_deref(), Some(WORKER));
+    let edit = Mutation::Edit {
+        message: Some("mine".into()),
+        schedule: None,
+    };
+    let job = f.mutate(&worker, &job, edit).unwrap().job.job;
+    let job = f.mutate(&worker, &job, Mutation::Pause).unwrap().job.job;
+    let job = f.mutate(&worker, &job, Mutation::Resume).unwrap().job.job;
+    assert!(f.mutate(&worker, &job, Mutation::Remove).unwrap().changed);
+    assert_eq!(told(&f), vec![json!([LEAD]); 5]);
+    assert!(f.current_jobs().jobs().is_empty());
+
+    // A job owned by someone else, and handing its own job on, stay with the user or lead.
+    let lead = f.actor(LEAD);
+    let theirs = f.add(&lead, LEAD).unwrap().job.job;
+    let own = f.add(&worker, WORKER).unwrap().job.job;
+    let before = f.current_jobs();
+    let give = || Mutation::Reassign {
+        owner_id: LEAD.into(),
+    };
+    let take = || Mutation::Reassign {
+        owner_id: WORKER.into(),
+    };
+    for refused in [
+        f.add(&worker, LEAD),
+        f.mutate(&worker, &theirs, Mutation::Pause),
+        f.mutate(&worker, &theirs, Mutation::Remove),
+        f.mutate(&worker, &theirs, take()),
+        f.mutate(&worker, &own, give()),
+    ] {
+        let error = refused.err().unwrap();
+        assert_eq!(error.code, "SQUAD_CRON_PERMISSION_DENIED");
+        assert_eq!(
+            error.message,
+            "worker can change only its own jobs in product; the recorded user or the lead Sol can change this one."
+        );
+    }
+    assert_eq!(f.current_jobs(), before);
+
+    // Someone outside the squad owns nothing here.
+    f.change_model(|m| m["rosterWithout"] = json!([WORKER]));
+    let outside = f.mutate(&worker, &own, Mutation::Pause).err().unwrap();
+    assert_eq!(outside.code, "SQUAD_CRON_PERMISSION_DENIED");
+    assert_eq!(outside.message, crate::management::CRON.denial);
 }

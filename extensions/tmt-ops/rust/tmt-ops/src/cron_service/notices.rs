@@ -64,6 +64,7 @@ pub(super) fn changed(
     job: &Job,
     squad: &str,
     action: &str,
+    leads: &[&str],
 ) -> Vec<SquadError> {
     let mut warnings = Vec::new();
     let mut recipients = Vec::new();
@@ -76,6 +77,11 @@ pub(super) fn changed(
         && !recipients.contains(&id)
     {
         recipients.push(id);
+    }
+    for lead in leads {
+        if !recipients.contains(lead) {
+            recipients.push(lead);
+        }
     }
     for recipient in recipients {
         if recipient == actor.id {

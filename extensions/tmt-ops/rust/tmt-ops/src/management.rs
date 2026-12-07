@@ -90,20 +90,41 @@ pub fn active_identity(core: &Core, id: &str, rules: &Rules) -> Result<String, S
     }
     text(value, "name", rules)
 }
+/// What an active actor is to a squad: the recorded user and the lead manage it, another
+/// current member may act only on what it owns, and anyone else has no say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Manager,
+    Member,
+    Outsider,
+}
+pub fn standing(
+    core: &Core,
+    selected: &Squad,
+    actor: &ManagementActor,
+    rules: &Rules,
+) -> Result<(Vec<Member>, Standing), SquadError> {
+    active_identity(core, &actor.id, rules)?;
+    let roster = selected.roster(core)?;
+    let user = me::current(core)?.is_some_and(|user| user.id == actor.id);
+    let member = roster.iter().find(|member| member.id == actor.id);
+    let standing = if user || member.is_some_and(Member::is_lead) {
+        Standing::Manager
+    } else if member.is_some() {
+        Standing::Member
+    } else {
+        Standing::Outsider
+    };
+    Ok((roster, standing))
+}
 pub fn admit(
     core: &Core,
     selected: &Squad,
     actor: &ManagementActor,
     rules: &Rules,
 ) -> Result<Vec<Member>, SquadError> {
-    active_identity(core, &actor.id, rules)?;
-    let roster = selected.roster(core)?;
-    let user = me::current(core)?.is_some_and(|user| user.id == actor.id);
-    if !user
-        && !roster
-            .iter()
-            .any(|member| member.id == actor.id && member.is_lead())
-    {
+    let (roster, standing) = standing(core, selected, actor, rules)?;
+    if standing != Standing::Manager {
         return Err(failure(rules.denied, rules.denial));
     }
     Ok(roster)
