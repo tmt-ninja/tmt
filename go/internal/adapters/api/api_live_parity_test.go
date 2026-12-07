@@ -918,8 +918,9 @@ func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
 		call("terminalSends.list", `{}`)
 		call("requests.show", `{"requestId":"`+denied[1]+`"}`)
 		// Native QueueFull: three lines already waiting refuse a fourth.
-		// Each stored line starts outside the rate window, retried as native
-		// tests/pty_host/terminal_send.rs does (bounded; refusals store nothing).
+		// Each stored line starts outside the rate window, retried with native
+		// tests/pty_host/terminal_send.rs:160-174's bound: at most 50 sends,
+		// 100 ms apart, failing on the 50th refusal (refusals store nothing).
 		outsideWindow := func(label, line string) {
 			for attempt := 1; ; attempt++ {
 				status, answer := send(asker, terminal, line, true)
