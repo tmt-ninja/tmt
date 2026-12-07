@@ -352,6 +352,25 @@ func (r talkReport) recipientHints() string {
 		r.RecipientIdentityID, r.RequestID, r.RecipientIdentityID)
 }
 
+// inspection is native talk_command.rs Correlation::inspection (:126-150)
+// for a request that took a live route (neither unbound nor inbox).
+func (r talkReport) inspection() string {
+	return fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s' and '"+flavor.Binary+" check %s' before deciding whether to retry.",
+		r.RequestID, r.Target)
+}
+
+// recipientRecovery is native Correlation::recipient_recovery (:157-170)
+// for a bound recipient or a raw pane target.
+func (r talkReport) recipientRecovery() string {
+	recipient := r.Target
+	if r.Identity != nil {
+		recipient = r.Identity.Name
+	}
+	word := core.CommandWord(recipient)
+	return "The recipient must pull with " + flavor.Binary + " inbox --identity " + word + " --json. In the recipient's pane, start a new turn or session, or run " +
+		flavor.Binary + " resume " + word + " there to repair live delivery."
+}
+
 func (r talkReport) observerFailure(code, message string, status int) *output.Failure {
 	suggestion := fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. Do not resend solely because the observer ended.", r.RequestID)
 	if r.Pane == "" {

@@ -216,6 +216,7 @@ snapshot)
   esac ;;
 prompt|input)
   printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"
+  if [ -f "$FIXTURE_REFUSE" ]; then printf '%%s\n' '{"error":{"code":"unsupported","message":"fixture refuses input"}}'; exit; fi
   case "$request" in
   *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"unsupported","message":"fixture refuses input"}}' ;;
   *) printf '%%s\n' '{"ok":{}}' ;;
@@ -260,7 +261,8 @@ esac
 			cmd := exec.CommandContext(ctx, tc.executable, args...)
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
-				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace)
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace,
+				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"))
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -331,6 +333,42 @@ esac
 		suggestion, _ := failure["suggestion"].(string)
 		row += fmt.Sprintf("\nfx3: %s code=%v message=%v stage=%v delivery=%v suggestion=%s", strings.Fields(out)[0], failure["code"],
 			failure["message"], failure["stage"], request["deliveryState"], strings.NewReplacer(requestID, "<id>", "'"+filepath.Base(tc.executable)+" ", "'<tmt> ").Replace(suggestion))
+		// Native talk's two channel-refusal shapes for a named member
+		// (talk_command.rs :460-467 ChannelUnavailable, :172-180
+		// unverified_delivery), compared whole.
+		named := func(label, message string) string {
+			report, out := run("talk", "Worker", message, "--detach", "--identity", "Sender", "--json")
+			failure, _ := report["error"].(map[string]any)
+			request, _ := report["request"].(map[string]any)
+			if request == nil {
+				request, _ = failure["request"].(map[string]any)
+			}
+			requestID := regexp.MustCompile(`req_[0-9a-f-]+`).FindString(out)
+			if requestID == "" {
+				requestID = "<no request id>"
+			}
+			normal := strings.NewReplacer(requestID, "<id>", private, "<private>", "'"+filepath.Base(tc.executable)+" ", "'<tmt> ",
+				filepath.Base(tc.executable)+" ", "<tmt> ")
+			text, _ := failure["message"].(string)
+			suggestion, _ := failure["suggestion"].(string)
+			return fmt.Sprintf("\n%s: %s code=%v message=%s delivery=%v suggestion=%s", label, strings.Fields(out)[0], failure["code"],
+				normal.Replace(text), request["deliveryState"], normal.Replace(suggestion))
+		}
+		record := filepath.Join(root.Dir, "channels", bindingID+".json")
+		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row += named("unreadable enrollment", "fenced member talk")
+		if err := os.Remove(record); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(private, "refuse"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row += named("refused member", "refused member talk")
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}

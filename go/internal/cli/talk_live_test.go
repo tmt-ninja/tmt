@@ -418,7 +418,8 @@ func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 	}
 }
 
-// Native nothing_pasted reports the exact recovery at both paste sites.
+// Native nothing_pasted reports the exact recovery at both paste sites;
+// ChannelUnavailable sets no delivery state (talk_command.rs :460-467).
 func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 	const recovery = "tmt channel recover --binding test-binding --generation test-generation"
 	fenced := errors.Join(delivery.ErrChannelEvidence, &channel.EvidenceError{
@@ -446,7 +447,7 @@ func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 		outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", deadline)
 		if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" ||
 			!strings.Contains(failure.Message, recovery) || !strings.Contains(failure.Message, "nothing was pasted") ||
-			failure.Request.DeliveryState != "not_delivered" || checks+finalFences != 1 || (checks == 1) != named {
+			failure.Request.DeliveryState != "" || checks+finalFences != 1 || (checks == 1) != named {
 			t.Fatalf("named=%v: outcome=%v failure=%+v checks=%d final=%d", named, outcome, failure, checks, finalFences)
 		}
 	}
