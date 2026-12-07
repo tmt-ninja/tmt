@@ -299,6 +299,12 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			app.captureCallerWorkspace(ctx, root, &now)
 		}()
 	}
+	if app.processEntry && callerSessionEligible(invocation) {
+		// Native main.rs:199-203: after hook delivery (flushHooks, registered
+		// below, runs first) and before workspace refresh, with the user's
+		// result flushed, optional caller-session discovery.
+		defer app.observeCallerSession(ctx, root, stdout)
+	}
 	ctx, flushHooks := extensionHookInvocation(ctx, root, invocation.path[0])
 	defer flushHooks()
 	switch invocation.path[0] {
@@ -414,8 +420,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runProvider(ctx, root, invocation, stdout, stderr)
 	case "__hook":
 		if invocation.has("caller-session") {
-			// NOT PORTED: native caller_session_command::worker (post-output session discovery).
-			return publish(stdout, stderr, bindingFailure("NOT_PORTED", "Command '__hook --caller-session' is not yet ported.", 2), invocation.json)
+			return app.runCallerSessionWorker(ctx, root, invocation, stderr)
 		}
 		if invocation.has("worker") {
 			return app.runHookWorker(ctx, root, invocation, stdout, stderr)
