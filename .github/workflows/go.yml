@@ -184,11 +184,13 @@ jobs:
           SHARD_RESULT: ${{ needs.race-shard.result }}
         run: test "$SHARD_RESULT" = success
       - uses: actions/download-artifact@v4
+        if: always()
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
           merge-multiple: true
       - name: Compare the shard union with the original Go test list
+        if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
   # The nativecompat flavor against the native oracle built from this ref's

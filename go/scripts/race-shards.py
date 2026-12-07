@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 CLI_SHARDS = ("cli-0", "cli-1", "cli-2")
@@ -12,10 +14,16 @@ SHARDS = (*CLI_SHARDS, "other", "workspace")
 CLI = "./internal/cli"
 GO_RACE = ["go", "test", "-race", "-json"]
 TERMINAL = {"pass", "skip", "fail"}
+EXPECTED_SKIPS = Path(__file__).with_name("race-expected-skips.json")
 
 
 def budget_pattern():
-    return re.compile(os.environ["WORKSPACE_BUDGET_TESTS"])
+    pattern = os.environ["WORKSPACE_BUDGET_TESTS"]
+    # Go's -run and -skip search while Python below matches the full name.
+    # Anchored literal alternatives make their selections identical.
+    if not re.fullmatch(r"\^\([A-Za-z_][A-Za-z0-9_]*(?:\|[A-Za-z_][A-Za-z0-9_]*)*\)\$", pattern):
+        raise ValueError("WORKSPACE_BUDGET_TESTS must use anchored literal alternatives: ^(TestA|TestB)$")
+    return re.compile(pattern)
 
 
 def select(inventory, shard, cli_package):
@@ -75,28 +83,39 @@ def report(line):
 
 
 def run(shard, output):
+    budget_pattern()
     cli_package = subprocess.check_output(["go", "list", "-race", CLI], text=True).strip()
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
     if shard == "other":
         packages = subprocess.check_output(["go", "list", "-race", "./..."], text=True).splitlines()
         if packages.count(cli_package) != 1:
             raise ValueError("CLI package missing or duplicated in the original race package list")
+        with tempfile.TemporaryDirectory(prefix="go-race-cli-") as tmp:
+            start = time.monotonic()
+            subprocess.run(["go", "test", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), CLI], check=True)
+            report(f"Race other CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
+        start = time.monotonic()
         inventory = list_tests(["./..."])
         args = ["-skip", budget, *[p for p in packages if p != cli_package]]
     elif shard == "workspace":
         packages = os.environ["WORKSPACE_BUDGET_PACKAGES"].split()
+        start = time.monotonic()
         inventory = list_tests(packages)
         args = ["-p", "1", "-run", budget, *packages]
     else:
+        start = time.monotonic()
         inventory = list_tests([CLI])
         names = sorted(name for _, name in select(inventory, shard, cli_package))
         args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", CLI]
+    report(f"Race {shard} discovery, including any remaining test compilation: {time.monotonic() - start:.2f}s.")
     expected = select(inventory, shard, cli_package)
     if not expected:
         raise ValueError(f"empty race shard: {shard}")
     if shard == "workspace" and len(expected) != int(os.environ["WORKSPACE_BUDGET_COUNT"]):
         raise ValueError(f"workspace budget list matches {len(expected)} tests")
+    start = time.monotonic()
     status, runs, finished = record_tests(args)
+    report(f"Race {shard} test command: {time.monotonic() - start:.2f}s.")
     output.write_text(json.dumps({
         "cli_package": cli_package,
         "inventory": sorted(inventory) if shard == "other" else None,
@@ -118,7 +137,8 @@ def exact(expected, actual, label):
                          f"{len(unexpected)} unexpected {unexpected[:8]}")
 
 
-def verify(directory):
+def verify(directory, expected_skips=EXPECTED_SKIPS):
+    budget_pattern()
     manifest = {
         shard: json.loads((directory / f"race-{shard}.json").read_text())
         for shard in SHARDS
@@ -129,7 +149,7 @@ def verify(directory):
         raise ValueError("empty or duplicated original race inventory")
     cli_package = manifest["other"]["cli_package"]
     union = set()
-    skips = set()
+    skips, failures = set(), set()
     for shard, record in manifest.items():
         if record["cli_package"] != cli_package:
             raise ValueError(f"{shard} identified a different CLI package")
@@ -143,16 +163,32 @@ def verify(directory):
         exact(expected, assigned, f"{shard} assignment")
         exact(expected, started, f"{shard} starts")
         exact(expected, set(results), f"{shard} results")
-        if not expected or union & expected or any(state not in {"pass", "skip"} for state in results.values()):
+        if not expected or union & expected or any(state not in TERMINAL for state in results.values()):
             raise ValueError(f"invalid results or overlapping assignment for {shard}")
         union.update(expected)
         skips.update(key for key, state in results.items() if state == "skip")
-        report(f"Race {shard}: {len(expected)} identities, {sum(s == 'skip' for s in results.values())} skipped")
+        failures.update(key for key, state in results.items() if state == "fail")
+        report(f"Race {shard}: {len(expected)} identities, "
+               f"{sum(s == 'skip' for s in results.values())} skipped, "
+               f"{sum(s == 'fail' for s in results.values())} failed.")
     exact(inventory, union, "race shard union")
-    report(f"Exact race union: {len(union)} identities, {len(skips)} runtime skips.")
+    report(f"Exact race union: {len(union)} identities, {len(union) - len(skips) - len(failures)} passed, "
+           f"{len(skips)} runtime skips, {len(failures)} failed.")
     for package, name in sorted(skips):
         report(f"- Runtime skip: `{package} {name}`")
-    return 0
+    if not expected_skips.is_file():
+        raise ValueError("no checked-in race runtime skip baseline; this run cannot establish clean coverage")
+    rows = json.loads(expected_skips.read_text())
+    if not isinstance(rows, list) or any(
+        not isinstance(row, list) or len(row) != 2 or not all(isinstance(value, str) and value for value in row)
+        for row in rows
+    ):
+        raise ValueError("race runtime skip baseline must list [package, test] entries")
+    expected = set(map(tuple, rows))
+    if len(expected) != len(rows):
+        raise ValueError("duplicate identity in race runtime skip baseline")
+    exact(expected, skips, "race runtime skip baseline")
+    return int(bool(failures))
 
 
 if __name__ == "__main__":
