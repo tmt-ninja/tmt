@@ -3127,15 +3127,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   shared Resume uses the existing exact-key transition, admits again from
   Unknown after the provider end, and records a fenced refusal for an Ended
   runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
-  Unscoped Started and Cleared also use the exact stored thread. Started
-  admits on the same key or moves a gone embedded key; Cleared acts only
-  on the same process and refuses a competing incumbent
+  Unscoped Started, Cleared and Forked also use the exact stored thread.
+  Started and Forked admit on the same key or move a gone embedded key.
+  Cleared acts only on the same process and refuses a competing incumbent
   (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The extended
   private pair includes these and the refusal controls. Other remembered-mode
   handoff remains open. Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
-  harness still needs native's unreported-model carry
-  (`binding/session.rs:150-178`).
+  harness carries the unreported model (`binding/session.rs:150-178`).
+  `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
+  pins the Claude and Codex documents and the unchanged admission CAS.
 - [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
   provider hooks on a pure external host. The entry of every independent
   Claude and Codex hook now serves a caller with no tmux locator when its
