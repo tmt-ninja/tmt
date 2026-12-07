@@ -3243,7 +3243,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     through `run` with the compiled fake, consent and no consent, both arms).
     The launched Codex turn end: `TestLaunchedCodexStopRecordsUsageMatchesNative`,
     first run declared, through a `payload <name>` stage added to the
-    compiled Codex fake's hook fixture (`test/fixtures/fakeprovider`).
+    compiled Codex fake's hook fixture (`test/fixtures/fakeprovider`). It
+    has the consented case only: without the owned Stop entry `run`
+    registers another Stop observer and the fake's registration check
+    refuses to start, so a launched Codex no-consent row needs the fake to
+    accept that registration first.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before

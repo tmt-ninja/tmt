@@ -232,8 +232,12 @@ IFS= read -r keep
 // Codex started through 'tmt run' (the shared compiled fake's hook
 // fixture): its session start, one turn started and ended, the Stop carrying
 // the rollout's path through the fake's 'payload' stage. With the owned Stop
-// entry in CODEX_HOME/hooks.json the list shows the usage of that rollout;
-// without it, none. The arms must agree on the whole line.
+// entry in CODEX_HOME/hooks.json the list shows the usage of that rollout.
+// The arms must agree on the whole line. There is no no-consent case here:
+// without that entry 'run' registers another Stop observer and the fake's
+// own registration check refuses to start ("invalid Stop registration",
+// seat run 47925594631), so the launched refusal is not expressible with
+// this fixture; the hand-run pair and the follow-up unit hold it.
 func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
 	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
 	record, err := os.ReadFile(filepath.Join(fixtures, "codex-token-count.jsonl"))
@@ -248,19 +252,16 @@ func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
 	fake := filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	tmuxtest.TraceWrapper(t, bin)
-	for _, consented := range []bool{true, false} {
+	for _, consented := range []bool{true} {
 		name, want := "consented", " usage:tokens=146577,windowTokens=258400"
-		if !consented {
-			name, want = "no consent", " usage:none"
-		}
 		t.Run(name, func(t *testing.T) {
-			facts := launchedCodexUsage(t, ctx, launcher, bin, fake, string(record), consented)
+			facts := launchedCodexUsage(t, ctx, launcher, flavor.EnvHome, bin, fake, string(record), consented)
 			t.Logf("Go %s: %s", name, facts)
 			if !strings.HasPrefix(facts, "driver:codex ") || !strings.HasSuffix(facts, want) {
 				t.Errorf("Go %s\n got: %s\nwant: driver:codex ...%s", name, facts, want)
 			}
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				nativeFacts := launchedCodexUsage(t, ctx, native, bin, fake, string(record), consented)
+				nativeFacts := launchedCodexUsage(t, ctx, native, "TMT_HOME", bin, fake, string(record), consented)
 				t.Logf("native %s: %s", name, nativeFacts)
 				if nativeFacts != facts || !strings.HasSuffix(nativeFacts, want) {
 					t.Errorf("native %s\n got: %s\nwant: ...%s\n  Go: %s", name, nativeFacts, want, facts)
@@ -272,7 +273,7 @@ func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
 
 // launchedCodexUsage runs one arm: 'run --save --no-channel Worker codex' in
 // a private tmux pane, then the listed resume facts of Worker.
-func launchedCodexUsage(t *testing.T, ctx context.Context, executable, bin, fake, record string, consented bool) string {
+func launchedCodexUsage(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, record string, consented bool) string {
 	t.Helper()
 	// The fake's first thread and the turn its 'turn-start' stage names.
 	const session, turn = "60000000-0000-4000-8000-000000000001", "turn-one"
@@ -304,7 +305,7 @@ func launchedCodexUsage(t *testing.T, ctx context.Context, executable, bin, fake
 		t.Fatal(err)
 	}
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg"),
-		"TMT_HOME="+root.Dir, flavor.EnvHome+"="+root.Dir, "PATH="+panePath,
+		rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir, "PATH="+panePath,
 		"CODEX_HOME="+providerHome, "TMT_EXECUTABLE="+executable, "TMT_GO_CODEX_HOOK_FIXTURE="+world))
 	host, err := newTmuxClient()
 	if err != nil {
