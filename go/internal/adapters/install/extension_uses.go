@@ -3,11 +3,13 @@
 package install
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -80,52 +82,132 @@ type extensionDeclaration struct {
 
 var errExtensionReceipt = errors.New("invalid native extension installation")
 
+// invalidExtensionUses is native uses.rs invalid() (:246-251).
+func invalidExtensionUses(message string) error {
+	return errors.New("Invalid " + extensionUsesFile + ": " + message)
+}
+
+// extensionUsesObject reads one JSON object, the last of a repeated member
+// winning, as serde_json's Value does.
+func extensionUsesObject(value jsontext.Value) (map[string]jsontext.Value, bool) {
+	var object map[string]jsontext.Value
+	if value.Kind() != '{' || json.Unmarshal(value, &object, jsontext.AllowDuplicateNames(true)) != nil {
+		return nil, false
+	}
+	return object, true
+}
+
+func extensionUsesText(value jsontext.Value) (string, bool) {
+	var text string
+	if value.Kind() != '"' || json.Unmarshal(value, &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+// extensionUsesJSON is what serde_json::from_slice accepts as one value:
+// valid JSON and no container nested 128 deep.
+func extensionUsesJSON(data []byte) bool {
+	decoder := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
+	for {
+		if _, err := decoder.ReadToken(); err != nil || decoder.StackDepth() >= 128 {
+			return false
+		}
+		if decoder.StackDepth() == 0 {
+			_, err := decoder.ReadToken()
+			return errors.Is(err, io.EOF)
+		}
+	}
+}
+
+// parseExtensionDeclaration is native uses.rs parse (:258-333): the same
+// rules in the same order, each refused with native's sentence.
 func parseExtensionDeclaration(owner string, data []byte) (extensionDeclaration, error) {
-	var wire struct {
-		Version   int                    `json:"version"`
-		Uses      []declaredExtensionUse `json:"uses"`
-		Requires  jsontext.Value         `json:"requiresCli"`
-		Protocols jsontext.Value         `json:"messageProtocols"`
+	fail := func(message string) (extensionDeclaration, error) {
+		return extensionDeclaration{}, invalidExtensionUses(message)
 	}
-	if len(data) > extensionUsesLimit || json.Unmarshal(data, &wire, json.RejectUnknownMembers(true), jsontext.AllowDuplicateNames(true)) != nil ||
-		wire.Version != 1 || wire.Uses == nil || len(wire.Uses) > 8 {
-		return extensionDeclaration{}, errExtensionReceipt
+	if len(data) > extensionUsesLimit {
+		return fail("larger than 4 KiB")
 	}
-	var requires string
-	if wire.Requires != nil {
-		if json.Unmarshal(wire.Requires, &requires) != nil {
-			return extensionDeclaration{}, errExtensionReceipt
-		}
-		if _, ok := parseExtensionMinimum(requires); !ok {
-			return extensionDeclaration{}, errExtensionReceipt
-		}
+	if !extensionUsesJSON(data) {
+		return fail("not JSON")
 	}
-	var protocols []uint8
-	if wire.Protocols != nil {
-		var values []uint16
-		if json.Unmarshal(wire.Protocols, &values) != nil || len(values) == 0 || len(values) > 8 {
-			return extensionDeclaration{}, errExtensionReceipt
+	object, ok := extensionUsesObject(jsontext.Value(bytes.TrimSpace(data)))
+	_, hasVersion := object["version"]
+	_, hasUses := object["uses"]
+	for key := range object {
+		ok = ok && slices.Contains([]string{"version", "uses", "requiresCli", "messageProtocols"}, key)
+	}
+	if !ok || !hasVersion || !hasUses {
+		return fail("expected version, uses and optional requiresCli and messageProtocols")
+	}
+	// A serde_json number equals 1 only as the integer 1.
+	if string(object["version"]) != "1" {
+		return fail("unsupported version")
+	}
+	var declaration extensionDeclaration
+	if raw, present := object["requiresCli"]; present {
+		requires, text := extensionUsesText(raw)
+		if _, valid := parseExtensionMinimum(requires); !text || !valid {
+			return fail("requiresCli must be >=X.Y.Z or >=X.Y.Z-pre")
 		}
-		var last uint16
+		declaration.RequiresCLI = requires
+	}
+	if raw, present := object["messageProtocols"]; present {
+		var values []jsontext.Value
+		valid := raw.Kind() == '[' && json.Unmarshal(raw, &values) == nil && len(values) >= 1 && len(values) <= 8
+		last := uint64(0)
 		for _, value := range values {
-			if value <= last || value > 255 {
-				return extensionDeclaration{}, errExtensionReceipt
+			// as_u64 then u8: plain digits, at most 255; ascending from 1.
+			number, err := strconv.ParseUint(string(value), 10, 8)
+			if !valid || value.Kind() != '0' || err != nil || number <= last {
+				valid = false
+				break
 			}
-			last = value
-			protocols = append(protocols, uint8(value))
+			last = number
+			declaration.MessageProtocols = append(declaration.MessageProtocols, uint8(number))
+		}
+		if !valid {
+			return fail("messageProtocols must list one to eight ascending versions from 1 to 255")
 		}
 	}
-	features := make(map[string]bool, len(wire.Uses))
-	for i := range wire.Uses {
-		use := &wire.Uses[i]
-		minimum, valid := parseExtensionMinimum(use.Requires)
-		if !valid || !validUseFeature(use.Feature) || features[use.Feature] ||
-			!officialExtension(use.Extension) || use.Extension == owner || !validUseLabel(use.Label) {
-			return extensionDeclaration{}, errExtensionReceipt
-		}
-		features[use.Feature], use.minimum = true, minimum
+	var entries []jsontext.Value
+	if raw := object["uses"]; raw.Kind() != '[' || json.Unmarshal(raw, &entries) != nil || len(entries) > 8 {
+		return fail("uses must be a list of at most 8")
 	}
-	return extensionDeclaration{Uses: wire.Uses, RequiresCLI: requires, MessageProtocols: protocols}, nil
+	declaration.Uses = make([]declaredExtensionUse, 0, len(entries))
+	for _, raw := range entries {
+		entry, ok := extensionUsesObject(raw)
+		if !ok || len(entry) != 4 {
+			return fail("each use needs exactly feature, label, extension, requires")
+		}
+		for _, key := range []string{"feature", "label", "extension", "requires"} {
+			if _, present := entry[key]; !present {
+				return fail("each use needs exactly feature, label, extension, requires")
+			}
+		}
+		var use declaredExtensionUse
+		var text bool
+		if use.Feature, text = extensionUsesText(entry["feature"]); !text || !validUseFeature(use.Feature) {
+			return fail("feature must match [a-z][a-z0-9-]{0,31}")
+		}
+		if use.Label, text = extensionUsesText(entry["label"]); !text || !validUseLabel(use.Label) {
+			return fail("label must be 1 to 48 printable characters")
+		}
+		if use.Extension, text = extensionUsesText(entry["extension"]); !text || !officialExtension(use.Extension) || use.Extension == owner {
+			return fail("extension must be another installable official extension")
+		}
+		var valid bool
+		use.Requires, text = extensionUsesText(entry["requires"])
+		if use.minimum, valid = parseExtensionMinimum(use.Requires); !text || !valid {
+			return fail("requires must be >=X.Y.Z or >=X.Y.Z-pre")
+		}
+		if slices.ContainsFunc(declaration.Uses, func(other declaredExtensionUse) bool { return other.Feature == use.Feature }) {
+			return fail("duplicate feature")
+		}
+		declaration.Uses = append(declaration.Uses, use)
+	}
+	return declaration, nil
 }
 
 // MessageProtocols returns the message-protocol versions the installed,

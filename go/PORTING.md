@@ -7422,6 +7422,24 @@ both runtimes after receiving sync was added.
     fails the block (:205-214 requires `changed`) and Go marks it stopped
     (`finishActivatedUpgrade` settles before it looks at `changed`). No row
     reaches it and the screen has no pair.
+- [ ] An invalid `TMT-USES.json` says which rule (go-4; sweep of
+  tmt-adapters `native_install/uses.rs`), ported. Native's `parse`
+  (:258-333) refuses each rule with its own sentence after "Invalid
+  TMT-USES.json: " and checks them in a fixed order; Go said "invalid
+  native extension installation" for all of them. An extension author meets
+  it when installing a candidate archive (`artifact.rs` :495-500;
+  `extension_archive.go`); the other caller, verification of an installed
+  release (`receipt.rs` :494-495), needs a receipt recording a file the
+  installer would have refused. `parseExtensionDeclaration` now follows
+  native's order and sentences, including serde's readings that the old
+  struct decode did not have to care about (version is the integer 1,
+  a protocol is plain digits, a container nested 128 deep is not JSON).
+  Unit `TestExtensionUsesDeclarationSaysWhichRuleAsNative`, a row per
+  sentence with its lines, and three for the order. Open until a run is
+  green.
+  - [ ] OPEN, a later read: the semver parser and ordering in the same Go
+    file (`parseExtensionReleaseVersion`, `compareMinimum`, the
+    build-metadata order) against the semver crate.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
