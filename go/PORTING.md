@@ -2208,11 +2208,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
   host: Claude and Codex callbacks (hook_builtin_*), Pi and Codex
   (run_pty_test), Agy (run_agy_managed --host pty) and plain/basic
-  (run_pty_plain). herdr: only Claude launches are paired (run_external:
-  run, plain program, resume); Codex, Pi and Agy callbacks are paired but
-  their `tmt run` launch in a herdr pane is not. Those three herdr launch
-  pairs are what remains before ticking CLI-25 and CLI-27, with the
-  no-host herdr name-agent pair (CLI-25's open run box).
+  (run_pty_plain). herdr: only Claude launches and callbacks are paired (run_external:
+  run, plain program, resume, naming; TestClaudeCallbacksInHerdrPaneMatchNative).
+  Codex, Pi and Agy have no herdr pair, neither launch nor callbacks (the
+  external-callback box above is open for Codex and Pi). A run pair for
+  each closes both; those three remain before ticking CLI-25 and CLI-27.
   Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
   built-in member (go-2, 12-03); see the run checklist above.
   CLI stop checks the remembered session in the bound identity snapshot
