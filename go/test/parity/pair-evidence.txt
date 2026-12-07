@@ -22,3 +22,4 @@
 ./internal/adapters/install TestLegacyNativeHandoffSameLayoutMatchesNative
 ./internal/cli TestClaudeActivityEventsStoreFormsLikeNative
 ./internal/cli TestLaunchedClaudeActivityEventsStoreFormsLikeNative
+./internal/cli TestHandRunStopRecordsUsageMatchesNative

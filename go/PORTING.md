@@ -3206,6 +3206,40 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `show-options`). The pair compares only whether a hook reached tmux.
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
+- [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
+  usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
+  recorded usage, because Go never queued native's usage follow-up for them
+  (`provider_hook_command.rs` `observe_turn`: `usage_on` :504-507,
+  `CaptureFollowUp` :537-541, flushed by `flush_capture_follow_up` :648-710);
+  only Agy and Pi set it, and storage refused it for an independent capture.
+  Written, proof owed in hosted CI: the independent Claude and Codex turn
+  ends set the follow-up when `setup::usage_consented` holds
+  (`claude.UsageConsented`, `codex.UsageConsented`, the same files the queued
+  collectors read) with the payload's transcript path, which is only read;
+  `storage/hook_capture_prepare.go` admits it for an independent capture.
+  Pair `TestHandRunStopRecordsUsageMatchesNative` (both arms; a no-consent
+  row queues and records nothing). Still open:
+  - [ ] A Codex Stop with no turn id: native has no activity event for it and
+    still queues the follow-up as a usage-only event (:513-521, :556-560).
+    Go's `DecodeActivityHook` refuses a Stop without `turn_id` and its queue
+    has no usage-only event, so the usage-hooks `records codex usage only for
+    the remembered conversation` row stays unselected. Needs the queue's
+    owner (go-1) for the event shape.
+    Shape (go-1): mirror native `usage_only` (`hook_queue/capture.rs:235-246`),
+    which keeps the capture's coordinates and any real batch and clears the
+    response, the admission and a provisional batch; no capture-less record
+    and no invented turn id; keep the receipt and current-key fences.
+  - [ ] The independent Stop's queue-unavailable branch closes its direct
+    writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
+    follows a successful direct capture with the usage follow-up
+    (`provider_hook_command.rs:603-624`).
+  - [ ] The launched Claude and Codex turn ends (`prepareClaudeStopCapture`,
+    `prepareCodexTerminalCapture`) do not set the follow-up yet; next commit
+    once the pair shows the independent path green.
+  - [ ] The first consumption sample inside the prompt hook
+    (`commit_main_event_turn_with` :2836-2884, source remembered
+    :2936-2960; go-2's reading), which the two `samples <provider> before
+    Stop` rows and the two claude-channel `resumed channel` rows need.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
