@@ -87,6 +87,28 @@ type ActivityHook struct {
 	Transcript *string
 }
 
+// DecodeTurnlessStop is native decode_turn (drivers/codex.rs:101-130) for the
+// Stop decode_activity does not admit: one that names no turn. It carries
+// the session and the transcript path only; native keeps its consented usage
+// follow-up and nothing else (provider_hook_command.rs:513-521, :556-560).
+func DecodeTurnlessStop(input []byte) (session string, transcript *string, ok bool) {
+	var wire struct {
+		Event   string         `json:"hook_event_name"`
+		Session string         `json:"session_id"`
+		Turn    jsontext.Value `json:"turn_id"`
+		Source  jsontext.Value `json:"transcript_path"`
+	}
+	if !decodeHookPayload(input, &wire) || wire.Event != "Stop" || !validHookSession(wire.Session) ||
+		len(wire.Turn) != 0 && string(wire.Turn) != "null" {
+		return "", nil, false
+	}
+	var source string
+	if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+		transcript = &source
+	}
+	return wire.Session, transcript, true
+}
+
 // DecodeIndependentPrompt follows native decode_prompt independently of
 // decode_activity: a valid session can ask for context without a turn ID.
 func DecodeIndependentPrompt(input []byte) (ActivityHook, bool) {

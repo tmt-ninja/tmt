@@ -31,9 +31,9 @@ import (
 // it: the provider's settings hold the owned Stop entry (installTurnEndHook),
 // with no setup record. Every step's streams and the hook queue's state are
 // logged, on the passing path too. Without that entry nothing of usage is
-// queued or read ("no consent"). Codex sends its turn id here: its Stop
-// without one is native's usage-only event (provider_hook_command.rs
-// :556-560), which Go's queue does not have yet and PORTING records as open.
+// queued or read ("no consent"). Codex runs twice: with its turn id (a turn
+// started, then ended) and with a Stop that names no turn, which is native's
+// usage-only event (provider_hook_command.rs:556-560).
 func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
 	claudeRecords, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
@@ -56,18 +56,33 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	// The Codex Stop that names no turn: native's usage-only event
+	// (provider_hook_command.rs:513-521, :556-560), which is what the
+	// TypeScript case sends.
+	turnless := providers[1]
+	turnless.label, turnless.turn = "codex without a turn id", ""
+	providers = append(providers, turnless)
+	fakes := map[string]string{}
 	for _, provider := range providers {
-		dir := filepath.Join(bin, provider.name+"-bin")
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
+		fake := fakes[provider.name]
+		if fake == "" {
+			dir := filepath.Join(bin, provider.name+"-bin")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			fake = filepath.Join(dir, provider.name)
+			buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
+			fakes[provider.name] = fake
 		}
-		fake := filepath.Join(dir, provider.name)
-		buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
+		label := provider.label
+		if label == "" {
+			label = provider.name
+		}
 		for _, consented := range []bool{true, false} {
-			name, want := provider.name+"/consented", provider.want
+			name, want := label+"/consented", provider.want
 			if !consented {
 				// Without the owned Stop entry nothing of usage is queued or read.
-				name, want = provider.name+"/no consent", "driver:"+provider.name+" model:model-a usage:none"
+				name, want = label+"/no consent", "driver:"+provider.name+" model:model-a usage:none"
 			}
 			t.Run(name, func(t *testing.T) {
 				facts, transcript := usageStopCase(t, ctx, launcher, fake, provider, consented)
@@ -93,6 +108,8 @@ type usageStopProvider struct {
 	name, tree, settings, line, want string
 	// turn is the turn id of a provider whose turn end needs one.
 	turn string
+	// label names the case when it is not the provider's name.
+	label string
 }
 
 // usageStopCase runs one arm and returns its facts and what it observed.

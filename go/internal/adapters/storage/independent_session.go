@@ -53,19 +53,21 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		selected != nil && selected.Driver == event.Driver && selected.Mode == event.Mode &&
 		selected.ProviderSession == *state.ProviderSessionID
 	if event.Mode == core.ResumeRuntimeShared && transition != core.LaunchTransitionCompacted {
-		if transition != core.LaunchTransitionResumed || state.LaunchOwner != nil || state.PlainProgram != nil ||
+		if transition != core.LaunchTransitionStarted && transition != core.LaunchTransitionCleared &&
+			transition != core.LaunchTransitionResumed || state.LaunchOwner != nil || state.PlainProgram != nil ||
 			state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
 			selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != event.ProviderSession {
 			return false, nil
 		}
 		if *state.Runtime == *next.Runtime {
-			// Native drivers/codex.rs:199–225 resumes the same app-server
-			// key in place. A truly Ended runtime stays refused.
+			// Native drivers/codex.rs:199–242 starts on the same key,
+			// but never revives an Ended runtime.
 			if selected.Mode != core.ResumeRuntimeShared || state.RuntimeState == "ended" {
 				return false, nil
 			}
-		} else if selected.Mode != core.ResumeRuntimeEmbedded {
-			// The caller must prove Gone before this move from embedded.
+		} else if selected.Mode != core.ResumeRuntimeEmbedded || transition == core.LaunchTransitionCleared {
+			// The caller must prove Gone before an embedded key can move.
+			// Clear requires the same incarnation (binding/session.rs:476–499).
 			return false, nil
 		}
 	}

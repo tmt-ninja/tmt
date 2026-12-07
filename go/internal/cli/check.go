@@ -171,7 +171,13 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 ) output.Report {
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	probe, err := app.checkListing(ctx, binding, pane)
-	if err != nil || probe.State != core.EndpointProbeLive {
+	if err != nil {
+		// Native target.rs resolve_identity :147-153 sends an endpoint error
+		// to recipient_failure (:167-196): the command's own text, the
+		// socket denial, and the suggestion that names the server.
+		return recipientEndpointFailure(ctx, binding.Server, err)
+	}
+	if probe.State != core.EndpointProbeLive {
 		return checkEndpointFailure()
 	}
 	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
