@@ -1205,28 +1205,19 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}
-	var displayed *core.RuntimeDisplay
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		displayed, err = tx.Bindings().ReadRuntimeDisplay(binding.IdentityID)
-		return err
-	})
-	if err != nil {
+	snapshot, remembered, err := storage.ReadAgyPromptContext(ctx, root, binding.EndpointKey(), hookNowMs())
+	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}
 	// The native pair leaves an admitted launch's diagnostic alone when
 	// the remembered harness belongs to another provider.
-	if displayed != nil && displayed.Driver != core.DriverAgy {
+	if remembered != nil && remembered.Driver != core.DriverAgy {
 		return hookReport{}
 	}
-	if displayed == nil || displayed.Session != event.Session {
+	if remembered == nil || remembered.ProviderSession != event.Session {
 		if launch != nil && event.Invocation > 1 {
 			recordAgyMainEventNote(ctx, root, *launch, false)
 		}
-		return hookReport{}
-	}
-	snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), hookNowMs())
-	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}
 	if current, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); current != core.BindingActive {

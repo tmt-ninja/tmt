@@ -2952,12 +2952,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     The existing launch-note writer requires the exact live callback owner,
     then the failed hook uses the usual lifecycle output
     (`provider_hook_command.rs:1184-1192,1388-1413,184-219,2520-2538`).
-  - [ ] Agy PreInvocation `ReadRuntimeDisplay` performs an extra usage/account
-    read (`storage/resume.go`), absent from native's initial caller context
-    (`storage/context.rs:373-405`). Go still returns quietly on a display-read
-    failure. Reconcile the read boundaries before assigning native's caller
-    diagnostic there. Open failures and broader callback supervision also
-    remain open.
+  - [x] Agy PreInvocation reads the remembered selection, role and counts in
+    one read-only caller snapshot, following native `storage/context.rs:373-396`.
+    This path makes no display usage/account query. The storage and managed
+    prompt fixtures pin context with the account source unavailable.
+  - [ ] Agy PreInvocation first-read timing: native
+    `provider_hook_command.rs:1184-1192` reads the full caller context during
+    initial pane observation. Go's initial read resolves binding and preference
+    fences, and reads the render snapshot after the exact runtime proof. Errors
+    in that later read remain quiet. Open failures and broader callback
+    supervision also remain open.
 - [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. Divergence for the final gap review (Ben decides): Go's

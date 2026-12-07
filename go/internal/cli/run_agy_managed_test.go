@@ -3504,6 +3504,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			if noOp != next || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
 			}
+			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, next, working, normalize, callback, snapshot, write)
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
@@ -3971,6 +3972,31 @@ func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql
 		t.Fatalf("failed caller read diagnostic = %s, want %s", got, want)
 	}
 	return got
+}
+
+// Only the optional display account lookup loses its column. The
+// verified prompt still renders and leaves the Working launch intact.
+func assertManagedAgyPromptWithoutAccountRead(t *testing.T, ctx context.Context, db *sql.DB, want, working string,
+	normalize, callback func(string) string, snapshot func() string, write func(string, ...any),
+) {
+	t.Helper()
+	var version uint16
+	if err := db.QueryRowContext(ctx, "SELECT driver_state_version FROM identity_session_preferences").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	const consumption = `{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,
+		"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":6000,"complete":true,"gap":false,
+		"rateLimits":{"provider":"agy","observedAtMs":5500,"windows":[{"windowMinutes":10080,"usedPercent":40,"resetsAtMs":9000000}]}}}`
+	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.consumption',json(?)),
+		driver_state_version=max(driver_state_version,4)`, consumption)
+	defer write("UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?", working, version)
+	write("ALTER TABLE consumption_sources RENAME COLUMN latest TO hidden_latest")
+	defer write("ALTER TABLE consumption_sources RENAME COLUMN hidden_latest TO latest")
+	before := snapshot()
+	if got := normalize(callback("later-context")); got != want || snapshot() != before {
+		t.Fatalf("Agy prompt with sampled account unavailable = %q, want %q and unchanged rows: %s -> %s",
+			got, want, before, snapshot())
+	}
 }
 
 func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB,
