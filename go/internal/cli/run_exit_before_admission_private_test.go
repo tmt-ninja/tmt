@@ -38,7 +38,7 @@ func TestProviderExitBeforeAdmissionMatchesNative(t *testing.T) {
 	for _, provider := range []string{"pi"} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = providerExitOutcome(t, ctx, rt.executable, rt.rootKey, provider)
+			results[rt.name] = providerExitOutcome(t, ctx, rt.executable, rt.rootKey, filepath.Dir(goBinary), provider)
 			t.Logf("%s %s: %s", rt.name, provider, results[rt.name])
 		}
 		if !strings.Contains(results["go"], " exited=ended/ended/runtime=true/") ||
@@ -51,7 +51,9 @@ func TestProviderExitBeforeAdmissionMatchesNative(t *testing.T) {
 	}
 }
 
-func providerExitOutcome(t *testing.T, ctx context.Context, executable, rootKey, provider string) string {
+// bin is the private directory of the Go build: the native executable is
+// named by its absolute path, never put on PATH (it lives in the account).
+func providerExitOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, provider string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -64,7 +66,6 @@ func providerExitOutcome(t *testing.T, ctx context.Context, executable, rootKey,
 	if err := os.WriteFile(filepath.Join(fakes, provider), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Dir(executable)
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"),
