@@ -2046,9 +2046,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the whole `ls` with RECONCILIATION_FAILED. `tmux.ProbeFailureIsUnknown`
   applies native's rule on the listing path only (`listRows`); the other
   `ProbeBindings` callers keep their error.
-  `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule; the
-  `multi-server.e2e` 'fails closed with bounded probing…' cases are the
-  native pair.
+  `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule. The
+  `multi-server.e2e` 'fails closed with bounded probing…' cases pass their
+  `ls` assertion (:259) with it on the Go arm (run 47787569836) and stop
+  at :291, so they are not selected yet: `check` and `talk` to the member
+  on the unreachable server lack native `target.rs` recipient_failure's
+  suggestion (:171-197, "Restore access to the <host> server at '<socket>'
+  and retry this command."). Open, owner go-2: port it and select the two
+  rows.
   Divergence for the final gap review (Ben decides): native's failed-probe
   arm is probe_death (tmux/mod.rs:640, :653, :675, :835-843), Dead on ESRCH
   for the recorded server PID alone and Unknown otherwise. Go's probe

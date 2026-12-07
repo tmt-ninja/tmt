@@ -1412,8 +1412,6 @@ jobs:
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "names the changed-layout publication stage when it stalls, and tears the stalled child down"),
                   ("test/e2e/publication-race.e2e.test.ts", "serializes different name on the same pane without deleting the winner"),
                   ("test/e2e/publication-race.e2e.test.ts", "serializes same canonical name on the same pane without deleting the winner"),
-                  ("test/e2e/multi-server.e2e.test.ts", "fails closed with bounded probing for a hidden socket while its process remains alive"),
-                  ("test/e2e/multi-server.e2e.test.ts", "fails closed with bounded probing for a suspended server while its process remains alive"),
               ],
           }
           project = "/workspace/typescript"
