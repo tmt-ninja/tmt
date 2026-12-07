@@ -194,3 +194,61 @@ func observeRecorded(ctx context.Context, observer runtime.Observer, process pro
 	}
 	return seen.Match(expected)
 }
+
+// ChannelInactive is native ChannelFault::Inactive: a session in the pane has
+// channel evidence that no active binding verifiably names.
+const ChannelInactive SendFault = "inactive"
+
+// Reason is native runtime/channel.rs ChannelFault::reason.
+func (f SendFault) Reason() string {
+	switch f {
+	case ChannelMismatch:
+		return "The channel record does not match this binding's runtime."
+	case ChannelInvalidRecord:
+		return "The channel record is unreadable."
+	case ChannelUnverifiable:
+		return "The channel record's launch owner could not be verified."
+	case ChannelNotReady:
+		return "The session opted into a message channel that is not ready."
+	case ChannelUnreachable:
+		return "The session opted into a message channel that is not reachable."
+	case ChannelStale:
+		return "The session's message-channel enrollment belongs to a launch that has ended. Relaunch the agent with `" + flavor.Binary + " run` (add `--channel` to use the channel again)."
+	case ChannelInactive:
+		return "A session in this pane opted into a message channel, but no active binding verifiably names it, so nothing is pasted to it. Relaunch it with `" + flavor.Binary + " run` (add `--channel` to use the channel again)."
+	case ChannelRefused:
+		return "The channel endpoint refused the message."
+	case ChannelTooLarge:
+		return "The message exceeds the channel frame limit."
+	default:
+		return "The channel outcome is unknown after the connection was made."
+	}
+}
+
+// ErrorCode is native ChannelFault::error_code: the public code when this
+// fault stops a talk to an opted-in session.
+func (f SendFault) ErrorCode() string {
+	switch f {
+	case ChannelNotReady:
+		return "CHANNEL_NOT_READY"
+	case ChannelUnreachable:
+		return "CHANNEL_UNREACHABLE"
+	case ChannelStale:
+		return "CHANNEL_ENROLLMENT_ENDED"
+	default:
+		return "DELIVERY_PREPARATION_FAILED"
+	}
+}
+
+// Message is native EvidenceError::message: the reason with the driver's
+// recovery text, or at least the record at fault.
+func (e *EvidenceError) Message() string {
+	text := e.Fault.Reason()
+	switch {
+	case e.Detail != "":
+		text += " " + e.Detail
+	case e.Path != "":
+		text += " See " + e.Path + "."
+	}
+	return text
+}
