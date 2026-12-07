@@ -270,6 +270,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return publish(stdout, stderr, failure, invocation.json)
 		}
 	}
+	if invocation.path[0] == "providers" {
+		// Native main.rs dispatches ProvidersShow before every optional effect.
+		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
+	}
 	if driftEligible(invocation) {
 		// Native main.rs:212-214: after the command's own effects, hook
 		// delivery and workspace refresh (the defers registered below run
@@ -279,10 +283,6 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 				app.presentSkillDrift(root, userHome, stderr)
 			}
 		}()
-	}
-	if invocation.path[0] == "providers" {
-		// Native main.rs dispatches ProvidersShow before every optional effect.
-		return publish(stdout, stderr, runProvidersShow(root), invocation.json)
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
 	if app.processEntry && registersExternalHosts(invocation) {

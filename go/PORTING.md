@@ -1970,7 +1970,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   the cli `driftEligible` table, checked after a successful human command on
   a terminal stdin and stderr. `TestInspectLocalDriftMatchesNativeReadOnlyScan`
   and `TestDriftEligibilityMatchesNative` pin them; the unchanged
-  `skill-reminder.e2e.test.ts` case is the native pair.
+  `skill-reminder.e2e.test.ts` case is the native pair. Open: native also
+  presents drift after `extension install|upgrade|rm` (ExtensionInstall
+  reaches the normal postamble), but Go dispatches those before root
+  resolution in execute, so they print no drift warning yet.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

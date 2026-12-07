@@ -13,7 +13,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// driftEligible is native skill_reminder.rs eligible_for_drift (:49-87): a
+// driftEligible is native skill_reminder.rs eligible_for_drift (:49-87),
+// after main.rs's early returns (providers show, workspace snapshots,
+// discover, guarded add), which never reach the postamble: a
 // human command other than machine channels, help and completion, launch,
 // installation plumbing, hooks, upgrade workers, and the identity and
 // binding commands, whose own outcome hint takes that one line.
@@ -26,9 +28,21 @@ func driftEligible(inv invocation) bool {
 		"learn", "install", "setup", "__flush", "__hook", "__digest-hook", "upgrade", "identity", "name",
 		"marked", "whoami", "unbind", "rm", "mv", "ls":
 		return false
+	case "providers", "discover":
+		// Native main.rs:127-138 returns before every optional postamble.
+		return false
 	case "add":
-		// Native parser.rs:584: add --expect is the guarded add, not Bind.
-		return inv.has("expect")
+		// add --expect is GuardedBind (parser.rs:584), which main.rs:139-142
+		// also returns early; plain add is Bind, excluded above as identity.
+		return false
+	case "workspace":
+		// workspace_snapshot_command.rs:18-27 eligible: main.rs:132-135.
+		if len(inv.path) > 1 {
+			switch inv.path[1] {
+			case "show", "restore", "save", "ls", "rm":
+				return false
+			}
+		}
 	}
 	return true
 }
