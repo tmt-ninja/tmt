@@ -25,6 +25,8 @@ PEERS = (
      ("TMT_GO_OFFLINE_CLI_ORACLE",)),
     ("internal/adapters/install/testdata/guided_detection_native.rs", "guided-detection",
      ("TMT_GO_GUIDED_DETECTION_ORACLE",)),
+    ("internal/adapters/install/testdata/former_hint_native.rs", "former-hint",
+     ("TMT_GO_FORMER_HINT_ORACLE",)),
     ("internal/adapters/tmux/testdata/option_rename_native.rs", "option-rename",
      ("TMT_GO_OPTION_RENAME_ORACLE",)),
     ("internal/cli/testdata/pane_cutover_native.rs", "pane-cutover",
