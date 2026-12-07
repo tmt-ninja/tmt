@@ -2385,6 +2385,204 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     oversized external fallback, and independent Claude/Codex prompt expansion.
   - [x] Named non-tmux idle flush permits an absent owner and a live runtime on an ended or legacy unknown/ended row after a complete chain proves pane ancestry, per native `process/runtime.rs:153–196`. The idle claim compares the unchanged saved row, and the separate Stop fence still requires a running row and recorded owner.
   - [x] Named non-tmux idle readiness and its claim fence use decoded, exact remembered activity regardless of usage staleness or resume-pending, following native `digest.rs:625–655`. Token estimates keep usage freshness. The existing tmux reader and Stop fence keep their prior admission.
+- [x] Talk failure texts (core-opus). Every talk failure is built by a
+  native-shaped constructor in talk.go/talk_live.go: `talkReport.failure`
+  (Correlation::error, no suggestion), `inspection` (three forms),
+  `recipientRecovery`, `stateFailure` (state_error :191-238),
+  `interrupted`, the timeout forms, `talkChannelFailure`
+  (ChannelUnavailable and unverified_delivery), `paneRouteFailure`
+  (Delivery::Transport :536-551, for a pane or a named recipient) and
+  `hostTalkRefusal`. Go's own sentences are gone: a changed binding or a
+  lost claim is not eligible for the wake, so Delivery::Unavailable
+  (:402-404, :446); a store error, a failed reply-capture start
+  (:412-413), a failed wait release (:639-641) and the wake-claim errors
+  are state_error; the tmux readiness refusals take NotAgent,
+  AwaitingApproval or Unavailable. `sendNowChannel` keeps the channel
+  fault (route_harness, window Mismatch, requires_channel Inactive).
+  Failure JSON keeps native document()'s key order. Pairs must compare
+  the whole failure document: `TestTalkToExternalHostTargetMatchesNative`
+  does for four rows, and a parsed-map projection there had hidden a key
+  order difference and a deliveryState read from the wrong level, so a
+  reviewer checks any other pair for the same projection.
+  `TestTalkFailuresUseNativeInspectionForms` pins the literals no
+  private fixture reaches as a failure; TS `talk-interruption.test.ts`
+  (4 rows) is selected.
+- [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
+  Native delivery::status (delivery.rs :340-392) decides the recipient
+  once, before the delay and before anything is stored
+  (preparation.rs :53-71). Go's one owner is `talkRecipientAvailability`.
+  Ported: Offline for a named tmux member, and NotAgent on every host: a
+  present binding with a plain program is refused with not_agent
+  (:468-479) and nothing is stored
+  (`TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore`, and
+  the external-host row of `TestTalkToExternalHostTargetMatchesNative`).
+  Open: Offline on other hosts. Observed on the native arm (run
+  47782393022): a named member on an external host whose recorded
+  runtime is gone is queued offline (exit 0, "offline": true,
+  recipient_recovery as the suggestion), where Go refuses with
+  unverified_delivery; that pair row returns with it, and
+  unverified_delivery has no both-arm row until then. Ported: recipient
+  resolution at preparation for a named tmux member (target.rs
+  :135-197): `resolveTalkRecipient` refuses a server that could not be
+  observed with `recipientEndpointFailure` before the store, and
+  reconciles a live pane, which touches an active binding. The two
+  multi-server.e2e "fails closed with bounded probing" rows stay
+  unselected until check's half (go-2) is in. Paused, Ended and Unavailable are still decided at send
+  time. Known differences, both in the safe direction or older than
+  this item: (1) an external binding that records a plain program is
+  refused with RECIPIENT_NOT_AGENT at send time without a presence
+  read, where native's send-time status (delivery.rs :471-484) answers
+  NotAgent only for a present binding and Offline or Unavailable for a
+  gone or unreadable one; nothing is typed either way, the code and the
+  queued outcome can differ. (2) Native reads status for a passthrough
+  talk to a name too (preparation.rs :52-71) and exempts only the
+  NotAgent refusal; Go skips the step for passthrough, so its offline
+  answer and the recovery inside status are not applied there.
+  (3) A dead server whose socket file is still there: native's probe is
+  Dead on ESRCH for the recorded PID alone (tmux/mod.rs probe_death), so
+  status says Gone and the talk is queued offline; Go's
+  absentRecordedServer also needs the socket file gone, so its listing
+  returns the command's error and talk refuses at preparation with
+  RECONCILIATION_FAILED and the Restore access suggestion, nothing
+  stored. Before this item it refused at send time. Ben decides
+  absentRecordedServer's extra condition at the gap review.
+  tmux call count for a named talk (owner: core-opus; native's counts
+  bind, Ben 12-05). Observed in run 47811977815
+  (`TestNamedTalkPreparationMatchesNative`, a member bound with `add`,
+  the whole command, caller resolution included; the ready row also had
+  one first-use set-option on both arms, since removed by a warm-up).
+  Ready, interrupted in the delay: native 5 list-panes (3 for the
+  recipient, then display-message and show-options for the caller, then
+  2), Go 4 (display-message and show-options for the caller first, then
+  4). Pane gone: native 6 commands (list-panes, display-message x2,
+  show-options, list-panes x2), Go 7 (display-message, show-options,
+  list-panes x3, display-message, list-panes). Server unreachable:
+  native 3 list-panes and nothing else, Go 6 (display-message,
+  show-options, list-panes x4). From source and not yet separated in a
+  run: at preparation alone native probes twice in status when the pane
+  is present and snapshots once in resolve; Go has recoverTalkRuntime,
+  observeTalkRuntimeOffline (no probe without a recorded runtime) and
+  one listing that resolution reuses.
+  `Prepare` errors still use `talkFailure`'s generic sentence where
+  native is state_error(error, false) (:332).
+- [ ] Named talk recipient reads differ from native by one (core-opus,
+  open; with core-codex; code waits for the pair-evidence step). From
+  the trace of run 47811977815 split by server, for a member bound with
+  `add`. It is the trace of an older head (before the order port and the
+  whoami warm-up) and is unverified on the current one; the first
+  evidence run confirms or refutes it.
+
+  | Row | Recipient's server, native | Recipient's server, Go |
+  | --- | --- | --- |
+  | ready | 3 filtered list-panes | 2 filtered list-panes |
+  | pane gone | 1 filtered list-panes, 1 display-message | 2 filtered list-panes, 1 display-message |
+  | unreachable | 2 filtered list-panes | 2 filtered list-panes |
+
+  The display-message is the probe's own server identity read when the
+  filtered listing comes back empty (native tmux/mod.rs :657-662, Go
+  binding.go `ProbeBindings`), not a separate step. On the caller's
+  server both arms issued the same reads, and both end every row with
+  one unfiltered `list-panes -a` carrying window and layout fields: the
+  workspace capture of the server the command runs in (native
+  tmux/workspace.rs), which is why per-talk totals looked one higher
+  than the source count. In the unreachable row native never read the
+  caller (it refused first) and Go did; the order port removes that, so
+  that row is expected to equal native's three commands. Left to do:
+  one more recipient listing when ready (native: status, status after
+  recover, resolve's snapshot), one fewer when the pane is gone (native
+  stops at the first probe that proves the loss). core-codex: the first
+  verified observation may be passed into recovery; it is never the
+  final offline decision after a CAS miss or an inconclusive sample.
+- [ ] check.go direct-pane tmux error text through
+  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
+  commit of its own. Goes into the next core-opus commit that touches
+  check.go; only the text source moves (budget and not-started paths),
+  check keeps its gate and its LookPath case; existing units unchanged;
+  go-1 reads.
+- [x] Named talk settles the recipient before the caller (core-opus).
+  Native order (preparation.rs): the implicit caller's host is selected
+  (:20-24), then the recipient's status and resolution (:53-97), the
+  handoff recheck against what resolution observed (:99-143), the
+  caller's observation and identity (:144-157), room membership
+  (:177-190), the delay. Go did the handoff recheck and the whole caller
+  first, and room membership before the recipient. talk() follows
+  native's order; an offline recipient gives the recheck no observed
+  binding, as native. Pinned by
+  `TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff` and three
+  rows of `TestNamedTalkPreparationMatchesNative` (an unknown sender or a
+  room the recipient is not in, each with an unreachable server; an
+  unknown sender with a healthy recipient, comparing what was written).
+  The caller's step is native identity_context::optional whole: the
+  runtime's refusal (codex, pi) and the anonymous-sender warning
+  (identity_context.rs :117-131) come after the recipient was
+  reconciled, so such a caller is refused after the recipient's touch.
+  Thin evidence: no both-arm row is possible without a provider ancestor
+  in the fixture; the unit through the `identifyCaller` seam and
+  native's lines are the proof. The handoff recheck has no command-line
+  surface (the driver switch sets it) and is unit only. In the room row
+  of the pair the sender is not a member either.
+- [x] The caller's host choice comes before the recipient (core-opus).
+  Native talk chooses which host an implicit sender runs in before the
+  room and any recipient work (preparation.rs :21-25,
+  caller_context::host, Host::for_caller) and hands that choice to the
+  caller's observation (:145). `selectImplicitCaller` is that choice
+  alone; talk() takes it first and the later observation uses its
+  result, so the driver is read once. An explicit sender reads no host.
+  Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
+  the two unstopped rows): it needs an approved external host whose
+  read cannot be stopped.
+- [ ] Message of an unstopped host choice (open, low, older than the
+  order port). Native: CLEANUP_ERROR "Could not tell which host this
+  command runs in: a process started to look for the caller's pane
+  could not be stopped. ..." (caller_context.rs :66-73). Go:
+  CLEANUP_ERROR "Could not clean up the host driver. Inspect it before
+  retrying." (`externalFocusFailure`). Same code and status, different
+  text; every command that selects the caller's host shares it.
+- [ ] Thin row: the live inspection for a named recipient's staged
+  transport error (core-opus, open, low). For a named, bound recipient
+  whose wake was claimed and whose host input then failed, the
+  suggestion (the live form) and the pane in the envelope rest on a Go
+  unit (`TestTalkFailuresUseNativeInspectionForms`, the staged rows)
+  and a source reading of talk_command.rs :118-124 and :138-149, with
+  Correlation.inbox set only at preparation.rs :170 and :336-340 and
+  talk_command.rs :388 and :454. Three selected TypeScript rows reach
+  the case on both arms (transport-safety.e2e :122 and :263,
+  request-state.e2e :181) and assert the code and the stage only; they
+  are not edited for the port. A both-arm pin needs a tmux wrapper that
+  fails after the real paste (about an hour on tmuxtest.TraceWrapper)
+  and a mock-agent member both arms type into, which is the real cost.
+- [ ] Talk resolution edges (core-opus, open; from go-2's review).
+  A listed pane that is there but not Active (its marker missing or
+  another binding's) is left to the send-time checks; native reconciles
+  it at preparation and answers NAME_NOT_FOUND before storing. For an
+  error that is not a tmux command failure (a process observation in
+  the listing), `recipientEndpointFailure` prints the fixed endpoint
+  sentence with the Restore access suggestion; native prints that
+  error's own text.
+- [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
+  (core-opus, open). The pair logs both arms' lists and holds them to
+  list-panes, display-message and show-options; the commit after its
+  first run asserts each arm's exact list, every excess and shortfall
+  labelled.
+- [x] One tmux trace wrapper: not folded, by decision (tmt-go-lead,
+  12-07). The workspace wrapper (restore_e2e_parity_test.go tmuxWrapper)
+  must pass server-less calls inside the private namespace that clitest
+  pins through TMUX_TMPDIR (its `tmux -V` warm-up, runs outside tmux),
+  and test/tmuxtest TraceWrapper refuses every call that names no
+  server; the two have different contracts. TraceWrapper stays that
+  simple because it guards the host tmux rule.
+- [ ] Channel evidence detail edges (open, low). The details are native's
+  texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
+  native uses {:?}: they agree for ordinary paths and IDs, not for
+  control characters. Native's manual-removal guidance has a second form
+  for a path that is not UTF-8, which Go does not print.
+- [ ] Talk socket permission (open). Native Delivery::Transport splits a
+  denied tmux socket off to socket_error (talk_command.rs :249-256,
+  :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
+  such site; `paneRouteFailure` reports it as a staged
+  DELIVERY_PREPARATION_FAILED. Also open: a both-arm tmux pair for paste
+  and submit faults (TS transport-safety :159/:273 and request-state :194
+  assert only code and stage; the whole document is pinned by a unit).
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.

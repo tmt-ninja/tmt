@@ -232,13 +232,24 @@ func (app application) sendNowChannel(ctx context.Context, root home.Root, runne
 ) (ports.DeliveryOutcome, bool, error) {
 	binding := target.Binding
 	enrollments, err := channel.InspectEnrollments(ctx, runner, root, string(binding.ID))
-	if err != nil || len(enrollments) > 1 {
+	if err != nil {
+		// Native delivery.rs route_harness: the bare fault of the binding's
+		// own record, without its path or recovery text.
+		fault := channel.ChannelInvalidRecord
+		var evidence *channel.EvidenceError
+		if errors.As(err, &evidence) {
+			fault = evidence.Fault
+		}
+		return ports.DeliveryNotStarted, true, channelRefusal{fault: fault, unavailable: true}
+	}
+	if len(enrollments) > 1 {
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
 	// Native send_messages: a reserved window requires the Pi channel; it
-	// never falls back to typing into the pane.
+	// never falls back to typing into the pane. A window for another
+	// harness is ChannelFault::Mismatch.
 	if piRequest != nil && (len(enrollments) == 0 || enrollments[0].Driver != "pi") {
-		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+		return ports.DeliveryNotStarted, true, channelRefusal{fault: channel.ChannelMismatch, unavailable: true}
 	}
 	if len(enrollments) == 0 {
 		return ports.DeliveryNotStarted, false, nil
@@ -272,12 +283,12 @@ func (app application) sendNowChannel(ctx context.Context, root home.Root, runne
 		result := channel.SendClaude(ctx, runner, channel.ClaudeDelivery{
 			Root: root, Identity: target.Identity, Binding: *binding, Probe: probe, Content: text,
 		})
-		return sendNowChannelOutcome(result.Outcome)
+		return sendNowChannelOutcome(result)
 	case "codex":
 		result := channel.SendCodex(ctx, runner, channel.CodexDelivery{
 			Root: root, Identity: target.Identity, Binding: *binding, Probe: probe, Content: text, Build: Version,
 		})
-		return sendNowChannelOutcome(result.Outcome)
+		return sendNowChannelOutcome(result)
 	default:
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
@@ -296,11 +307,24 @@ func (host liveTalkHost) sendNowTmuxChannel(ctx context.Context, root home.Root,
 	if send == nil {
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
-	return sendNowChannelOutcome(send(ctx, root, target, text).Outcome)
+	return sendNowChannelOutcome(send(ctx, root, target, text))
 }
 
-func sendNowChannelOutcome(outcome channel.SendOutcome) (ports.DeliveryOutcome, bool, error) {
-	switch outcome {
+// channelRefusal is a channel fence refusal that keeps native's fault.
+// unavailable marks the faults native reports as ChannelUnavailable before
+// any send (delivery.rs route selection); a send fault is classified by
+// runtime_failure.
+type channelRefusal struct {
+	fault       channel.SendFault
+	unavailable bool
+}
+
+func (channelRefusal) Error() string { return delivery.ErrChannelEvidence.Error() }
+
+func (channelRefusal) Is(target error) bool { return target == delivery.ErrChannelEvidence }
+
+func sendNowChannelOutcome(result channel.SendResult) (ports.DeliveryOutcome, bool, error) {
+	switch result.Outcome {
 	case channel.SendQueued:
 		return ports.DeliveryDelivered, true, nil
 	case channel.SendUnsupported:
@@ -308,6 +332,9 @@ func sendNowChannelOutcome(outcome channel.SendOutcome) (ports.DeliveryOutcome, 
 	case channel.SendUnacknowledged, channel.SendUncertain:
 		return ports.DeliveryUncertain, true, nil
 	default:
+		if result.Fault != "" {
+			return ports.DeliveryNotStarted, true, channelRefusal{fault: result.Fault}
+		}
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
 }
@@ -475,7 +502,8 @@ func sendNowPi(ctx context.Context, root home.Root, runner ports.Process, target
 	result := channel.SendPi(ctx, runner, channel.PiDelivery{Root: root, Identity: target.Identity, Binding: target.Binding,
 		Content: text, Request: request, NowMs: func() uint64 { return uint64(wallClock{}.NowMs()) }})
 	if result.Outcome == channel.SendUnsupported && request != nil {
-		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+		// Native send_messages requires_channel: ChannelFault::Inactive.
+		return ports.DeliveryNotStarted, true, channelRefusal{fault: channel.ChannelInactive, unavailable: true}
 	}
-	return sendNowChannelOutcome(result.Outcome)
+	return sendNowChannelOutcome(result.SendResult)
 }
