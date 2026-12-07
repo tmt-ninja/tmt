@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -59,8 +60,49 @@ func TestIndependentStartupAdmitsSameProcessTurnover(t *testing.T) {
 	}
 }
 
+// Native refused_start rechecks a new process as the pane's private main
+// foreground before any admission (provider_hook_command.rs:2131-2145,
+// runtime/evidence.rs:233-261). With a proof for another process the first
+// start is refused, its reason recorded, and nothing is admitted.
+func TestIndependentStartupRefusesAnUnprovedProcess(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) { testIndependentStartupProof(t, driver, "", false) })
+	}
+}
+
 func testIndependentStartup(t *testing.T, driver core.DriverName, endReason string) {
 	t.Helper()
+	testIndependentStartupProof(t, driver, endReason, true)
+}
+
+// refusedStart reports the recorded reason and the snapshot without it.
+func refusedStart(snapshot *core.ResumeSnapshot) (string, *core.ResumeSnapshot) {
+	if snapshot == nil || snapshot.PriorBinding == nil || snapshot.PriorBinding.Session.StartRefusal == nil {
+		return "", snapshot
+	}
+	var recorded struct{ Reason string }
+	_ = json.Unmarshal([]byte(*snapshot.PriorBinding.Session.StartRefusal), &recorded)
+	bare, binding := *snapshot, *snapshot.PriorBinding
+	binding.Session.StartRefusal = nil
+	bare.PriorBinding = &binding
+	return recorded.Reason, &bare
+}
+
+func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason string, proved bool) {
+	t.Helper()
+	// The fixture's processes are synthetic: the unit states the
+	// movable-process proof it stands on instead of reading the host's table.
+	proof := runtime.Incarnation{PID: 30, Start: "provider-start"}
+	if !proved {
+		proof = runtime.Incarnation{PID: 31, Start: "another-start"}
+	}
+	observe := movableMainInPane
+	movableMainInPane = func(context.Context, int, int, string) (runtime.Incarnation, error) { return proof, nil }
+	// A stored process that is not the caller is the reused PID's old
+	// incarnation: gone.
+	liveness := storedRuntimeLiveness
+	storedRuntimeLiveness = func(context.Context, core.ProcessIncarnation) runtimeLiveness { return livenessGone }
+	t.Cleanup(func() { movableMainInPane, storedRuntimeLiveness = observe, liveness })
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "data"))
 	ctx := t.Context()
 	store, err := storage.Open(ctx, root)
@@ -144,6 +186,13 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	}
 	callback(before, incarnation, `{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup","model":"fixture-model"}`)
 	after, err := read()
+	if !proved {
+		reason, bare := refusedStart(after)
+		if err != nil || reason != string(ports.StartRefusalProcessUnverified) || !reflect.DeepEqual(bare, before) {
+			t.Fatalf("unproved start: reason %q, state %+v (%v), want only the recorded refusal", reason, after, err)
+		}
+		return
+	}
 	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
 		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
 		t.Fatalf("%s startup did not learn its first session and preference: %+v (%v)", driver, after, err)
@@ -167,7 +216,13 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	if text, _ := callback(after, incarnation, start(successor)); text != "" {
 		t.Fatalf("different session emitted context while running: %q", text)
 	}
-	assertUnchanged(after)
+	// Native records the refused proposal (admission_refused); nothing else moves.
+	running, err := read()
+	if reason, bare := refusedStart(running); err != nil || reason != string(ports.StartRefusalAdmissionRefused) ||
+		!reflect.DeepEqual(bare, after) {
+		t.Fatalf("different session while running: reason %q, state %+v (%v), want only the recorded refusal", reason, running, err)
+	}
+	after = running
 
 	end := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":%q}`, session, endReason)
 	callback(after, incarnation, end)
@@ -185,7 +240,14 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	if text, _ := callback(ended, wrong, start(successor)); text != "" {
 		t.Fatalf("wrong incarnation emitted context: %q", text)
 	}
-	assertUnchanged(ended)
+	// Native records why the reused PID's start was refused; nothing else moves.
+	refused, err := read()
+	_, endedBare := refusedStart(ended)
+	if reason, bare := refusedStart(refused); err != nil || reason != string(ports.StartRefusalProcessUnverified) ||
+		!reflect.DeepEqual(bare, endedBare) {
+		t.Fatalf("wrong incarnation: reason %q, state %+v (%v), want only the recorded refusal", reason, refused, err)
+	}
+	ended = refused
 
 	if text, diagnostic := callback(ended, incarnation, start(successor)); diagnostic != "" || !strings.Contains(text, string(identity.ID)) {
 		t.Fatalf("successor context = %q, diagnostic = %q", text, diagnostic)

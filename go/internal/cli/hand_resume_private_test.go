@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,8 +32,8 @@ import (
 // whole transcript, every step's stdout and stderr and the binding row, when
 // the Go runtime misses the fact the TypeScript row asserts, or differs from
 // native where native is available. Cases are enabled as their root lands:
-// B-this (R1), R-resumed-first and C-pane-process (R2) now; A, D and E wait
-// for R3 and R4.
+// B-this (R1), R-resumed-first and C-pane-process (R2), D-stopped and
+// E-other-driver (R3), A-adopt and R-foreign-preferred (R4).
 const (
 	probeOldSession = "11111111-1111-4111-8111-111111111111"
 	probeNewSession = "22222222-2222-4222-8222-222222222222"
@@ -40,11 +41,11 @@ const (
 
 func TestHandResumeMatchesNative(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
-		scenarios := []string{"B-this", "R-resumed-first", "C-pane-process"}
+		scenarios := []string{"A-adopt", "B-this", "R-resumed-first", "R-foreign-preferred", "C-pane-process", "D-stopped", "E-other-driver"}
 		if provider == "codex" {
 			// B-this needs a Codex rollout database this fixture does not
 			// make; the TypeScript rows cover it on both arms.
-			scenarios = []string{"R-resumed-first", "C-pane-process"}
+			scenarios = slices.DeleteFunc(scenarios, func(name string) bool { return name == "B-this" })
 		}
 		for _, scenario := range scenarios {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
@@ -64,25 +65,34 @@ func TestHandResumeMatchesNative(t *testing.T) {
 				}
 				facts, transcript := handResumeCase(t, ctx, launcher, fakes, provider, scenario)
 				want := map[string]string{
-					"A-adopt": "first=observed:old,resume:old,unbound:false refused=resume:old,unbound:true adopted=resume:new,unbound:false",
-					"B-this":  "bind=unbound:false listed=resume:new,unbound:false",
+					"A-adopt": "first=observed:old,resume:old,unbound:false refused=resume:old,unbound:true adopted=resume:new,unbound:false" +
+						" row=state:running,transition:resumed,observed:new,same-process:true,remembered:new,model-kept:true",
+					"B-this": "bind=unbound:false listed=resume:new,unbound:false",
 					// Native ClaudeObservation::propose (drivers/claude.rs:60-110)
 					// and the Codex proposal (drivers/codex.rs:200-242): a
 					// binding with no key admits the start with the event's own
 					// transition, so a first SessionStart with source "resume"
 					// is observed, running and resumed.
-					"R-resumed-first": "first=observed:old,state:running,transition:resumed listed=resume:old,unbound:false",
+					// refused_start's first rule on a binding with no key
+					// (provider_hook_command.rs:2089-2102): another preferred
+					// driver refuses the start; no key, preference unchanged.
+					"R-foreign-preferred": "observed:none refusal=driver_mismatch preferred:other",
+					"R-resumed-first":     "first=observed:old,state:running,transition:resumed listed=resume:old,unbound:false",
 					// refused_start (provider_hook_command.rs:2089-2112): the
 					// pane's own process is never adopted, and the reason is recorded.
 					"C-pane-process": "listed=resume:none,unbound:true refusal=pane_process",
 					"D-stopped":      "first=observed:old listed=resume:old,unbound:true refusal=previous_session_unknown",
-					"E-other-driver": "listed=resume:old,unbound:true",
+					"E-other-driver": "listed=resume:old,unbound:true refusal=driver_mismatch",
 				}[scenario]
+				// The facts of a passing case are the pair's evidence
+				// (go/test/parity/pair-evidence.txt).
+				t.Logf("Go %s/%s: %s", provider, scenario, facts)
 				if facts != want {
 					t.Errorf("Go %s/%s\n got: %s\nwant: %s\n%s", provider, scenario, facts, want, transcript)
 				}
 				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
 					nativeFacts, nativeTranscript := handResumeCase(t, ctx, native, fakes, provider, scenario)
+					t.Logf("native %s/%s: %s", provider, scenario, nativeFacts)
 					if nativeFacts != want || nativeFacts != facts {
 						t.Errorf("native %s/%s\n got: %s\nwant: %s\n  Go: %s\n%s", provider, scenario, nativeFacts, want, facts, nativeTranscript)
 					}
@@ -113,12 +123,13 @@ func handResumeCase(t *testing.T, ctx context.Context, launcher string, fakes ma
 	// $1 first provider, $2 its directory, $3 second provider, $4 its
 	// directory, $5 exit file, $6 gate file.
 	script := map[string]string{
-		"A-adopt":         `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"B-this":          `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"R-resumed-first": `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"C-pane-process":  `while [ ! -e "$6" ]; do /bin/sleep 0.05; done; TMT_HOOK_CALLER_DIR="$2" exec "$1"`,
-		"D-stopped":       `TMT_HOOK_CALLER_DIR="$2" "$1" & TMT_HOOK_CALLER_DIR="$4" "$3"; wait`,
-		"E-other-driver":  `TMT_HOOK_CALLER_DIR="$2" "$1" && TMT_HOOK_CALLER_DIR="$4" "$3"`,
+		"A-adopt":             `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"B-this":              `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"R-resumed-first":     `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"R-foreign-preferred": `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"C-pane-process":      `while [ ! -e "$6" ]; do /bin/sleep 0.05; done; TMT_HOOK_CALLER_DIR="$2" exec "$1"`,
+		"D-stopped":           `TMT_HOOK_CALLER_DIR="$2" "$1" & TMT_HOOK_CALLER_DIR="$4" "$3"; wait`,
+		"E-other-driver":      `TMT_HOOK_CALLER_DIR="$2" "$1" && TMT_HOOK_CALLER_DIR="$4" "$3"`,
 	}[scenario]
 	secondFake := fakes[provider]
 	if scenario == "E-other-driver" {
@@ -249,18 +260,36 @@ IFS= read -r keep
 	ls := func(dir string) string { return listed(step(dir, "", "ls", "--json")) }
 
 	var facts string
+	var continued bool
 	switch scenario {
 	case "A-adopt":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
-		step(first, start(probeOldSession, "startup"))
-		observed, _, _ := row()
+		// The first start reports a model, which the adoption must keep.
+		step(first, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":"fixture-model"}`, probeOldSession))
+		observed, _, firstPID := row()
 		facts = "first=observed:" + observed + "," + ls(first)
 		step(first, start(probeNewSession, "startup"))
 		facts += " refused=" + ls(first)
 		step(first, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, probeOldSession))
 		step(first, start(probeNewSession, "resume"))
 		facts += " adopted=" + ls(first)
-		row()
+		// The adopted row itself: running and resumed, the successor on the
+		// same process, and the remembered state still holding the model.
+		adopted, _, adoptedPID := row()
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var remembered, driverState sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT p.provider_session_id, p.driver_state FROM identity_session_preferences p
+ JOIN identities i ON i.id=p.identity_id WHERE i.name='Hand Reader'`).Scan(&remembered, &driverState); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&transcript, "  preferences session=%q driver_state=%q\n", remembered.String, driverState.String)
+		facts += fmt.Sprintf(" row=state:%s,transition:%s,observed:%s,same-process:%t,remembered:%s,model-kept:%t",
+			rowState, rowTransition, adopted, firstPID > 1 && firstPID == adoptedPID, label(&remembered.String),
+			strings.Contains(driverState.String, `"fixture-model"`))
 	case "B-this":
 		// The TypeScript peer names its session and its provider parent.
 		pid := strings.TrimSpace(read(filepath.Join(first, "ready")))
@@ -303,6 +332,31 @@ IFS= read -r keep
 		step(first, start(probeOldSession, "resume"))
 		observed, _, _ := row()
 		facts = "first=observed:" + observed + ",state:" + rowState + ",transition:" + rowTransition + " listed=" + ls(first)
+	case "R-foreign-preferred":
+		step(first, "", "name", "Hand Reader", "-s", "--json")
+		// Seeded in the private store: the identity prefers the other provider.
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences(identity_id, preferred_harness)
+ SELECT id, ? FROM identities WHERE name='Hand Reader'
+ ON CONFLICT(identity_id) DO UPDATE SET preferred_harness=excluded.preferred_harness`, other); err != nil {
+			t.Fatal(err)
+		}
+		step(first, start(probeOldSession, "resume"))
+		observed, refusal, _ := row()
+		var preferred sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT p.preferred_harness FROM identity_session_preferences p
+ JOIN identities i ON i.id=p.identity_id WHERE i.name='Hand Reader'`).Scan(&preferred); err != nil {
+			t.Fatal(err)
+		}
+		kept := preferred.String
+		if kept == other {
+			kept = "other"
+		}
+		facts = "observed:" + observed + " refusal=" + refusal + " preferred:" + kept
 	case "D-stopped":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
 		step(first, start(probeOldSession, "resume"))
@@ -311,7 +365,13 @@ IFS= read -r keep
 		if pid > 1 {
 			// Stopped and continued from the test's own private tmux server.
 			server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
-			t.Cleanup(func() { server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid)) })
+			// Continued below; the cleanup only covers a failure before that,
+			// since the process has exited by the end of a completed case.
+			t.Cleanup(func() {
+				if !continued {
+					server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid))
+				}
+			})
 			waitForPrivateFake(t, ctx, func() (bool, error) {
 				observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
 				return err == nil && observed.State == runtime.Suspended, nil
@@ -323,6 +383,7 @@ IFS= read -r keep
 		facts += " refusal=" + refusal
 		if pid > 1 {
 			server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid))
+			continued = true
 		}
 	case "E-other-driver":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
@@ -331,7 +392,8 @@ IFS= read -r keep
 		publishFixtureFile(t, filepath.Join(first, "stop"), nil)
 		step(second, start(probeNewSession, "resume"))
 		facts = "listed=" + ls(second)
-		row()
+		_, refusal, _ := row()
+		facts += " refusal=" + refusal
 	}
 	for _, dir := range []string{first, second} {
 		publishFixtureFile(t, filepath.Join(dir, "stop"), nil)
