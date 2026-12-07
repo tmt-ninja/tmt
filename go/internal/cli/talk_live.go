@@ -255,9 +255,10 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	if err != nil {
 		return nil, unready
 	}
-	ownedClaude := driver == nil && !passthrough && app.provePlainClaudeInput(ctx, recipient, binding, probe)
-	if ownedClaude {
-		driver = claude.Driver{}
+	var owned bool
+	if driver == nil && !passthrough {
+		driver = app.provePlainLaunchInput(ctx, recipient, binding, probe)
+		owned = driver != nil
 	}
 	if driver == nil {
 		return nil, unready
@@ -271,7 +272,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	stateAfterCapture := driver.Classify(screen)
 	switch {
-	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy || ownedClaude && stateAfterCapture == ports.DriverUnknown:
+	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy || owned && stateAfterCapture == ports.DriverUnknown:
 		return driver, nil
 	case stateAfterCapture == ports.DriverPrompt:
 		return nil, &output.Failure{Code: "DELIVERY_AWAITING_APPROVAL", Message: "The recipient is waiting on an approval prompt. No message was delivered live.", Status: 1}
@@ -280,13 +281,14 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 }
 
-// Native host input verifies the recorded runtime even when exec changed
-// its process name. The current plain Claude preference selects its screen
-// classifier only after proving the exact attached launch and child.
-func (app application) provePlainClaudeInput(ctx context.Context, recipient core.Identity, binding core.Binding, probe core.EndpointProbe) bool {
+// Native host input (host/driver.rs send, :293-325) verifies the recorded
+// runtime, never its process name, so an exec that renamed the launched
+// child keeps it. The current plain Claude or Codex preference selects its
+// screen classifier only after proving the exact attached launch and child.
+func (app application) provePlainLaunchInput(ctx context.Context, recipient core.Identity, binding core.Binding, probe core.EndpointProbe) ports.Driver {
 	if app.store == nil || app.live.launchChild == nil || binding.Session.RuntimeState != "running" ||
 		binding.Session.Runtime == nil || binding.Session.LaunchOwner == nil {
-		return false
+		return nil
 	}
 	var snapshot *core.ResumeSnapshot
 	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -294,12 +296,30 @@ func (app application) provePlainClaudeInput(ctx context.Context, recipient core
 		snapshot, err = tx.Bindings().ReadResume(recipient.ID)
 		return err
 	}); err != nil || snapshot == nil || snapshot.Identity != recipient || !reflect.DeepEqual(snapshot.PriorBinding, &binding) ||
-		snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != core.DriverClaude ||
-		snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
-		return false
+		snapshot.PreferredDriver == nil {
+		return nil
 	}
-	verified, err := app.live.launchChild(ctx, recipient, binding, probe)
-	return err == nil && verified
+	var driver ports.Driver
+	switch *snapshot.PreferredDriver {
+	case core.DriverClaude:
+		// A channel Claude is delivered through its channel, never typed.
+		if snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
+			return nil
+		}
+		driver = claude.Driver{}
+	case core.DriverCodex:
+		// An enrolled Codex took its channel route before readiness.
+		if snapshot.PreferredChannel != nil && *snapshot.PreferredChannel {
+			return nil
+		}
+		driver = codex.Driver{}
+	default:
+		return nil
+	}
+	if verified, err := app.live.launchChild(ctx, recipient, binding, probe); err != nil || !verified {
+		return nil
+	}
+	return driver
 }
 
 // A named pane without any managed runtime evidence uses native host input.
