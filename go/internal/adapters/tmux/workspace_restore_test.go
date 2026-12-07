@@ -392,6 +392,52 @@ func TestWorkspaceRevivalShellWordsReachTheProgramAsLiteralBytes(t *testing.T) {
 	}
 }
 
+// Native tmux/workspace_restore/tests.rs:379
+// directory_readback_refuses_silent_tmux_fallback_and_preserves_literal_newlines,
+// its newline half on a private server: a pane started in a directory whose
+// name holds a line break and a `;` reads back as that exact directory. (The
+// fallback refusal is TestSettleDirectoryRereadsAnyMismatchUntilTheSettleBound
+// and the e2e settle pair.)
+func TestWorkspaceRestorePaneDirectoryKeepsALiteralNewline(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	dir := root + "/recorded\nnewline;"
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore, err := Client{Path: path, Process: process.Runner{}}.BeginWorkspaceRestore(t.Context(), socket.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := restore.CreateSession(t.Context(), "newline-fixture", "owned", dir, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// tmux returns before the pane's chdir (#7162): read again until the pane
+	// reports the directory or a bounded wait ends.
+	resolved, _ := filepath.EvalSymlinks(dir)
+	var got string
+	for limit := time.Now().Add(5 * time.Second); ; {
+		got, err = restore.PaneDirectory(t.Context(), first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == dir || got == resolved || time.Now().After(limit) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got != dir && got != resolved {
+		t.Fatalf("pane directory = %q, want %q", got, dir)
+	}
+}
+
 // Native verify_cwd reads the raw #{pane_current_path} and strips one trailing
 // newline. A newline-free path with a space and a tab round-trips unchanged.
 func TestWorkspaceRestorePaneDirectoryReadsTheRawPath(t *testing.T) {
