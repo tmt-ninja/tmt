@@ -364,6 +364,20 @@ esac
 			t.Fatal(err)
 		}
 		row += named("refused member", "Worker", "refused member talk", "--detach")
+		if err := os.Remove(filepath.Join(private, "refuse")); err != nil {
+			t.Fatal(err)
+		}
+		// The recorded runtime is gone: readiness cannot be verified.
+		db, err = sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE bindings SET runtime_state='running',runtime_pid=2147483000,
+			runtime_start_identity='gone' WHERE identity_id=?1`, identityID); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		row += named("unready member", "Worker", "unready member talk", "--detach")
 		// An unbound recipient waits for its inbox pull: the timeout carries
 		// native inspection()'s unbound form (talk_command.rs :127-137).
 		row += named("unbound timeout", "Idle", "unbound member talk", "--timeout", "1")

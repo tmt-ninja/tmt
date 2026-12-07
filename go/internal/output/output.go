@@ -91,14 +91,16 @@ func (f *Failure) HumanStream() Stream { return Stderr }
 
 func (f *Failure) ExitStatus() int { return f.Status }
 
+// errorFields keeps native Failure::document's key order (command-output
+// lib.rs :226-266): reason, fix, current, suggestion, then stage.
 type errorFields struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
 	Reason     string             `json:"reason,omitempty"`
 	Fix        string             `json:"fix,omitempty"`
-	Stage      string             `json:"stage,omitempty"`
-	Suggestion string             `json:"suggestion,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
+	Suggestion string             `json:"suggestion,omitempty"`
+	Stage      string             `json:"stage,omitempty"`
 }
 
 type failureDocument struct {
