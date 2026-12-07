@@ -103,3 +103,72 @@ func TestLaunchPresetStoresOnlyBoundedAllowlistedEnvLikeNative(t *testing.T) {
 		t.Fatalf("retained preset = %q", retained["resume.driver.claude"])
 	}
 }
+
+// Native run.rs associate_remembered_preset: after the foreground admission,
+// the session a start hook committed before the preset was recorded takes
+// it, only while the same binding is held by this launch owner.
+func TestAdmittedLaunchAssociatesTheHookCommittedSessionLikeNative(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:start"}
+	preset := &ports.LaunchPresetCapture{Executable: "claude", Model: new("opus"), Binding: bindingID1, Owner: owner}
+	read := func() string {
+		t.Helper()
+		var document string
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			metadata, err := tx.Identities().ReadMetadata(bindingOwnerID)
+			document = metadata["resume.launch"]
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return document
+	}
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().RecordLaunchPreset(bindingOwnerID, preset, false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorded := read()
+	associate := func(expected core.Binding, owner core.ProcessIncarnation, admitted ...core.Binding) string {
+		t.Helper()
+		var admission *core.Binding
+		if len(admitted) == 1 {
+			admission = &admitted[0]
+		}
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			return tx.Bindings().AssociateAdmittedLaunchPreset(expected, owner, admission)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return read()
+	}
+	expected := core.Binding{ID: bindingID1, IdentityID: bindingOwnerID}
+	// No launch owner holds the binding yet: nothing to associate.
+	if got := associate(expected, owner); got != recorded {
+		t.Fatalf("unheld binding associated: %s", got)
+	}
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running', last_transition='started',
+		runtime_pid=77, runtime_start_identity='ps-v1:child', observed_provider_session_id=?2,
+		launch_owner_pid=41, launch_owner_start_identity='ps-v1:start' WHERE id=?1`, bindingID1, savedResumeSession)
+	if got := associate(expected, core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:start"}); got != recorded {
+		t.Fatalf("another owner associated: %s", got)
+	}
+	if got := associate(core.Binding{ID: "7c57fcc9-96b1-4022-b071-870b81288814", IdentityID: bindingOwnerID}, owner); got != recorded {
+		t.Fatalf("another binding associated: %s", got)
+	}
+	// An admission's own session wins over the row's: an admitted key with
+	// another session is not the remembered one, so nothing associates.
+	other := expected
+	other.Session.ProviderSessionID = new("019a0000-0000-7000-8000-000000000009")
+	if got := associate(expected, owner, other); got != recorded {
+		t.Fatalf("another admitted session associated: %s", got)
+	}
+	want := strings.Replace(recorded, `"harness":null,"session":null`, `"harness":"claude","session":"`+savedResumeSession+`"`, 1)
+	if got := associate(expected, owner); got != want {
+		t.Fatalf("admitted association = %s, want %s", got, want)
+	}
+}

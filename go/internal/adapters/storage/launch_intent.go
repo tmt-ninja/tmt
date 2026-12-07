@@ -60,9 +60,11 @@ type storedLaunchIntent struct {
 func validLaunchIntent(in ports.LaunchIntent) bool {
 	// Native run_command/run.rs marks the exact resume pending for every
 	// resumed harness, Pi included (mark_resume_pending before the spawn).
+	// A fresh Antigravity launch is prepared on any host (native
+	// drivers/agy.rs prepare_launch has no host gate); its exact resume
+	// stays on tmux.
 	validDriver := in.Driver.Valid() || in.Driver == piDriver ||
-		in.Driver == agyDriver && (in.Expected.Server.Host == "tmux" ||
-			in.Resume == nil && in.Expected.Server.Host == "pty")
+		in.Driver == agyDriver && (in.Expected.Server.Host == "tmux" || in.Resume == nil)
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs

@@ -58,6 +58,12 @@ type BindingRepo interface {
 	// and no valid preset, forgets the launch preset (launch_preset::clear).
 	// remembered reports which branch ran.
 	RecordLaunchPreset(identity core.IdentityID, preset *LaunchPresetCapture, clear bool) (bool, error)
+	// AssociateAdmittedLaunchPreset is native run.rs
+	// associate_remembered_preset after the foreground admission: while this
+	// owner still holds the exact binding, its launch preset is tied to the
+	// session the admission committed, or with no admission the one the
+	// binding committed (a start hook can race the admission).
+	AssociateAdmittedLaunchPreset(expected core.Binding, owner core.ProcessIncarnation, admitted *core.Binding) error
 	// RetainLaunchPreset is native launch_preset::retain at a handoff
 	// (run.rs:473-484): the remembered session's matching preset is kept under
 	// its driver's key.
@@ -163,8 +169,10 @@ type IndependentSessionCommit struct {
 	Driver          core.DriverName
 	Mode            core.ResumeRuntimeMode
 	ProviderSession string
-	Refusal         *StartRefusalReason
-	ObservedAtMs    uint64
+	// Model is the model the start reported, kept in the driver state.
+	Model        *string
+	Refusal      *StartRefusalReason
+	ObservedAtMs uint64
 }
 
 type IndependentCodexLifecycle struct {

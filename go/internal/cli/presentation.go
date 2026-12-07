@@ -26,6 +26,18 @@ func publish(stdout, stderr io.Writer, report output.Report, asJSON bool) int {
 	if failure, ok := report.(*output.Failure); ok && !asJSON {
 		report = styledFailure{failure}
 	}
+	// A hook callback writes its diagnostics while it works and its stdout
+	// last (native execute), so its stderr comes first.
+	if first, ok := report.(interface{ HumanDiagnosticFirst(io.Writer) error }); ok && !asJSON {
+		if err := first.HumanDiagnosticFirst(stderr); err != nil {
+			_ = warn(stderr, "Could not write CLI output: "+err.Error())
+			return 1
+		}
+		if inner, ok := report.(hookLearningUnsaved); ok {
+			report = inner.Report
+		}
+		return output.Publish(stdout, stderr, report, asJSON)
+	}
 	status := output.Publish(stdout, stderr, report, asJSON)
 	if status == 0 && !asJSON {
 		if diagnostic, ok := report.(interface{ HumanDiagnostic(io.Writer) error }); ok {

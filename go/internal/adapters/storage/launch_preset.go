@@ -150,3 +150,24 @@ func (r bindingRows) associateCurrentLaunch(identity core.IdentityID, committed 
 	}
 	return r.AssociateLaunchPreset(identity, binding.ID, *binding.Session.LaunchOwner, committed)
 }
+
+// AssociateAdmittedLaunchPreset is native run.rs:1331-1376
+// associate_remembered_preset: the current row must be the same binding
+// still held by this launch owner; the admitted key's provider session, or
+// without an admission the one a start hook committed first, takes the
+// preset recorded by that owner, when it is the remembered session.
+func (r bindingRows) AssociateAdmittedLaunchPreset(expected core.Binding, owner core.ProcessIncarnation, admitted *core.Binding) error {
+	current, err := r.FindByIdentity(expected.IdentityID)
+	if err != nil || current == nil || current.ID != expected.ID || current.Session.LaunchOwner == nil ||
+		*current.Session.LaunchOwner != owner {
+		return err
+	}
+	committed := current.Session.ProviderSessionID
+	if admitted != nil {
+		committed = admitted.Session.ProviderSessionID
+	}
+	if committed == nil {
+		return nil
+	}
+	return r.AssociateLaunchPreset(expected.IdentityID, expected.ID, owner, committed)
+}

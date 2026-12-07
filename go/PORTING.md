@@ -448,9 +448,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `liveSubmitPlan` checks presence and the recorded runtime only, so a blank
     or approval-prompt Claude screen still receives the talk (paired
     `talk-blank`/`talk-approval` modes in `TestResumeMoveMatchesNative`,
-    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). `liveDriver`, used only by
-    the Go orch job advisory wake, still classifies the screen; that wake
-    has no native counterpart. Native pastes into a visible Claude approval
+    opt-in fakeclaude TMT_FAKE_CLAUDE_SCREEN). The screen-classifying
+    `liveDriver` and its job-style advisory wake are removed (go-3, 12-07):
+    no native counterpart. Native pastes into a visible Claude approval
     prompt on tmux; parity kept; candidate upstream safety fix.
     - [x] Flake fixed (go-3, 12-03): TestWorkspaceBuiltinRevivesPrivateSavedMember/go/tmux-saved
       failed twice in 12-02 full runs with WORKSPACE_RESTORE_UNAVAILABLE "database is
@@ -523,9 +523,11 @@ state that did not follow an end (not produced by Codex hooks today) is now
 a transition instead of a refusal.
 
 A job run wakes its owner through the API dispatch wake, as native job
-execution calls dispatch::wake_direct (e925ef772f). mcp_direct still uses
-the job-style advisory wake in orch_job_wake.go; decide whether to keep it
-(lead final gap review).
+execution calls dispatch::wake_direct (e925ef772f). MCP tmt_send does too
+(go-3, 12-07, lead decision): native mcp_command.rs:66-72 runs it as
+api::Request::Dispatch, whose wake is dispatch::wake_direct
+(api/dispatch.rs:119), so mcp_direct uses the API dispatch wake and the
+job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,
@@ -647,9 +649,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       locator is ambiguous. Native refreshes no external marker after a
       hook (provider_hook_command.rs refresh_pane_badge). Pair:
       TestClaudeCallbacksInHerdrPaneMatchNative (startup context, then a
-      nameless resume of the recorded session). Open: no Codex or Pi pair
-      in an external pane.
-    - [ ] A run with no --host in a herdr pane follows native
+      nameless resume of the recorded session). Codex, Pi and Agy are paired through
+      their herdr runs (go-3, 12-07: TestRunCodexInHerdrPaneMatchesNative,
+      TestRunPiInHerdrPaneMatchesNative, TestRunAgyInHerdrPaneMatchesNative;
+      start, prompt and stop callbacks compared, green in 47753615689).
+    - [x] A run with no --host in a herdr pane follows native
       Host::for_caller: prepareAgentRun asks the herdr caller once and
       launches as the explicit herdr run (TestRunInHerdrPaneMatchesNative
       'elected' outcome, CI-only). Native run_command/agent_name.rs naming
@@ -658,8 +662,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
       only on no_agent/not_ready, ended by a stop, a named agent, a lost
       binding or a dead owner or child; finish within 3 s reports only a
       cleanup failure). The TestAgentNaming* rows port native
-      agent_name/tests.rs. Open: the caller workspace event (CLI-34), and a
-      live pair on a herdr fixture that declares name-agent.
+      agent_name/tests.rs. Open: the caller workspace event (CLI-34). The
+      live naming pair is TestRunInHerdrPaneMatchesNative 'named' (go-3,
+      12-07: no host, a fixture declaring name-agent with no agent name;
+      the one name-agent request is compared as sent), green in
+      47753615689.
     - [x] `tmt run --host tmux NAME AGENT` inside a herdr pane: native
       run_command run_observed refuses an explicit host other than the
       caller's elected host ("The caller is not in the requested tmux host;
@@ -2190,7 +2197,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Handoff. Fresh Claude and Codex enrollment plus remembered Codex choice are wired. GO1-17 (11331ea458, 615e8e4b40) ported resume_mode, remember_channel, explicit `--channel`/`--no-channel` resume overrides and the remembered Claude resume preflight (`TestResumeChannelPolicyMatchesNative`). Fresh `run --channel` through the npm Codex launcher (native `codex/launch_process.rs` observe_selected, `codex_launcher.rs` layout with a node-named fake) is paired in `TestNpmCodexOptInChannelMatchesNative`. The remembered Claude channel resume pair (TypeScript parity `resumes a saved bound Claude identity with remembered channel=%s`) passes with the Claude start-model port (CLI-23 claude-model, db584807be).
 - [x] `CLI-24` Channel inspect and recover support exact binding IDs, named identities, and tmux and built-in pane targets. `TestChannelExactAbsentSelectorsDoNotCreateState` and `TestChannelInspectAndRecoverExactAbandonedGeneration` pin absent output, read-only inspection, generation refusal, exact removal, and repeat recovery.
   Handoff. Eleven private channel reports match Rust. The unchanged Claude acceptance is tracked in CLI-53. A name bound on an approved external host resolves through its driver like native target.rs resolve_identity, and an unavailable or unapproved driver gets native recipient_failure. Text in an approved host's target syntax resolves like native target.rs resolve's pane branch: `server`, `resolve-target`, then pane presence keyed by the host_servers record of the observed server. `TestChannelInspectExternalHostTargetMatchesNative` pairs these with native on the fixture driver (no tmux), including a pane ID that stays a name. A caller inside the external host takes the same path, since native Host::for_target carries no caller. A driver's error answer reads as native endpoint_failure (`Host driver <name>: <message>`), with the restore-access suggestion only for a named recipient. A drifted approved driver keeps its recorded syntax; a target in it reads native `Host driver <name> is not installed.` tmux and external targets reconcile like native reconcile_observed (touch when active, retire a lost temporary member, detach a lost or mismatched binding), with the paired test reading the rows back. A built-in member reconciles against its supervisor snapshot (see CLI-14). A driver's process and decode failures read as native HostError::Driver Display through `host.DriverFailure` (the one driver-failure type, refusals included): `Driver <d>: External command failed: Exit { code: Some(n), signal: None }` (also Timeout, OutputLimit, Spawn, Io, cleanup) and `Driver <d>: <DecodeError>`, paired as fx5/fx6. CallError::Untrusted is ported: an executable that changes after the driver opened makes externalDriver.run return a DriverFailure of kind DriverUntrusted (native driver_protocol/process.rs:208-214, Display 'Driver <d> is not trusted until it is approved again: the executable changed or is no longer private'), counted as nothing ran; TestExternalDiscoveryRefusesForeignAnswersAndExecutableDrift 'changed executable' pins it (native host/external/tests.rs a_changed_executable_is_not_run_until_approved_again; the row previously expected ErrDriverUnavailable). A change before open stays native's Unavailable. A driver killed by a signal reads as native CommandFailure::Exit { code: None, signal: Some(N) } (ports.Bounded.Signal from sys.WaitChildResult); the fx7 channel row and the fx4 check row pair a SIGTERM exit. A failed host_servers record is HostError::ServerIds 'Could not record the host server: <error>' through endpoint_failure (recordExternalServer, TestRecordExternalServerFailureIsNativeServerIdsDisplay). HostError::Process is not on these paths: native raises it only in host/nested.rs:29 (caller ancestry) and host/pty.rs:785, and external discovery maps process failures to HostError::Driver. Divergence for the final gap review (Ben decides): the ServerIds inner text is Go storage's error, not native StorageError Display; a driver answer that is not JSON reads with Go's encoding/json reason text, not serde's. HostError::Evidence for a server that is no longer the resolved one (native external/session.rs snapshot) reads 'Host driver <d>: the server is no longer the one this command resolved.' through DriverFailure kind DriverEvidence (TestExternalSnapshotOfAnotherServerIsEvidence); channel and check render it with the other driver failures (Go's encoding/json reason text is not serde's).
-- [ ] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
+- [x] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
   and exact saved-session or fresh re-entry. Native `run_command/pty.rs` argv,
   known startup exits, and committed readiness map to
   `TestPTYLaunchArgumentsMatchNativeReentry`,
@@ -2237,9 +2244,36 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   overlays the data root (cli/hook_launch.go, Codex channel
   run_foreground.go) so an isolated member's hooks stay on TMT_GO_HOME.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
-- [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
-  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only).
+- [x] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
+  Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), green on both arms since 47737122898.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  Open (go-3, in progress 12-07): native admit_foreground observes the
+  unreaped owned child once and admits Live (admit_launched),
+  UnreapedZombie (client_exit, ended) or Stopped (record_stopped_launch)
+  for every claimed driver, lease or not (admission.rs:61-62, :168-176,
+  :279-290). Go's launchForeground starts Wait at the spawn and polls for
+  Alive: an exited launch is recorded only for a fresh plain-direct
+  Claude/Codex/Agy (settleFreshReapedLaunch) and a resume (SettleResumeLaunch
+  BeforeAdmission, da1841c034); 17b52e9fe8 only drops the false warning.
+  Still open: a launch stopped before admission, and an exit before
+  admission on a channel launch (lease session), a fresh Pi, an npm
+  launcher or an Agy resume. Port: observe once before Wait and dispatch
+  the three states, with pairs for a fast-exit channel launch and a
+  Ctrl-Z-at-start managed launch. The Ctrl-Z-at-start pair is the Go proof
+  for typescript/test/e2e/run-harness.e2e.test.ts:1138 ('retains a child
+  stopped before admission as Unknown and refuses a duplicate launch'),
+  whose LD_PRELOAD sqlite-close-gate never loads in the CGO-free Go binary
+  (go-2's test-technique note).
+  Launch-pair audit (go-3, 12-07; driver x host, private pairs against
+  native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
+  (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
+  host: Claude and Codex callbacks (hook_builtin_*), Pi and Codex
+  (run_pty_test), Agy (run_agy_managed --host pty) and plain/basic
+  (run_pty_plain). herdr: only Claude launches and callbacks are paired (run_external:
+  run, plain program, resume, naming; TestClaudeCallbacksInHerdrPaneMatchNative).
+  Codex, Pi and Agy launches and callbacks are paired in herdr since
+  47753615689 (TestRun{Codex,Pi,Agy}InHerdrPaneMatchesNative); CLI-25 is
+  ticked. CLI-27 stays open only for the observe-before-wait port above.
   Plain programs and basic drivers landed on tmux (go-2, 12-02) and in a
   built-in member (go-2, 12-03); see the run checklist above.
   CLI stop checks the remembered session in the bound identity snapshot

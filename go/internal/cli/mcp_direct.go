@@ -3,14 +3,11 @@ package cli
 import (
 	"context"
 	"io"
-	"reflect"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/mcp"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -34,8 +31,12 @@ func (app application) callMCPDispatch(ctx context.Context, root home.Root, iden
 		value, fault := api.ReadDispatchReceipt(ctx, dispatcher, operation)
 		return mcpDirectResource(value, fault)
 	}
-	waker, ok := app.requests.(ports.AdvisoryWaker)
-	if !ok {
+	// Native mcp_command.rs:66-72 runs tmt_send as api::Request::Dispatch,
+	// whose first wake is dispatch::wake_direct (api/dispatch.rs:119): the
+	// same direct wake as the API, never a screen-gated advisory one.
+	store, stored := app.store.(*storage.Storage)
+	service, serviced := app.requests.(*storage.RequestService)
+	if !stored || !serviced {
 		return mcpUnavailable()
 	}
 	settings, err := loadSettings(root)
@@ -44,14 +45,12 @@ func (app application) callMCPDispatch(ctx context.Context, root home.Root, iden
 	}
 	retention := settings["exchange.retentionDays"].value.(uint64)
 	delay := time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond))
+	wake := app.apiDispatchDelivery(root).Wake
 	value, fault := api.CreateDirectDispatch(ctx, dispatcher, core.DirectDispatchInput{
 		OperationID: operation, RecipientID: tool.RecipientID, OriginatorID: identity.ID,
 		Message: tool.Message, RetentionDays: retention,
-	}, func(ctx context.Context, item core.DispatchItem, wake core.DirectDispatchWake) core.WakeState {
-		evidence := core.OrchJobRunWake{SenderName: wake.SenderName, Message: wake.Message}
-		return withAdvisoryWakeClaim(ctx, waker, item, func(proof core.AdvisoryWakeProof) core.WakeState {
-			return app.deliverDirectAdvisoryWake(ctx, root, waker, item, proof, evidence, delay)
-		})
+	}, func(ctx context.Context, item core.DispatchItem, direct core.DirectDispatchWake) core.WakeState {
+		return wake(ctx, store, service, item, direct, core.RequestDeliveryRequest, delay)
 	})
 	return mcpDirectResource(value, fault)
 }
@@ -61,42 +60,4 @@ func mcpDirectResource(value any, fault *api.Fault) output.Report {
 		return bindingFailure(fault.Code, fault.Message, 1)
 	}
 	return mcpDirectReport{body: value}
-}
-
-func (app application) deliverDirectAdvisoryWake(ctx context.Context, root home.Root, waker ports.AdvisoryWaker,
-	item core.DispatchItem, proof core.AdvisoryWakeProof, wake core.OrchJobRunWake, delay time.Duration,
-) core.WakeState {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
-	defer cancel()
-	recipient, binding, err := app.sendNowRecipient(ctx, item.RecipientID)
-	if err != nil || recipient == nil || binding == nil {
-		return core.WakeUnavailable
-	}
-	if binding.Server.Host == "tmux" {
-		return app.deliverJobAdvisoryWake(ctx, root, waker, item, proof, wake, delay)
-	}
-	// Non-tmux delivery adapters reverify the exact target under their own
-	// channel and before-submit fences.
-	current, currentBinding, err := app.sendNowRecipient(ctx, item.RecipientID)
-	if err != nil || current == nil || *current != *recipient || !reflect.DeepEqual(currentBinding, binding) {
-		return core.WakeUnavailable
-	}
-	if eligible, err := waker.AdvisoryWakeEligible(ctx, proof); err != nil || !eligible || ctx.Err() != nil {
-		return core.WakeUnavailable
-	}
-	notice := jobWakeNotice(item, wake)
-	var outcome ports.DeliveryOutcome
-	if binding.Server.Host == "pty" {
-		outcome, err = pty.DeliverMember(ctx, root, *recipient, *binding, notice, delay)
-	} else {
-		outcome, err = host.DeliverExternal(ctx, root, process.Runner{}, *recipient, *binding, notice, delay)
-	}
-	switch {
-	case outcome == ports.DeliveryDelivered && err == nil:
-		return core.WakeSent
-	case outcome == ports.DeliveryNotStarted:
-		return core.WakeUnavailable
-	default:
-		return core.WakeUncertain
-	}
 }

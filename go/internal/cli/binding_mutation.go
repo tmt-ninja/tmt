@@ -304,6 +304,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if failure != nil && created {
 			failure = b.settleCreation(ctx, original, failure)
 		}
+		entry.created = failure == nil && created
 	}()
 	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
@@ -1358,6 +1359,39 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			}
 			return warnRunningTerminals(w, left)
 		}}}
+}
+
+// retireFailedAutoLaunch is native binding::retire_failed_auto_launch
+// (binding/operations.rs:1513-1550): a spawn failed before any child
+// existed, so only this exact unchanged temporary automatic identity is
+// retired with its binding (end_captured_binding, FailedAutomatic), never a
+// replacement or a saved identity. A changed or saved entry is left alone;
+// unknown host evidence refuses.
+func (b bindingCLI) retireFailedAutoLaunch(ctx context.Context, entry bindingEntry) error {
+	if entry.identity == nil || entry.binding == nil {
+		return nil
+	}
+	var current bindingEntry
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByID(entry.identity.ID)
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		current = bindingEntry{identity: identity, binding: binding}
+		return err
+	}); err != nil {
+		return err
+	}
+	if current.identity == nil || current.identity.Lifetime != core.LifetimeTemporary || !current.identity.AutoNamed ||
+		current.binding == nil || !reflect.DeepEqual(*current.binding, *entry.binding) {
+		return nil
+	}
+	state, _ := core.EvaluateBinding(*current.identity, current.binding, b.recordedProbe(ctx, *current.binding))
+	if state == core.BindingUnknown {
+		return errors.New("the failed launch's host could not be observed")
+	}
+	return b.retireIdentity(ctx, *current.identity, current.binding, state == core.BindingActive)
 }
 
 // retireIdentity uses the same exact binding writer for CLI removal and an
