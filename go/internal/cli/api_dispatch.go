@@ -149,7 +149,12 @@ func (app application) wakeAPICaptured(ctx context.Context, root home.Root, serv
 
 func (app application) deliverAPIWake(ctx context.Context, root home.Root, item core.DispatchItem, delay time.Duration,
 	passthrough bool, read func(context.Context) (string, bool)) core.WakeState {
-	state, _ := app.deliverAPIWakeChecked(ctx, root, item, delay, passthrough, read)
+	// Native's non-released wakes map a send error to Unavailable
+	// (delivery.rs:174-185); only the captured release keeps its claim.
+	state, err := app.deliverAPIWakeChecked(ctx, root, item, delay, passthrough, read)
+	if err != nil {
+		return core.WakeUnavailable
+	}
 	return state
 }
 

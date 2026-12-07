@@ -53,6 +53,12 @@ func TestCapturedDispatchWakeKeepsItsClaimOnARecipientReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := application{store: failingRecipientStore{}}
+	// The advisory and passthrough wakes keep native's Unavailable for the
+	// same failed read (delivery.rs:174-185), so they settle.
+	if state := app.deliverAPIWake(ctx, root, core.DispatchItem{RequestID: id, RecipientID: recipient.ID}, 0, false,
+		func(context.Context) (string, bool) { t.Fatal("read after a failed recipient read"); return "", false }); state != core.WakeUnavailable {
+		t.Fatalf("advisory wake after a failed recipient read = %s, want unavailable", state)
+	}
 	state := app.wakeAPICaptured(ctx, root, service, core.DispatchItem{RequestID: id, RecipientID: recipient.ID}, 0)
 	if state != core.WakeClaimed {
 		t.Fatalf("captured wake after a failed recipient read = %s, want claimed", state)
