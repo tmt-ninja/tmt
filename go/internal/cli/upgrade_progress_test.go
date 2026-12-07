@@ -77,7 +77,10 @@ func TestUpgradeProgressJoinsLiveRendererAndRestoresCursor(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		var out bytes.Buffer
 		progress := newUpgradeProgress(&out, false)
-		progress.view = clistyle.NewProgress("Upgrading "+flavor.Binary, true)
+		// A live region redraws only on a terminal of known height that fits
+		// it; a buffer has no height, so the test gives it one.
+		progress.region.Live = true
+		progress.rows = func() int { return 40 }
 		progress.animate = true
 		progress.observe(release.NativeProgress{Kind: "selected", Version: "1.2.3", ArchiveBytes: 4})
 		progress.settle(failed, false)
@@ -99,7 +102,9 @@ func TestExtensionUpgradeProgressClosesSharedLiveRegion(t *testing.T) {
 	var out bytes.Buffer
 	p := newExtensionUpgradeProgress(&out, false)
 	p.region.Live, p.animate = true, true
-	// The region redraws only on a terminal of known height; a buffer has none.
+	// A live region redraws only on a terminal of known height that fits it
+	// (native Live::layout); a buffer has no height, so without this the
+	// region would append plain rows and the repaint below would not happen.
 	p.rows = func() int { return 40 }
 	for _, product := range []string{"ops", "digest"} {
 		p.observeExtension(extensionProgressRecord{Product: product, Event: extensionProgressEvent{Kind: "verifying"}})
@@ -157,4 +162,47 @@ func TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows(t *testing.T) 
 		t.Fatalf("a shrunken terminal still redraws: %q", frame)
 	}
 	p.close()
+}
+
+// The Core block is drawn through the same region as every other block, as
+// native's InstallProgress::new makes a Screen of its own (native_progress.rs
+// :239-242), so it gets the same layouts (tmt-cli-style progress.rs layout
+// :419-431): four lines redrawn in place when they fit in rows-1, one row
+// redrawn in place when only that fits, and plain appended rows with no
+// cursor movement when not even that fits or the height is unknown.
+func TestCoreUpgradeProgressFitsAShortTerminal(t *testing.T) {
+	run := func(rows int) string {
+		var out bytes.Buffer
+		p := newUpgradeProgress(&out, false)
+		p.region.Live = true
+		p.rows = func() int { return rows }
+		for _, event := range []release.NativeProgress{
+			{Kind: "selected", Version: "1.2.3", ArchiveBytes: 4},
+			{Kind: "downloaded"},
+			{Kind: "verifying"},
+			{Kind: "verified"},
+			{Kind: "activating"},
+		} {
+			p.observe(event)
+		}
+		p.settle(false, false)
+		return out.String()
+	}
+	title := "Upgrading " + flavor.Binary + " 1.2.3"
+	for _, rows := range []int{1, 0} {
+		text := run(rows)
+		if strings.Contains(text, "\x1b[") || strings.Count(text, title) != strings.Count(text, "\n") ||
+			!strings.Contains(text, "release and bundled skills ready") {
+			t.Errorf("%d rows: the Core block does not append plain rows: %q", rows, text)
+		}
+	}
+	// Four rows leave three for the region: one row, redrawn in place.
+	if text := run(4); strings.Contains(text, "\x1b[4A") || !strings.Contains(text, "\x1b[1A") ||
+		strings.Count(text, title) != strings.Count(text, "\n") {
+		t.Errorf("4 rows: the Core block is not one row redrawn in place: %q", text)
+	}
+	// A terminal that fits the block redraws its four lines in place.
+	if text := run(24); !strings.Contains(text, "\x1b[4A") || strings.Contains(text, "\x1b[1A") {
+		t.Errorf("24 rows: the Core block is not redrawn in place: %q", text)
+	}
 }

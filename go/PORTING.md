@@ -7344,10 +7344,13 @@ both runtimes after receiving sync was added.
   `TestTallRegionKeepsTheFullBlocks`,
   `TestRegionTooShortOrOfUnknownHeightAppends`; the first and third fail
   with the layouts or the rank switched off. In `cli`,
-  `TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows`. Not
-  ported: the single Core block (`clistyle.Progress.Write`) still moves up
-  its own four lines without a height, where native draws every block
-  through Live; and `note()`, which has no production caller on native.
+  `TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows`. The
+  single Core block is drawn through the same region, as native's
+  `InstallProgress::new` makes a Screen of its own (:239-242); it had the
+  same defect on a short terminal
+  (`TestCoreUpgradeProgressFitsAShortTerminal`, seen failing first). Two
+  existing tests give the region a height in their setup, since a buffer
+  has none. Not ported: `note()`, which has no production caller on native.
   Open until a run is green; no pair exists for the screen.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
