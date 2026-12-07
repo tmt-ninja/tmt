@@ -3753,6 +3753,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   and publish the sorted replacement. Go also requires the checked
   declaration's stored JSON bytes to match, so a concurrent
   formatting-only rewrite can refuse a renewal native would accept.
+  - [ ] Divergence for the final gap review (Ben decides): that byte match
+    is stricter than native's typed comparison.
   `TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock` pins removal,
   replacement and contention without a registry write.
   `TestFirstPartyRenewalRegistryMatchesNative` compares the typed durable
@@ -4451,7 +4453,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   retains its silent acquisition path. `TestGuidedSetupProgressSettlesBeforeProductRows`
   pins event order, warning and failure settlement, dependency skips,
   interruption, and quiet JSON. Handoff: go-1/cli41b-wip, hosted gate pending.
-- [ ] `CLI-48e late occupancy`. Native guided setup passes
+- [x] `CLI-48e late occupancy`. Matches native (12-07): nothing to port.
+  Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
   An installation appearing before the ordinary installer's own
   observation may be upgraded. The Go guided writer uses ordinary
