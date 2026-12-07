@@ -3244,6 +3244,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
     Stop` rows and the two claude-channel `resumed channel` rows need.
+- [ ] `CLI-29` Open, no code (go-3 reading of integration run 47930377158,
+  12-08): an independent Claude prompt can admit the session and then answer
+  nothing, silently, in three shapes native does not have. Native admits and
+  observes the prompt in one writer (`provider_hook_command.rs`
+  `commit_main_event_turn_with` :2804-2960); Go admits in one commit
+  (`admitIndependentHookKey`, `cli/hook_context.go`) and renders and commits
+  the prompt after it, so these return an empty answer with exit 0 and an
+  empty stderr although the session is already recorded: the re-read after
+  `AdoptInitialSession` gives no snapshot or another binding; the first read
+  of `commitManagedPrompt` gives no snapshot (binding not equal, selection,
+  mode, binding not active on the probe); `ObserveDigestPrompt` returns
+  false. All three are deterministic on the pair's fixture and none is known
+  to have fired; the pair's failure message now tells them from a dropped
+  extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
