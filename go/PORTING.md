@@ -4520,6 +4520,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     version differs or the selection was explicit. A same-version move to
     the current layout draws none (`TestUpgradeProgressFollowsNativeShowProgress`;
     no native pair, it needs a managed upgrade).
+  - OPEN PROOF, the upgrade progress SCREEN (go-4, 12-08; native
+    `native_progress.rs` :15-368, Go `upgrade_progress.go`). No test drives
+    it on both arms. Go's units hold expected frames written into the test:
+    `TestUpgradeProgressMatchesNativePlainFrames` runs no native arm despite
+    its name, like the other three tests of `upgrade_progress_test.go`, the
+    frame constants of `extension_upgrade_parent_test.go` and the guided
+    block of `setup_guided_outcomes_test.go`. Native's `presentation_tests`
+    and `screen_tests` run native alone. The pairs that run both arms
+    compare documents, final text and refusals. The wire protocol between
+    worker and parent is equal by a line-for-line read (the `child` module
+    against `extension_upgrade_progress.go`); the screen was not read, a
+    read would close nothing. One open line per state:
+    - [ ] plain frames of one product's successful step sequence;
+    - [ ] ranked blocks for several products;
+    - [ ] a note printed above running blocks;
+    - [ ] settle without a warning, and with one;
+    - [ ] a failure shown on its step;
+    - [ ] an interrupt closing the blocks still running;
+    - [ ] the cursor hidden and restored once (pty);
+    - [ ] short-terminal compaction and shrink (pty).
   - The rename, compaction and integration workers run whenever the upgrade
     has not failed, also when an interrupt arrives during them
     (`native_upgrade_command.rs::finish`); the extension phase reports it.
