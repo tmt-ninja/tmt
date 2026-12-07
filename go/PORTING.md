@@ -2132,7 +2132,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   status reads keep the probe, as native `delivery::status`), so a
   recipient whose rows cannot be read while its server lives is refused
   before anything is stored, as `resolve_identity` :147-153; Go used to go
-  on, store the request, claim its wake and fail at the send. Units:
+  on, store the request, claim its wake and then, by the recipient's
+  session, fail at the send with its own sentence, hand the paste to the
+  binding's own re-proof, or (a reading, not proven) deliver through a
+  Codex or Claude channel that does not observe the pane. Units:
   `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`,
   `TestTalkResolutionRefusesWhatItCannotObserve`. Open, owner go-2: (a)
   refusals of Go's parser that native's does not make keep Go's fixed
@@ -2142,12 +2145,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   tmux client talk's resolution proves nothing and goes on
   (`TestTalkResolutionWithoutATmuxClientProvesNothing`); native has no such
   state; (c) native's window-index refusal (:125-127) has no counterpart
-  on this path, whose listing does not read the window; (d) a raw pane
-  target (`talk_direct.go` resolveDirectTalkPane) refuses with Go's
-  sentence in five places where native answers the host error's text or
-  treats the pane as unbound (`target.rs` resolve :94-112, pane_presence
-  `observation.rs` :217-257); native's paste for the Pane route is not
-  read; (e) the both-arm hidden-socket pair has had no run.
+  on this path, whose listing does not read the window; (d) native routes
+  a marked unbound raw pane as unbound up to the stored request
+  (`target.rs` resolve :94-112, pane_presence `observation.rs` :217-257,
+  `preparation.rs` :265); Go refuses first with its own sentence
+  (`talk_direct.go` resolveDirectTalkPane, five places, two of them a
+  marker without a binding row and a binding that is not active after the
+  reconcile); the paste for the Pane route is unread; a native-arm pair
+  decides;
+  (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
