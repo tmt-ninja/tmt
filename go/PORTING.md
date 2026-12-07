@@ -2064,10 +2064,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the cli `driftEligible` table, checked after a successful human command on
   a terminal stdin and stderr. `TestInspectLocalDriftMatchesNativeReadOnlyScan`
   and `TestDriftEligibilityMatchesNative` pin them; the unchanged
-  `skill-reminder.e2e.test.ts` case is the native pair. Open: native also
-  presents drift after `extension install|upgrade|rm` (ExtensionInstall
-  reaches the normal postamble), but Go dispatches those before root
-  resolution in execute, so they print no drift warning yet.
+  `skill-reminder.e2e.test.ts` case is the native pair. `extension
+  install|upgrade|rm` are native ExtensionInstall and reach the same
+  postamble; Go dispatches them before root resolution, so their return
+  passes through `presentPostamble` (cli.go), which only reads the root
+  from the environment. Drift after them is pinned by the table unit only:
+  the private pair has no terminal.
 - Listing with an unreachable recorded server: native `Tmux::probe`
   (tmux/mod.rs:644-654) turns a failed scoped probe into an error only for
   a cleanup failure or a denied socket; otherwise the recorded server is
@@ -2170,8 +2172,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   pair of Go and native on one root (same hint, same silence, same bytes).
   The only TypeScript case with the hint, `native/herdr.test.ts` 'binds,
   lists, renames, unbinds and removes identities, and loses them with the
-  server', needs a real Herdr and the pre-#1082 build. Open: the same
-  `extension install|upgrade|rm` gap as the drift line above.
+  server', needs a real Herdr and the pre-#1082 build. `extension
+  install|upgrade|rm` show the hint through `presentPostamble`, whatever
+  their status; the pair's rows are a removal of nothing, an upgrade of a
+  product that is not installed and a local-archive install, each silent
+  the second time. Outside a Herdr pane the postamble writes nothing
+  (native `skill_reminder.rs` present_driver_hint returns before its paths
+  are discovered, :166-177).
+  - [ ] Open, for go-4: on f6a43f7e7e the merged Go build's `extension rm`
+    and `extension upgrade` of a product that is not installed create
+    `TMT_HOME` with `skill-install.lock` and `skill-owners.json` when the
+    root did not exist (seen with and without the postamble). Whether
+    native creates its root there is not observed.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
@@ -6701,12 +6713,10 @@ From the full-sweep inventory on #6938 (go-5, static read of base `dea4487b03`;
 comments 7475268989, 7475269447 and 7475270071). Each row is open until a
 paired row or a port closes it.
 
-- [ ] Herdr-driver hint cadence (go-2). Native `adapters/src/hint_cadence.rs:20`
-  `due_today` records in `hints.json` when an optional hint was last shown, and
-  its only caller, `cli/src/skill_reminder.rs:174-187`, shows the herdr-driver
-  hint at most once a day for each place. Neither `hints.json` nor
-  `herdr-driver` occurs in `go/`, and `skill-reminder.e2e.test.ts` has no case
-  on Go.
+- [x] Herdr-driver hint cadence (go-2). Ported and paired before this
+  inventory's base was read again: see "Herdr driver hint" above
+  (`runtime.HintDueToday`, `cli/driver_hint.go`,
+  `TestHerdrDriverHintCadenceIsSharedWithNative`).
 - [ ] JavaScript number rules for editable JSON, read side (go-5). Native
   `adapters/src/json_document.rs:6` `parse` normalises every number the way
   `JSON.parse` and `JSON.stringify` do (whole values become integers,

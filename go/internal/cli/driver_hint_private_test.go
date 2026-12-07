@@ -5,14 +5,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -56,12 +59,59 @@ func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
 			t.Fatalf("Go writer and reader lacks %q:\n%s", want, got)
 		}
 	}
+	if extensionPostambleRows() {
+		// Install, upgrade and rm return before the root is resolved and
+		// still reach native main.rs:206-214's postamble: the hint follows
+		// a refusal and a successful local install, once for each pane.
+		for _, want := range []string{"ext-rm=" + hint + " (last, status ", "ext-rm-repeat=silent", "ext-upgrade=" + hint + " (last, status 1)",
+			"ext-refusals-left-prefix=absent", "ext-install=" + hint + " (last, status 0)", "ext-install-repeat=silent (status 0)"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("Go writer and reader lacks %q:\n%s", want, got)
+			}
+		}
+	}
 	for name, outcome := range results {
 		if outcome != got {
 			t.Fatalf("%s\n%s\ngo->go\n%s", name, outcome, got)
 		}
 	}
+	// Outside a Herdr pane the postamble writes nothing: no hints.json in
+	// either root. Whether the command itself creates its root is its own
+	// behaviour, not the hint's (on f6a43f7e7e the merged Go build already
+	// creates TMT_HOME for rm and upgrade without this postamble); it is
+	// printed for each arm, not asserted here.
+	for name, executable := range executables {
+		world := t.TempDir()
+		nativeRoot, goRoot := filepath.Join(world, "absent-native"), filepath.Join(world, "absent-go")
+		for _, args := range [][]string{{"extension", "rm", "ops"}, {"extension", "upgrade", "ops"}} {
+			cmd := exec.CommandContext(ctx, executable, append(args, "--prefix", filepath.Join(world, "prefix"), "--yes")...)
+			cmd.Env = clitest.RequireEnvironment(t, []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+				"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + clitest.ToolPath})
+			cmd.Dir = world
+			out, _ := clitest.CombinedOutput(cmd)
+			if strings.Contains(string(out), "Herdr panes need") {
+				t.Errorf("%s %v hinted outside a Herdr pane: %s", name, args, out)
+			}
+			for _, root := range []string{nativeRoot, goRoot} {
+				if _, err := os.Lstat(filepath.Join(root, "hints.json")); !os.IsNotExist(err) {
+					t.Errorf("%s %v recorded a hint in %s outside a Herdr pane: %v", name, args, root, err)
+				}
+				var entries []string
+				if listed, err := os.ReadDir(root); err == nil {
+					for _, entry := range listed {
+						entries = append(entries, entry.Name())
+					}
+					fmt.Fprintf(os.Stdout, "EXTENSION_COMMAND_ROOT %s %s created %s: [%s]\n", name, strings.Join(args, " "),
+						filepath.Base(root), strings.Join(entries, " "))
+				}
+			}
+		}
+	}
 }
+
+// extensionPostambleRows: the extension installation rows need the merged
+// build's shared installation targets (as extension_human_parity_test.go).
+func extensionPostambleRows() bool { return flavor.NativeCompatible && !flavor.Trial }
 
 func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader string) string {
 	t.Helper()
@@ -125,6 +175,33 @@ func herdrDriverHintOutcome(t *testing.T, ctx context.Context, writer, reader st
 	// A command that succeeds and one that fails both end with the hint.
 	add("success", run(writer, "w1:p4", nil, "ls"))
 	add("extension", run(writer, "w1:p5", nil, "extension", "ls"))
+	if extensionPostambleRows() {
+		prefix := filepath.Join(world, "prefix")
+		rm := []string{"extension", "rm", "ops", "--prefix", prefix, "--yes"}
+		add("ext-rm", run(writer, "w1:p6", nil, rm...))
+		add("ext-rm-repeat", run(writer, "w1:p6", nil, rm...))
+		add("ext-upgrade", run(writer, "w1:p7", nil, "extension", "upgrade", "ops", "--prefix", prefix, "--yes"))
+		left := "absent"
+		if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
+			left = "present"
+		}
+		add("ext-refusals-left-prefix", left)
+		target, ok := release.NativeTarget(goruntime.GOOS, goruntime.GOARCH)
+		if !ok {
+			t.Fatal("unsupported archive target")
+		}
+		name := "tmt-ops-" + target + ".tar.gz"
+		manifest, archive := privateExtensionArchive(t, "ops", name, target, "1.2.3-alpha.4", "", nil)
+		manifestPath, archivePath := filepath.Join(world, "manifest.json"), filepath.Join(world, name)
+		for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		install := []string{"extension", "install", "ops", "--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath, "--yes"}
+		add("ext-install", run(writer, "w1:p8", nil, install...))
+		add("ext-install-repeat", run(writer, "w1:p8", nil, install...))
+	}
 	before := record()
 	add("writer-record", before)
 	same := run(reader, "w1:p1", nil, "whoami")
