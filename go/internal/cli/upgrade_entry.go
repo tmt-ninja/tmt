@@ -59,16 +59,24 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if refusal := platformRefusal("NATIVE_INSTALL_UNSUPPORTED"); refusal != nil {
 		return publish(stdout, stderr, refusal, invocation.json)
 	}
-	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
-		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
+	// Native warns before it inspects anything, in every output mode.
+	if invocation.has("allow-schema-ahead") {
+		if _, err := fmt.Fprintln(stderr, "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up."); err != nil {
+			return 1
+		}
 	}
 	readInstallation := install.ReadNativeInstallation
 	if flavor.NativeCompatible {
 		readInstallation = install.InspectNativeInstallation
 	}
+	// Native prepare_upgrade inspects the installation first, so an unmanaged
+	// executable is refused as such whatever channel was asked for.
 	current, err := readInstallation(app.hookFlusherExecutable)
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
+	}
+	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
+		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
 	}
 	if invocation.has("to") && exact == "" {
 		return publish(stdout, stderr, failedUpgrade(errors.New("Select a valid exact version or unpin, not both.")), invocation.json)

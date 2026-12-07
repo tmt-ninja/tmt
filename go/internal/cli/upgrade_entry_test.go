@@ -424,8 +424,20 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 		{"upgrade", "--channel", "pr01", "--json"},
 		{"upgrade", "--channel", "pr2147483648", "--json"},
 		{"upgrade", "--channel", "PR2", "--json"},
+		// An unmanaged executable is refused as such whatever was selected,
+		// after the schema-ahead warning on stderr.
+		{"upgrade", "--channel", "pr5", "--json"},
+		{"upgrade", "--allow-schema-ahead", "--json"},
+		{"upgrade", "--channel", "pr5", "--allow-schema-ahead", "--json"},
+		{"upgrade", "--channel", "stable", "--json"},
+		{"upgrade", "--channel", "alpha", "--json"},
+		{"upgrade", "--to", "5.0.0", "--json"},
+		{"upgrade", "--to", "not-a-version", "--json"},
+		{"upgrade", "--unpin", "--json"},
+		{"upgrade", "--yes", "--json"},
+		{"update", "--unpin", "--json"},
 	} {
-		t.Run(argv[0]+"/"+argv[1], func(t *testing.T) {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
 			root := t.TempDir()
 			// Unmanaged and syntactically invalid invocations stop before release
 			// discovery. A loopback-only proxy also fences any regression.
@@ -439,14 +451,14 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 			expected, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 				Path: oracle, Args: argv, Dir: root, Env: env, Timeout: 8 * time.Second, MaxOut: 128 << 10,
 			})
-			if err != nil || expected.ExitCode != 1 || len(expected.Stderr) != 0 {
+			if err != nil || expected.ExitCode != 1 {
 				t.Fatalf("native upgrade response = %+v (%v)", expected, err)
 			}
 			var out, diagnostics bytes.Buffer
 			app := application{hookFlusherExecutable: filepath.Join(root, "unmanaged")}
 			status := app.run(t.Context(), argv, &out, &diagnostics)
-			if status != 1 || diagnostics.Len() != 0 {
-				t.Fatalf("Go exit %d, stderr %q, stdout %q", status, diagnostics.String(), out.String())
+			if status != 1 || diagnostics.String() != string(expected.Stderr) {
+				t.Fatalf("Go exit %d, stderr %q (native %q), stdout %q", status, diagnostics.String(), expected.Stderr, out.String())
 			}
 			var got, want map[string]any
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
@@ -735,26 +747,42 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 	}
 }
 
+// A PR upgrade reads no metadata, acquires nothing and starts no child. An
+// unmanaged executable is refused as such first, after the schema-ahead
+// warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
-	app := application{
-		hookFlusherExecutable: filepath.Join(t.TempDir(), "absent"),
-		upgradeSource: fixtureCoreUpgradeSource{
-			metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
-			acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
-		},
-		upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
-			panic("dormant PR upgrade started a child")
-		}),
+	const warning = "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up.\n"
+	run := func(t *testing.T, executable, want, wantStderr string) {
+		t.Helper()
+		app := application{
+			hookFlusherExecutable: executable,
+			upgradeSource: fixtureCoreUpgradeSource{
+				metadata: func() (release.NativeUpgradeMetadata, error) { panic("dormant PR upgrade read metadata") },
+				acquire:  func() (release.NativeCandidate, error) { panic("dormant PR upgrade acquired a payload") },
+			},
+			upgradeRunner: extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				panic("dormant PR upgrade started a child")
+			}),
+		}
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), []string{"upgrade", "--channel", "pr42", "--allow-schema-ahead", "--yes", "--json"}, &stdout, &stderr)
+		if flavor.Trial {
+			want, wantStderr = "NATIVE_UPGRADE_TRIAL_REFUSED", ""
+		}
+		if status != 1 || stderr.String() != wantStderr || !strings.Contains(stdout.String(), want) {
+			t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+		}
 	}
-	var stdout, stderr bytes.Buffer
-	status := app.run(t.Context(), []string{"upgrade", "--channel", "pr42", "--allow-schema-ahead", "--yes", "--json"}, &stdout, &stderr)
-	want := "Native PR upgrade admission is unavailable."
-	if flavor.Trial {
-		want = "NATIVE_UPGRADE_TRIAL_REFUSED"
+	run(t, filepath.Join(t.TempDir(), "absent"), "This executable is not a managed native installation.", warning)
+	if !flavor.NativeCompatible || flavor.Trial {
+		return
 	}
-	if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), want) {
-		t.Fatalf("PR public guard exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	launcher := writeExtensionPlanRelease(t, filepath.Join(prefix, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	run(t, launcher, "Native PR upgrade admission is unavailable.", warning)
 }
 
 func TestNativeSchemaExport(t *testing.T) {
