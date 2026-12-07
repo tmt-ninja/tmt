@@ -848,6 +848,10 @@ jobs:
                   ("test/native/storage-fixture.test.ts", "retains every historical input and independent reference"),
                   ("test/native/storage-fixture.test.ts", "rejects invalid versions and refuses to overwrite an existing database"),
                   ("test/native/answer.test.ts", "lists what waits on you and answers it without a receipt"),
+                  ("test/native/cli.test.ts", "gives scoped corrective usage for a rejected placement option in both output modes"),
+                  ("test/native/cli.test.ts", "keeps diagnostic mode out of literal values and honors later real flags"),
+                  ("test/native/binding.test.ts", "runs pane preflight before malformed config or invalid names and leaves no effects"),
+                  ("test/native/binding.test.ts", "reports the legacy add order before probing or opening storage"),
               ],
               "e2e": [
                   ("test/e2e/performance-baseline.e2e.test.ts", "measures fresh CLI processes against observable output, state, and tmux fan-out"),
@@ -1129,6 +1133,10 @@ jobs:
                   ("test/e2e/durable-talk.e2e.test.ts", "returns the exact structured unicode response body"),
                   ("test/e2e/durable-talk.e2e.test.ts", "correlates same-pane concurrent replies when the fast reply commits first (held close: false)"),
                   ("test/e2e/durable-talk.e2e.test.ts", "correlates same-pane concurrent replies when the fast reply commits first (held close: true)"),
+                  ("test/e2e/discovery.e2e.test.ts", "hints after a real temporary bind but not after repeats, promotion or JSON"),
+                  ("test/e2e/discovery.e2e.test.ts", "names a newly saved binding without offering to save it again"),
+                  ("test/e2e/binding-reconciliation.e2e.test.ts", "keeps scoped reads constant and batches global discovery in a mostly unbound server"),
+                  ("test/e2e/check-routing.e2e.test.ts", "reports typed storage denial after bound-caller preflight without launching or rebinding"),
               ],
           }
           project = "/workspace/typescript"
