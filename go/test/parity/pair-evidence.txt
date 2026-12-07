@@ -10,3 +10,4 @@
 ./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
 ./internal/cli TestListPaintsDriverAddressesLikeNative
 ./internal/cli TestConfigReadNumberFormsOnBothArms
+./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
