@@ -383,6 +383,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     session with the handoff, preferred claude, codex retained, the same
     stderr) and the same switch over a live recorded runtime (RUNTIME_CONFLICT
     5 with the --move remedy, nothing changed).
+  - The generated `resume --new` and unrecorded `resume --driver` relaunches
+    keep the registered or replayed executable and accept the child
+    environment from `providers.toml`. Native `run.rs:325-354` gates command
+    and argument overrides on `resume.is_none()`. The provider-file rows in
+    both resume pairs pin the child environment, handoff and unused override.
   - Handoff (go-2, parked 12-01 09:00 JST), open GO1-15 steps in order:
     (1) Landed (go-2, 12-01 night): `resume --driver D` when D has no
     remembered record relaunches bare D with the handoff (native

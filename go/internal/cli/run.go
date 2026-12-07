@@ -330,11 +330,14 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	if inv.options["host"] == "" && hosts.outside != nil && hosts.outside() {
 		return runPlan{builtin: true}, nil
 	}
-	// Native run.rs: a new launch of a known provider takes its command and
-	// child environment from providers.toml; the driver stays the one the
-	// typed command selected.
+	// Native run.rs applies the file command only outside a resume.
+	// The child environment applies to both.
 	provider := filepath.Base(inv.operands[1])
-	command, args, fileCommand := providers.ApplyCommand(provider, inv.operands[1], inv.operands[2:])
+	command, args := inv.operands[1], inv.operands[2:]
+	fileCommand := false
+	if len(inv.path) == 0 || inv.path[0] != "resume" {
+		command, args, fileCommand = providers.ApplyCommand(provider, command, args)
+	}
 	fileEnv := providers.ChildEnvironment(provider)
 	if inv.has("channel") && providerEnvChangesChild(fileEnv, invoke.LookupEnv) {
 		return runPlan{}, providerEnvChannelRefused()
