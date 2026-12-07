@@ -3303,6 +3303,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (api package, hosted CI only). Its first run found Go's job wake
   needing a live provider driver; a job run now uses the API dispatch
   wake, like native dispatch::wake_direct.
+  The API configuration pair covers native
+  `consent_stale_snapshot_and_corrupt_digest_cannot_save`'s roster-only
+  case. An unchanged configuration revision does not validate a stale
+  approval, the refusal leaves the cursor and plan inventory intact, and
+  renewed consent publishes one exact plan. Remaining paired CLI evidence:
+  filtered job-list continuation and cursor-scope refusal
+  (`orchestration/jobs/read.rs:75-92,163-175`), plus exclusive continuation
+  for retained talks and directional routes (`orchestration/talks.rs:53-66,111,210-212`).
+  The Go adapter tests already cover those cursor rules in isolation.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
   Method: each TS case is ported 1:1 as a paired native/Go test named after it
   (`internal/cli/workspace_show_parity_test.go`). The fake tmux tripwire comes
