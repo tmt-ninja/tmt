@@ -29,6 +29,15 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
+	// markerRead is set by a caller that read the target pane's marker in
+	// the target's own observation and refuses any marker it has no orphan
+	// claim for: then a nil orphan means the pane carries no marker. The
+	// tmux bind and the guarded adds do; the remembered bind and the
+	// built-in run do not.
+	markerRead bool
+	// createdSaved is set when --save created the named identity before the
+	// bind (native create_or_resolve in bind_with_origin).
+	createdSaved       bool
 	name               core.ValidatedName
 	id                 core.IdentityID
 	save               bool
@@ -81,7 +90,8 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		rawName = inv.operands[1]
 		if !b.targets.IsPaneTarget(target) && b.targets.IsPaneTarget(rawName) {
 			failure := bindingFailure("LEGACY_ADD_ORDER", "The v4 add argument order is no longer supported.", 1)
-			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", core.CommandWord(rawName), core.CommandWord(target))
+			// Native binding_command.rs:192 formats both words as typed.
+			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", rawName, target)
 			return failure
 		}
 		if name := approvals.TargetHost(core.TargetText(target)); name != "" {
@@ -115,7 +125,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 	selection.reconcileSavedName = inv.path[0] == "add" && !inv.has("expect")
 	selection.reconcileTemporaryName = selection.reconcileSavedName
 	selection.explicitLegacy = selection.reconcileSavedName || inv.path[0] == "name"
-	return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+	return withIdentityStoreError(ctx, b.root, b.store, b.openIdentityFailure, func(store ports.Store) output.Report {
 		b.store = store
 		if selection.renameAuto && b.ptyCaller != nil {
 			// Native name on the built-in host: the caller's member pane
@@ -264,8 +274,13 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 			Warnings []any                `json:"warnings,omitempty"`
 		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), completion.document(), warnings}
 	}
+	var created *core.Identity
+	if entry.identityCreated {
+		created = entry.identity
+	}
 	return bindingReport{
-		bound: entry.binding, completion: &bindCompletion{}, complete: document,
+		created: created,
+		bound:   entry.binding, completion: &bindCompletion{}, complete: document,
 		server:   workspaceBindingServer(entry.binding),
 		badge:    &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
 		document: document(bindCompletion{}),
@@ -304,7 +319,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if failure != nil && created {
 			failure = b.settleCreation(ctx, original, failure)
 		}
-		entry.created = failure == nil && created
+		entry.ownsCreation = failure == nil && created
 	}()
 	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
@@ -457,6 +472,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		selected.orphan = orphan
 	}
+	selected.markerRead = true
 	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
 		case core.BindingActive:
@@ -473,7 +489,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
 		PaneIncarnation: pane.Incarnation,
 	}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, identityCreated, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
@@ -489,7 +505,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return b.host.PublishBindingReplacingOrphan(ctx, target, identity, selected.orphan.marker)
 		}
 	}
-	return b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+	entry, failure = b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+	entry.identityCreated = identityCreated && failure == nil
+	return entry, failure
 }
 
 // readAutomaticBinding is the first branch of native name_auto_identity.
@@ -628,16 +646,16 @@ func (recovery orphanBindingRecovery) recheck(bindings ports.BindingRepo, key co
 
 func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelection, existing bindingEntry,
 	target core.Binding,
-) (*core.Identity, core.BindingReservation, *output.Failure) {
+) (*core.Identity, core.BindingReservation, bool, *output.Failure) {
 	key := core.EndpointKey{Host: target.Server.Host, ServerID: target.Server.ID, PaneID: target.PaneID}
 	publisher, err := b.process(ctx, os.Getpid())
 	if err != nil || publisher.State != runtime.Alive || !publisher.Incarnation.Valid() {
-		return nil, core.BindingReservation{}, bindingUnverified()
+		return nil, core.BindingReservation{}, false, bindingUnverified()
 	}
 	now := b.now()
 	expires, ok := core.CheckedDeadline(now, bindingLeaseMs)
 	if !ok {
-		return nil, core.BindingReservation{}, bindingUnverified()
+		return nil, core.BindingReservation{}, false, bindingUnverified()
 	}
 	reservation := core.BindingReservation{
 		Target:      target,
@@ -650,8 +668,53 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	if selected.orphan != nil {
 		reservation.ExpectedBindingID = &selected.orphan.marker.BindingID
 	}
+	// The target pane's reservation and its publisher are observed before
+	// the write, as native's observation is (target_reservation,
+	// target_stale); the transaction only compares.
+	var observedHeld *core.BindingReservation
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		observedHeld, err = tx.Bindings().FindReservationByEndpoint(key)
+		return err
+	}); err != nil {
+		return nil, core.BindingReservation{}, false, bindingRejected(err)
+	}
+	// The identity's own reservation is observed the same way
+	// (identity_reservation, identity_stale); a new identity has none.
+	var observedOwn *core.BindingReservation
+	if existing.identity != nil {
+		if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			observedOwn, err = tx.Bindings().FindReservationByIdentity(existing.identity.ID)
+			return err
+		}); err != nil {
+			return nil, core.BindingReservation{}, false, bindingRejected(err)
+		}
+	}
+	liveHeld := observedHeld != nil && !b.stalePublisher(ctx, *observedHeld)
+	liveOwn := observedOwn != nil && !b.stalePublisher(ctx, *observedOwn)
+	// Recovering a dead publisher's reservation needs a caller that read
+	// the pane's marker with the target (selected.markerRead): then a nil
+	// orphan is native's 'no marker' arm.
+	recovers := selected.markerRead
 	var identity *core.Identity
+	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		// Native reserve (binding/operations.rs:519-543), before any
+		// release: the target pane's reservation must be the observed one
+		// (one present now is PaneAlreadyBound, an observed one that
+		// disappeared is Unverified), and one whose publisher is alive is
+		// PaneAlreadyBound. A stale one is finished below.
+		held, err := tx.Bindings().FindReservationByEndpoint(key)
+		if err != nil {
+			return err
+		}
+		switch {
+		case held != nil && (liveHeld || !reflect.DeepEqual(held, observedHeld)):
+			return bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
+		case held == nil && observedHeld != nil:
+			return bindingUnverified()
+		}
 		if selected.orphan != nil {
 			if err := selected.orphan.recheck(tx.Bindings(), key); err != nil {
 				return err
@@ -672,6 +735,7 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 			return bindingUnverified()
 		}
 		identity = current.identity
+		created = identity == nil
 		if identity == nil {
 			identity, err = insertBindingIdentity(tx, selected, now)
 			if err != nil {
@@ -684,6 +748,43 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 			}
 		}
 		reservation.Target.IdentityID = identity.ID
+		if recovers {
+			// Native reserve (:540-569): a stale reservation of the pane is
+			// finished when the pane has no marker (the marker case is
+			// orphan.recheck's above), and a stale reservation of this
+			// identity for another pane is finished too; a live one, one
+			// that changed since the observation, and a failed finish are
+			// Unverified.
+			finish := func(stale *core.BindingReservation) error {
+				released, err := tx.Bindings().ReleaseReservation(*stale)
+				if err == nil && !released {
+					err = bindingUnverified()
+				}
+				return err
+			}
+			if held != nil && selected.orphan == nil {
+				if err := finish(held); err != nil {
+					return err
+				}
+			}
+			// The pane's reservation may be this identity's own; it was
+			// handled as the pane's.
+			ownIsPane := observedOwn != nil && observedHeld != nil && observedOwn.Target.ID == observedHeld.Target.ID
+			if existing.identity != nil && !ownIsPane {
+				own, err := tx.Bindings().FindReservationByIdentity(identity.ID)
+				if err != nil {
+					return err
+				}
+				if !reflect.DeepEqual(own, observedOwn) || own != nil && liveOwn {
+					return bindingUnverified()
+				}
+				if own != nil {
+					if err := finish(own); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		for _, read := range []func() (*core.BindingReservation, error){
 			func() (*core.BindingReservation, error) { return tx.Bindings().FindReservationByIdentity(identity.ID) },
 			func() (*core.BindingReservation, error) { return tx.Bindings().FindReservationByEndpoint(key) },
@@ -708,9 +809,9 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		return nil
 	})
 	if err != nil {
-		return nil, core.BindingReservation{}, bindingRejected(err)
+		return nil, core.BindingReservation{}, false, bindingRejected(err)
 	}
-	return identity, reservation, nil
+	return identity, reservation, created || selected.createdSaved, nil
 }
 
 // reconcilePriorBinding mirrors native reconcile_before_bind. Only
@@ -823,6 +924,7 @@ func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection
 			}
 			var err error
 			now := b.now()
+			selection.createdSaved = current.identity == nil
 			if current.identity == nil {
 				saved, err = insertBindingIdentity(tx, selection, now)
 			} else {

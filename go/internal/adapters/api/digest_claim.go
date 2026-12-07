@@ -169,13 +169,8 @@ func (s *requestSession) prepareOrdinaryTmuxFlush(ctx context.Context, id core.I
 }
 
 func unmanagedTmuxDigestTarget(snapshot *core.ResumeSnapshot) bool {
-	if snapshot == nil || snapshot.PriorBinding == nil || snapshot.Selected != nil || snapshot.PreferredDriver != nil {
-		return false
-	}
-	binding := snapshot.PriorBinding
-	state := binding.Session
-	return binding.Server.Host == "tmux" && binding.PaneIncarnation != nil && state.RuntimeState == "unknown" &&
-		state.Runtime == nil && state.LaunchOwner == nil && state.ProviderSessionID == nil && state.PlainProgram == nil
+	return snapshot != nil && snapshot.PriorBinding != nil && snapshot.PriorBinding.Server.Host == "tmux" &&
+		snapshot.Selected == nil && digest.CanSendKeylessChecklist(snapshot.PriorBinding, snapshot.PreferredDriver)
 }
 
 func (s *requestSession) readFlushTarget(ctx context.Context, id core.IdentityID) (*core.ResumeSnapshot, error) {

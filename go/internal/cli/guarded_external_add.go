@@ -159,6 +159,7 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 			selected.orphan = orphan
 		}
 	}
+	selected.markerRead = true
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
 		if failure.Code == "PANE_ALREADY_BOUND" {
@@ -175,7 +176,7 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 		entry, failure := b.reuseBinding(ctx, existing, selected, binding.EndpointKey(), false)
 		return entry, true, true, failure
 	}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, binding)
+	identity, reservation, _, failure := b.reserveBinding(ctx, selected, existing, binding)
 	if failure != nil {
 		return bindingEntry{}, false, true, failure
 	}

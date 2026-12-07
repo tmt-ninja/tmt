@@ -105,6 +105,84 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	}
 }
 
+// Native release_window_size (tmux/workspace_restore.rs:983-998) unsets the
+// window's own `window-size` under the server and pane fence, scoped to the one
+// window this restore created (tests.rs:658 release_command). Go sends the same
+// unset and additionally requires the option to still be `manual`: Divergence
+// for the final gap review (Ben decides), PORTING CLI-34. So a release of an
+// override that is already gone refuses here, where native unsets again.
+func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	socket := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &traceWorkspaceRestore{path: path}
+	restore, err := Client{Path: path, Process: process}.BeginWorkspaceRestore(t.Context(), socket.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := restore.CreateSession(t.Context(), "release-fixture", "owned", root, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func() string {
+		return strings.TrimSpace(socket.Run("show-options", "-wqv", "-t", first.Window, "window-size"))
+	}
+	global := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size"))
+	if err := restore.SetWindowSize(t.Context(), first, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if got := size(); got != "manual" {
+		t.Fatalf("held window-size = %q, want manual", got)
+	}
+	if err := restore.ReleaseWindowSize(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	release := process.traces[len(process.traces)-1]
+	if len(release) < 3 || release[len(release)-2] != restoreCommand([]string{"set-option", "-wu", "-t", first.Window, "window-size"}) ||
+		!strings.Contains(release[len(release)-3], formatEqual("window-size", "manual")) ||
+		!strings.Contains(release[len(release)-3], formatEqual("window_id", first.Window)) {
+		t.Fatalf("release command = %q", release)
+	}
+	if got := size(); got != "" {
+		t.Fatalf("released window-size = %q, want the window to follow its clients again", got)
+	}
+	if got := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size")); got != global {
+		t.Fatalf("global window-size changed from %q to %q", global, got)
+	}
+	writes := len(process.traces)
+	if err := restore.ReleaseWindowSize(t.Context(), first); !errors.Is(err, ErrWorkspaceRestoreChanged) || len(process.traces) != writes+1 {
+		t.Fatalf("release of an override that is gone: %v after %d writes", err, len(process.traces)-writes)
+	}
+}
+
+// Native tmux/workspace_restore/tests.rs
+// commandless_user_window_guard_has_one_literal_final_cwd_word (:512): every
+// word of a guarded command, saved names and directories included, reaches
+// tmux as one double-quoted word of octal bytes, so a quote, `$`, `;`, `#` or
+// newline in saved data is never syntax. The expected text is native's own.
+func TestWorkspaceRestoreCommandQuotesEverySavedWordAsLiteralBytes(t *testing.T) {
+	got := restoreCommand([]string{"new-window", "-d", "-t", "$2:0", "-n", "literal;$name", "-c", "/tmp/'$cwd\n;"})
+	want := `"\156\145\167\055\167\151\156\144\157\167" "\055\144" "\055\164" "\044\062\072\060" "\055\156" "\154\151\164\145\162\141\154\073\044\156\141\155\145" "\055\143" "\057\164\155\160\057\047\044\143\167\144\012\073"`
+	if got != want {
+		t.Fatalf("command = %s, want %s", got, want)
+	}
+	// tests.rs:4 nested_command_quotes_literal_bytes_without_expanding_saved_data.
+	encoded := restoreCommand([]string{"'\"$HOME;#(touch /tmp/no)\n\\日本"})
+	for _, syntax := range []string{"$HOME", "#(", "\n", ";", "'"} {
+		if strings.Contains(encoded, syntax) {
+			t.Fatalf("encoded word %s still carries %q", encoded, syntax)
+		}
+	}
+	if got := restoreFormatLiteral("#(test)#{pid}"); got != "##(test)##{pid}" {
+		t.Fatalf("format literal = %q", got)
+	}
+}
+
 func TestWorkspaceRestoreBootstrapsOnlyAbsentPrivateSocket(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)

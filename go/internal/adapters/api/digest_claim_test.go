@@ -19,6 +19,28 @@ type digestTestClock int64
 
 func (c digestTestClock) NowMs() int64 { return int64(c) }
 
+func TestUnmanagedTmuxDigestTargetUsesPreferredHookClass(t *testing.T) {
+	for _, tc := range []struct {
+		preferred core.DriverName
+		want      bool
+	}{
+		{core.DriverGemini, true},
+		{"pi", true},
+		{core.DriverClaude, false},
+		{"unknown", false},
+	} {
+		t.Run(string(tc.preferred), func(t *testing.T) {
+			snapshot := &core.ResumeSnapshot{PreferredDriver: &tc.preferred, PriorBinding: &core.Binding{
+				Server: core.ServerEvidence{Host: "tmux"}, PaneIncarnation: new("start"),
+				Session: core.BindingSessionState{RuntimeState: "unknown"},
+			}}
+			if got := unmanagedTmuxDigestTarget(snapshot); got != tc.want {
+				t.Fatalf("ordinary tmux eligibility for %s = %t, want %t", tc.preferred, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnmanagedTmuxDigestTargetRefusesRecordedOrUnprovedRuntime(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -161,8 +161,16 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble, originatorRevision); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
-	if hold == nil && notifications != nil {
-		if err := enableNotifications(r, attempt, *notifications, now); err != nil {
+	if notifications != nil {
+		policy := *notifications
+		if hold != nil {
+			// Native request/service.rs:380-393: a Digest-held request stores
+			// its notification inside this transaction with no waiter. Nothing
+			// waits on a held request (WaitActive is cleared above); the row is
+			// what a later reply or timeout notice for the sender updates.
+			policy.Waiter = nil
+		}
+		if err := enableNotifications(r, attempt, policy, now); err != nil {
 			return core.PreparedRequest{}, false, err
 		}
 	}

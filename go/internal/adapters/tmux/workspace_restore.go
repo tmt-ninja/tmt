@@ -55,16 +55,15 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	}
 	host := &WorkspaceRestoreHost{client: c, socket: socket, observer: runtime.Observer{Process: c.Process},
 		owned: make(map[string]RestoredTarget), merged: make(map[string]bool)}
-	info, err := os.Lstat(socket)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
 		return host, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return nil, errors.New("workspace restore socket is not a Unix socket")
-	}
+	// Native workspace_restore_layout (tmux/workspace_restore.rs:208-239) asks
+	// tmux whatever the path is. A regular file is still refused and left
+	// untouched: tmux fails to connect, which reports the ordinary tmux exit,
+	// and staleRestoreSocket takes only a socket inode as stale.
 	raw, err := c.run(ctx, socket, 1024, nil, "display-message", "-p", fields("socket_path", "pid", "start_time"))
 	if err != nil {
 		var exit *commandExit
@@ -306,6 +305,10 @@ func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target Resto
 	return err
 }
 
+// ReleaseWindowSize is native release_window_size (tmux/workspace_restore.rs:983-998),
+// which sends the unset with no condition of its own. Go also requires the
+// window's option to still be `manual`, so it never removes a size someone set
+// meanwhile: Divergence for the final gap review (Ben decides), PORTING CLI-34.
 func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target RestoredTarget) error {
 	_, err := h.guarded(ctx, &target, []string{formatEqual("window-size", "manual")},
 		"set-option", "-wu", "-t", target.Window, "window-size")

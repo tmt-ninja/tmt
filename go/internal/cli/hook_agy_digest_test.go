@@ -22,9 +22,60 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func TestAgyPreInvocationCallerReadFailure(t *testing.T) {
+	app := application{caller: callerSelector{lookup: func(key string) (string, bool) {
+		return "1", key == "TMT_HOOK_DEBUG"
+	}}}
+	body := []byte(`{"conversationId":"private-session","hookEventName":"PreInvocation","invocationNum":2}`)
+	invalidOwner := &hookCoordinates{}
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		launch  *hookCoordinates
+		prompt  bool
+		expired bool
+		detail  hookDigestRefusal
+	}{
+		{name: "busy", readErr: &storage.BusyError{}, launch: invalidOwner, prompt: true, detail: "launch:caller:storage_busy"},
+		{name: "storage", readErr: errors.New("private read failure"), launch: invalidOwner, prompt: true, detail: "launch:caller:storage"},
+		{name: "deadline before busy", readErr: &storage.BusyError{}, launch: invalidOwner, prompt: true, expired: true, detail: "launch:deadline"},
+		{name: "unscoped prompt", readErr: &storage.BusyError{}, prompt: true},
+		{name: "scoped nonprompt", readErr: &storage.BusyError{}, launch: invalidOwner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.expired {
+				bounded, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+				ctx = bounded
+			}
+			got := app.agyCallerReadFailure(ctx, home.Root{}, body, tc.launch, tc.prompt, tc.readErr)
+			if tc.detail == "" {
+				if got != (hookReport{}) {
+					t.Fatalf("report = %#v, want quiet hook report", got)
+				}
+				return
+			}
+			if detail := digestCallerStorageRefusal(ctx, tc.readErr); detail != tc.detail {
+				t.Fatalf("refusal = %q, want %q", detail, tc.detail)
+			}
+			report, ok := got.(hookBudgetReport)
+			if !ok || report.empty != "{}" || report.debug != tc.expired || !hookReportFailed(report) {
+				t.Fatalf("failed callback report = %#v", got)
+			}
+			var warning strings.Builder
+			if err := report.HumanDiagnostic(&warning); err != nil ||
+				!strings.HasSuffix(warning.String(), flavor.Binary+": lifecycle context unavailable; continuing without context.\n") {
+				t.Fatalf("failed callback warning = %q: %v", warning.String(), err)
+			}
+		})
+	}
+}
 
 type agyStopSelectionDrift struct {
 	ports.Store
@@ -1306,9 +1357,12 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		update func(*agyDigestLaunchEvidence, *agy.StopCapture)
+		host   string
 		want   bool
 	}{
-		{name: "exact", want: true},
+		{name: "exact tmux", host: "tmux", want: true},
+		{name: "exact PTY", host: "pty", want: true},
+		{name: "external keeps owner only in expected binding", host: "herdr", want: true},
 		{name: "continued", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Continuation = true }, want: true},
 		{name: "interrupted drops final", update: func(_ *agyDigestLaunchEvidence, s *agy.StopCapture) { s.Interrupted = true }, want: true},
 		{name: "missing selection", update: func(e *agyDigestLaunchEvidence, _ *agy.StopCapture) { e.selection = "" }},
@@ -1320,6 +1374,10 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			evidence, decoded := proved, stop
+			evidence.binding.Server.Host = "tmux"
+			if tc.host != "" {
+				evidence.binding.Server.Host = tc.host
+			}
 			if tc.update != nil {
 				tc.update(&evidence, &decoded)
 			}
@@ -1332,10 +1390,13 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 				}
 				return
 			}
-			want := ports.HookCapturePreparation{Expected: binding, Owner: owner, Runtime: main, Driver: "agy",
+			want := ports.HookCapturePreparation{Expected: evidence.binding, Owner: owner, Runtime: main, Driver: "agy",
 				CaptureSelectionFingerprint: "exact-selection",
 				ProviderSession:             session, Final: stop.Final, ObservedAtMs: observedAt,
 				Interrupted: decoded.Interrupted, Continuation: decoded.Continuation}
+			if tc.host == "herdr" {
+				want.Owner = core.ProcessIncarnation{}
+			}
 			if decoded.Interrupted {
 				want.Final = nil
 			}

@@ -208,7 +208,14 @@ func (s *CodexLaunchLease) Command() ports.ProcessSpec {
 // ForegroundStarted records the caller-proved runtime and returns the verified
 // thread to attach to that exact foreground admission.
 func (s *CodexLaunchLease) ForegroundStarted(ctx context.Context, process core.ProcessIncarnation) (string, error) {
-	return s.lease.foregroundStarted(ctx, process)
+	return s.lease.foregroundStarted(ctx, process, false)
+}
+
+// ForegroundExited is ForegroundStarted for an owned child the caller
+// observed as its exact unreaped zombie before anything waited on it, and
+// keeps unreaped until this returns (native run.rs:900-905).
+func (s *CodexLaunchLease) ForegroundExited(ctx context.Context, process core.ProcessIncarnation) (string, error) {
+	return s.lease.foregroundStarted(ctx, process, true)
 }
 
 // ForegroundAdmitted publishes readiness from the exact committed Running
