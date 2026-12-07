@@ -132,6 +132,8 @@ type herdrLaunch struct {
 	stop string
 	// session reports the binding's observed provider session after steps.
 	session bool
+	// replies reports each step's .done reply and the binding state after it.
+	replies bool
 }
 
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
@@ -139,8 +141,9 @@ var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", ru
 // TestRunPiInHerdrPaneMatchesNative pins a managed Pi run in an approved
 // herdr pane (CLI-25/27): native run_observed binds the caller's pane and
 // admits the launched Pi; its callbacks observe the caller through the
-// herdr host (for_verified_caller), so a forged-owner start is refused and
-// the real startup records the session before the run ends.
+// herdr host (for_verified_caller), so a forged-owner start is refused, the
+// real startup records the session, and a prompt and its settled turn end
+// are answered; every callback's reply and the binding after it are compared.
 func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -160,15 +163,16 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 	// Each arm's launcher writes its own launch observation variable.
 	launch := herdrLaunch{argv: "Member pi", started: "pi/ready", running: true,
 		env: []string{"TMT_PI_FIXTURE_DIR=<world>/pi", "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
-			"PI_CODING_AGENT_DIR=<world>/pi-home"},
-		steps: []string{"pi/forged", "pi/startup"}, stop: "pi/stop", session: true}
+			"PI_CODING_AGENT_DIR=<world>/pi-home", "TMT_PI_FIXTURE_TURN=1"},
+		steps: []string{"pi/forged", "pi/startup", "pi/prompt", "pi/settled"}, stop: "pi/stop", session: true, replies: true}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "", launch, herdrPlainMarker)
 		t.Logf("%s: %s", rt.name, results[rt.name])
 	}
 	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
-		"final=herdr/herdr-1/Member/ended", "session=11111111-1111-4111-8111-111111111111"} {
+		"final=herdr/herdr-1/Member/ended", "session=11111111-1111-4111-8111-111111111111",
+		"| prompt=", "@herdr/herdr-1/Member/running | settled="} {
 		if !strings.Contains(results["go"], part) {
 			t.Fatalf("Go Pi run in herdr = %s; missing %q", results["go"], part)
 		}
@@ -416,13 +420,32 @@ while [ ! -f done ]; do sleep 0.05; done`
 	if strings.Contains(string(marker), `"name":"`+name+`"`) {
 		markerName = name
 	}
+	var replies []string
 	for _, step := range launch.steps {
 		writeFile(step, "")
 		waitFor(step+" reply", func() bool { return exists(step + ".done") })
+		if launch.replies {
+			data, err := os.ReadFile(filepath.Join(world, step+".done"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies = append(replies, filepath.Base(step)+"="+strings.TrimSpace(string(data))+"@"+herdrBindingRow(t, ctx, root))
+		}
 	}
 	session := ""
 	if launch.session {
 		session = " session=" + herdrObservedSession(t, ctx, root)
+	}
+	if len(replies) != 0 {
+		// Per-run identity, binding and private paths differ between arms.
+		text := strings.ReplaceAll(strings.Join(replies, " | "), world, "<world>")
+		session += " replies=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
+			ReplaceAllStringFunc(text, func(id string) string {
+				if id == "11111111-1111-4111-8111-111111111111" {
+					return id
+				}
+				return "<id>"
+			})
 	}
 	named := ""
 	if mode == herdrNamingMarker {
