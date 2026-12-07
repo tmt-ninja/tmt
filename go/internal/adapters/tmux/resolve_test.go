@@ -121,3 +121,21 @@ func TestPaneLookupSocketPermissionRequiresExactConnectDiagnostic(t *testing.T) 
 		})
 	}
 }
+
+func TestPaneLookupExitedIsNativeAbsentTarget(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&commandExit{op: "display-message", status: 1, diagnostic: "can't find pane: %99"}, true},
+		{&commandExit{op: "display-message", status: 97}, true},
+		{&commandExit{op: "list-panes", status: 1}, false},
+		{&commandExit{op: "display-message", status: -1}, false},
+		{&commandFailure{errors.New("deadline")}, false},
+		{nil, false},
+	} {
+		if got := PaneLookupExited(tc.err); got != tc.want {
+			t.Errorf("PaneLookupExited(%v) = %t, want %t", tc.err, got, tc.want)
+		}
+	}
+}

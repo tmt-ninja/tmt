@@ -84,7 +84,8 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		rawName = inv.operands[1]
 		if !b.targets.IsPaneTarget(target) && b.targets.IsPaneTarget(rawName) {
 			failure := bindingFailure("LEGACY_ADD_ORDER", "The v4 add argument order is no longer supported.", 1)
-			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", core.CommandWord(rawName), core.CommandWord(target))
+			// Native binding_command.rs:192 formats both words as typed.
+			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", rawName, target)
 			return failure
 		}
 		if name := approvals.TargetHost(core.TargetText(target)); name != "" {

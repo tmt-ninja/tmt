@@ -452,6 +452,9 @@ func (b bindingCLI) resolve(ctx context.Context, socket, target string) (ports.P
 	switch {
 	case errors.Is(err, tmux.ErrPaneNotFound):
 		return ports.PaneRef{}, bindingPaneMissing(target)
+	case err != nil && tmux.PaneLookupExited(err) && !tmux.PaneLookupSocketPermissionDenied(ctx, socket, err):
+		// Native resolve_target: a completed lookup that exited is no pane.
+		return ports.PaneRef{}, bindingPaneMissing(target)
 	case err != nil:
 		return ports.PaneRef{}, bindingUnverified()
 	case !filepath.IsAbs(pane.Server) || (socket != "" && pane.Server != socket) || pane.PaneID == "":
