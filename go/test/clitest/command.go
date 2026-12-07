@@ -121,10 +121,15 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 // test's helper can break by being run by name does not hold by memory
 // (2026-12-07: a test run by name ended in an uninstall).
 //
-// The kinds are read from the words alone: install, uninstall and setup as
-// the first operand, except a setup that only reads (--status) and any of
-// them asked for its help; `extension install` with --skills; and the three
-// internal workers that install, refresh skills or upgrade extensions.
+// The rule is "a row that can write a provider directory or settings", read
+// from the words alone: install, uninstall and setup as the first operand,
+// except a setup that only reads (--status) and any of them asked for its
+// help; `extension install` with --skills; the three internal workers that
+// install, refresh skills or upgrade extensions; and the skill writers. Today
+// those are the API operations `api skills.install` and `api skills.remove`
+// (`api skills.list` only reads and passes). Neither CLI has a `skills`
+// command; `skills install`, `uninstall`, `rm` or `remove` would count if one
+// appeared.
 //
 // What the words cannot show, and so still rests on the rule:
 //   - an extension install of a release that carries skills, without --skills;
@@ -135,7 +140,11 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 //     row passes;
 //   - a row launched with an environment from RequireEnvironment or
 //     PaneEnvironment: they check the environment only and hand it to a
-//     runner or a pane that never shows its argv here.
+//     runner or a pane that never shows its argv here;
+//   - an API operation named in a frame on standard input (`api` alone or
+//     `api --session`) rather than as the operand;
+//   - what a command that passes starts by itself: `upgrade` runs the refresh
+//     workers through the product, not through this package.
 //
 // GITHUB_ACTIONS is read from the test process. A test binary that a test
 // re-executes with a private environment does not have it, so a hosted-only
@@ -172,6 +181,14 @@ func hostedOnlyRow(argv []string) string {
 	case "extension":
 		if len(operands) == 2 && operands[1] == "install" && skills && !help {
 			return "extension install --skills"
+		}
+	case "api":
+		if len(operands) == 2 && (operands[1] == "skills.install" || operands[1] == "skills.remove") && !help {
+			return "api " + operands[1]
+		}
+	case "skills":
+		if len(operands) == 2 && slices.Contains([]string{"install", "uninstall", "rm", "remove"}, operands[1]) && !help {
+			return "skills " + operands[1]
 		}
 	}
 	return ""
