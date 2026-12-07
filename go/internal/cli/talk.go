@@ -546,7 +546,9 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	}
 
 	if !waitForTalkTimer(ctx, plan.delay) {
-		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before preparing the request. No message was sent.", Status: 1}
+		// Native talk_command/preparation.rs :202-208.
+		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before sending; no message was sent.", Status: 1,
+			Suggestion: "It is safe to run the command again when ready."}
 	}
 	runtimeOffline := false
 	if !directPane && !plan.passthrough && binding != nil {
