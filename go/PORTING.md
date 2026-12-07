@@ -2052,8 +2052,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   at :291, so they are not selected yet: `check` and `talk` to the member
   on the unreachable server lack native `target.rs` recipient_failure's
   suggestion (:171-197, "Restore access to the <host> server at '<socket>'
-  and retry this command."). Open, owner go-2: port it and select the two
-  rows.
+  and retry this command."). Two halves, both needed before the rows are
+  selected. Open, owner core-opus: talk refuses only at send time
+  (`talk_live.go` liveDriverForInput), after the request is stored, where
+  native refuses at preparation through target resolution; the row
+  requires an unchanged durable state (:298). The helper
+  `recipientEndpointFailure` with native's three cases comes with that
+  port. Open, owner go-2 (go-1 reviews): `check`'s named-member branch
+  (`check.go` :149-157) calls that helper once native's answer for each
+  not-live case (unreachable, dead, pane gone, socket denied) is traced.
   Divergence for the final gap review (Ben decides): native's failed-probe
   arm is probe_death (tmux/mod.rs:640, :653, :675, :835-843), Dead on ESRCH
   for the recorded server PID alone and Unknown otherwise. Go's probe
