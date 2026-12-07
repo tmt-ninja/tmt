@@ -197,6 +197,47 @@ listed there and passes on both the native and the Go arm. Counts are approximat
 Core suites already fully on Go are omitted from this table.
 
 
+## Go CI/CD (Ben 2026-12-07: part of the port, not after)
+
+Owner: tmt-go-lead (go.yml). Implementer: core-codex, reviewed by the lead.
+Second reviewer and design discussion partner (Ben 2026-12-07): core-agy, for
+the measurement and plan and for every go.yml change. core-agy reviews and
+comments only: it makes no commits and no edits.
+Runs alongside the remaining port; it does not wait for PORTING to empty.
+
+Measured 2026-12-07 (tmt-core-pm): go.yml median wall 14.7 min, p90 21.8; a
+full dispatch is 63 job-minutes in 6 jobs; race 16.5 min is the longest;
+typescript-parity 14.8 and native-pairs 11.1 exist only for the port. Native
+Rust CI is about 54 job-minutes in 19 small jobs, the longest 5.8 min.
+
+Done condition:
+
+- A full dispatch has no job over 8 minutes and a median wall under 10.
+- The race job is sharded or scoped by package with the same tests in total
+  (no test dropped, none skipped; the shard union equals today's list).
+- Go build and module caches are restored on every job and measured hits are
+  recorded here.
+- Path filters skip jobs a change cannot affect, with the rule written here.
+- A table names each parity job (typescript-parity, native-pairs,
+  colab-parity) as "retires at the switch" or "stays", with what replaces it.
+- The dist and release path for the Go binary is written and exercised once
+  on `poc/go` without publishing.
+
+- The plan follows current practice, checked on the web (Ben 2026-12-07):
+  core-codex's measurement and plan and core-agy's review each check current
+  sources (Go release notes and the go command's build and test cache
+  behaviour, setup-go and GitHub Actions cache guidance, race-detector cost
+  and sharding approaches, test splitting tools, runner sizing, release
+  tooling), and the pinned Go version against the latest stable. Each
+  practice is listed below with its link, the date read, and "adopt" or
+  "decline" with the reason. The full cited list is a comment on #6938.
+
+Never loosen a bound or an assertion to meet a time, and never count a
+skipped test as coverage.
+
+Practices checked (link, date read, adopt or decline, reason): pending the
+first measurement and plan.
+
 ## Fix-PR rule on poc/go
 
 1. Branch `<squad>/<topic>` off `poc/go`, in your own worktree. Never edit `main`, open a PR

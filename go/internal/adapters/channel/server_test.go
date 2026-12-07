@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -151,6 +152,53 @@ func TestClaudeFixtureRequiresHandshakeAndDeliversOnlyToStdio(t *testing.T) {
 	}
 	if result := SendClaude(ctx, runner, send); result != denied(ChannelUnreachable) {
 		t.Fatalf("ended listener permitted fallback: %+v", result)
+	}
+}
+
+func TestClaudePublishesActualParentWithSeparateDeliveryFence(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		foreground int
+		fault      SendFault
+	}{
+		{"admitted parent", os.Getppid(), ChannelUnreachable},
+		{"delegated parent", os.Getpid(), ChannelMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			in := fixtureEnrollment(t)
+			dir, record := fixtureChannelRecord(t, in)
+			parent := processRecord{PID: uint64(os.Getppid()), Start: testStart}
+			foreground := core.ProcessIncarnation{PID: uint64(tc.foreground), StartIdentity: testStart}
+			record.Foreground = new(storedProcess(foreground))
+			if err := dir.writeClaude(record); err != nil {
+				t.Fatal(err)
+			}
+			runner := testRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				return ports.Bounded{Stdout: []byte("Sat Jan  1 00:00:00 2000 S\n")}, nil
+			})
+			server := claudeServer{req: ClaudeServeRequest{Root: in.Root, BindingID: testBinding, Generation: record.Generation},
+				dir: dir, record: record}
+			if err := server.publishReady(ctx, runtime.Observer{Process: runner}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := dir.readClaude(testBinding)
+			if err != nil || got == nil || !server.ready.Load() || !sameClaudeEnrollment(*got, record) ||
+				got.Claude == nil || *got.Claude != parent || got.Foreground == nil || *got.Foreground != *record.Foreground {
+				t.Fatalf("published enrollment = %+v, ready=%t, error=%v", got, server.ready.Load(), err)
+			}
+			in.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &foreground, LaunchOwner: &in.LaunchOwner}
+			send := ClaudeDelivery{Root: in.Root, Binding: in.Binding, Identity: in.Identity, Probe: in.Probe, Content: "private checklist"}
+			// An exact parent reaches the intentionally absent socket. A
+			// delegated parent is refused before socket access.
+			if got := SendClaude(ctx, runner, send); got != denied(tc.fault) {
+				t.Fatalf("channel send = %+v, want %s", got, tc.fault)
+			}
+			pane := PaneAddress{Server: in.Binding.Server, PaneID: in.Binding.PaneID, PanePID: in.Binding.PanePID}
+			if got, err := CheckPaneEvidence(ctx, runner, in.Root, pane, in.Binding.ID); err != nil || !got.Enrolled {
+				t.Fatalf("pane channel evidence = %+v, %v", got, err)
+			}
+		})
 	}
 }
 

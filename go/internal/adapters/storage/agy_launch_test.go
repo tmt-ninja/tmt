@@ -63,10 +63,14 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 			admit := func(runtime core.ProcessIncarnation, exited bool) *core.Binding {
 				t.Helper()
 				var got *core.Binding
+				observed := ports.LaunchLive
+				if exited {
+					observed = ports.LaunchExited
+				}
 				writeBindingTest(t, store, func(tx ports.StoreTx) error {
 					var err error
 					got, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: intent,
-						Runtime: runtime, Channel: new(false), ObservedAtMs: 11000, AlreadyExited: exited})
+						Runtime: runtime, Channel: new(false), ObservedAtMs: 11000, Observed: observed})
 					return err
 				})
 				return got

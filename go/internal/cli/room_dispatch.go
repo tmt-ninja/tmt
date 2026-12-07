@@ -85,7 +85,7 @@ func (app application) roomDispatchSender(ctx context.Context, store ports.Store
 		}
 		return originator, failure
 	}
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(store, selected).Read(ctx, func(tx ports.StoreTx) error {
 		if selected.explicit != nil {
 			sender, err := resolveSelectedIdentity(tx, selected)
 			if err == nil {

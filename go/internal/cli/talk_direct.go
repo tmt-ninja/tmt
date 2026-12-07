@@ -84,19 +84,36 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 		first = fresh
 	}
 	result.snapshot = first
-	err = app.store.Read(ctx, func(tx ports.StoreTx) error {
-		binding, err := tx.Bindings().FindByEndpoint(core.EndpointKey{
-			Host: first.Server.Host, ServerID: first.Server.ID, PaneID: pane.PaneID,
-		})
-		if err != nil || binding == nil {
+	read := func() error {
+		result.binding, result.recipient = nil, nil
+		return app.store.Read(ctx, func(tx ports.StoreTx) error {
+			binding, err := tx.Bindings().FindByEndpoint(core.EndpointKey{
+				Host: first.Server.Host, ServerID: first.Server.ID, PaneID: pane.PaneID,
+			})
+			if err != nil || binding == nil {
+				return err
+			}
+			result.binding = binding
+			result.recipient, err = tx.Identities().FindByID(binding.IdentityID)
 			return err
-		}
-		result.binding = binding
-		result.recipient, err = tx.Identities().FindByID(binding.IdentityID)
-		return err
-	})
-	if err != nil {
+		})
+	}
+	if err := read(); err != nil {
 		return directTalkPane{}, talkFailure(err)
+	}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: first.Server, Panes: []core.PaneObservation{{
+		ID: pane.PaneID, PID: first.Process.PID, Incarnation: &first.Process.StartIdentity, Marker: first.Marker,
+	}}}
+	if result.binding != nil {
+		// Native target.rs resolve (:95-113) reaches binding::pane_presence,
+		// which commits the pane's reconcile first: a marker-mismatched or lost
+		// binding is detached, so the pane becomes an unbound raw target.
+		if err := reconcileCallerPane(ctx, app.store, callerClaim{pane: pane}, probe); err != nil {
+			return directTalkPane{}, talkFailure(err)
+		}
+		if err := read(); err != nil {
+			return directTalkPane{}, talkFailure(err)
+		}
 	}
 	if result.binding == nil && first.Marker == nil {
 		return result, nil
@@ -104,9 +121,6 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	if result.binding == nil || result.recipient == nil {
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
-	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: first.Server, Panes: []core.PaneObservation{{
-		ID: pane.PaneID, PID: first.Process.PID, Incarnation: &first.Process.StartIdentity, Marker: first.Marker,
-	}}}
 	if state, _ := core.EvaluateBinding(*result.recipient, result.binding, probe); state != core.BindingActive {
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
