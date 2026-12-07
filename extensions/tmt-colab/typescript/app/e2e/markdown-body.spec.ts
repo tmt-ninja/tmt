@@ -189,18 +189,25 @@ const mixedBlocks = [
   '- Bullet root',
   '  1. Ordered child',
   '     - Bullet grandchild',
-  '  2. Ordered sibling',
+  '  7. Ordered sibling',
   '',
   '1. Ordered root',
   '   - Bullet child',
-  '     1. Ordered grandchild',
+  '     12. Ordered grandchild',
   '   - Bullet sibling',
   '',
-  '---',
+  '> Quoted note',
+  '',
+  '| Column |',
+  '| --- |',
+  '| A value |',
   '',
   '```sh',
   wideCommand,
   '```',
+  '',
+  '---',
+  'Paragraph immediately after the divider',
 ].join('\n');
 
 for (const width of [1440, 390])
@@ -221,10 +228,10 @@ for (const width of [1440, 390])
       );
       await expect(ordered.locator('ul li ol li .tmt-block-text')).toHaveText('Ordered grandchild');
       await expect(body.locator('ol > li > .tmt-block-list-marker')).toHaveText([
-        'a.',
-        'b.',
         '1.',
-        'i.',
+        '7.',
+        '1.',
+        '12.',
       ]);
       await expect(body.locator('li')).toHaveCount(8);
       await expect(body.locator('li > .tmt-block-list-marker')).toHaveCount(8);
@@ -255,22 +262,39 @@ for (const width of [1440, 390])
       await expect(divider).toHaveCSS('border-block-start-width', '1px');
       await expect(body).not.toContainText('---');
 
-      const code = body.locator('pre.tmt-block-code-body');
+      await expect(divider.locator('xpath=following-sibling::*[1]')).toHaveText(
+        'Paragraph immediately after the divider',
+      );
+      expect(
+        await body.evaluate((node) =>
+          ['blockquote', '.tmt-block-table', '.tmt-block-code'].map((selector) => {
+            const block = node.querySelector(selector)!;
+            const previous = block.previousElementSibling!;
+            return block.getBoundingClientRect().top - previous.getBoundingClientRect().bottom;
+          }),
+        ),
+      ).toEqual([8, 8, 8]);
+
+      const box = body.locator('.tmt-block-code');
+      const code = box.locator('pre.tmt-block-code-body');
       await expect(code).toHaveText(wideCommand);
       await expect(code).toHaveCSS('overflow-x', 'auto');
-      const geometry = await code.evaluate((node) => ({
-        overflow: node.scrollWidth - node.clientWidth,
-        gutter: node.getBoundingClientRect().height - node.clientHeight,
-        track: getComputedStyle(node, '::-webkit-scrollbar-track').backgroundColor,
-        thumb: getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor,
-      }));
-      expect(geometry.overflow).toBeGreaterThan(0);
-      expect(geometry.gutter).toBeGreaterThan(0);
-      expect(geometry.thumb).not.toBe('rgba(0, 0, 0, 0)');
-      expect(geometry.track).not.toBe(geometry.thumb);
+      await expect(box).toHaveAttribute('data-edge-end', '');
+      await expect(box).not.toHaveAttribute('data-edge-start', '');
+      const shade = (edge: 'before' | 'after') =>
+        box.evaluate((node, pseudo) => getComputedStyle(node, `::${pseudo}`).backgroundImage, edge);
+      expect(await shade('after')).toMatch(/^linear-gradient/);
+      expect(await shade('before')).toBe('none');
+      if (process.env.COLAB_CAPTURE_DIR)
+        await box.screenshot({ path: capturePath(`markdown-overflow-${width}-${theme}.png`) });
+      const overflow = await code.evaluate((node) => node.scrollWidth - node.clientWidth);
       await code.hover();
-      await page.mouse.wheel(geometry.overflow * 2, 0);
-      await expect.poll(() => code.evaluate((node) => node.scrollLeft)).toBe(geometry.overflow);
+      await page.mouse.wheel(overflow * 2, 0);
+      await expect.poll(() => code.evaluate((node) => node.scrollLeft)).toBe(overflow);
+      await expect(box).toHaveAttribute('data-edge-start', '');
+      await expect(box).not.toHaveAttribute('data-edge-end', '');
+      expect(await shade('before')).toMatch(/^linear-gradient/);
+      expect(await shade('after')).toBe('none');
       expect(
         await code.evaluate((node) => {
           const text = node.querySelector('code')!.firstChild!;
@@ -278,7 +302,7 @@ for (const width of [1440, 390])
           lastCharacter.setStart(text, text.textContent!.length - 1);
           lastCharacter.setEnd(text, text.textContent!.length);
           const clip = node.getBoundingClientRect().left + node.clientLeft + node.clientWidth;
-          return lastCharacter.getBoundingClientRect().right <= clip;
+          return Math.floor(lastCharacter.getBoundingClientRect().right) <= Math.floor(clip);
         }),
       ).toBe(true);
     });

@@ -91,8 +91,16 @@ it('keeps unsupported syntax as the text the author wrote', () => {
   expect(render(source)).toContain('#nospace');
 });
 
+it('retains the source numbers in nested Markdown lists', () => {
+  const html = render('- outer\n  1. one\n  7. seven').replaceAll('>\n\n<', '><');
+  expect(html).toContain(
+    `<ol start="1">${item('number', 0, '1.')}${P}one</p></div></li>` +
+      `${item('number', 0, '7.')}${P}seven</p></div></li></ol>`,
+  );
+});
+
 it('draws standalone thematic breaks as page dividers and leaves them out of previews', () => {
-  const source = 'before\n\n---\n\nafter';
+  const source = 'before\n\n---\nafter';
   expect(parse(source).map((block) => block.kind)).toEqual(['paragraph', 'divider', 'paragraph']);
   expect(render(source).replaceAll('>\n\n<', '><')).toContain(
     'before</p><hr data-slot="divider-block" class="tmt-block-divider"/>' + P + 'after</p>',

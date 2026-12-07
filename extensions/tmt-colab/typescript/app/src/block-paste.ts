@@ -109,7 +109,9 @@ function linked(block: PastedBlock): PastedBlock {
 
 function fromText(text: string): PastedBlock[] | undefined {
   const source = clean(text.replace(/\r\n?/g, '\n'));
-  const markdown = parseMarkdown(source, globalThis.location?.origin ?? '');
+  const markdown = parseMarkdown(source, globalThis.location?.origin ?? '', {
+    thematicBreaks: false,
+  });
   if (markdown.some((block) => block.kind === 'list')) {
     const list = fromMarkdownLists(markdown);
     if (list) return list;
@@ -151,7 +153,7 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
   const list = (block: Extract<Block, { kind: 'list' }>, indent: number): boolean => {
     for (const item of block.items) {
       if (out.length > PASTE_BLOCKS) return true;
-      const [head, ...rest] = item;
+      const [head, ...rest] = item.blocks;
       if (head?.kind !== 'paragraph') return false;
       const value = paragraph(head.children);
       value.type = 'list';

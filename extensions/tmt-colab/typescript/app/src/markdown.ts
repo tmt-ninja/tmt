@@ -22,7 +22,7 @@ export type Block =
   | { kind: 'code'; value: string }
   | { kind: 'divider' }
   | { kind: 'quote'; children: Block[] }
-  | { kind: 'list'; ordered: boolean; start: number; items: Block[][] }
+  | { kind: 'list'; ordered: boolean; items: { number?: number; blocks: Block[] }[] }
   | { kind: 'table'; head: Inline[][]; rows: Inline[][][] };
 
 export const MAX_SOURCE = 20_000;
@@ -38,6 +38,8 @@ interface MarkdownOptions {
   /** An index can admit targets against its current page and mount context. */
   classifyLink?: (href: string) => HrefKind;
   shell?: boolean;
+  /** Structured paste keeps standalone rule text as it did before message dividers. */
+  thematicBreaks?: boolean;
 }
 interface Budget extends MarkdownOptions {
   nodes: number;
@@ -195,7 +197,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       continue;
     }
     // A thematic break takes precedence over a list marker at the start of a block.
-    if (THEMATIC_BREAK.test(line)) {
+    if (budget.thematicBreaks !== false && THEMATIC_BREAK.test(line)) {
       i++;
       spend(budget);
       out.push({ kind: 'divider' });
@@ -260,7 +262,7 @@ function list(
   const first = ITEM.exec(lines[start]!)!;
   const ordered = /\d/.test(first[2]!);
   const base = first[1]!.length;
-  const items: Block[][] = [];
+  const items: Extract<Block, { kind: 'list' }>['items'] = [];
   let i = start;
   while (i < lines.length) {
     const match = ITEM.exec(lines[i]!);
@@ -286,15 +288,16 @@ function list(
       i++;
     }
     spend(budget);
-    items.push(
-      depth >= MAX_DEPTH
-        ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
-        : blocks(content, depth + 1, budget, origin),
-    );
+    items.push({
+      number: ordered ? Number.parseInt(match[2]!, 10) : undefined,
+      blocks:
+        depth >= MAX_DEPTH
+          ? [{ kind: 'paragraph', children: [{ kind: 'text', value: content.join('\n') }] }]
+          : blocks(content, depth + 1, budget, origin),
+    });
   }
-  const number = ordered ? Number.parseInt(first[2]!, 10) : 1;
   spend(budget);
-  out.push({ kind: 'list', ordered, start: Number.isFinite(number) ? number : 1, items });
+  out.push({ kind: 'list', ordered, items });
   return i;
 }
 
@@ -527,7 +530,7 @@ export function markdownLine(source: string, origin: string): PhrasingInline[] {
           blocks(node.children);
           break;
         case 'list':
-          node.items.forEach(blocks);
+          for (const item of node.items) blocks(item.blocks);
           break;
         case 'table':
           for (const row of [node.head, ...node.rows])

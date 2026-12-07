@@ -12,16 +12,13 @@
   padding: 0;
   list-style: none;
 }
-.markdown-body > * + *,
-.markdown-body .tmt-block-list-text > * + *,
-.markdown-body .tmt-block-quote > * + * {
-  margin-top: var(--tmt-ui-space-s);
+:is(.markdown-body, .markdown-body .tmt-block-list-text, .markdown-body .tmt-block-quote) > * + * {
+  margin-block-start: var(--tmt-ui-space-s);
 }
 .markdown-body .tmt-block-list + .tmt-block-list {
-  margin-top: var(--tmt-ui-space-xs);
+  margin-block-start: var(--tmt-ui-space-xs);
 }
-/* A nested list already sits in its item's text column, so it takes the level's marker shape
-   without the page's own indent. */
+/* The parent item's text column supplies the indent, even for decimal markers. */
 .markdown-body .tmt-block-list {
   grid-template-columns: minmax(20px, max-content) minmax(0, 1fr);
   padding-inline-start: 0;
@@ -55,32 +52,38 @@
 .markdown-body .tmt-block-table thead th {
   color: var(--tmt-ui-color-text);
 }
+.markdown-body .tmt-block-code {
+  position: relative;
+}
 .markdown-body .tmt-block-code-body {
   background: var(--tmt-ui-surface-sheet);
+}
+.markdown-body .tmt-block-code-body > code {
+  display: block;
+  inline-size: max-content;
 }
 /* A long line scrolls under the box's inset, not up to its rule: the inline inset is a border in the
    body's own colour, outside the part that scrolls, so a line is cut a clear space inside the box. */
 .markdown-body .tmt-block-code-body[data-wrap='false'] {
   padding-inline: 0;
-  border-inline: 12px solid transparent;
+  border-inline: var(--tmt-ui-space-m) solid transparent;
 }
-/* A deliberate track keeps horizontal overflow visible on systems with overlay scrollbars. */
-.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar {
-  height: var(--tmt-ui-space-s);
+/* Fade only the cut edge; this stays visible even when the system hides scrollbars. */
+.markdown-body .tmt-block-code[data-edge-start]::before,
+.markdown-body .tmt-block-code[data-edge-end]::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inline-size: var(--tmt-ui-space-l);
+  pointer-events: none;
 }
-.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar-track {
-  border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-surface-rule-soft);
+.markdown-body .tmt-block-code[data-edge-start]::before {
+  inset-inline-start: var(--tmt-ui-space-m);
+  background-image: linear-gradient(to right, var(--tmt-ui-surface-sheet), transparent);
 }
-.markdown-body .tmt-block-code-body[data-wrap='false']::-webkit-scrollbar-thumb {
-  border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-color-secondary);
-}
-@supports not selector(::-webkit-scrollbar) {
-  .markdown-body .tmt-block-code-body[data-wrap='false'] {
-    scrollbar-width: thin;
-    scrollbar-color: var(--tmt-ui-color-secondary) var(--tmt-ui-surface-rule-soft);
-  }
+.markdown-body .tmt-block-code[data-edge-end]::after {
+  inset-inline-end: var(--tmt-ui-space-m);
+  background-image: linear-gradient(to left, var(--tmt-ui-surface-sheet), transparent);
 }
 
 .reply-block-references {

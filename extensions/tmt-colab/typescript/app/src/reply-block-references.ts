@@ -214,7 +214,9 @@ export function projectReplyBlockReferences(
           return children.length ? [{ ...block, children }] : [];
         }
         case 'list': {
-          const items = block.items.map(bodies).filter((item) => item.length);
+          const items = block.items
+            .map((item) => ({ ...item, blocks: bodies(item.blocks) }))
+            .filter((item) => item.blocks.length);
           return items.length ? [{ ...block, items }] : [];
         }
       }
