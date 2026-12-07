@@ -15,9 +15,10 @@ for (const width of [1440, 390]) {
       await (await import(path)).mountPageList('work-home', '/colab/');
     });
     await expect(page).toHaveURL(/\/colab\/$/);
-    const landing = page.locator('.work-landing');
+    const host = page.locator('#list-fixture');
+    const landing = host.locator('.work-landing');
     await expect(landing).toBeVisible();
-    await expect(page.locator('[data-team-tree]')).toHaveCount(0);
+    await expect(host.locator('[data-team-tree]')).toHaveCount(0);
     await expect(landing.getByRole('region', { name: 'Pinned' })).toHaveCount(0);
     const progress = landing.getByRole('region', { name: 'In progress', exact: true });
     const rows = progress.getByRole('listitem');
@@ -30,20 +31,50 @@ for (const width of [1440, 390]) {
     await expect(progress.getByText('Batch reads for large design pages')).toHaveCount(0);
     const recent = landing.getByRole('region', { name: 'Recently updated', exact: true });
     await expect(recent.getByRole('listitem')).toHaveCount(5);
-    const left = (await progress.boundingBox())!;
-    const right = (await recent.boundingBox())!;
+    const tracker = rows.first();
+    const title = tracker.getByRole('link');
+    const bar = tracker.getByRole('img', { name: '4 of 9 sections done' });
+    const section = tracker.getByText('Decisions', { exact: true });
+    const badge = tracker.locator('.tmt-ui-chip[data-tone="waiting"]');
+    await expect(badge).toHaveText('Needs you');
+    await expect(bar).toHaveClass('tmt-ui-progress-bar');
+    await expect(bar.locator('span')).toHaveAttribute('style', /width: 44.4%/);
+    const [left, right, titleBox, barBox, sectionBox, badgeBox] = await Promise.all(
+      [progress, recent, title, bar, section, badge].map(
+        async (part) => (await part.boundingBox())!,
+      ),
+    );
+    expect(barBox.width).toBeGreaterThan(0);
+    expect(barBox.height).toBeGreaterThan(0);
     if (width === 390) {
       expect(left.x).toBe(right.x);
       expect(left.width).toBe(right.width);
       expect(left.y + left.height).toBeLessThan(right.y);
-      const row = rows.first();
-      const title = (await row.getByRole('link').boundingBox())!;
-      const bar = (await row.getByRole('img').boundingBox())!;
-      expect(title.y + title.height).toBeLessThan(bar.y);
+      expect(titleBox.y + titleBox.height).toBeLessThan(barBox.y);
+      expect(badgeBox.y + badgeBox.height).toBeLessThan(barBox.y);
+      expect(barBox.y + barBox.height).toBeLessThan(sectionBox.y);
+      expect(barBox.x).toBe(titleBox.x);
+      expect(barBox.x + barBox.width).toBe(badgeBox.x + badgeBox.width);
     } else {
       expect(left.y).toBe(right.y);
       expect(left.x + left.width).toBeLessThan(right.x);
+      const count = tracker.getByText('4/9', { exact: true });
+      await expect(count).toBeVisible();
+      const countBox = (await count.boundingBox())!;
+      for (const part of [barBox, countBox, sectionBox, badgeBox])
+        expect(part.y + part.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2, 1);
+      expect(titleBox.x + titleBox.width).toBeLessThan(barBox.x);
+      expect(barBox.x + barBox.width).toBeLessThan(countBox.x);
+      expect(countBox.x + countBox.width).toBeLessThan(sectionBox.x);
+      expect(sectionBox.x + sectionBox.width).toBeLessThan(badgeBox.x);
     }
+    const header = host.locator('.work-home-head');
+    await expect(header.getByRole('button', { name: 'Search pages', exact: true })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'New page', exact: true })).toBeVisible();
+    await expect(header.getByRole('link', { name: /^All pages \d+$/ })).toHaveAttribute(
+      'href',
+      '/colab/work/list',
+    );
     await expect(landing.getByRole('link', { name: 'All pages', exact: true })).toHaveAttribute(
       'href',
       '/colab/work/list',
@@ -188,6 +219,7 @@ test('a Work home row shows status details from its dot and opens its page from 
   await expect(link.locator('.page-list-icon')).toHaveText('🎨');
   await link.click();
   await expect(page).toHaveURL(/#\/pages\/|\/pages\//);
+  await expect(home.locator('.colab-route')).toBeVisible();
 });
 
 // The view lives in the URL (#6612): a filter, a page opened from it and Back restore the filter.

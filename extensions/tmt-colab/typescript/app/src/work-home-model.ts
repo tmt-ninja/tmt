@@ -201,7 +201,9 @@ export function inProgress(items: readonly WorkItem[]): WorkItem[] {
   const needsYou = (item: WorkItem) =>
     item.sections?.some((section) => section.state === 'needs-you') ?? false;
   return items
-    .filter((item) => item.sections?.length || item.status === 'working')
+    .filter(
+      (item) => item.status !== 'done' && (item.sections?.length || item.status === 'working'),
+    )
     .sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || (b.lastMs ?? 0) - (a.lastMs ?? 0));
 }
 

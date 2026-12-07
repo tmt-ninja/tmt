@@ -1092,7 +1092,7 @@ test('a reader gets search, filters and the scope, but no project writes or arch
   await expect(app(page).getByRole('button', { name: 'Project actions' })).toHaveCount(0);
 });
 
-test('the module menu is the fixed list: All pages and Templates, Shortcuts with its commands, then settings', async ({
+test('the module menu includes Work views, All pages, Templates, Shortcuts and settings', async ({
   page,
 }) => {
   await mount(page);
@@ -1108,7 +1108,15 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
     await menu
       .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual(['work-home', 'all', 'templates', 'colab-settings']);
+  ).toEqual([
+    'work-home',
+    'work:team',
+    'work:todos',
+    'work:pages',
+    'all',
+    'templates',
+    'colab-settings',
+  ]);
   // Templates is a fixed Colab row with All pages, above the Shortcuts heading, never in its group.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
   const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;

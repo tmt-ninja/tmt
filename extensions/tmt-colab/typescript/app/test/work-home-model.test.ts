@@ -58,6 +58,11 @@ it('lists trackers and working pages, prioritizing waiting sections over newest 
   const excluded = [
     page('blocked', { id: 'blocked without sections', lastUpdateAtMs: now }),
     page('working', { id: 'archived', archived: true, lastUpdateAtMs: now }),
+    page('done', {
+      id: 'finished tracker',
+      lastUpdateAtMs: now,
+      summary: { sections: recent.summary?.sections },
+    }),
   ];
   const rows = workItems([recent, olderWaiting, ...excluded, working, waiting]);
   expect(inProgress(rows).map(({ pageId }) => pageId)).toEqual([
