@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -16,13 +19,16 @@ import (
 // or a pane: each is pinned here to native's written member order, with the
 // native lines it was read from.
 func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
+	// As the report encoder writes it (output.go: SetEscapeHTML(false)).
 	text := func(value any) string {
 		t.Helper()
-		body, err := json.Marshal(value)
-		if err != nil {
+		var out bytes.Buffer
+		encoder := json.NewEncoder(&out)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(value); err != nil {
 			t.Fatal(err)
 		}
-		return string(body)
+		return strings.TrimSuffix(out.String(), "\n")
 	}
 	identity, recover := "11111111-1111-4111-8111-111111111111", "tmt channel recover"
 	for _, row := range []struct {
@@ -33,6 +39,13 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		// helper: insertion order, replacement in place, nesting.
 		{"helper", (&orderedDocument{}).set("z", 1).set("a", (&orderedDocument{}).set("y", nil).set("b", "x")).set("z", 2).value(),
 			`{"z":2,"a":{"y":null,"b":"x"}}`},
+		// '<', '>' and '&' are written as they are, in a value, a name and a
+		// nested document, as the report encoder writes a plain member.
+		{"helper, no HTML escapes", (&orderedDocument{}).set("a&b", "tmt x <id> & more").
+			set("inner", (&orderedDocument{}).set("hint", []string{"<placeholder>"})).value(),
+			`{"a&b":"tmt x <id> & more","inner":{"hint":["<placeholder>"]}}`},
+		// A setting's value takes the same path (config --json).
+		{"setting value", jsontext.Value(settingField{fallback: ""}.jsonValue("R&D <team>")), `"R&D <team>"`},
 		// channel_command.rs report_document :330-356 and :424.
 		{"channel inspect", channelInspectReport{binding: "b", reports: []channel.EnrollmentReport{{
 			Driver: "claude", Record: "r.json", IdentityID: &identity, Generation: "g", State: "abandoned",

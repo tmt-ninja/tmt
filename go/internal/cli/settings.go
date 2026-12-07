@@ -39,11 +39,7 @@ func (s settingField) jsonValue(value any) []byte {
 			return []byte(core.SerdeF64(float64(number)))
 		}
 	}
-	body, err := json.Marshal(value)
-	if err != nil {
-		return []byte("null")
-	}
-	return body
+	return []byte(plainJSON(value))
 }
 
 func boolSetting(value any) (any, bool) {

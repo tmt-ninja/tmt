@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 )
 
 // orderedDocument is a JSON object written in the order its members were
@@ -27,11 +27,15 @@ func (o *orderedDocument) set(name string, value any) *orderedDocument {
 	case jsontext.Value:
 		raw = typed
 	default:
-		body, err := json.Marshal(value)
-		if err != nil {
-			body = []byte("null")
+		// As the report encoder writes a plain member: '<', '>' and '&' are
+		// not escaped (plainJSON, providers.go). json.Marshal would escape
+		// them, and the encoder does not undo that inside a raw value.
+		raw = []byte(plainJSON(value))
+		if len(raw) == 0 {
+			// Only a type JSON cannot hold reaches this: a programming
+			// error, never printed as a null in its place.
+			panic(fmt.Sprintf("orderedDocument: member %q has a value of type %T that JSON cannot encode", name, value))
 		}
-		raw = body
 	}
 	if o.values == nil {
 		o.values = map[string][]byte{}
@@ -49,8 +53,7 @@ func (o *orderedDocument) bytes() []byte {
 		if index != 0 {
 			out = append(out, ',')
 		}
-		label, _ := json.Marshal(name)
-		out = append(append(append(out, label...), ':'), o.values[name]...)
+		out = append(append(append(out, plainJSON(name)...), ':'), o.values[name]...)
 	}
 	return append(out, '}')
 }
