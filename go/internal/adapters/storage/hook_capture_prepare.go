@@ -251,12 +251,19 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	err = r.one(`SELECT remembered_harness,provider_session_id,runtime_mode,driver_state,driver_state_version
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
 		Scan(&remembered, &providerSession, &mode, &document, &version)
-	if isNoRows(err) || err == nil && (remembered == nil || providerSession == nil ||
-		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || fenced && (mode == nil || *mode != requiredMode)) {
+	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if remembered == nil || providerSession == nil || *remembered != string(p.Driver) || *providerSession != p.ProviderSession {
+		return nil, nil
+	}
+	// Native Agy Stop fences the observed preference row without requiring
+	// a particular mode. The other fenced drivers keep their mode rules.
+	if fenced && (mode == nil || agy && !validResumeToken(*mode) || !agy && *mode != requiredMode) {
+		return nil, nil
 	}
 	var activity *launchActivity
 	if document != nil && version != nil {

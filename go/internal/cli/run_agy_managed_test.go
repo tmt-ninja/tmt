@@ -5079,9 +5079,23 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		{"managed-stop-restart", stopState{"working", finals, 1, 5}},
 		{"managed-stop-bounded", stopState{"idle", "[" + ordinary + "," + continued + `,[16383,16390,1,"xxxxxxxxxxxxxxxxxx"]]`, 1, 6}},
 	} {
+		if tc.stage == "stop-final" {
+			if _, err := db.ExecContext(ctx, "UPDATE identity_session_preferences SET runtime_mode='fixture-mode'"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got := run(tc.stage)
 		if got != tc.want {
 			t.Fatalf("%s managed Stop = %+v, want %+v", tc.stage, got, tc.want)
+		}
+		if tc.stage == "stop-final" {
+			var mode string
+			if err := db.QueryRowContext(ctx, "SELECT runtime_mode FROM identity_session_preferences").Scan(&mode); err != nil || mode != "fixture-mode" {
+				t.Fatalf("Agy Stop changed remembered mode to %q: %v", mode, err)
+			}
+			if _, err := db.ExecContext(ctx, "UPDATE identity_session_preferences SET runtime_mode='default'"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		fmt.Fprintf(&evidence, "%s %s %d %d\n", got.phase, got.finals, got.open, got.receipts)
 	}

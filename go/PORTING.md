@@ -2854,9 +2854,13 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (`provider_hook_command.rs:2449-2493,2506-2549,2564-2620,2982-2987`).
     First-session adoption and awaiting continuation take the driver's mode
     (`provider_hook_command.rs:282-287,313-328,2589-2601`, `drivers/agy.rs:995-1000`).
-  - [ ] Native Stop checks the running key and remembered harness/session without
-    comparing mode (`provider_hook_command.rs:461-489,528-541`). Go retains
-    its default-mode check in fenced Stop preparation (`hook_capture_prepare.go:244-256`).
+  - [x] Fenced Agy Stop accepts and preserves a valid remembered mode.
+    Native matches the running key and remembered harness/session
+    (`provider_hook_command.rs:461-489,528-541`). Preparation fences the
+    observed mode alongside the rest of the selection. After enqueue,
+    settlement uses the existing binding and batch fence and updates activity
+    without resetting the remembered mode
+    (`storage/hook_queue/capture.rs:404-433,926-943,996-1029`).
   - [ ] Context read errors reach native's caller-failure diagnostic before
     remembered-session admission, with storage, busy, or deadline detail
     (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).
