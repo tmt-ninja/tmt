@@ -2179,10 +2179,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the second time. Outside a Herdr pane the postamble writes nothing
   (native `skill_reminder.rs` present_driver_hint returns before its paths
   are discovered, :166-177).
+  While the default root waits for its managed move from the former
+  default the postamble prints and records nothing (`rootCutoverPending`,
+  the read-only `home.PlanNativeRootCutover`;
+  `TestExtensionPostambleStaysSilentBeforeTheRootCutover`): a recorded hint
+  would create the destination before the move.
   - [ ] Open, for go-4: on f6a43f7e7e the merged Go build's `extension rm`
-    and `extension upgrade` of a product that is not installed create
-    `TMT_HOME` with `skill-install.lock` and `skill-owners.json` when the
-    root did not exist (seen with and without the postamble). Whether
+    of a product that is not installed creates the root with
+    `skill-install.lock` and `skill-owners.json` when it did not exist,
+    with an explicit `TMT_HOME` and also with the implicit default while
+    a former `tmux-team` root with a database waits for its move, which
+    is the state `guardNativeCutoverDatabase` then refuses to initialize.
+    `extension upgrade` of an absent product does the same with an
+    explicit `TMT_HOME`. Seen with and without the postamble; whether
     native creates its root there is not observed.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension

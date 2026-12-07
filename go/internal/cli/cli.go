@@ -165,8 +165,8 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 // status, else one drift warning after a success. The root is only read
 // from the environment here (native skill_reminder.rs present_driver_hint
 // :175-177 shows nothing when its paths cannot be discovered); no store is
-// opened and no host is asked. Recording a shown hint is the one write, as
-// in native (hint_cadence.rs due_today).
+// opened, no host is asked and no root is moved. Recording a shown hint is
+// the one write, as in native (hint_cadence.rs due_today).
 func (app application) presentPostamble(inv invocation, status int, stderr io.Writer) {
 	hinted, drift := driverHintEligible(inv), driftEligible(inv)
 	if !hinted && !drift {
@@ -174,6 +174,13 @@ func (app application) presentPostamble(inv invocation, status int, stderr io.Wr
 	}
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
+		return
+	}
+	// Native discovers its paths, admitting or refusing the root, before
+	// it records a hint (skill_reminder.rs :175-180, config/paths.rs
+	// :127-145). This postamble moves no state, so a root that still waits
+	// for its managed move gets neither line.
+	if rootCutoverPending(userHome) {
 		return
 	}
 	root, err := home.Resolve(invoke.LookupEnv, userHome)
