@@ -330,13 +330,14 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 			for _, tc := range []struct {
 				name       string
 				bindingSQL string
-				drift      bool
+				driftSQL   string
 				want       bool
 			}{
 				{name: "exact unowned pane", want: true},
 				{name: "owned pane", bindingSQL: "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'"},
 				{name: "reused pane runtime", bindingSQL: "UPDATE bindings SET runtime_start_identity='wrong-start'"},
-				{name: "preference drift", drift: true},
+				{name: "preference drift", driftSQL: "UPDATE identity_session_preferences SET channel=1"},
+				{name: "binding drift", driftSQL: "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					store, key, capture := agyActiveCaptureFixture(t)
@@ -357,8 +358,8 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 					}); err != nil || target == nil || target.Binding.Session.Runtime == nil {
 						t.Fatalf("tool target = %+v: %v", target, err)
 					}
-					if tc.drift {
-						editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")
+					if tc.driftSQL != "" {
+						editResumeFixture(t, store, tc.driftSQL)
 					}
 					before := noticeChanges(t, store)
 					writeBindingTest(t, store, func(tx ports.StoreTx) error {
@@ -367,8 +368,9 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 							Session: capture.ProviderSession, Kind: ports.AgyApprovalPrompt, ObservedAtMs: capture.ObservedAtMs,
 						})
 						period := outcome.WaitingSinceMs
-						if tc.drift {
-							// Preferences changed after the target was read: native's failed CAS.
+						if tc.driftSQL != "" {
+							// The stored binding or its preferences changed after the
+							// target was read: native's failed CAS.
 							if !errors.Is(err, errAgyActivityFence) || outcome.Admitted || period != nil {
 								t.Fatalf("drifted tool activity = %+v: %v, want the fence error", outcome, err)
 							}
