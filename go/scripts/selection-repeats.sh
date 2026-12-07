@@ -6,9 +6,11 @@
 set -eu
 workflow=$1
 declared=$2
-actual=$(grep -E '^ +\("test/' "$workflow" | sed 's/^ *//; s/,$//' | sort | uniq -c |
-  awk '$1 > 1 { count = $1; sub(/^ *[0-9]+ /, ""); printf "%s\t%s\n", count, $0 }')
-expected=$(grep -v -E '^[[:space:]]*(#|$)' "$declared" | sort || true)
+# Both sides are sorted as whole "<count><TAB><row>" lines in the C locale,
+# so two declared repeats with different counts compare equal.
+actual=$(grep -E '^ +\("test/' "$workflow" | sed 's/^ *//; s/,$//' | LC_ALL=C sort | uniq -c |
+  awk '$1 > 1 { count = $1; sub(/^ *[0-9]+ /, ""); printf "%s\t%s\n", count, $0 }' | LC_ALL=C sort)
+expected=$(grep -v -E '^[[:space:]]*(#|$)' "$declared" | LC_ALL=C sort || true)
 if [ "$actual" != "$expected" ]; then
   echo "TypeScript selection rows listed more than once differ from $declared"
   echo "found:"; printf '%s\n' "$actual"
