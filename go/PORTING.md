@@ -3274,7 +3274,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   runOrchParitySteps. The populated `orch why` pair mirrors native
   `why_reads_actual_transactional_events_and_preserves_uncertainty`: both
   arms page four seeded facts through the real CLI, retain the uncertain
-  outcome, and leave the change cursor untouched.
+  outcome, and leave the change cursor untouched. The preview rows mirror
+  `preview_is_in_memory_and_bad_candidate_or_future_schema_preserves_state`:
+  a valid preview changes only its projection, duplicate keys and future
+  schema refuse, and each operation leaves the change cursor untouched.
   `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into
