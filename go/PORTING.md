@@ -2215,13 +2215,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     an absent product (go-4, run 47846592515: parity; native's directory
     is 0755, Go's 0700). `extension upgrade` of an absent product creates
     nothing on either arm.
-  - [ ] The three other places in `cli/extension_install_entry.go` that
+  - [x] The three other places in `cli/extension_install_entry.go` that
     took the root with `adapterRoot` (go-4). Rows in the same world
     (implicit default root, former `tmux-team` root with a database, no
     current root, unmanaged executable), one fresh world per command and
     arm, from a private archive: `TestExtensionInstallPathsBeforeTheDefaultRootCutover`
-    (listed in `test/parity/pair-evidence.txt`). Open until its native arm
-    is green.
+    (listed in `test/parity/pair-evidence.txt`): all three rows equal on
+    both arms in run 47883895107.
     `extension install <product> --skills`: Go exited 0, created the
     current root (`skill-assets/`, `skill-install.lock`,
     `skill-owners.json`) and published the skill, after which discovery
