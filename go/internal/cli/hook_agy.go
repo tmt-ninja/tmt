@@ -330,7 +330,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 				return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, evidence, prompt)
 			}
 		}
-		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
+		return publishAgyPrompt(ctx, root, store, *target, probe, launch, incarnation, prompt)
 	}
 	if isTool {
 		if tool.Form != nil && managedAgySessionMismatch(binding.Session, owner, incarnation, tool.Session) {
@@ -1190,10 +1190,14 @@ func encodeAgyContext(kind string, value any, text string) string {
 }
 
 func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
+	probe core.EndpointProbe, launch *hookCoordinates, runtime core.ProcessIncarnation, event agy.PreInvocation,
 ) hookReport {
 	binding := target.Binding
 	state := binding.Session
+	var owner *core.ProcessIncarnation
+	if launch != nil {
+		owner = &launch.Owner
+	}
 	// An owner-scoped prompt needs its exact owner; an unscoped one is
 	// admitted with a retained owner, as native (CLI-29g).
 	if state.RuntimeState != "running" || owner != nil && !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
@@ -1206,7 +1210,18 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		displayed, err = tx.Bindings().ReadRuntimeDisplay(binding.IdentityID)
 		return err
 	})
-	if err != nil || displayed == nil || displayed.Driver != "agy" || displayed.Mode != "default" || displayed.Session != event.Session {
+	if err != nil {
+		return hookReport{}
+	}
+	if displayed == nil || displayed.Driver != core.DriverAgy || displayed.Session != event.Session {
+		// Native observe_bound_main_event_with checks remembered harness and
+		// session before rendering context, even when the running key matches.
+		if launch != nil && event.Invocation > 1 {
+			recordAgyMainEventNote(ctx, root, *launch, false)
+		}
+		return hookReport{}
+	}
+	if displayed.Mode != "default" {
 		return hookReport{}
 	}
 	snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), hookNowMs())

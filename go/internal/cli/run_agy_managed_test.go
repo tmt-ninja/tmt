@@ -2814,6 +2814,9 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
 	}
 	working := rawState(true)
+	assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
+		return rawState(false) + captures()
+	})
 	if out := normalize(callback("later-context")); out != promptless || rawState(true) != working {
 		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState(true))
 	}
@@ -3455,6 +3458,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
 			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
+			assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
+				return snapshot() + rawState()
+			})
 			noOp := normalize(callback("later-context"))
 			if noOp != next || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
@@ -3864,6 +3870,69 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		t.Fatalf("Antigravity exit changed the wrong rows: %s", ended)
 	}
 	return evidence + "\n" + ended
+}
+
+func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB,
+	callback func(string) string, state func() string,
+) {
+	t.Helper()
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var driverState *string
+	var version, stale, pending *int64
+	if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version,stale_at_ms,resume_pending_at_ms
+		FROM identity_session_preferences`).Scan(&driverState, &version, &stale, &pending); err != nil {
+		t.Fatal(err)
+	}
+	readRows := func() string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			(SELECT json_array(id,runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings),
+			(SELECT json_array(remembered_harness,runtime_mode,provider_session_id,driver_state,driver_state_version,
+				stale_at_ms,resume_pending_at_ms) FROM identity_session_preferences),
+			(SELECT COUNT(*) FROM provider_forms),(SELECT COUNT(*) FROM hook_capture_receipts),
+			(SELECT COUNT(*) FROM recent_responses))`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return state() + rows
+	}
+	var step, reason, detail *string
+	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&step, &reason, &detail); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name       string
+		preference string
+	}{
+		{"different session", "provider_session_id='other-session'"},
+		{"different harness", "remembered_harness='claude'"},
+		{"missing session", "remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL," +
+			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL"},
+	} {
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+		write("UPDATE identity_session_preferences SET " + test.preference)
+		before := readRows()
+		if got := callback("later-context"); got != "{}" || readRows() != before {
+			t.Fatalf("%s: later PreInvocation returned %q or changed the binding, preferences or capture rows", test.name, got)
+		}
+		var diagnostic string
+		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
+			t.Fatal(err)
+		}
+		const want = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		if diagnostic != want {
+			t.Fatalf("%s: later PreInvocation diagnostic = %s, want %s", test.name, diagnostic, want)
+		}
+		write(`UPDATE identity_session_preferences SET remembered_harness='agy',runtime_mode='default',
+			provider_session_id='agy-fixture-session',driver_state=?,driver_state_version=?,stale_at_ms=?,resume_pending_at_ms=?`,
+			driverState, version, stale, pending)
+	}
+	write("UPDATE launch_observations SET step=?,reason=?,detail=?", step, reason, detail)
 }
 
 // Native commits the activity before best-effort form storage. Compare form

@@ -2837,7 +2837,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (`provider_hook_command.rs:2605-2620,2661-2662`). The tmux and PTY tool
     pairs pin the note, empty provider output, and unchanged activity,
     forms, batches, receipts and finals. A forged owner writes no note.
-  Other prompt refusals, budget expiry and broader supervision remain open.
+  - [x] Match later managed PreInvocation NotCurrent when the running key
+    matches but the remembered session is absent, belongs to another
+    harness, or names a different session. Native checks harness and session
+    before context rendering (`provider_hook_command.rs:2605-2640,2661-2665`).
+    Private tmux and PTY pairs pin all three diagnostic rows, empty output,
+    unchanged binding and capture state, and the matching-session control.
+  - [ ] Mode-only PreInvocation drift: native does not compare the mode in
+    that guard and proceeds to render and commit
+    (`provider_hook_command.rs:2610-2616,2664-2674,2730-2742`).
+    Go still requires the default mode. A context read error reaches native's
+    caller-failure diagnostic before the guard, with storage, busy, or
+    deadline detail (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).
+    A Go display-read error remains quiet. Broader supervision remains open.
 - [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by
   the paired test. Divergence for the final gap review (Ben decides): Go's
