@@ -193,12 +193,26 @@ func (app application) observeImplicitCaller(root home.Root) func(context.Contex
 		if selection.Caller == nil {
 			return callerClaim{}, core.EndpointProbe{}, nil, false
 		}
-		server, observed, err := observeExternalCaller(ctx, root, selection.Caller)
-		if err != nil || observed == nil {
+		// Native selected(Selector::Pane): resolve_servers, then
+		// pane_presence through the host's scoped snapshot. An unresolved
+		// server or an unobservable pane has no identity (anonymous for an
+		// optional selection); only an unconfirmed cleanup is an error.
+		server := selection.Caller.Server
+		page, err := storage.ReadExternalDiscovery(ctx, root, server)
+		if err != nil {
 			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
 		}
+		if page.ServerID != nil {
+			server.ID = *page.ServerID
+		}
 		claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: selection.Caller.PaneID}}
-		probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{*observed}}
+		probe, _, err := host.ProbeExternalServer(ctx, root, process.Runner{}, server, []string{selection.Caller.PaneID})
+		if err != nil {
+			return callerClaim{}, core.EndpointProbe{}, externalFocusFailure(err), true
+		}
+		if server.ID == "" {
+			probe = core.EndpointProbe{}
+		}
 		return claim, probe, nil, true
 	}
 }
