@@ -416,3 +416,29 @@ func TestCodexFreshThreadRequiresExplicitNonEphemeralMatch(t *testing.T) {
 		}
 	}
 }
+
+// A fresh thread's wait ends early only on proof that it cannot come: the
+// foreground was observed exited, or its incarnation is Gone. Unknown (a
+// stopped or unreadable child) and Alive keep polling, and a running
+// foreground is read only on every tenth poll.
+func TestFreshThreadWaitEndsOnlyForAGoneForeground(t *testing.T) {
+	reads := 0
+	state := func(s runtime.State) func() runtime.State {
+		return func() runtime.State { reads++; return s }
+	}
+	if !freshThreadNeverComes(true, 1, state(runtime.Alive)) || reads != 0 {
+		t.Fatalf("an exited foreground kept waiting, or was read %d times", reads)
+	}
+	for _, kept := range []runtime.State{runtime.Alive, runtime.Unknown, runtime.Suspended} {
+		if freshThreadNeverComes(false, 10, state(kept)) {
+			t.Fatalf("state %v ended the wait", kept)
+		}
+	}
+	if !freshThreadNeverComes(false, 10, state(runtime.Gone)) {
+		t.Fatal("a gone foreground kept waiting")
+	}
+	reads = 0
+	if freshThreadNeverComes(false, 9, state(runtime.Gone)) || reads != 0 {
+		t.Fatalf("a poll between reads ended the wait, reads %d", reads)
+	}
+}

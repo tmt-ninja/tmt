@@ -2350,6 +2350,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (run.rs:900-918; evidence: run 47768850015's native arm): its two notes,
   no lease session, the enrolled channel remembered, Running or Ended.
   Open: the npm launcher and an Agy resume.
+  Go divergence, timing only (channel/codex_lease.go freshThreadNeverComes):
+  a fresh Codex lease stops looking for its thread once the foreground was
+  observed exited or its incarnation is proved Gone, where native
+  discover_fresh (supervisor.rs:381-413) reads as polling its whole 5 s
+  budget. The result is the same unconfirmed enrollment. Not explained: the
+  native arm of TestCodexChannelExitBeforeAdmissionMatchesNative returns at
+  once; whether it reaches thread discovery at all is unverified.
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
