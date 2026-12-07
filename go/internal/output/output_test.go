@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -155,5 +156,37 @@ func TestThreadReplyLineMatchesNativeAssertion(t *testing.T) {
 	got := RequestFrame(message, "lead", "req_child", "v2_abc", &root)
 	if got != "Thread: req_1\n"+plain {
 		t.Fatalf("thread changed child frame bytes: %q", got)
+	}
+}
+
+// Native Failure::document (rust/crates/tmt-command-output/src/lib.rs
+// :226-266) inserts code, message, reason, fix, current, suggestion, then
+// the request and target fields, and stage last inside error.
+func TestFailureDocumentKeepsNativeKeyOrder(t *testing.T) {
+	value := "v"
+	failure := &Failure{
+		Code: "C", Message: "M", Status: 1, Reason: "r", Stage: "paste", Suggestion: "s",
+		MetadataCurrent: map[string]*string{"k": &value},
+		Request:         &RequestFailure{RequestID: "req_1", Status: "timeout", DeliveryState: "uncertain"},
+		Target:          &TargetFailure{Target: "worker", Pane: "%1", Identity: &TargetIdentity{Name: "Worker", CanonicalName: "worker"}},
+	}
+	got, err := json.Marshal(failure.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"error":{"code":"C","message":"M","reason":"r","current":{"k":"v"},"suggestion":"s","stage":"paste"},` +
+		`"requestId":"req_1","status":"timeout","deliveryState":"uncertain","target":"worker","pane":"%1",` +
+		`"identity":{"name":"Worker","canonicalName":"worker"}}`
+	if string(got) != want {
+		t.Fatalf("document = %s\nwant %s", got, want)
+	}
+	refused := (&Failure{Code: "C", Status: 1, Stage: "paste"}).WithRuntimeRefusal(RuntimeRefusal{Reason: "why", Fix: "do"})
+	refused.Suggestion = "s"
+	got, err = json.Marshal(refused.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(got); !strings.Contains(text, `"reason":"why","fix":"do","suggestion":"s","stage":"paste"}`) {
+		t.Fatalf("refusal document = %s", text)
 	}
 }

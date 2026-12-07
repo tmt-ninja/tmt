@@ -18,7 +18,18 @@ type wallClock struct{}
 
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
-func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) (report output.Report) {
+func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) output.Report {
+	return app.runRequestWithOpen(ctx, source, inv, stderr, storage.Open, listenInterruptContext)
+}
+
+func listenInterruptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt)
+}
+
+func (app application) runRequestWithOpen(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer,
+	open func(context.Context, home.Root) (*storage.Storage, error),
+	listenInterrupt func(context.Context) (context.Context, context.CancelFunc),
+) (report output.Report) {
 	app.requestDiagnostics = stderr
 	var root home.Root
 	var selected identitySelection
@@ -29,6 +40,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 	var talk talkPlan
 	var sendDelay time.Duration
 	var listenStarted time.Time
+	var listenWait context.Context
 	switch command {
 	case "talk":
 		var stop context.CancelFunc
@@ -68,7 +80,8 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 			case "listen":
 				listenStarted = time.Now()
 				var stop context.CancelFunc
-				ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+				// Native latches the signal for the wait without cancelling startup or reads.
+				listenWait, stop = listenInterrupt(ctx)
 				defer stop()
 			}
 		}
@@ -101,7 +114,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 	}
 
 	if app.requests == nil {
-		store, err := storage.Open(ctx, root)
+		store, err := open(ctx, root)
 		if err != nil {
 			if flow {
 				return exchangeFlowFailure(err)
@@ -143,7 +156,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 			return readExchangeFlow(ctx, reader, app.store, inv)
 		}
 		if !listenStarted.IsZero() {
-			return app.listenX(ctx, inv, selected, listenStarted)
+			return app.listenX(ctx, listenWait, inv, selected, listenStarted)
 		}
 		return app.exchange(ctx, inv, selected)
 	default:

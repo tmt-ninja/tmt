@@ -46,7 +46,9 @@ func run() error {
 		}
 		env = append(env, kv)
 	}
-	if provider == "claude" {
+	// TMT_HOOK_CALLER_BARE is the native claude-hook-fixture's parent: it
+	// adds no provider variable of its own.
+	if provider == "claude" && os.Getenv("TMT_HOOK_CALLER_BARE") != "1" {
 		env = append(env, "CLAUDE_PID="+fmt.Sprint(os.Getpid()))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -70,8 +72,19 @@ func run() error {
 			}
 		}
 		var stdout, stderr bytes.Buffer
-		cmd := exec.CommandContext(ctx, launcher, "__hook", provider)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = bytes.NewReader(payload), &stdout, &stderr, env
+		// event-N.cmd, published before event-N, names another CLI command
+		// (one argument a line) for this step, as the native fixture's steps.
+		args := []string{"__hook", provider}
+		if command, err := os.ReadFile(filepath.Join(dir, name+".cmd")); err == nil {
+			args = strings.Split(strings.TrimSuffix(string(command), "\n"), "\n")
+		}
+		// event-N.env adds this step's own variables (KEY=VALUE a line).
+		stepEnv := env
+		if extra, err := os.ReadFile(filepath.Join(dir, name+".env")); err == nil {
+			stepEnv = append(slices.Clone(env), strings.Fields(string(extra))...)
+		}
+		cmd := exec.CommandContext(ctx, launcher, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = bytes.NewReader(payload), &stdout, &stderr, stepEnv
 		started := time.Now()
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(&stderr, "\nexit: %v", err)

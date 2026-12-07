@@ -178,21 +178,38 @@ func externalFocusFailure(err error) *output.Failure {
 // doubt, or a nearer tmux pane, keeps tmux (handled false). A selection
 // read that fails to clean up is an error.
 func (app application) observeImplicitCaller(root home.Root) func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+	return composeImplicitCaller(app.selectImplicitCaller(root))
+}
+
+// composeImplicitCaller is the choice and the observation in one call.
+func composeImplicitCaller(choice func(context.Context) (callerObservation, *output.Failure)) callerObservation {
 	return func(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
-		if app.caller.lookup == nil {
-			return callerClaim{}, core.EndpointProbe{}, nil, false
-		}
-		approvals := host.ReadExternalApprovals(root)
-		if !approvals.NamesExternalCaller(app.caller.lookup) {
-			return callerClaim{}, core.EndpointProbe{}, nil, false
-		}
-		selection, failure := app.selectExternalFocus(ctx, approvals)
+		observe, failure := choice(ctx)
 		if failure != nil {
 			return callerClaim{}, core.EndpointProbe{}, failure, true
 		}
-		if selection.Caller == nil {
-			return callerClaim{}, core.EndpointProbe{}, nil, false
+		return observe(ctx)
+	}
+}
+
+// selectImplicitCaller is the choice alone, native caller_context::host:
+// which host the implicit caller runs in. Its one failure is a selection
+// read that could not be stopped. The function it returns observes the
+// caller in the host chosen here and selects nothing again, so a command
+// that takes the host first and observes the caller later (talk,
+// preparation.rs :21-25 and :145) reads the driver once.
+func (app application) selectImplicitCaller(root home.Root) func(context.Context) (callerObservation, *output.Failure) {
+	choose := func(ctx context.Context) (host.ExternalFocusSelection, *output.Failure) {
+		if app.caller.lookup == nil {
+			return host.ExternalFocusSelection{}, nil
 		}
+		approvals := host.ReadExternalApprovals(root)
+		if !approvals.NamesExternalCaller(app.caller.lookup) {
+			return host.ExternalFocusSelection{}, nil
+		}
+		return app.selectExternalFocus(ctx, approvals)
+	}
+	observe := func(ctx context.Context, selection host.ExternalFocusSelection) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
 		// Native selected(Selector::Pane): resolve_servers, then
 		// pane_presence through the host's scoped snapshot. An unresolved
 		// server or an unobservable pane has no identity (anonymous for an
@@ -214,5 +231,34 @@ func (app application) observeImplicitCaller(root home.Root) func(context.Contex
 			probe = core.EndpointProbe{}
 		}
 		return claim, probe, nil, true
+	}
+	return splitImplicitCaller(choose, observe)
+}
+
+// splitImplicitCaller joins the two halves. choose answers which external
+// host the caller runs in: no Caller when tmux owns it or no locator names
+// one. observe reads the caller in that host. choose runs once per call of
+// the returned function and never from the observation it returns.
+func splitImplicitCaller(
+	choose func(context.Context) (host.ExternalFocusSelection, *output.Failure),
+	observe func(context.Context, host.ExternalFocusSelection) (callerClaim, core.EndpointProbe, *output.Failure, bool),
+) func(context.Context) (callerObservation, *output.Failure) {
+	return func(ctx context.Context) (callerObservation, *output.Failure) {
+		selection, failure := choose(ctx)
+		switch {
+		case failure != nil && failure.Code == "CLEANUP_ERROR":
+			return nil, failure
+		case failure != nil:
+			return func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+				return callerClaim{}, core.EndpointProbe{}, failure, true
+			}, nil
+		case selection.Caller == nil:
+			return func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+				return callerClaim{}, core.EndpointProbe{}, nil, false
+			}, nil
+		}
+		return func(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+			return observe(ctx, selection)
+		}, nil
 	}
 }
