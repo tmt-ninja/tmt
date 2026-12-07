@@ -1,0 +1,40 @@
+{
+  "internal/adapters/install": [
+    "TestNativePRParentRefusesNonGoBeforeRunner"
+  ],
+  "internal/cli": [
+    "TestActivatedUpgradeWorkersUseCapturedEnvironment",
+    "TestAgySetupKeepsItsNativeSettingsLink",
+    "TestClaudeSetupPublishesOnlyOwnedAllowance",
+    "TestCodexSetupWritesOnlyConsentedNativeSettings",
+    "TestCompleteExtensionWorkerAppliesInNativeOrder",
+    "TestCompleteExtensionWorkerPlanReadFallback",
+    "TestCompletedUpgradeChecksPrivateClaudePicker",
+    "TestDefaultRootCutoverMatchesNative",
+    "TestExtensionExplicitSkillsUsesOwnedPublisher",
+    "TestExtensionLifecycleHumanMatchesNative",
+    "TestExtensionRemoveConsentAndOwnedSkills",
+    "TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget",
+    "TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery",
+    "TestExtensionUpgradeRefreshesOnlyOwnedSkills",
+    "TestExtensionUpgradeWorkerRefreshesExactOwnedSkills",
+    "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill",
+    "TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr",
+    "TestGuidanceRefreshWorkerRefusesLinkedProviderPaths",
+    "TestGuidedExtensionWriterMatchesNativeInstalledRows",
+    "TestGuidedSetupAppliedMatchesNative",
+    "TestGuidedSetupCurrentJSONMatchesNative",
+    "TestInstallAllRetainsProviderOrderForSharedTargets",
+    "TestInstallClaudePickerHintUsesOnlyBoundedLocalList",
+    "TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider",
+    "TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink",
+    "TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget",
+    "TestInstallPiExtensionConsentAndNativeManagedBytes",
+    "TestInstallProviderMatrixMatchesNative",
+    "TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots",
+    "TestMissingExtensionOfferPrivateRoute",
+    "TestPublicUpgradeComposesCompletePlan",
+    "TestUninstallInstalledGuidanceMatchesNative",
+    "TestUpgradeRunsRenameCompactionAndIntegrationsInOrder"
+  ]
+}
