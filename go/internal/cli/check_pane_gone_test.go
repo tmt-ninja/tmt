@@ -39,6 +39,10 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		listErr   error
 		serverPID uint64
 		changed   bool
+		// restarted: the server answering on the socket is another process.
+		restarted bool
+		// writeFails: the store refuses the reconciliation write.
+		writeFails bool
 		// listed: the pane's own probe answers with this pane instead.
 		listed  *core.PaneObservation
 		code    string
@@ -51,6 +55,15 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true},
 		{name: "pane absent, temporary name", lifetime: core.LifetimeTemporary,
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' was not found.", status: 3},
+		// Another server incarnation on the recorded socket is a loss too
+		// (evaluate_binding :46-50).
+		{name: "another server on the socket", lifetime: core.LifetimeTemporary, restarted: true,
+			code: "NAME_NOT_FOUND", message: "Identity 'worker' was not found.", status: 3},
+		// A reconciliation that cannot be written is not a failed read of
+		// the name (binding_error.rs binding_failure), and nothing is read
+		// from the pane.
+		{name: "pane absent, write refused", lifetime: core.LifetimeTemporary, writeFails: true,
+			code: "RECONCILIATION_FAILED", message: "Could not update identity state.", status: 1, present: true, bound: true},
 		// The pane is listed but is no longer the bound one: another process,
 		// or no marker of this binding.
 		{name: "listed pane is another process", lifetime: core.LifetimeSaved, listed: &core.PaneObservation{ID: "%9", PID: 999},
@@ -157,7 +170,11 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 					}
 					return ports.Bounded{Stdout: []byte(tc.list)}, tc.listErr
 				case "display-message":
-					text := fmt.Sprintf("%s\t%s\t%d\t%s\n", server.Socket, server.ID, server.PID, server.StartTime)
+					start := server.StartTime
+					if tc.restarted {
+						start = "125"
+					}
+					text := fmt.Sprintf("%s\t%s\t%d\t%s\n", server.Socket, server.ID, server.PID, start)
 					return ports.Bounded{Stdout: []byte(text)}, nil
 				default:
 					t.Fatalf("a refused check attempted a host effect: %v", spec.Args)
@@ -166,6 +183,9 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			})}
 			app := application{store: store, tmux: func() (tmux.Client, error) { return client, nil },
 				caller: callerSelector{probe: client.ProbeBinding}}
+			if tc.writeFails {
+				app.store = refusedWrites{store}
+			}
 			if tc.listed != nil {
 				app.tmux = func() (tmux.Client, error) {
 					t.Fatal("a listed pane needed a second observation")
@@ -204,4 +224,11 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refusedWrites is a store whose writes fail.
+type refusedWrites struct{ ports.Store }
+
+func (refusedWrites) Write(context.Context, func(ports.StoreTx) error) error {
+	return errors.New("fixture: the store refused the write")
 }

@@ -182,7 +182,10 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	}
 	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
-		return checkIdentityFailure(err)
+		// Not the read of the name: native sends a failed reconciliation to
+		// binding_failure (target.rs :150-155, binding_error.rs :42-68),
+		// "Could not update identity state."
+		return bindingRejected(err)
 	}
 	pinnedIdentity, failure := app.pinnedReconciled(ctx, identity.ID, reconciled, pin)
 	if failure != nil {
@@ -206,9 +209,12 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 }
 
 // listedWithoutPane observes the recorded server for the binding's pane and
-// returns the observation only when it proves the loss: the server answered
-// and the binding is lost against it. Dead, Unknown and a pane that is
-// still listed return no observation.
+// returns the observation only when it proves the loss: a server answered
+// on the recorded socket and the binding is lost against it. That is an
+// empty scoped list, and equally a server of another incarnation on the
+// socket or a listed pane that is another process, which native's snapshot
+// also evaluates as lost (observation.rs evaluate_binding :46-70). Dead,
+// Unknown and a pane that still matches the binding return no observation.
 func (app application) listedWithoutPane(ctx context.Context, identity core.Identity, binding core.Binding) core.EndpointProbe {
 	if app.tmux == nil {
 		return core.EndpointProbe{}
