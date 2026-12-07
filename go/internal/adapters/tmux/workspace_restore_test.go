@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -269,6 +270,91 @@ func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
 	}
 	if got := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.Pane, "#{pane_pid}")); got != replaced {
 		t.Fatalf("restore replaced an unrelated shell: %s changed to %s", replaced, got)
+	}
+}
+
+// Native tmux/workspace_restore/tests.rs:92
+// only_selected_created_panes_keep_revival_shell_ownership, as a Go row on a
+// private server (native scripts tmux). Native keeps the created shell as
+// owned only for the panes named as revival targets. Go has no per-pane owned
+// shell: a revival target is created as an idle `/bin/sh -i`, and StartRevival
+// is fenced on that start command, so the same fact reads: of two panes this
+// restore created, the revival starts in the one created as a target and is
+// refused in the other, whose process is unchanged.
+func TestWorkspaceRevivalStartsOnlyInThePaneCreatedAsARevivalTarget(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := &traceWorkspaceRestore{path: path}
+	restore, err := Client{Path: path, Process: trace}.BeginWorkspaceRestore(t.Context(), server.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := restore.CreateSession(t.Context(), "revival-fixture", "owned", root, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := restore.SplitWindow(t.Context(), first, true, 40, root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := restore.SplitWindow(t.Context(), first, false, 10, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := func(target RestoredTarget, format string) string {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", target.Pane, format))
+	}
+	// Both shells are their terminal's foreground before either attempt, so
+	// the refusal below is the start-command fence and not an early shell.
+	for _, target := range []RestoredTarget{selected, other} {
+		tty := pane(target, "#{pane_tty}")
+		for deadline := time.Now().Add(5 * time.Second); !sys.TerminalForeground(tty, target.process.PID); {
+			if time.Now().After(deadline) {
+				t.Fatalf("created shell %d never became the foreground of %s", target.process.PID, tty)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	started, refused := filepath.Join(root, "started"), filepath.Join(root, "refused")
+	otherPID := pane(other, "#{pane_pid}")
+	if otherPID != strconv.Itoa(other.process.PID) {
+		t.Fatalf("pane %s runs %s, created as %d", other.Pane, otherPID, other.process.PID)
+	}
+	if err := restore.StartRevival(t.Context(), other, root, []string{"/usr/bin/touch", refused}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
+		t.Fatalf("revival in a pane that is not a revival target: %v", err)
+	}
+	asked := strings.Join(trace.traces[len(trace.traces)-1], " ")
+	if !strings.Contains(asked, formatEqual("pane_start_command", "/bin/sh -i")) || !strings.Contains(asked, restoreCommand([]string{"respawn-pane"})) {
+		t.Fatalf("the refusal was not the start-command fence: %s", asked)
+	}
+	if err := restore.StartRevival(t.Context(), selected, root, []string{"/usr/bin/touch", started}); err != nil {
+		t.Fatalf("revival in the pane created as a revival target: %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the revival never ran in %s: %s", selected.Pane, server.Run("capture-pane", "-p", "-t", selected.Pane))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := pane(selected, "#{pane_pid}"); got == strconv.Itoa(selected.process.PID) {
+		t.Fatalf("the revival target still runs its created shell %s", got)
+	}
+	if _, err := os.Stat(refused); !os.IsNotExist(err) {
+		t.Fatalf("the refused revival ran: %v", err)
+	}
+	if got := pane(other, "#{pane_pid}"); got != otherPID {
+		t.Fatalf("the pane that is not a revival target changed from %s to %s", otherPID, got)
 	}
 }
 
