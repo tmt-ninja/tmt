@@ -123,9 +123,61 @@ type herdrLaunch struct {
 	argv    string
 	started string
 	running bool
+	// env adds pane variables; <world> is the run's private directory.
+	env []string
+	// steps are files, relative to the world, written in order after the
+	// running admission; each waits for its "<step>.done" reply.
+	steps []string
+	// stop, relative to the world, ends a provider that does not read the
+	// pane; empty types "exit".
+	stop string
+	// session reports the binding's observed provider session after steps.
+	session bool
 }
 
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
+
+// TestRunPiInHerdrPaneMatchesNative pins a managed Pi run in an approved
+// herdr pane (CLI-25/27): native run_observed binds the caller's pane and
+// admits the launched Pi; its callbacks observe the caller through the
+// herdr host (for_verified_caller), so a forged-owner start is refused and
+// the real startup records the session before the run ends.
+func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hpi-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "pi"), "../../test/fixtures/fakepi")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	// Each arm's launcher writes its own launch observation variable.
+	launch := herdrLaunch{argv: "Member pi", started: "pi/ready", running: true,
+		env: []string{"TMT_PI_FIXTURE_DIR=<world>/pi", "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
+			"PI_CODING_AGENT_DIR=<world>/pi-home"},
+		steps: []string{"pi/forged", "pi/startup"}, stop: "pi/stop", session: true}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=11111111-1111-4111-8111-111111111111"} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Pi run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Pi run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
 
 // TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
 // plain program in an approved herdr pane (CLI-25 L1): the same bind and
@@ -193,6 +245,11 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(world) })
+	if dir := filepath.Dir(launch.started); dir != "." {
+		if err := os.MkdirAll(filepath.Join(world, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	claudeDir := filepath.Join(world, "claude-fixture")
 	if err := os.Mkdir(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -274,11 +331,14 @@ shift 2
 env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$exe" run $host --save -- "$@"
 printf '%s' "$?" > status
 while [ ! -f done ]; do sleep 0.05; done`
-	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
-		"env", "-i", "PATH="+bin+":"+clitest.ToolPath, "HOME="+filepath.Join(world, "home"),
-		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"),
-		"/bin/sh", "-c", script, "herdr-pane", executable, host, launch.argv))
+	window := []string{"new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
+		"env", "-i", "PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"TMT_EXECUTABLE=" + executable, "TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config")}
+	for _, assignment := range launch.env {
+		window = append(window, strings.ReplaceAll(assignment, "<world>", world))
+	}
+	pane := strings.TrimSpace(server.Run(append(window, "/bin/sh", "-c", script, "herdr-pane", executable, host, launch.argv)...))
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(world, "done"), nil, 0o600)
 		if !exists("status") {
@@ -357,6 +417,14 @@ while [ ! -f done ]; do sleep 0.05; done`
 	if strings.Contains(string(marker), `"name":"`+name+`"`) {
 		markerName = name
 	}
+	for _, step := range launch.steps {
+		writeFile(step, "")
+		waitFor(step+" reply", func() bool { return exists(step + ".done") })
+	}
+	session := ""
+	if launch.session {
+		session = " session=" + herdrObservedSession(t, ctx, root)
+	}
 	named := ""
 	if mode == herdrNamingMarker {
 		// The request names the run's private socket, binding and pane
@@ -377,13 +445,30 @@ while [ ! -f done ]; do sleep 0.05; done`
 		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
 			ReplaceAllString(strings.ReplaceAll(string(sorted), world, "<world>"), "<id>")
 	}
-	if launch.running {
+	if launch.stop != "" {
+		writeFile(launch.stop, "")
+	} else if launch.running {
 		server.Run("send-keys", "-t", pane, "-l", "exit")
 		server.Run("send-keys", "-t", pane, "Enter")
 	}
 	waitFor("run exit", func() bool { return exists("status") })
 	status, _ := os.ReadFile(filepath.Join(world, "status"))
-	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + named
+	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + session + named
+}
+
+// herdrObservedSession is the binding's observed provider session.
+func herdrObservedSession(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var session sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT observed_provider_session_id FROM bindings`).Scan(&session); err != nil {
+		return "none"
+	}
+	return session.String
 }
 
 func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {
