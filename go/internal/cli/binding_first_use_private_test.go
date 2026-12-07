@@ -84,7 +84,8 @@ func firstUseBindOutcome(t *testing.T, ctx context.Context, bin, executable stri
 PATH="$3"; export PATH
 : > "$2.$4.ready"
 until [ -e "$2.go" ]; do :; done
-"$1" name "$4" -s > "$2.$4.out" 2>&1; printf '%s\n' "$?" > "$2.$4.status"
+"$1" name "$4" -s > "$2.$4.out" 2>&1; printf '%s\n' "$?" > "$2.$4.status.tmp"
+mv "$2.$4.status.tmp" "$2.$4.status"
 IFS= read -r keep
 `, "fixture", executable, steps, panePath, name},
 				Env: clitest.RequireEnvironment(t, env)}})
@@ -114,7 +115,8 @@ IFS= read -r keep
 	if id := strings.TrimSpace(server.Run("show-options", "-s", "-q", "-v", tmux.ServerIDOption)); id != "" {
 		t.Fatalf("the fresh server already has an ID: %q", id)
 	}
-	// Both panes spin on this file, so both binds start together.
+	// Both panes spin on this file, so both binds start together. Each
+	// publishes its status by rename, so a poll never reads it half written.
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

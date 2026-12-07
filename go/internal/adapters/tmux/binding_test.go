@@ -491,10 +491,11 @@ func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
 	const socket = "/private-test/first-use/s"
 	var mu sync.Mutex
 	option, sets, refused := "", 0, 0
+	// Bounded: a worker that fails before its first read must not leave its
+	// peer waiting for it.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	bothRead := make(chan struct{})
-	var reads sync.WaitGroup
-	reads.Add(2)
-	go func() { reads.Wait(); close(bothRead) }()
 	first := map[int]bool{}
 	client := func(n int) Client {
 		return Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
@@ -503,11 +504,17 @@ func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
 				mu.Lock()
 				value, initial := option, !first[n]
 				first[n] = true
+				if initial && len(first) == 2 {
+					close(bothRead)
+				}
 				mu.Unlock()
 				if initial {
 					// Neither sets before both have read no ID.
-					reads.Done()
-					<-bothRead
+					select {
+					case <-bothRead:
+					case <-ctx.Done():
+						return ports.Bounded{}, ctx.Err()
+					}
 				}
 				if value == "" {
 					return ports.Bounded{}, nil
@@ -534,7 +541,11 @@ func TestTwoFirstCommandsAgreeOnOneServerID(t *testing.T) {
 		done.Add(1)
 		go func() {
 			defer done.Done()
-			ids[n], errs[n] = client(n).EnsureServerID(t.Context(), socket)
+			ids[n], errs[n] = client(n).EnsureServerID(ctx, socket)
+			if errs[n] != nil {
+				// Release the peer at once instead of at the bound.
+				cancel()
+			}
 		}()
 	}
 	done.Wait()
