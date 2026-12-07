@@ -185,7 +185,7 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 	}
 	applied, _, upgradeErr := probe.applyInstalledExtensionUpgrade(t.Context(), prefix,
 		extensionUpgradePlanPending{Product: "ops", Version: version, Selected: "9.9.9"}, prefetchedExtensionUpgrade{}, false,
-		&extensionProgressSender{}, false, nil)
+		&extensionProgressSender{}, nil, nil)
 	for name, failure := range map[string]*extensionUpgradePlanError{
 		"upgrade row": applied.Error, "offer row": new(completeProductApplyError(upgradeErr, false)),
 	} {
