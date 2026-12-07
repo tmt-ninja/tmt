@@ -17,6 +17,8 @@ import { TeamTreeView } from './team-work.js';
 import {
   Badge,
   Button,
+  Empty,
+  EmptyTitle,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -359,7 +361,13 @@ function WorkLandingSection({
   );
 }
 
-function WorkLandingActions({ pageCount, newPage }: { pageCount: number; newPage?: () => void }) {
+function WorkLandingActions({
+  pageCount,
+  newPageAction,
+}: {
+  pageCount: number;
+  newPageAction?: ReactNode;
+}) {
   const switcher = useQuickSwitcher();
   return (
     <div className="work-landing-actions">
@@ -386,17 +394,7 @@ function WorkLandingActions({ pageCount, newPage }: { pageCount: number; newPage
           <span className="work-landing-count">{countText(pageCount)}</span>
         </Link>
       </Button>
-      {newPage && (
-        <Button
-          type="button"
-          onClick={(event) => {
-            if (event.nativeEvent.isTrusted) newPage();
-          }}
-        >
-          <Plus aria-hidden="true" />
-          {t.newPage}
-        </Button>
-      )}
+      {newPageAction}
     </div>
   );
 }
@@ -641,6 +639,17 @@ export function WorkHome() {
           ? dayLabel(chart.cells[index].from)
           : dateLabel(chart.cells[index].from);
   const busiest = Math.max(1, ...chart.cells.map((entry) => entry.count));
+  const newPageAction = transport.management && (
+    <Button
+      type="button"
+      onClick={(event) => {
+        if (event.nativeEvent.isTrusted) setNewPage(true);
+      }}
+    >
+      <Plus aria-hidden="true" />
+      {t.newPage}
+    </Button>
+  );
 
   return (
     <section className="work-home tmt-ui-page" data-work-home>
@@ -652,7 +661,7 @@ export function WorkHome() {
             <UiTheme theme={theme}>
               <WorkLandingActions
                 pageCount={pages.filter((page) => !page.archived).length}
-                newPage={transport.management ? () => setNewPage(true) : undefined}
+                newPageAction={pages.length ? newPageAction : undefined}
               />
             </UiTheme>
           )}
@@ -698,13 +707,20 @@ export function WorkHome() {
 
         {!view ? (
           <UiTheme theme={theme}>
-            <WorkLanding
-              pages={pages}
-              items={all}
-              now={now}
-              hints={titleHints}
-              management={transport.management}
-            />
+            {pages.length ? (
+              <WorkLanding
+                pages={pages}
+                items={all}
+                now={now}
+                hints={titleHints}
+                management={transport.management}
+              />
+            ) : (
+              <Empty className="work-landing-empty">
+                <EmptyTitle>{t.emptySpace}</EmptyTitle>
+                {newPageAction}
+              </Empty>
+            )}
           </UiTheme>
         ) : editingOrder ? (
           <WorkOrderView

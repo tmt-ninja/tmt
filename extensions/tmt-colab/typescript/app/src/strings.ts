@@ -1430,6 +1430,7 @@ export const text = {
     statusDetails: (item: string) => `${item}, show status details`,
     statusReading: 'Reading the latest status…',
     title: 'Work',
+    emptySpace: 'No pages yet.',
     view: 'Work view',
     needsHeading: 'Needs you',
     progressHeading: 'In progress',

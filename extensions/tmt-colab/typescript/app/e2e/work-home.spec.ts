@@ -112,6 +112,34 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('Work offers New page in a zero-page space and shows recent pages in a quiet space', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/page-list-browser.tsx';
+    await (await import(path)).mountPageList('none', '/colab/');
+  });
+  const host = page.locator('#list-fixture');
+  const empty = host.locator('.work-landing-empty');
+  await expect(empty.getByText('No pages yet.', { exact: true })).toBeVisible();
+  await expect(host.getByRole('button', { name: 'New page', exact: true })).toHaveCount(1);
+  await empty.getByRole('button', { name: 'New page', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'New page', exact: true })).toBeVisible();
+
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/page-list-browser.tsx';
+    await (await import(path)).mountPageList('quiet', '/colab/');
+  });
+  await expect(empty).toHaveCount(0);
+  await expect(host.getByRole('region', { name: 'In progress', exact: true })).toHaveCount(0);
+  await expect(host.getByRole('region', { name: 'Pinned', exact: true })).toHaveCount(0);
+  const recent = host.getByRole('region', { name: 'Recently updated', exact: true });
+  await expect(recent.getByRole('listitem')).toHaveCount(2);
+  await expect(recent.getByRole('link', { name: 'Gamma notes', exact: true })).toBeVisible();
+});
+
 // Work home (#6474) over the owner list: open work by status, a count that filters the project
 // rows, and what got done with its owner and release.
 test('Work home counts open work, filters by a status and lists what was done', async ({

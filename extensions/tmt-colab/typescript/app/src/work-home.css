@@ -30,6 +30,15 @@
   justify-content: flex-start;
   min-inline-size: min(240px, 25vw);
 }
+.work-landing-empty[data-slot='empty'] {
+  margin-block-start: var(--tmt-ui-space-l);
+  border: 0;
+  color: var(--tmt-ui-color-secondary);
+}
+.work-landing-empty [data-slot='empty-title'] {
+  font-size: 14px;
+  font-weight: 500;
+}
 .work-landing {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
