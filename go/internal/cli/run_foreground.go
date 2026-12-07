@@ -382,7 +382,8 @@ observeLaunch:
 	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
-			_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
+			// Native run.rs:936-940 reports it through diagnostic(), naming tmt.
+			_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
 		}
 		var request usageSampleRequest
 		if launchStoreClosed && closeErr == nil && admitted != nil &&
