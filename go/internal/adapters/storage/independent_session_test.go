@@ -84,6 +84,28 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 		t.Fatalf("started = %+v", after)
 	}
 
+	// Compaction records a transition without replacing the observed key.
+	session := adoption.ProviderSession
+	compacted, ok := after.PriorBinding.Session.Transition(adoption.Runtime, &session, core.LaunchTransitionCompacted, nil)
+	if !ok {
+		t.Fatal("no Compacted proposal")
+	}
+	compact := event
+	compact.Expected, compact.Fence, compact.Next = *after.PriorBinding, after.Fence, compacted
+	wrongKey := compact
+	wrongKey.Next.Runtime = &core.ProcessIncarnation{PID: adoption.Runtime.PID, StartIdentity: "reused-pid"}
+	commit(wrongKey, false)
+	if current := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
+		t.Fatal("compaction for another incarnation wrote")
+	}
+	commit(compact, true)
+	wantBinding := *after.PriorBinding
+	wantBinding.Session = compacted
+	after = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(after.PriorBinding, &wantBinding) {
+		t.Fatalf("compaction changed the binding beyond its transition: %+v", after.PriorBinding)
+	}
+
 	// A Codex same-runtime thread change is a Resumed turnover.
 	const next = "019a0000-0000-7000-8000-0000000000aa"
 	resumed, ok := after.PriorBinding.Session.ProposeCodex(adoption.Runtime, next, core.LaunchTransitionResumed, true)

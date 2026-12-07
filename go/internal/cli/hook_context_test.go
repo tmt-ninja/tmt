@@ -124,7 +124,8 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 			if !ok {
 				t.Fatal("Claude lifecycle fixture did not decode")
 			}
-			report = app.independentClaudeLifecycle(ctx, root, []byte(body), event, nil)(store, current, probe, runtime, read)
+			_, model := claude.IndependentStartup([]byte(body))
+			report = app.independentClaudeLifecycle(ctx, root, []byte(body), event, model)(store, current, probe, runtime, read)
 		case core.DriverCodex:
 			event, ok := codex.DecodeLifecycleHook([]byte(body))
 			if !ok {
@@ -141,7 +142,7 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	start := func(session string) string {
 		return fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, session)
 	}
-	callback(before, incarnation, start(session))
+	callback(before, incarnation, `{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup","model":"fixture-model"}`)
 	after, err := read()
 	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
 		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
@@ -193,6 +194,10 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	if err != nil || next == nil || next.PriorBinding == nil || next.Selected == nil ||
 		next.Selected.Driver != driver || next.Selected.Mode != after.Selected.Mode || next.Selected.ProviderSession != successor {
 		t.Fatalf("successor did not replace the remembered selection: %+v (%v)", next, err)
+	}
+	wantModel := core.ResumeDriverState{Version: 1, JSON: `{"model":"fixture-model"}`}
+	if !reflect.DeepEqual(next.Selected.State, &wantModel) {
+		t.Fatalf("turnover model = %+v, want %+v", next.Selected.State, wantModel)
 	}
 	state = next.PriorBinding.Session
 	if next.PriorBinding.ID != binding.ID || state.RuntimeState != "running" || state.Runtime == nil ||
@@ -628,6 +633,12 @@ func TestDigestWakePromptExpandsVerifiedChecklistMatchesNative(t *testing.T) {
 	}
 }
 
+func TestIndependentCompactionAndTurnoverModelMatchNative(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "compact-turnover") })
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
@@ -805,6 +816,42 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "compact-turnover" {
+		const successor = "22222222-2222-4222-8222-222222222222"
+		const model = "fixture-model"
+		start := send(2, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":%q}`, session, model))
+		compact := send(3, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"compact"}`, session))
+		compacted := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+		if !strings.Contains(start, string(named.ID)) || !strings.Contains(compact, "Context was compacted.") ||
+			compacted.binding != baseline.binding || compacted.observed != session || compacted.remembered != session ||
+			compacted.runtime != pid || compacted.start == "" || compacted.owner != 0 ||
+			compacted.state != "running" || compacted.transition != "compacted" {
+			t.Fatalf("ownerless compact context = %q, runtime = %+v", compact, compacted)
+		}
+		if out := send(4, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, session)); out != "" {
+			t.Fatalf("old session end output = %q", out)
+		}
+		turned := send(5, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, successor))
+		row := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+		want := compacted
+		want.observed, want.remembered, want.transition = successor, successor, "started"
+		if row != want || !strings.Contains(turned, string(named.ID)) || strings.Contains(turned, "Context was compacted.") {
+			t.Fatalf("successor context = %q, runtime = %+v, want %+v", turned, row, want)
+		}
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(100)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var state string
+		var version uint16
+		if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version FROM identity_session_preferences
+			WHERE identity_id=?`, named.ID).Scan(&state, &version); err != nil || version != 1 || state != `{"model":"fixture-model"}` {
+			t.Fatalf("successor model state = %q, version = %d (%v)", state, version, err)
+		}
+		normalize := strings.NewReplacer(string(named.ID), "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
+		return normalize.Replace(compact) + "\n" + normalize.Replace(turned) + "\n" + state
 	}
 	first := event(2, session)
 	afterPrompt := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)

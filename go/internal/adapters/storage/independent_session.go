@@ -66,6 +66,8 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded) {
 		// Native SessionPreferences::remember keeps the prior same-harness state
 		// across a session change. after_start keeps its valid model only.
+		// The exact old key, mode and transition are the caller's turnover
+		// fence; native's state-retention rule itself only compares harness.
 		if readDriverState(selected.State) != nil {
 			previous = selected.State
 		}
