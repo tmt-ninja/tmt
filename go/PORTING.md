@@ -3118,12 +3118,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     runs the shared fake Claude under `run` and compares the stored
     activity and forms after each hook (the fake's new `payload <name>`
     step sends a payload the test wrote).
-  - [ ] Open (not this row's code): an independent Claude hook's caller
-    observation issues `display-message` and `list-panes` in native and
-    `list-panes` alone in Go, for a start, a prompt and every activity event
-    (run 47897581687, the pair's logged lists); the first start differs in
-    kind too (native `set-option`, Go `if-shell` and a second
-    `show-options`). The pair compares only whether a hook reached tmux.
+  - Recorded count difference in Go's favour, for the final gap review
+    (lead, 2026-12-08: nothing to port, no command added): per independent
+    Claude hook event (a start, a prompt, an approval, a finished tool
+    while Waiting) native issues 2 tmux commands and Go 1, for the same
+    facts. Native proves the caller pane with `display-message -p -t
+    <TMUX_PANE>` reading pane id, socket path and server pid against `TMUX`
+    (`tmux/caller.rs` resolve `:82-131`), then lists the binding. Go's one
+    scoped `list-panes` (`adapters/tmux/binding.go` bindingFormat `:42`)
+    carries those three with the binding row, and `cli/caller.go`
+    matchesProbe `:296-306` refuses in the same cases (run 47897581687,
+    the pair's logged lists; the pair compares whether a hook reached tmux).
+    - [ ] Open, untested: native runs that `display-message` on the
+      inherited server and compares `socket_path`; Go passes `-S` with the
+      socket from `TMUX`. A `TMUX` whose socket path is a symlink of the
+      server's own path has not been compared.
+    - The first start differs in kind at the same count (6 and 6): after
+      the caller proof it is the pane badge of a committed start. Native
+      `pane_badge.rs` refresh `:12-55`, `tmux/binding.rs`
+      update_binding_cosmetics_until `:456-534` lists the pane and writes
+      `@tmt.badge` with a plain `set-option`; Go
+      `adapters/tmux/badge.go` updateBindingBadge `:40-67` reads the
+      marker with `show-options` and writes under `if-shell` only while the
+      marker is still this binding's. That guarded write is the pane-badge
+      divergence already on the list for Ben (#6938, comment 7476460130).
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
