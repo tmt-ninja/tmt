@@ -142,16 +142,27 @@ func (c Client) ProbeBindingsWithPanes(ctx context.Context, recorded core.Server
 	return c.probeBindings(ctx, recorded, paneIDs, true)
 }
 
+// ObserveBindings is ProbeBindings for a caller that resolves one named
+// identity, with the same commands. Native takes that observation through
+// current_snapshot (tmux/binding.rs :279-285, tmux/mod.rs observe_snapshot
+// :548-570), which has no death probe: a command that fails is the error,
+// whatever became of the socket or the recorded server process. Rows that
+// cannot be read still answer as ProbeBindings does (an open PORTING line).
+func (c Client) ObserveBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {
+	probe, _, err := c.probeBindingsOnly(ctx, recorded, paneIDs, false, true)
+	return probe, err
+}
+
 func (c Client) probeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
 ) (core.EndpointProbe, map[string]ports.PaneEvidence, error) {
-	probe, details, err := c.probeBindingsOnly(ctx, recorded, paneIDs, withPanes)
+	probe, details, err := c.probeBindingsOnly(ctx, recorded, paneIDs, withPanes, false)
 	if err != nil || probe.State != core.EndpointProbeLive {
 		details = nil
 	}
 	return probe, details, err
 }
 
-func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
+func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes, keepCommandError bool,
 ) (probe core.EndpointProbe, details map[string]ports.PaneEvidence, err error) {
 	if recorded.Host != "tmux" || !validSocket(recorded.Socket) || recorded.PID == 0 || recorded.PID > math.MaxInt32 {
 		return core.EndpointProbe{}, details, nil
@@ -195,7 +206,7 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 	if err != nil {
 		// A missing socket and ESRCH independently prove loss. Preserve
 		// other tmux failures so inaccessible evidence never retires a row.
-		if _, socketErr := os.Lstat(recorded.Socket); errors.Is(socketErr, os.ErrNotExist) {
+		if _, socketErr := os.Lstat(recorded.Socket); !keepCommandError && errors.Is(socketErr, os.ErrNotExist) {
 			if dead := absentRecordedServer(ctx, recorded); dead.State == core.EndpointProbeDead {
 				return dead, details, nil
 			}
