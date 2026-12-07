@@ -141,7 +141,7 @@ func (app application) runIdentityPreference(ctx context.Context, root home.Root
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return runIdentity{}, bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1)
+			return runIdentity{}, launchStorageFailure(root, err)
 		}
 		defer opened.Close()
 		store = opened
@@ -494,8 +494,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			failure := bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1)
-			return publish(stdout, stderr, failure, false)
+			return publish(stdout, stderr, launchStorageFailure(root, err), false)
 		}
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
@@ -560,4 +559,12 @@ func (app application) captureCallerWorkspace(ctx context.Context, root home.Roo
 		return
 	}
 	_, _ = workspace.RefreshTmuxCaller(ctx, root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), *commandAt, client)
+}
+
+// launchStorageFailure is native run_command.rs:292-300: a data directory
+// that cannot be written is STORAGE_NOT_WRITABLE naming it, any other open
+// failure IDENTITY_ERROR.
+func launchStorageFailure(root home.Root, err error) *output.Failure {
+	return storageAccessFailure(root, err, "No command was launched.",
+		bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1))
 }

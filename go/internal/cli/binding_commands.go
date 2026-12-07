@@ -190,7 +190,7 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 		if failure != nil {
 			return failure
 		}
-		return withIdentityStore(ctx, b.root, b.store, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1), func(store ports.Store) output.Report {
+		return withIdentityStoreError(ctx, b.root, b.store, b.openIdentityFailure, func(store ports.Store) output.Report {
 			b.store = store
 			return b.rename(ctx, inv.operands[0], inv.operands[1], enabled)
 		})
@@ -595,4 +595,12 @@ func writeCreatedIdentityHint(stderr io.Writer, created *core.Identity) {
 			"; use -s when binding"
 	}
 	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
+}
+
+// openIdentityFailure is native binding_command.rs open_storage: a storage
+// directory that cannot be written is STORAGE_NOT_WRITABLE naming it, any
+// other open failure IDENTITY_ERROR.
+func (b bindingCLI) openIdentityFailure(err error) *output.Failure {
+	return storageAccessFailure(b.root, err, "No identity was changed.",
+		bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 }
