@@ -52,8 +52,10 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 			results[rt.name] = gonePaneCheckOutcome(t, ctx, bin, rt.executable, scenario.save)
 			t.Logf("%s, %s: %s", scenario.name, rt.name, results[rt.name])
 		}
+		// The outcome quotes stdout (%q): the document's own quotes are
+		// escaped in it.
 		got := results["go"]
-		if !strings.HasPrefix(got, "status=3 ") || !strings.Contains(got, `"code":"NAME_NOT_FOUND"`) ||
+		if !strings.HasPrefix(got, "status=3 ") || !strings.Contains(got, `\"code\":\"NAME_NOT_FOUND\"`) ||
 			!strings.Contains(got, scenario.message) || !strings.Contains(got, " before bindings=1 ") ||
 			!strings.Contains(got, " after bindings=0 ") {
 			t.Errorf("%s: Go did not reconcile: %s", scenario.name, got)
