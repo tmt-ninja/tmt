@@ -446,7 +446,7 @@ eval "set -- \"\$1\" \"\$2\" $3"
 exe=$1 host=$2
 shift 2
 env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$exe" run $host --save -- "$@"
-printf '%s' "$?" > status
+printf '%s' "$?" > status.tmp && /bin/mv status.tmp status
 while [ ! -f done ]; do sleep 0.05; done`
 	window := []string{"new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
 		"env", "-i", "PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
@@ -593,7 +593,10 @@ while [ ! -f done ]; do sleep 0.05; done`
 		server.Run("send-keys", "-t", pane, "Enter")
 	}
 	waitFor("run exit", func() bool { return exists("status") })
-	status, _ := os.ReadFile(filepath.Join(world, "status"))
+	status, err := os.ReadFile(filepath.Join(world, "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + session + named
 }
 
