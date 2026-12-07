@@ -207,6 +207,60 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 				t.Fatalf("api --session is alive 1 s after its input closed, the board's bound before it kills the group; output %s", sessionOutput)
 			}
 			settle("api --session", recorded)
+
+			// The board's command session (terminal.command.run) is closed at quit
+			// with a 15 s wait (extensions/tmt-ops core.rs:909-915). A command in
+			// flight then must not outlive the session: several rounds, since the
+			// sightings are intermittent on unchanged code.
+			request := `{"version":1,"operation":"terminal.command.run","input":{"command":"/bin/sleep 20","stream":true,"target":{"kind":"local","cwd":` +
+				strconv.Quote(world) + `}}}` + "\n"
+			for round := 1; round <= 3; round++ {
+				var output bytes.Buffer
+				running := exec.CommandContext(ctx, bin.path, "api", "--session")
+				running.Env, running.Stdout, running.Stderr = env, &output, &output
+				sys.OwnProcessGroup(running)
+				input, err := running.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := clitest.Start(running); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- running.Wait() }()
+				t.Cleanup(func() { _ = sys.KillChildGroup(running.Process.Pid) })
+				if _, err := input.Write([]byte(request)); err != nil {
+					t.Fatal(err)
+				}
+				inFlight := func(table map[int]string) bool {
+					for _, args := range table {
+						if strings.Contains(args, "/bin/sleep 20") {
+							return true
+						}
+					}
+					return false
+				}
+				recorded = map[int]string{}
+				for deadline := time.Now().Add(5 * time.Second); !inFlight(recorded); {
+					if time.Now().After(deadline) {
+						t.Fatalf("round %d: the command never started; session output %s; descendants %q", round, &output, slices.Sorted(maps.Values(recorded)))
+					}
+					recorded = privateDescendants(privateProcessTable(t, ctx, env), running.Process.Pid)
+				}
+				closed := time.Now()
+				if err := input.Close(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					t.Logf("round %d: api --session with a command in flight ended %s after its input closed (%v); descendants at the close: %q",
+						round, time.Since(closed).Round(time.Millisecond), err, slices.Sorted(maps.Values(recorded)))
+				case <-time.After(15 * time.Second):
+					t.Fatalf("round %d: api --session is alive 15 s after its input closed with a command in flight, the board's whole wait; alive: %q; output %s",
+						round, remaining(recorded), &output)
+				}
+				settle("api --session with a command in flight", recorded)
+			}
 		})
 	}
 }
