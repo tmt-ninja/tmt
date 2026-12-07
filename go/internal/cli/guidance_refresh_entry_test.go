@@ -189,6 +189,9 @@ func TestGuidanceRefreshWorkerIsRefusedUnderTrial(t *testing.T) {
 	for key, value := range installProviderFixture(t, world) {
 		t.Setenv(key, value)
 	}
+	// In process: no inherited host tmux server in this arm's environment.
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
 	before := snapshotInstallFixture(t, world)
 	for _, args := range [][]string{{"__native-refresh-skills", "--json"}, {"__native-refresh-skills", "--managed", "--json"}} {
 		var stdout, stderr bytes.Buffer
