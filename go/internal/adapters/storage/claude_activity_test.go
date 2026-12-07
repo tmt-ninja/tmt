@@ -95,15 +95,18 @@ func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
 	// An admitted transition keeps what else the document holds: a v6
 	// document's startup-idle suppression stays, with its version.
 	if _, err := store.db.ExecContext(ctx, `UPDATE identity_session_preferences SET driver_state_version=6, driver_state=
-		'{"activity":{"session":"old-session","pid":120,"start":"old-start","turn":null,"state":"working","sinceMs":9000,"lastActivityMs":9000},"noStartupIdle":true}'
+		'{"activity":{"session":"old-session","pid":120,"start":"old-start","turn":null,"state":"working","sinceMs":9000,"lastActivityMs":9000},"noStartupIdle":{"session":"old-session","pid":120,"start":"old-start"}}'
 		WHERE identity_id=?`, bindingOwnerID); err != nil {
 		t.Fatal(err)
 	}
 	observe("approval on a v6 document", event(ports.ClaudeApprovalPrompt, 9950), 9950, "waiting 9950 9950")
 	var kept string
+	// The suppression is the object native's NoStartupIdle::read accepts
+	// (driver_state.rs :146-173), kept whole.
 	if err := store.db.QueryRowContext(ctx, `SELECT driver_state_version || ' ' || COALESCE(json_extract(driver_state,'$.noStartupIdle'),'dropped')
-		FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&kept); err != nil || kept != "6 1" {
-		t.Errorf("v6 document after an admitted approval = %q, %v, want version 6 with noStartupIdle", kept, err)
+		FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&kept); err != nil ||
+		kept != `6 {"session":"old-session","pid":120,"start":"old-start"}` {
+		t.Errorf("v6 document after an admitted approval = %q, %v, want version 6 with its noStartupIdle object", kept, err)
 	}
 
 	// The caller gate comes before either: another binding, session,
