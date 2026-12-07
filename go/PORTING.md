@@ -2184,15 +2184,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the read-only `home.PlanNativeRootCutover`;
   `TestExtensionPostambleStaysSilentBeforeTheRootCutover`): a recorded hint
   would create the destination before the move.
-  - [ ] Open, for go-4: on f6a43f7e7e the merged Go build's `extension rm`
-    of a product that is not installed creates the root with
-    `skill-install.lock` and `skill-owners.json` when it did not exist,
-    with an explicit `TMT_HOME` and also with the implicit default while
-    a former `tmux-team` root with a database waits for its move, which
-    is the state `guardNativeCutoverDatabase` then refuses to initialize.
-    `extension upgrade` of an absent product creates nothing. Seen with
-    and without the postamble; whether native creates its root there is
-    not observed.
+  - [x] `extension rm` and the default root's move (go-2, run 47847123845):
+    native discovers its paths before the removal reads or writes anything
+    (`extension_install_command.rs` Uninstall :503). Go's removal resolved
+    the root without that discovery, so with the implicit default root, a
+    former `tmux-team` root holding a database and no current root it
+    exited 0 and created the current root (`skill-install.lock`,
+    `skill-owners.json`), after which discovery refuses to initialize it.
+    It now takes the path every other command takes
+    (`activatedWorkerRoot`). What a user in that state sees: from a
+    managed release the root is moved first and the removal proceeds; from
+    an unmanaged executable `extension rm` no longer answers "was not
+    installed" but refuses, exit 1, with "Refusing to move Core data
+    directory … from an unmanaged executable … Run the managed release or
+    set TMT_HOME to an isolated directory", and nothing is created.
+    `TestAbsentExtensionCommandsBeforeTheDefaultRootCutover` pins both
+    arms to native's rows (listed in `test/parity/pair-evidence.txt`).
+    With an explicit `TMT_HOME` both arms create the root on a removal of
+    an absent product (go-4, run 47846592515: parity; native's directory
+    is 0755, Go's 0700). `extension upgrade` of an absent product creates
+    nothing on either arm.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
@@ -6767,6 +6778,8 @@ paired row or a port closes it.
     choosing one; a request addressed to someone else; a request another
     originator sent; neither originator nor request; an unknown
     originator; answered by name; the originator given as its UUID.
+    Run 47847123845: every refusal equal; the success document's key
+    order differed (native adds `notification` last) and is now native's.
     Not paired: an expired attempt (the CLI takes no clock) and a prompt
     no longer retained ("(prompt no longer retained)").
   - [x] Digest summary (`adapters/src/digest/summary.rs:5` `wake_step`, the

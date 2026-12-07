@@ -5,3 +5,4 @@
 # the commit that adds its logged rows; remove it when the rows are no longer
 # read. The lead owns this file.
 ./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
+./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover

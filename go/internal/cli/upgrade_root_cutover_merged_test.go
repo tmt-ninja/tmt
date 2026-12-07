@@ -98,12 +98,9 @@ func TestExtensionPostambleStaysSilentBeforeTheRootCutover(t *testing.T) {
 		if !reflect.DeepEqual(before, snapshotInstallFixture(t, former)) {
 			t.Errorf("%q changed the former root", args)
 		}
-		// The upgrade leaves the root that waits for its move absent. The
-		// removal does not, and not because of the postamble: on
-		// f6a43f7e7e 'extension rm' itself writes skill-install.lock and
-		// skill-owners.json there (PORTING, open for go-4), so that row is
-		// held only to what the postamble owns, above.
-		if _, err := os.Lstat(current); args[1] == "upgrade" && !os.IsNotExist(err) {
+		// Neither command creates the root that waits for its move: the
+		// removal discovers the root first and is refused, as native.
+		if _, err := os.Lstat(current); !os.IsNotExist(err) {
 			entries, _ := os.ReadDir(current)
 			t.Errorf("%q created the current root before its move (%v): %v", args, err, entries)
 		}
