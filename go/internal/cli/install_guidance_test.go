@@ -772,7 +772,9 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		setup fixture
 		exe   string
 	}{{goFixture, ""}}
-	if native != "" {
+	// The trial keeps the same-file launcher rule, so its bytes differ from
+	// native's by design: the merged build is the pair, the trial runs alone.
+	if native != "" && !flavor.Trial {
 		fixtures = append(fixtures, struct {
 			setup fixture
 			exe   string

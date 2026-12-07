@@ -145,7 +145,9 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		return reports
 	}
 	goReports := check(t, goFixture, "")
-	if native != "" {
+	// The trial keeps the same-file launcher rule, so its block differs from
+	// native's by design: the merged build is the pair, the trial runs alone.
+	if native != "" && !flavor.Trial {
 		if nativeReports := check(t, nativeFixture, native); !reflect.DeepEqual(nativeReports, goReports) {
 			t.Fatalf("Herdr reports differ: Go %+v; native %+v", goReports, nativeReports)
 		}
