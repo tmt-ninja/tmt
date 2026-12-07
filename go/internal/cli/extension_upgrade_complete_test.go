@@ -761,7 +761,13 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}}
 			var progress strings.Builder
-			rows, interrupted, err := app.applyCompleteProductOffers(ctx, root, env["HOME"], prefix, plan, &progress)
+			result, err := app.applyCompleteExtensionUpgradePlan(ctx, root, env["HOME"], prefix, plan, &progress)
+			interrupted := result.Interrupted
+			var rows []orderedCompleteObject
+			for _, row := range result.Products {
+				// The plan has no installed row: every product row is an offer's.
+				rows = append(rows, row.(orderedCompleteObject))
+			}
 			if flavor.Trial {
 				if !errors.Is(err, install.ErrTrialInstallation) || acquisitions != 0 || rows != nil || interrupted ||
 					!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {

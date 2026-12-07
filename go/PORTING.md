@@ -3911,15 +3911,34 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
-- [ ] `CLI-41f`. Whole-plan apply order (go-4, to scope after CLI-38).
-  Native `upgrade_all/complete.rs::run` defers the single Remote restart
-  until every item is applied, adds its hint to the Remote row then, and
-  holds Colab until Remote settles; Go restarts Remote inside its own step
-  (`extension_upgrade_complete.go` `applyCompleteExtensionUpgradePlan`).
-  Order: the deferred restart and the Colab hold first, concurrent downloads
-  of every item (installed upgrades and missing installs) second. Read
-  `list_upgrade.rs` and `setup::apply_at` so the codes inside a failed
-  install row are checked against native; they are not yet.
+- [ ] `CLI-41f`. Whole-plan apply order (go-4). Native
+  `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
+  Proof and its limit: no TypeScript row drives the whole-plan worker (no
+  test passes `--complete`) and no native arm can complete an activation
+  under test (the release source has no seam), so the Go rows are its only
+  automated proof on either arm. They replace the network and the activation
+  as native's own `complete/tests.rs` does, and cite its lines.
+  - [x] The one restart of a replaced, running Remote is deferred to the end
+    of the plan (`post_upgrade.rs` DeferredRestart; `RemoteUpgradeHooks.Deferred`,
+    set only by the whole-plan worker): it runs once after every item, also
+    when a later item failed or the upgrade was interrupted, its hint lands
+    on the Remote row (`details.restartHint`, or appended to
+    `error.suggestion`), and Remote's final progress line follows it. The
+    older worker and `extension upgrade` keep the restart inside the step.
+    `TestCompleteApplyRestartsRemoteOnceAfterEveryItem` (tests.rs:544-654);
+    the real slot runs in `TestExtensionRemoteNoticeBindsExactReplacement`
+    ("frozen whole plan").
+  - [x] An item waits for a Remote item of the same plan that may change
+    (Colab for Remote, `waits`), and rows keep their plan positions:
+    `TestCompleteApplyHoldsColabBehindRemote`,
+    `TestCompleteApplyRemoteFailureSkipsColabOnly` (tests.rs:153-194),
+    `TestCompleteApplyInstallerInterruptStopsLaterItems` (:196-215).
+  - [x] A release that fails verification is EXTENSION_REPAIR_REQUIRED with
+    its one repair command in a plan's rows too (native `failure()`), from
+    both row mappers.
+  - [ ] Every item that can download does so at once, missing installs and a
+    single item included, and each activates when its own download is ready
+    (tests.rs:544-597).
 - [x] `CLI-41b`. Standalone extension admission and presentation.
   Slice 1 resolves the prefix before install and upgrade consent using the
   existing prefix owner. Upgrade mirrors native `installed` with lstat of
