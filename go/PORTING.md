@@ -2217,23 +2217,48 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `run_foreground.go`, `talk_recovery.go`, `hook_agy.go`,
     `hook_codex_shared.go` twice) are not compared with native for an
     absent pane or unreadable evidence; they are unchanged here.
-  - tmux commands on this path, read from source on both sides (not yet
-    counted in a run): native's snapshot for a recorded socket is one
-    scoped `list-panes` and, when it lists no row, one `display-message`
-    for the server (`tmux/binding.rs` current_snapshot :279-284, `tmux/
-    mod.rs` snapshot :573-581, observe_snapshot :550-571, server_evidence
-    :436-452). Go's `check` makes the same reads through one
-    `ProbeBindings` (checkListing): one `list-panes` for a listed pane, a
-    failed or unreadable listing, and `list-panes` then `display-message`
-    for a pane that is not listed. The unit asserts those lists.
-  - [ ] Open, owner go-2: counted both-arm rows. The lists above are a
-    source reading for native and a unit for Go; no run has traced either
-    arm for a member whose server is unreachable, whose server is dead,
-    whose pane is gone or whose socket is denied, and
-    `performance-baseline.e2e` cannot show it (its `check` series reads
-    reachable panes). To do when `tmuxtest.TraceWrapper` is on poc/go: the
-    four cases in TestCheckOfAGonePaneMatchesNative with each arm's own
-    list asserted and any excess or shortfall labelled.
+  - tmux commands of `check <name>`, read from source on both sides
+    (native / Go), not yet counted in a run:
+    - pane gone: 2 / 2, `list-panes` then `display-message`.
+    - listed live pane, before flush and capture: 1 / 1, `list-panes`.
+    - server unreachable (socket hidden, server alive): 1 / 1.
+    - dead server: 1 / 1.
+    - socket denied: 1 / 1.
+    Native: a name reaches no tmux before the snapshot (`check_command.rs`
+    :48-52, `target.rs` resolve :96-123, resolve_identity :134-157,
+    tmt-core `binding/observation.rs` current_presence :287-313, one
+    `current_snapshot`); the handle is on the recorded socket (`host.rs`
+    for_server :640-641, :856-863, `tmux/mod.rs` on_socket :317-320) with
+    no discovery fence (`tmux/binding.rs` :36, :279-284); the snapshot is
+    one scoped `list-panes` and, only for an empty answer, one
+    `display-message` (`tmux/mod.rs` snapshot :573-581, observe_snapshot
+    :550-571, server_evidence :436-452); `execute` makes one attempt
+    (:332-389) and a failed list returns at once to recipient_failure
+    (`target.rs` :171-197), which issues nothing. Go: one `ProbeBindings`
+    (checkListing; `adapters/tmux/binding.go` :172, :183, and no tmux
+    command on the error branch :195-203). Units assert Go's lists for a
+    gone pane, a listed pane, an unreadable listing and an unreachable
+    server.
+    Not read: what `main.rs` does around every command (the post-output
+    caller-session step) and Go's equivalent.
+  - [ ] Open, owner go-2: counted both-arm rows. The table above is a
+    source reading for native and units for Go; no run has traced either
+    arm, and `performance-baseline.e2e` cannot show it (its `check` series
+    reads reachable panes). To do when `tmuxtest.TraceWrapper` is on
+    poc/go: the cases above in TestCheckOfAGonePaneMatchesNative with each
+    arm's own list asserted and any excess or shortfall labelled.
+  - [ ] Divergence for the final gap review (Ben decides): for a listed
+    pane Go also reads the pane process's start (ObserveStarts: kernel
+    evidence in-process, 0 process spawns with the production runner; ps
+    only as the fallback) and refuses when it cannot be read; native's
+    snapshot on this path reads no process start (its start-reading
+    branch, `tmux/binding.rs` :286, runs only with a discovery fence).
+  - [ ] Open, owner go-2: the three failure documents differ. Native
+    prints the classified tmux error ("Could not execute tmux operation
+    (…)", `tmux/mod.rs` :228-266) with the Restore-access suggestion, or
+    the socket-denied form (`target.rs` :171-197); Go prints the fixed
+    endpoint sentence. The diagnostic commit waits for
+    `recipientEndpointFailure` on poc/go.
   - [ ] Open, owner go-2 (go-1's read of e60e1c7512): for a dead server
     `ProbeBindings` returns Dead and drops the tmux command error
     (`adapters/tmux/binding.go` :195-203, missing socket and ESRCH), so
