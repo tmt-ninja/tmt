@@ -76,7 +76,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 	}
-	budget := min(20*time.Second+time.Duration(len(snapshot.Panes))*500*time.Millisecond, 2*time.Minute)
+	budget := layoutBudget(len(snapshot.Panes))
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -324,10 +324,9 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 		return err
 	}
 	defer func() {
-		// Even after a timed-out layout, release only this exact pane's size option.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		resultErr = errors.Join(resultErr, r.host.ReleaseWindowSize(cleanup, first))
+		resultErr = releaseHeldWindowSize(ctx, resultErr, func(cleanup context.Context) error {
+			return r.host.ReleaseWindowSize(cleanup, first)
+		})
 	}()
 	if err := r.host.SetWindowSize(ctx, first, window.window.Width, window.window.Height); err != nil {
 		return err
@@ -565,6 +564,36 @@ func sameDirectory(actual, expected string) bool {
 	observed, observedErr := filepath.EvalSymlinks(actual)
 	resolved, expectedErr := filepath.EvalSymlinks(expected)
 	return actual != "" && observedErr == nil && expectedErr == nil && observed == resolved
+}
+
+// layoutBudget is native layout_deadline (cli workspace_restore_command.rs:24-27):
+// 20 s plus half a second a pane, never more than two minutes.
+func layoutBudget(panes int) time.Duration {
+	return min(20*time.Second+time.Duration(panes)*500*time.Millisecond, 2*time.Minute)
+}
+
+// releaseGrace is native RELEASE_GRACE (tmux/workspace_restore.rs:36).
+const releaseGrace = 2 * time.Second
+
+// releaseHeldWindowSize is native release_window_size and the `laid_out.and(released)`
+// that follows it (tmux/workspace_restore.rs:860-864, 983-998). `window-size manual`
+// holds the saved geometry only while the window is built, so the override is
+// released on every exit path once it was attempted, even after the restore's own
+// deadline or cancellation, under the later of that deadline and now plus the grace.
+// The build's own failure is the one reported; a release that fails alone fails
+// the restore.
+func releaseHeldWindowSize(ctx context.Context, built error, release func(context.Context) error) error {
+	deadline := time.Now().Add(releaseGrace)
+	if restore, ok := ctx.Deadline(); ok && restore.After(deadline) {
+		deadline = restore
+	}
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	released := release(cleanup)
+	if built != nil {
+		return built
+	}
+	return released
 }
 
 func directoryMismatch(actual, cwd string) error {

@@ -306,6 +306,10 @@ func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target Resto
 	return err
 }
 
+// ReleaseWindowSize is native release_window_size (tmux/workspace_restore.rs:983-998),
+// which sends the unset with no condition of its own. Go also requires the
+// window's option to still be `manual`, so it never removes a size someone set
+// meanwhile: Divergence for the final gap review (Ben decides), PORTING CLI-34.
 func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target RestoredTarget) error {
 	_, err := h.guarded(ctx, &target, []string{formatEqual("window-size", "manual")},
 		"set-option", "-wu", "-t", target.Window, "window-size")

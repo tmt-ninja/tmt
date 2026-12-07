@@ -105,6 +105,61 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	}
 }
 
+// Native release_window_size (tmux/workspace_restore.rs:983-998) unsets the
+// window's own `window-size` under the server and pane fence, scoped to the one
+// window this restore created (tests.rs:658 release_command). Go sends the same
+// unset and additionally requires the option to still be `manual`: Divergence
+// for the final gap review (Ben decides), PORTING CLI-34. So a release of an
+// override that is already gone refuses here, where native unsets again.
+func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	socket := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := &traceWorkspaceRestore{path: path}
+	restore, err := Client{Path: path, Process: process}.BeginWorkspaceRestore(t.Context(), socket.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := restore.CreateSession(t.Context(), "release-fixture", "owned", root, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func() string {
+		return strings.TrimSpace(socket.Run("show-options", "-wqv", "-t", first.Window, "window-size"))
+	}
+	global := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size"))
+	if err := restore.SetWindowSize(t.Context(), first, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if got := size(); got != "manual" {
+		t.Fatalf("held window-size = %q, want manual", got)
+	}
+	if err := restore.ReleaseWindowSize(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	release := process.traces[len(process.traces)-1]
+	if len(release) < 3 || release[len(release)-2] != restoreCommand([]string{"set-option", "-wu", "-t", first.Window, "window-size"}) ||
+		!strings.Contains(release[len(release)-3], formatEqual("window-size", "manual")) ||
+		!strings.Contains(release[len(release)-3], formatEqual("window_id", first.Window)) {
+		t.Fatalf("release command = %q", release)
+	}
+	if got := size(); got != "" {
+		t.Fatalf("released window-size = %q, want the window to follow its clients again", got)
+	}
+	if got := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size")); got != global {
+		t.Fatalf("global window-size changed from %q to %q", global, got)
+	}
+	writes := len(process.traces)
+	if err := restore.ReleaseWindowSize(t.Context(), first); !errors.Is(err, ErrWorkspaceRestoreChanged) || len(process.traces) != writes+1 {
+		t.Fatalf("release of an override that is gone: %v after %d writes", err, len(process.traces)-writes)
+	}
+}
+
 func TestWorkspaceRestoreBootstrapsOnlyAbsentPrivateSocket(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
