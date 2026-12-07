@@ -2252,9 +2252,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] Native reads the release's skills before it discovers the root in
     `settle_publication`; Go discovers first. With an invalid release and
     a refused discovery at once the two warnings differ. Unobserved.
-  - [ ] The managed-executable side of these rows (the root is moved
-    first, then the install proceeds) is not rowed; the rows run an
-    unmanaged executable, where the move is refused.
+  - [ ] The managed-executable side of these rows (go-4):
+    `TestManagedExtensionInstallMovesTheDefaultRootFirst`, hosted-only,
+    listed in `test/parity/pair-evidence.txt`. Each arm installs its own
+    binary as a managed release with `__native-install` into a private
+    prefix in the same world, then runs `extension install ops --skills`
+    from it; the row keeps both steps: status and streams, whether the
+    current root exists after each step (where the root moved), where the
+    former database's bytes are, and the paths under HOME outside the two
+    prefixes. Written, not yet run: open until its run is green.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
