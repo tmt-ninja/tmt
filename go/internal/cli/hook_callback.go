@@ -290,7 +290,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			}
 			if json.Unmarshal(body, &reported) == nil {
 				if report, handled := app.runIndependentCompaction(ctx, root, core.DriverClaude,
-					core.ResumeRuntimeDefault, lifecycle.Session, reported.Model); handled {
+					core.ResumeRuntimeDefault, lifecycle.Session, reported.Model, nil); handled {
 					return report
 				}
 			}
@@ -438,7 +438,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 // exact running key through the writer and both context reads. The provider
 // event, not a prior transition in storage, requests the notes reminder.
 func (app application) runIndependentCompaction(ctx context.Context, root home.Root, driver core.DriverName,
-	mode core.ResumeRuntimeMode, session string, model *string,
+	mode core.ResumeRuntimeMode, session string, model *string, attributed *runtime.CodexDigestHostEvidence,
 ) (output.Report, bool) {
 	var otherHost bool
 	use := func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe,
@@ -482,6 +482,10 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 	observe := app.withIndependentClaude
 	if driver == core.DriverCodex {
 		observe = app.withIndependentCodex
+		if attributed != nil {
+			report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
+			return report, handled && !otherHost
+		}
 	}
 	report, handled := observe(ctx, root, nil, use)
 	return report, handled && !otherHost

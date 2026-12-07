@@ -1414,9 +1414,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`storage/hook_queue.rs:383-388`, `provider_hook_command.rs:567-571`,
     `storage/hook_queue/capture.rs:678-684`, and
     `hook_queue_bootstrap.go:270-278`). Neither CI result shows this
-    branch. A pair needs a lock injected at prepare time. Before porting,
-    check whether direct capture can duplicate or reorder a Stop that a
-    later flush drains.
+    branch. Outside this classification difference, both builds leave an
+    open-BUSY Stop unpublished and fail open silently at turn end
+    (`hook_capture_publish.go:75-95`, `hook_digest.go:307-320`,
+    `provider_hook_command.rs:205-216,612-616`). A busy drain leaves its
+    queued row for a later flush and refuses Digest ingest
+    (`hook_flush_publish.go:64-96`, `hook_digest.go:200-202`,
+    `storage/hook_queue/capture.rs:678-703`, `digest_hook_command.rs:103-107`).
+
+    Thin, unit-only. A native pair requires a lock injected at the
+    validation prepare. Scope these three pins before coding.
+
+    - Inject BUSY at validation prepare. Native fails before enqueue,
+      so the same Stop has no queue row. The direct writer records the
+      final and one disposition receipt by event ID in an IMMEDIATE
+      transaction. Replaying that ID reuses the receipt without a second
+      final. The direct-capture assertion must fail on current Go
+      (`hook_flush_command.rs:27-35`, `responses/capture.rs:89-122,372-374`,
+      `storage/hook_queue/capture.rs:741-756`).
+    - Drain a distinct older queued final after a newer direct Stop.
+      Commit order can differ, but the older final keeps its recorded
+      input batch and cannot settle the newer turn
+      (`storage/hook_queue/capture.rs:926-943,1033-1076`).
+    - Inject an uncertain append outcome. The test must fail if this
+      invokes direct capture. Native reserves that fallback for
+      definitely unpublished work at queue admission
+      (`provider_hook_command.rs:567-575,612-616`).
 - GO1-43 queued Claude and Codex usage: native
   `provider_hook_command.rs::flush_capture_follow_up` uses the durable
   Stop fence and consent before bounded turn metadata. Native Claude
@@ -3101,15 +3124,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
-- [ ] `CLI-29` Open (go-1): ordinary ownerless Codex app-server lifecycle.
-  Native `provider_hook_command.rs:926-1000` attributes the shared host and
-  resolves the exact thread before pane lookup. A foreign thread stays quiet.
-  An exact thread can resume from a gone embedded runtime and compact its
-  unchanged shared key (`drivers/codex.rs:188-217`). Go's ordinary shared
-  route needs channel locators, so an unscoped app-server start can reach the
-  unbound caller-pane path instead. The Codex e2e row "maps independent Codex
-  then shared exact-thread hooks without using the server pane" is outside
-  Go's selection until this path is paired (run 47791609483, line 216).
+- [ ] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
+  The unscoped Resume and Compact route attributes the shared host and resolves
+  the exact thread before pane lookup (`provider_hook_command.rs:926-1000`).
+  Foreign and ambiguous threads stay quiet. An exact thread resumes from a gone
+  embedded runtime and compacts its unchanged running shared key
+  (`drivers/codex.rs:188-217`). A live or stopped incumbent keeps its key and
+  records the native shared-runtime refusal. The private pair and unchanged
+  Codex e2e row compare the stored-pane context and badges. Other unscoped
+  shared starts (including Started and Cleared), same-process shared Resume,
+  and handoff from another remembered mode remain open against
+  `drivers/codex.rs:188-242`. Explicit channel lease routing is separate.
+  Independent keyless Started with a different remembered thread of the same
+  harness still needs native's unreported-model carry
+  (`binding/session.rs:150-178`).
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended

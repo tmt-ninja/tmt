@@ -1464,6 +1464,7 @@ jobs:
                   ("test/e2e/request-state.e2e.test.ts", "separates identical pane IDs on two private servers sharing one database"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved claude sessions after admitted compaction and obeys the global toggle"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved codex sessions after admitted compaction and obeys the global toggle"),
+                  ("test/e2e/codex-hooks.e2e.test.ts", "maps independent Codex then shared exact-thread hooks without using the server pane"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "codex other session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude logout session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude prompt_input_exit session end permits same-process turnover"),
