@@ -3119,6 +3119,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     has no usage-only event, so the usage-hooks `records codex usage only for
     the remembered conversation` row stays unselected. Needs the queue's
     owner (go-1) for the event shape.
+    Shape (go-1): mirror native `usage_only` (`hook_queue/capture.rs:235-246`),
+    which keeps the capture's coordinates and any real batch and clears the
+    response, the admission and a provisional batch; no capture-less record
+    and no invented turn id; keep the receipt and current-key fences.
+  - [ ] The independent Stop's queue-unavailable branch closes its direct
+    writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
+    follows a successful direct capture with the usage follow-up
+    (`provider_hook_command.rs:603-624`).
   - [ ] The launched Claude and Codex turn ends (`prepareClaudeStopCapture`,
     `prepareCodexTerminalCapture`) do not set the follow-up yet; next commit
     once the pair shows the independent path green.

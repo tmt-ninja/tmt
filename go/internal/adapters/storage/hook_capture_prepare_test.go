@@ -967,6 +967,20 @@ func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
 	if err != nil || event == nil || !event.FollowUp.Usage || event.FollowUp.Transcript == nil || *event.FollowUp.Transcript != source {
 		t.Fatalf("usage follow-up event = %+v (%v)", event, err)
 	}
+	// No turn was admitted, so the capture itself is not applied; its receipt
+	// is still written (no batch) and the usage read finds it by event and
+	// identity, whatever the outcome.
+	if event.Capture.Admitted != core.HookCaptureNoAdmittedStart {
+		t.Fatalf("admission = %q, want a Stop with no admitted turn", event.Capture.Admitted)
+	}
+	if _, err := store.CommitCapture(ctx, *event); err != nil {
+		t.Fatal(err)
+	}
+	coordinates := *event
+	coordinates.FollowUp.Transcript = nil
+	if _, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil {
+		t.Fatalf("usage target after a Stop with no admitted turn: %v", err)
+	}
 	plain := p
 	plain.FollowUp = core.HookCaptureFollowUp{}
 	if event, err := store.PrepareHookCapture(ctx, plain); err != nil || event == nil || event.FollowUp.Usage || event.FollowUp.Transcript != nil {
