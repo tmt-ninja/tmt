@@ -7126,8 +7126,8 @@ describe('close and delete through Core', () => {
             } catch {
               return true;
             }
-            const stat = ps('stat=', pid);
-            return stat === '' || stat.startsWith('Z');
+            // An empty answer is no evidence: ps may have failed. The next poll decides.
+            return ps('stat=', pid).startsWith('Z');
           };
           // Names a pid that outlived q and its parent, with the board's last recorded exit steps.
           const survivor = (pid: number) => {
