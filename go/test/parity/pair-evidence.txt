@@ -11,5 +11,8 @@
 ./internal/cli TestListPaintsDriverAddressesLikeNative
 ./internal/cli TestConfigReadNumberFormsOnBothArms
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
+./internal/cli TestConfigShowJSONBytesMatchNative
+./internal/cli TestJSONDocumentsKeepNativeMemberOrder
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
 ./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover
+./internal/cli TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe

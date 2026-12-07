@@ -140,13 +140,13 @@ func completeExtensionProviderRow(offer install.SetupUpgradeOffer) map[string]an
 // applyCompleteProviderOffers follows guided/upgrade.rs::apply. An independent
 // snapshot supplies every write plan before an approved scope is published.
 func applyCompleteProviderOffers(ctx context.Context, root home.Root, prefix string,
-	approved *completeExtensionUpgradePlan) ([]orderedCompleteObject, bool, error) {
+	approved *completeExtensionUpgradePlan) ([]orderedDocument, bool, error) {
 	if flavor.Trial {
 		return nil, false, install.ErrTrialInstallation
 	}
 	rows := orderedCompleteOffers(approved.providers, approved.wire["providers"], "provider",
 		"provider", "status", "selected", "skills", "hooks", "message", "hint")
-	if !slices.ContainsFunc(rows, func(row orderedCompleteObject) bool { return row.get("selected") == true }) {
+	if !slices.ContainsFunc(rows, func(row orderedDocument) bool { return row.get("selected") == true }) {
 		for _, row := range rows {
 			row.requireConsent()
 		}
@@ -191,8 +191,8 @@ func applyCompleteProviderOffers(ctx context.Context, root home.Root, prefix str
 	return rows, interrupted || ctx.Err() != nil, nil
 }
 
-func failedCompleteProvider(row orderedCompleteObject, message string) orderedCompleteObject {
-	return orderedCompleteObject{
+func failedCompleteProvider(row orderedDocument, message string) orderedDocument {
+	return orderedDocument{
 		{"provider", row.get("provider")}, {"status", "failed"}, {"selected", row.get("selected")},
 		{"message", message}, {"hint", row.get("hint")},
 	}
@@ -386,7 +386,7 @@ func equalCompleteScopeFields(a, b map[string]any, fields ...string) bool {
 type completeApplyItem struct {
 	product string
 	upgrade *extensionUpgradePlanPending
-	offer   orderedCompleteObject
+	offer   orderedDocument
 }
 
 // changes: whether applying this item may change its product.
@@ -404,7 +404,7 @@ type completeApplyRun struct {
 	root             home.Root
 	userHome, prefix string
 	items            []completeApplyItem
-	rows             []orderedCompleteObject
+	rows             []orderedDocument
 	settled          []bool
 	held             []int
 	prefetched       map[int]prefetchedExtensionUpgrade
@@ -473,7 +473,7 @@ func (app application) newCompleteApplyRun(ctx context.Context, cancel context.C
 		product, _ := offer.get("product").(string)
 		run.items = append(run.items, completeApplyItem{product: product, offer: offer})
 	}
-	run.rows = make([]orderedCompleteObject, len(run.items))
+	run.rows = make([]orderedDocument, len(run.items))
 	run.settled = make([]bool, len(run.items))
 	run.prefetched = make(map[int]prefetchedExtensionUpgrade)
 	var output io.Writer
@@ -532,7 +532,7 @@ func (r *completeApplyRun) apply(index int) {
 	r.settled[index] = true
 }
 
-func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPending) orderedCompleteObject {
+func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPending) orderedDocument {
 	// An interrupt inside an earlier installer stops this item too
 	// (complete.rs Run::apply: `self.interrupted |= checkpoint()`).
 	r.interrupted = r.interrupted || r.ctx.Err() != nil
@@ -565,12 +565,12 @@ func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPendi
 	if deferred != nil {
 		r.remoteFailure = failure
 	}
-	return orderedCompleteObject{
+	return orderedDocument{
 		{"product", row.Product}, {"status", applied.Status}, {"error", failure}, {"interrupted", r.interrupted},
 	}
 }
 
-func (r *completeApplyRun) applyOffer(index int, row orderedCompleteObject) orderedCompleteObject {
+func (r *completeApplyRun) applyOffer(index int, row orderedDocument) orderedDocument {
 	if row.get("status") != "pending" {
 		return row
 	}
@@ -601,7 +601,7 @@ func (r *completeApplyRun) applyOffer(index int, row orderedCompleteObject) orde
 	sender.settle(err != nil, warning)
 	if err != nil {
 		r.interrupted = errors.Is(err, context.Canceled) || r.ctx.Err() != nil
-		return orderedCompleteObject{
+		return orderedDocument{
 			{"product", product}, {"status", "failed"},
 			{"error", completeProductApplyError(err, fresh)},
 			{"interrupted", r.interrupted},
@@ -694,8 +694,8 @@ func completeProductApplyError(err error, fresh bool) extensionUpgradePlanError 
 	return failure
 }
 
-func skippedCompleteProduct(product, message string) orderedCompleteObject {
-	return orderedCompleteObject{{"product", product}, {"status", "failed"}, {"message", message}, {"hint", "tmt upgrade"}}
+func skippedCompleteProduct(product, message string) orderedDocument {
+	return orderedDocument{{"product", product}, {"status", "failed"}, {"message", message}, {"hint", "tmt upgrade"}}
 }
 
 func (app application) applyCompleteProductOffer(ctx context.Context, root home.Root, userHome, prefix, product, version string,
@@ -802,9 +802,9 @@ func (app application) runCompleteExtensionUpgradeWorker(ctx context.Context, in
 }
 
 type completeExtensionApplyResult struct {
-	Products    []any                   `json:"products"`
-	Providers   []orderedCompleteObject `json:"providers"`
-	Interrupted bool                    `json:"interrupted"`
+	Products    []any             `json:"products"`
+	Providers   []orderedDocument `json:"providers"`
+	Interrupted bool              `json:"interrupted"`
 }
 
 func (result completeExtensionApplyResult) exitStatus() int {
@@ -812,7 +812,7 @@ func (result completeExtensionApplyResult) exitStatus() int {
 		return 130
 	}
 	if slices.ContainsFunc(result.Products, func(row any) bool { return completeProductField(row, "status") == "failed" }) ||
-		slices.ContainsFunc(result.Providers, func(row orderedCompleteObject) bool { return row.get("status") == "failed" }) {
+		slices.ContainsFunc(result.Providers, func(row orderedDocument) bool { return row.get("status") == "failed" }) {
 		return 1
 	}
 	return 0
@@ -839,15 +839,15 @@ func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, ro
 	return completeExtensionApplyResult{Products: products, Providers: providers, Interrupted: run.interrupted || ctx.Err() != nil}, nil
 }
 
-func completeInstalledUpgradeOutcome(applied extensionUpgradeApplyRow) orderedCompleteObject {
-	row := orderedCompleteObject{{"product", applied.Product}, {"status", applied.Status}, {"version", applied.Version}}
+func completeInstalledUpgradeOutcome(applied extensionUpgradeApplyRow) orderedDocument {
+	row := orderedDocument{{"product", applied.Product}, {"status", applied.Status}, {"version", applied.Version}}
 	if applied.Details != nil {
 		row = row.set("details", orderedCompleteInstallDetails(applied.Details.reportDocument()))
 	}
 	return row
 }
 
-func orderedCompleteInstallDetails(details map[string]any) orderedCompleteObject {
+func orderedCompleteInstallDetails(details map[string]any) orderedDocument {
 	row := orderCompleteFields(details, "extension", "installed", "changed", "version", "skippedPinned", "executable",
 		"skills", "affects", "restartHint")
 	if skills, ok := details["skills"].(map[string]any); ok {

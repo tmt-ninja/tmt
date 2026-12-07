@@ -4951,7 +4951,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
-- [ ] Isolated installation fences. Slice 1 requires a disjoint explicit
+- [x] Isolated installation fences. Slice 1 requires a disjoint explicit
   extension writer prefix in default builds and rejects canonical overlap
   with the native prefix. Isolated self-upgrade keeps its own release
   activation and does not plan shared offers or dispatch native refresh
@@ -4968,7 +4968,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
   namespaces. Merged from go-1/isolation-wip; the refusal rows run in the
   default flavor of the hosted test job.
-  Audit of 12-07/08 (go-4), open until its table is finished:
+  Audit of 12-07/08 (go-4), finished: every top-level and hidden command
+  read for writes outside the isolated root or an explicit prefix; one hole,
+  fixed; the table is on #6938.
   - Hole found: `uninstall` had no fence and planned provider hooks, the
     Claude mod, the Pi extension, Herdr keys and skills in the isolated
     flavor too, where a hook counts as TMT's whatever launcher it names.
@@ -4987,9 +4989,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (all under the root), launches (provider arguments only). Outside the
     root by design: `tick timer install` writes its own launchd or systemd
     user unit, labelled by the root, after consent; `init` and local
-    `config` write the workspace file in the current directory. Not yet
-    read: `terminal` and the terminal-send request kind, `providers show`,
-    `mcp`, `orch` writers and the api operations one by one.
+    `config` write the workspace file in the current directory. `terminal`,
+    the terminal-send request kind, `mcp`, `orch` and the api operations
+    stay in the root's store and directories; `providers show` reads. The
+    api's skill publication is refused in the isolated flavor.
+  - `TestIsolatedFlavorWritesOnlyItsOwnTmuxNamespace` (hosted CI, private
+    server): after two bindings, `whoami` and a talk, no user option in
+    native's `@tmt.` or `@tmux-team.` namespace exists at any level.
+  - Gap list: the isolated `setup --status` suggests
+    `tmt-go setup <provider> --usage`, which the isolated flavor refuses.
+  - [ ] `uninstall` and a native-form Antigravity hook: unpaired on both
+    arms. The merged build did not plan a hand-written one (run
+    47855815953); seed form or planner gap unknown.
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
@@ -7277,6 +7288,57 @@ paired row or a port closes it.
   pair `TestConfigReadNumberFormsOnBothArms`: 7, 7.0, 7e0 and 0.7e1 resolve
   to 7 and 1e400 and 7.5 are refused with the same document on both arms
   (run 47857485170).
+- [x] `config --json` bytes (go-4). Native writes the document in source
+  order (`cli/src/config_command.rs` `show_json` :185-236, serde_json
+  preserve_order; `themeError` appended at :143) and prints every f64
+  setting with a fraction (timeout 180.0, pollInterval 1.0,
+  pasteEnterDelayMs 500.0). Go printed a sorted map and bare numbers: equal
+  for a JSON parser, different as text. `cli/config.go` now writes native's
+  order and takes each number's form from the setting's declared kind in
+  `settingFields`. Pair: `TestConfigShowJSONBytesMatchNative` compares the
+  whole document in three worlds (defaults, a global file, a local
+  override), byte-equal in run 47867394252. A theme keeps the order the
+  global file wrote it and reports the first problem in that order, as
+  native (`config/document.rs` theme :194-213): two more worlds in the pair.
+- [x] `--json` documents in native's member order (go-4). Go printed these
+  from maps, so their keys came out sorted where native writes its source
+  order (serde_json preserve_order): the same document to a parser, a
+  different text. There is one helper, `orderedDocument`
+  (`cli/ordered_document.go`); the upgrade and setup documents and the
+  `talk` document, which had their own, use it too. Built in native's
+  order: `channel inspect` (`channel_command.rs` :330-356, :424), `storage`
+  (`storage_command.rs` :40-90), the compaction report
+  (`database_compaction_command.rs` :16-28), `identity meta`
+  (`identity_command.rs` :555-580), `driver ls` and `driver install`
+  (`driver_command.rs` :36-63, :258-263), `host ls` with an ambiguous
+  caller (`host_command.rs` :39-41) and the guarded add refusal
+  (`binding_command.rs` :1168-1172). Byte-equal on both arms in run
+  47879101205: `TestJSONDocumentsKeepNativeMemberOrder` (identity meta
+  set; storage with sizes masked). The existing `driver ls` pair
+  (`TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe`) also
+  compares the text.
+  Read and equal by the alphabet, unchanged: preamble show and set, the
+  workspace socket hint, role show, identity status, error objects.
+  `talk --json` wrote '<', '>' and '&' in a member (a reply body) as
+  \u003c, \u003e and \u0026; with the one helper it writes them as they
+  are, as serde_json does. By reading; no pair.
+- [ ] Ordered documents pinned to native's source by a Go unit only
+  (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
+  inspect` with an enrollment, a compacted or refused compaction, `host ls`
+  with an ambiguous caller, the guarded add refusal. Each needs a live
+  channel, a database with free pages, two caller hosts or a pane.
+- [ ] `driver ls` and `driver install` for a record with neither host nor
+  runtime capabilities: Go writes name, path, sha256, protocol,
+  approvedAtMs; native's `record_json` always writes version, ops and
+  callerEnv as well (null without them). As before; unobserved.
+- [ ] Struct-built `--json` reports: field order against native's is
+  unaudited. One difference seen while reading: a partial `ls --detected`
+  is error, status, identities, detected in native
+  (`binding_command/presentation.rs` :150-164) and identities, detected,
+  status, error in Go (`binding_list.go` :944).
+- [ ] Documents built from maps outside the CLI (mcp, channel, api,
+  about a hundred literals): protocol requests and replies a client
+  parses; their member order against native's is unaudited.
 - [x] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
   `token` maps a driver descriptor's hue to a style role (magenta review,
   cyan link, amber waiting, green working, neutral or not built in dimmed)

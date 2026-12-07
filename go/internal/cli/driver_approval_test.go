@@ -146,6 +146,13 @@ esac
 				if goErr != nil || nativeErr != nil || !reflect.DeepEqual(ours, theirs) {
 					t.Fatalf("native sees a different Go-written approval: Go=%s (%v) native=%s (%v)", listed, goErr, expected, nativeErr)
 				}
+				// The same registry listed by both: also the same text, so the
+				// member order of each row is native's (driver_command.rs
+				// record_json :36-63, state and reason last).
+				if !bytes.Equal(listed, expected) {
+					t.Fatalf("driver ls --json differs as text:\n Go   %s\n Rust %s", listed, expected)
+				}
+				t.Logf("DRIVER_LS_TEXT both arms %q", listed)
 			}
 			info, err := os.Stat(registry)
 			if err != nil || info.Mode().Perm() != 0600 {

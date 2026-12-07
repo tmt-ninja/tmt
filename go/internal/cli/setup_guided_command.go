@@ -245,8 +245,8 @@ func writeGuidedProductResult(w io.Writer, terminal clistyle.Terminal, product, 
 		if outcome.failure != nil {
 			reason = outcome.failure.Message
 		} else if reason == "" {
-			skills, _ := outcome.payload.get("skills").(orderedCompleteObject)
-			warning, _ := skills.get("warning").(orderedCompleteObject)
+			skills, _ := outcome.payload.get("skills").(orderedDocument)
+			warning, _ := skills.get("warning").(orderedDocument)
 			reason, _ = warning.get("message").(string)
 		}
 		if reason == "" {
