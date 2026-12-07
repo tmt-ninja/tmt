@@ -7270,9 +7270,16 @@ both runtimes after receiving sync was added.
   with the confirm, `finalizeNativeMove` after activation) in the merged
   build; the trial build never publishes and the isolated flavor owns one
   link. Unit `TestOrdinaryPublishRepairsCommandLinksAsNative` (seven
-  shapes on a private prefix). Limit: a `tmt` link that names the former
-  installation while `lib/tmt` is current is still refused earlier, by the
-  installation reader, where native would retarget it.
+  shapes on a private prefix).
+  Open, its own line: a `tmt` link that names the former installation
+  while `lib/tmt` is current. Native's `check_links` allows the former
+  target and `ensure_links` retargets it. Go's publish confirm reads the
+  installation with `ReadNativeInstallation` (`native_managed.go`
+  `readNativeInstallation`, mode `nativeCurrentInstallation`), whose last
+  branch calls `checkNativeLauncher`: that accepts only an absent link or
+  the managed target, so the upgrade is refused before the stage with the
+  refusing-to-replace text and the repair never runs for the main link
+  (it does for `tmux-team`, which that reader does not look at).
   Two outcomes users will see, both native's: an installation with only
   the `tmt` link gains `tmux-team` at its next upgrade, and a foreign
   `bin/tmux-team` (a real file or another link, such as an old package's)
