@@ -416,7 +416,7 @@ type completeApplyRun struct {
 	download func(requests []release.ExtensionArchiveRequest, observe func(int, release.NativeProgress),
 		ready func(int, release.PrefetchedExtensionArchive))
 	upgrade func(row extensionUpgradePlanPending, cached prefetchedExtensionUpgrade, buffered bool,
-		sender *extensionProgressSender, deferred *func() string) (extensionUpgradeApplyRow, func(), error)
+		sender *extensionProgressSender, observe func(release.NativeProgress), deferred *func() string) (extensionUpgradeApplyRow, func(), error)
 	install func(product, version string, fresh bool, installed install.ExtensionInstallation,
 		cached prefetchedExtensionUpgrade, buffered bool, observe func(release.NativeProgress)) (map[string]any, bool, bool, error)
 
@@ -451,8 +451,8 @@ func (app application) newCompleteApplyRun(ctx context.Context, cancel context.C
 		release.PrefetchExtensionArchivesEach(ctx, app.publishedExtensionAcquirer(), requests, observe, ready)
 	}
 	run.upgrade = func(row extensionUpgradePlanPending, cached prefetchedExtensionUpgrade, buffered bool,
-		sender *extensionProgressSender, deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
-		return app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, sender, buffered, deferred)
+		sender *extensionProgressSender, observe func(release.NativeProgress), deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
+		return app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, sender, observe, deferred)
 	}
 	run.install = func(product, version string, fresh bool, installed install.ExtensionInstallation,
 		cached prefetchedExtensionUpgrade, buffered bool, observe func(release.NativeProgress)) (map[string]any, bool, bool, error) {
@@ -542,7 +542,10 @@ func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPendi
 	cached, buffered := r.prefetched[index]
 	delete(r.prefetched, index)
 	var deferred func() string
-	applied, settle, err := r.upgrade(row, cached, buffered, r.senders[index], &deferred)
+	// A download shown while it ran is not replayed by the activation
+	// (complete.rs Run::apply, `streamed`): the step gets a filtered observer.
+	sender := r.senders[index]
+	applied, settle, err := r.upgrade(row, cached, buffered, sender, sender.filtered(buffered), &deferred)
 	if deferred != nil {
 		r.restart, r.remote, r.remoteRow, r.settleRemote = deferred, applied, index, settle
 	}
