@@ -69,7 +69,7 @@ func TestClaudeContinuedStopCommitsOnlyThePreparedExactCapture(t *testing.T) {
 			t.Fatal(err)
 		}
 		root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
-		got, err := (application{}).recordClaudeStop(t.Context(), root, store, capture, stop, runtime)
+		got, err := (application{}).recordClaudeStop(t.Context(), root, store, capture, stop, runtime, false)
 		if !errors.Is(err, tc.err) || got != tc.prepared || store.input != want {
 			t.Fatalf("capture result = %t, %v, input = %+v, want %t, %v, %+v", got, err, store.input, tc.prepared, tc.err, want)
 		}

@@ -1,0 +1,229 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// TestLaunchedClaudeStopRecordsUsageMatchesNative is the launched half of
+// TestHandRunStopRecordsUsageMatchesNative: a Claude started through
+// 'tmt run' (the shared compiled fake), one full turn, and the turn end's
+// Stop carrying the transcript path. With the owned Stop entry in Claude's
+// settings (native setup::usage_consented) 'ls --json' shows the usage read
+// from that transcript; without it nothing of usage is recorded. Native
+// observe_turn attaches the follow-up to a launched turn end as to any other
+// (provider_hook_command.rs:504-507, :537-541). Every arm's facts are
+// logged, on the passing path too.
+func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
+	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
+	records, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _, _ := strings.Cut(string(records), "\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	tmuxtest.TraceWrapper(t, bin)
+	for _, consented := range []bool{true, false} {
+		name, want := "consented", "driver:claude model:model-a usage:tokens=355113"
+		if !consented {
+			name, want = "no consent", "driver:claude model:model-a usage:none"
+		}
+		t.Run(name, func(t *testing.T) {
+			facts := launchedClaudeUsage(t, ctx, launcher, flavor.EnvHome, bin, claudeFake, line+"\n", consented)
+			t.Logf("Go %s: %s", name, facts)
+			if facts != want {
+				t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
+			}
+			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+				nativeFacts := launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, line+"\n", consented)
+				t.Logf("native %s: %s", name, nativeFacts)
+				if nativeFacts != want || nativeFacts != facts {
+					t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
+				}
+			}
+		})
+	}
+}
+
+// launchedClaudeUsage runs one arm: 'run --save Worker claude' in a private
+// tmux pane, the fake's startup and prompt, a Stop with the transcript path,
+// then the listed resume facts of Worker.
+func launchedClaudeUsage(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, record string, consented bool) string {
+	t.Helper()
+	// The shared fake's own session.
+	const session = "55555555-5555-4555-8555-555555555555"
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	claudeDir, config := filepath.Join(world, "claude-fixture"), filepath.Join(world, "claude-config")
+	tree := filepath.Join(config, "projects", "-workspace")
+	for _, dir := range []string{claudeDir, tree} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(tree, session+".jsonl")
+	if err := os.WriteFile(source, []byte("{\"type\":\"user\"}\n"+record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if consented {
+		// The TypeScript usage case's installTurnEndHook: the owned Stop entry.
+		hooks := fmt.Sprintf(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"'%s' __hook claude","timeout":3}]}]}}`, executable)
+		if err := os.WriteFile(filepath.Join(config, "settings.json"), []byte(hooks), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop, err := json.Marshal(map[string]any{"hook_event_name": "Stop", "session_id": session,
+		"stop_hook_active": false, "transcript_path": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "stop.json"), stop, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+claudeDir, "TMT_FAKE_CLAUDE_MODEL=model-a"))
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := filepath.Join(world, "step")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-usage", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.run"; exit 97; }
+/bin/stty -echo || exit
+"$1" run --save Worker claude 2> "$3.err"; printf '%s\n' "$?" > "$3.run.tmp" && /bin/mv "$3.run.tmp" "$3.run"
+printf '0\n' > "$3.settled.tmp" && /bin/mv "$3.settled.tmp" "$3.settled"
+IFS= read -r keep
+`, "fixture", executable, claudeFake, marks, panePath},
+			Env: env}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			stderr, _ := os.ReadFile(marks + ".err")
+			reported, _ := os.ReadFile(filepath.Join(claudeDir, "stop"))
+			t.Logf("%s: Stop reported %q; run stderr %q; last ls --json: %s\npane: %s", filepath.Base(executable),
+				reported, stderr, last, server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, marks+".settled", root) })
+	poll := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s: %s: %v", filepath.Base(executable), what, ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	exists := func(path string) func() bool {
+		return func() bool { _, err := os.Stat(path); return err == nil }
+	}
+	send := func(text string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	type listedResume struct {
+		Driver string         `json:"driver"`
+		Model  *string        `json:"model"`
+		Usage  map[string]any `json:"usage"`
+	}
+	list := func() *listedResume {
+		t.Helper()
+		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"ls", "--json"}, Env: env, Dir: world,
+			Timeout: 20 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("ls --json = %v, %d, %s", err, res.ExitCode, res.Stderr)
+		}
+		last = strings.TrimSpace(string(res.Stdout))
+		var report struct {
+			Identities []struct {
+				Name   string
+				Resume *listedResume
+			}
+		}
+		if err := json.Unmarshal(res.Stdout, &report); err != nil {
+			t.Fatalf("ls --json is not JSON: %v: %s", err, res.Stdout)
+		}
+		for _, item := range report.Identities {
+			if item.Name == "Worker" {
+				return item.Resume
+			}
+		}
+		return nil
+	}
+	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	send("startup")
+	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
+	send("context-prompt")
+	poll("claude prompt", exists(filepath.Join(claudeDir, "context-prompt")))
+	send("payload stop")
+	poll("claude Stop", exists(filepath.Join(claudeDir, "stop")))
+	// The follow-up is flushed in the background. With consent the list is
+	// read until usage shows; without it for a fixed number of reads that
+	// outlasts the consented arm's wait. Both are bounded at ten seconds.
+	var resume *listedResume
+	deadline := time.Now().Add(10 * time.Second)
+	for reads := 1; ; reads++ {
+		resume = list()
+		if consented && resume != nil && resume.Usage != nil || !consented && reads >= 10 || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	send("exit")
+	poll("claude run exit", exists(marks+".run"))
+	if resume == nil {
+		return "resume:none"
+	}
+	model, usage := "none", "none"
+	if resume.Model != nil {
+		model = *resume.Model
+	}
+	if resume.Usage != nil {
+		var parts []string
+		for key, value := range resume.Usage {
+			if key != "observedAtMs" {
+				parts = append(parts, fmt.Sprintf("%s=%v", key, value))
+			}
+		}
+		slices.Sort(parts)
+		usage = strings.Join(parts, ",")
+	}
+	return "driver:" + resume.Driver + " model:" + model + " usage:" + usage
+}
