@@ -1,5 +1,5 @@
 import { QuestionBlock, QuestionBlockEditor } from '@tmt/browser-ui/blocks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { QuestionRecipientPicker } from './question-recipient-picker.js';
 import { useQuestionRecipient } from './use-question-recipient.js';
@@ -124,6 +124,33 @@ export function StructuredQuestion({
   // The answer goes to the registry's agent, else the page's creator (the serve registered the
   // block with no agent of its own). With neither, nothing can be asked: an error, never a blank.
   const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? creator?.name;
+  const shown =
+    state === 'handled'
+      ? 'dismissed'
+      : answered !== undefined && !row.draft.changing
+        ? 'answered'
+        : 'waiting';
+  // The block whose Send the person just used. Its answered strip takes the focus the form leaves
+  // behind, so the next key starts at the question, not at a block selected elsewhere (#7419).
+  const sentFrom = useRef<Element | null>(null);
+  const failed = row.draft.failed;
+  useEffect(() => {
+    if (failed) sentFrom.current = null;
+  }, [failed]);
+  useEffect(() => {
+    const host = sentFrom.current;
+    if (shown !== 'answered' || !host) return;
+    sentFrom.current = null;
+    const active = document.activeElement;
+    // Focus the person has since put on another control stays there.
+    if (
+      active instanceof HTMLElement &&
+      !host.contains(active) &&
+      active.matches('input, textarea, select, button, a[href], [contenteditable="true"]')
+    )
+      return;
+    host.querySelector<HTMLElement>('.tmt-block-question-answered')?.focus({ preventScroll: true });
+  }, [shown]);
   return (
     <>
       {state === 'open' && effective?.earlierAnswer && (
@@ -137,13 +164,7 @@ export function StructuredQuestion({
         kind={question.kind === 'long' ? 'short' : question.kind}
         choices={choices}
         other={question.other}
-        state={
-          state === 'handled'
-            ? 'dismissed'
-            : answered !== undefined && !row.draft.changing
-              ? 'answered'
-              : 'waiting'
-        }
+        state={shown}
         answer={answered}
         saved={saved}
         busy={answers.sending.includes(question.id) || answers.resolvingDefaults}
@@ -158,6 +179,7 @@ export function StructuredQuestion({
           recipient === undefined || answers.disabled || !answers.decision.allowed
             ? undefined
             : (answer) => {
+                sentFrom.current = document.activeElement?.closest('[data-block-id]') ?? null;
                 answers.setDrafts((previous) => ({
                   ...previous,
                   [question.id]: {

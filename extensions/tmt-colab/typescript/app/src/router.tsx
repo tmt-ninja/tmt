@@ -2899,6 +2899,16 @@ function OpenPage({
         node.scrollIntoView({ block: 'start', behavior: 'instant' });
         if (keyboard) node.focus({ preventScroll: true });
       },
+      // A block that changes its height changes the stage's; anything else above the stage changes
+      // the page's.
+      watch: (changed: () => void) => {
+        const stage = structuredStage.current;
+        if (!stage) return () => {};
+        const observer = new ResizeObserver(changed);
+        observer.observe(stage);
+        observer.observe(document.body);
+        return () => observer.disconnect();
+      },
     };
   }, []);
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);

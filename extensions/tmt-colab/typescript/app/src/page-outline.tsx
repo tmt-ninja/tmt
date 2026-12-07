@@ -1,7 +1,14 @@
 import './page-outline.css';
 import { ChevronDown, List, Pin } from 'lucide-react';
 import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
@@ -24,7 +31,15 @@ export function PageOutline({
   /** `topic` marks a topic H2 (#7243): the strip groups it with its sub-headings, and its row
    * sits on the topic tint with the Topic chip. */
   headings: readonly { id: string; title: string; level: number; topic?: boolean }[];
-  locate(id: string): { top(): number; scrollTo(keyboard: boolean): void } | undefined;
+  /** `watch` reports each change of the page's layout until its return is called. With it, a jump
+   * holds its heading where it landed until the person scrolls (#7419). */
+  locate(id: string):
+    | {
+        top(): number;
+        scrollTo(keyboard: boolean): void;
+        watch?(changed: () => void): () => void;
+      }
+    | undefined;
   compact?: boolean;
   /** The page's counted sections by heading ID (#6619): a mark and count beside each. A heading
    * without one is an explanatory heading and gets no mark. */
@@ -160,6 +175,41 @@ export function PageOutline({
     timer?: number;
   } | null>(null);
   useEffect(() => () => window.clearTimeout(jump.current?.timer), []);
+  // A jump is one scroll. A block above its heading can still change height afterwards (a mockup
+  // that draws late, a question that takes its answer), and the block just above the heading is in
+  // view, where the browser keeps that block still and lets the heading go. So the jump holds its
+  // heading where it landed, against the page's own layout changes, until the person scrolls, types
+  // or jumps again (#7419). `at` is the window's scroll position when the heading was last in place.
+  const hold = useRef<{ id: string; top: number; at: number; unwatch(): void } | null>(null);
+  const letGo = () => {
+    hold.current?.unwatch();
+    hold.current = null;
+  };
+  useEffect(() => letGo, []);
+  /** Put the held heading back after a layout change. */
+  const putBack = useCallback(() => {
+    const held = hold.current;
+    if (!held) return;
+    const top = locate(held.id)?.top();
+    const active = document.activeElement;
+    // The heading left with its page, or the person is typing: the page is theirs.
+    if (
+      top === undefined ||
+      (active instanceof HTMLElement &&
+        (active.isContentEditable || active.matches('input, textarea, select')))
+    )
+      return letGo();
+    if (Math.abs(top - held.top) >= 0.5)
+      window.scrollBy({ top: top - held.top, behavior: 'instant' });
+    // At the page's end the heading stays where the window can take it.
+    held.top = locate(held.id)?.top() ?? top;
+    held.at = scrollY;
+    // The outline's mark follows the same landing.
+    const selection = jump.current;
+    if (selection?.id !== held.id) return;
+    selection.headingTop = held.top;
+    if (selection.settledAt !== undefined) selection.settledAt = scrollY;
+  }, [locate]);
   // A click leaves the toggle focused without a frame, until the keyboard is used on it.
   const [pointer, setPointer] = useState(false);
   // Whether more of a long list or strip is above/below its visible part (#7108).
@@ -215,7 +265,10 @@ export function PageOutline({
         const index = headings.findIndex((heading) => heading.id === selection.id);
         const top = locate(selection.id)?.top();
         // The heading can also move inside a frame without changing the window's scroll position.
+        // While the hold has it, a layout change that moved it is the hold's to undo, and it is
+        // still the heading the person chose; the hold lets go first when the person scrolls.
         const moved =
+          hold.current?.id !== selection.id &&
           selection.settledAt !== undefined &&
           (Math.abs(scrollY - selection.settledAt) > 2 ||
             (top !== undefined && Math.abs(top - selection.headingTop) > 2));
@@ -256,12 +309,31 @@ export function PageOutline({
       }
     };
     const release = () => {
+      letGo();
       if (jump.current === null) return;
       window.clearTimeout(jump.current.timer);
       jump.current = null;
       update();
     };
     const onScroll = () => {
+      const held = hold.current;
+      if (held) {
+        const top = locate(held.id)?.top();
+        if (top === undefined) letGo();
+        // In place: the browser kept it there, or the hold did.
+        else if (Math.abs(top - held.top) <= 2) held.at = scrollY;
+        // A page that got shorter pulled the window back to its end, and the heading with it: the
+        // layout's doing. The heading's place on the page changed, which no scroll does.
+        else if (
+          Math.abs(top - held.top + scrollY - held.at) > 2 &&
+          scrollY < held.at &&
+          scrollY + innerHeight >= document.documentElement.scrollHeight - 2
+        )
+          putBack();
+        // Anything else is a scroll the person or the page made: the scrollbar, a link to another
+        // place. A wheel, a touch and a key are caught as they start.
+        else letGo();
+      }
       const selection = jump.current;
       // A real scroll settles at scrollend, even when the animation outlasts the no-scroll timer.
       if (selection?.timer !== undefined) {
@@ -285,7 +357,7 @@ export function PageOutline({
       window.removeEventListener('touchstart', release);
       window.removeEventListener('keydown', release);
     };
-  }, [headings, locate]);
+  }, [headings, locate, putBack]);
   // A page of blocks shows its outline from its first heading (#6951), so the outline's place beside
   // the column is never empty. A page with no heading has no sections, yet keeps that place: the
   // strip's lane, or the column open or closed as the reader last left it, so its block column
@@ -316,6 +388,14 @@ export function PageOutline({
       }, 500),
     };
     target.scrollTo(keyboard);
+    letGo();
+    if (!target.watch) return;
+    const top = target.top();
+    const held = { id, top, at: scrollY, unwatch: () => {} };
+    hold.current = held;
+    held.unwatch = target.watch(() => {
+      if (hold.current === held) putBack();
+    });
   }
   // One list of headings: in the column, the phone bar, the compact menu and the strip's float.
   function rows() {
