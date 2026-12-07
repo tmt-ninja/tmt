@@ -6440,10 +6440,11 @@ At desktop width, Work places In progress on the left and Pinned and Recently up
 right. The columns stack at phone width. Empty sections are absent. Recently updated shows the
 five latest active non-dashboard pages by catalog time, with their title and age, and links to
 All pages. Pinned uses the same admitted non-archived pins as the catalog. In progress includes
-pages with counted sections and pages with a working state. A row with a section that needs the
-reader sorts ahead of the other rows, then by newest activity. A tracker shows its section count,
-progress, stuck or current section and state. A working page without sections shows its state and
-last activity.
+pages with counted sections and pages with a working state. Done and archived pages are excluded.
+Rows with a section that needs the reader sort first, then by newest activity. On desktop the
+tracker progress, count, section and state align across rows. On phones the title and state share
+a line, then the bar and the section each take their own line. A working page without sections
+shows its title, state and last activity, with its time on a second line on phones.
 
 The Work menu's Team, To-dos only and Pages only links use `view=team`, `view=todos` and `view=pages`
 on the Work address. A bare address always opens the landing. `project` selects a project in the

@@ -24,7 +24,15 @@ import {
 } from '@tmt/browser-ui/ui';
 import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
 import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
 import { WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
@@ -321,18 +329,17 @@ function TodoRow({ item, now }: { item: WorkItem; now: number }) {
 }
 
 function WorkLandingSection({
-  id,
   title,
   count,
   extra,
   children,
 }: {
-  id: string;
   title: string;
   count: number;
   extra?: ReactNode;
   children: ReactNode;
 }) {
+  const id = useId();
   if (!count) return null;
   return (
     <section aria-labelledby={id}>
@@ -418,11 +425,7 @@ function WorkLanding({
     <div className="work-landing">
       <div className="work-landing-column">
         {/* The Needs you section precedes progress once its rows are defined. */}
-        <WorkLandingSection
-          id="work-landing-progress"
-          title={t.progressHeading}
-          count={progress.length}
-        >
+        <WorkLandingSection title={t.progressHeading} count={progress.length}>
           {progress.map((item) => {
             const sections = item.sections;
             const section =
@@ -474,7 +477,7 @@ function WorkLanding({
         </WorkLandingSection>
       </div>
       <div className="work-landing-column">
-        <WorkLandingSection id="work-landing-pinned" title={t.pinnedHeading} count={pinned.length}>
+        <WorkLandingSection title={t.pinnedHeading} count={pinned.length}>
           {pinned.map((page) => (
             <BrowserListRow
               key={page.id}
@@ -485,7 +488,6 @@ function WorkLanding({
           ))}
         </WorkLandingSection>
         <WorkLandingSection
-          id="work-landing-updated"
           title={t.updatedHeading}
           count={recent.length}
           extra={

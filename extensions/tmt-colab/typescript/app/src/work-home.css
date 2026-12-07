@@ -98,12 +98,21 @@
   inline-size: var(--tmt-ui-header-icon-size);
   block-size: var(--tmt-ui-header-icon-size);
 }
-.work-landing-progress-row[data-tracker] {
-  grid-template-columns: minmax(0, 1fr) min(20%, 150px) max-content minmax(
-      0,
-      max-content
-    ) max-content;
+.work-landing-rows:has(> .work-landing-progress-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px max-content minmax(0, 86px) max-content;
   column-gap: var(--tmt-ui-space-s);
+}
+.work-landing-rows > .work-landing-progress-row {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.work-landing-progress-row > .work-landing-time {
+  grid-column: 4;
+  justify-self: end;
+}
+.work-landing-progress-row > .work-landing-state {
+  grid-column: 5;
 }
 .work-landing-progress-row > .tmt-ui-progress-bar {
   inline-size: 100%;
@@ -154,24 +163,34 @@
   .work-landing-search > span {
     display: none;
   }
-  .work-landing-progress-row[data-tracker] {
+  .work-landing-rows:has(> .work-landing-progress-row) {
+    display: block;
+  }
+  .work-landing-rows > .work-landing-progress-row {
+    grid-template:
+      'title state'
+      'detail detail' / minmax(0, 1fr) max-content;
+    row-gap: var(--tmt-ui-space-xs);
+  }
+  .work-landing-rows > .work-landing-progress-row[data-tracker] {
     grid-template:
       'title state'
       'bar bar'
-      'section section' / minmax(0, 1fr) max-content;
-    row-gap: var(--tmt-ui-space-xs);
+      'detail detail' / minmax(0, 1fr) max-content;
   }
-  .work-landing-progress-row[data-tracker] .work-landing-title {
+  .work-landing-progress-row > .work-landing-title {
     grid-area: title;
   }
-  .work-landing-progress-row[data-tracker] .work-landing-state {
+  .work-landing-progress-row > .work-landing-state {
     grid-area: state;
   }
   .work-landing-progress-row[data-tracker] .tmt-ui-progress-bar {
     grid-area: bar;
   }
-  .work-landing-progress-row[data-tracker] .work-landing-section {
-    grid-area: section;
+  .work-landing-progress-row > .work-landing-section,
+  .work-landing-progress-row > .work-landing-time {
+    grid-area: detail;
+    justify-self: start;
     max-inline-size: none;
   }
   .work-landing-progress-row[data-tracker] .work-landing-count {

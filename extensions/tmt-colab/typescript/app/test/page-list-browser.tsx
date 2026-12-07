@@ -715,7 +715,40 @@ export async function mountPageList(
                             ],
   };
   if (size === 'work-landing') {
-    state.pages = state.pages.map((row, index) => (index < 3 ? { ...row, pinned: true } : row));
+    const titles: Record<string, string> = {
+      'COLAB-119':
+        'Batch reads for large design pages without losing the selected mockup or its scroll position',
+      'COLAB-140':
+        'A Colab page is the work: close the open decisions before the next design review',
+      'COLAB-143': 'Restore the compact mockup toolbar spacing at narrow viewport widths',
+    };
+    const blockedSections: NonNullable<PageSummary['summary']>['sections'] = [
+      { id: 'goal', title: 'Goal', level: 2, done: 2, total: 2, state: 'done' },
+      {
+        id: 'protocol',
+        title: 'Protocol decisions for the owner and the renderer',
+        level: 2,
+        done: 1,
+        total: 4,
+        state: 'blocked',
+      },
+      {
+        id: 'verify',
+        title: 'Verify the compact layout',
+        level: 2,
+        done: 0,
+        total: 2,
+        state: 'not-started',
+      },
+    ];
+    state.pages = state.pages.map((row, index) => ({
+      ...row,
+      title: titles[row.workNumber ?? ''] ?? row.title,
+      ...(index < 3 ? { pinned: true } : {}),
+      ...(row.workNumber === 'COLAB-119' && row.summary
+        ? { summary: { ...row.summary, sections: blockedSections } }
+        : {}),
+    }));
   }
   window.__reportTasks = () => {
     state.pages = state.pages.map((p, index) =>

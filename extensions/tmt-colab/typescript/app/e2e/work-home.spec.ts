@@ -12,23 +12,25 @@ for (const width of [1440, 390]) {
     await page.evaluate(async () => {
       const path = '/test/page-list-browser.tsx';
       localStorage.setItem('tmt-colab-work-home-view-2', 'team');
-      await (await import(path)).mountPageList('work-home', '/colab/');
+      await (await import(path)).mountPageList('work-landing', '/colab/');
     });
     await expect(page).toHaveURL(/\/colab\/$/);
     const host = page.locator('#list-fixture');
     const landing = host.locator('.work-landing');
     await expect(landing).toBeVisible();
     await expect(host.locator('[data-team-tree]')).toHaveCount(0);
-    await expect(landing.getByRole('region', { name: 'Pinned' })).toHaveCount(0);
+    await expect(
+      landing.getByRole('region', { name: 'Pinned', exact: true }).getByRole('listitem'),
+    ).toHaveCount(3);
     const progress = landing.getByRole('region', { name: 'In progress', exact: true });
     const rows = progress.getByRole('listitem');
     await expect(rows.first()).toContainText('A Colab page is the work');
     await expect(rows.first()).toContainText('Decisions');
     await expect(rows.first().getByRole('img', { name: '4 of 9 sections done' })).toBeVisible();
-    const working = rows.filter({ hasText: 'Mockup toolbar has no spacing' });
+    const working = rows.filter({ hasText: 'Restore the compact mockup toolbar spacing' });
     await expect(working).toContainText('In progress');
     await expect(working.getByRole('img')).toHaveCount(0);
-    await expect(progress.getByText('Batch reads for large design pages')).toHaveCount(0);
+    await expect(progress.getByText('Delete the timing-only tests')).toHaveCount(0);
     const recent = landing.getByRole('region', { name: 'Recently updated', exact: true });
     await expect(recent.getByRole('listitem')).toHaveCount(5);
     const tracker = rows.first();
@@ -55,6 +57,15 @@ for (const width of [1440, 390]) {
       expect(barBox.y + barBox.height).toBeLessThan(sectionBox.y);
       expect(barBox.x).toBe(titleBox.x);
       expect(barBox.x + barBox.width).toBe(badgeBox.x + badgeBox.width);
+      const workingTitle = (await working.getByRole('link').boundingBox())!;
+      const workingBadge = (await working.locator('.work-landing-state').boundingBox())!;
+      const workingTime = (await working.locator('.work-landing-time').boundingBox())!;
+      expect(workingTitle.y + workingTitle.height / 2).toBeCloseTo(
+        workingBadge.y + workingBadge.height / 2,
+        1,
+      );
+      expect(workingTime.x).toBe(workingTitle.x);
+      expect(workingTime.y).toBeGreaterThan(workingTitle.y + workingTitle.height);
     } else {
       expect(left.y).toBe(right.y);
       expect(left.x + left.width).toBeLessThan(right.x);
@@ -67,6 +78,14 @@ for (const width of [1440, 390]) {
       expect(barBox.x + barBox.width).toBeLessThan(countBox.x);
       expect(countBox.x + countBox.width).toBeLessThan(sectionBox.x);
       expect(sectionBox.x + sectionBox.width).toBeLessThan(badgeBox.x);
+      const blocked = rows.filter({ hasText: 'Batch reads for large design pages' });
+      const blockedBar = (await blocked
+        .getByRole('img', { name: '1 of 3 sections done' })
+        .boundingBox())!;
+      const blockedCount = (await blocked.getByText('1/3', { exact: true }).boundingBox())!;
+      expect(blockedBar.x).toBe(barBox.x);
+      expect(blockedBar.width).toBe(barBox.width);
+      expect(blockedCount.x).toBe(countBox.x);
     }
     const header = host.locator('.work-home-head');
     await expect(header.getByRole('button', { name: 'Search pages', exact: true })).toBeVisible();
@@ -219,7 +238,9 @@ test('a Work home row shows status details from its dot and opens its page from 
   await expect(link.locator('.page-list-icon')).toHaveText('🎨');
   await link.click();
   await expect(page).toHaveURL(/#\/pages\/|\/pages\//);
-  await expect(home.locator('.colab-route')).toBeVisible();
+  await expect(
+    home.getByRole('heading', { name: 'COLAB-143 Mockup toolbar has no spacing', exact: true }),
+  ).toBeVisible();
 });
 
 // The view lives in the URL (#6612): a filter, a page opened from it and Back restore the filter.

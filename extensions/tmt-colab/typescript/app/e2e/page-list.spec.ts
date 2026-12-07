@@ -1151,10 +1151,22 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
     'Dashboards',
   ]);
   expect(
-    await menu
-      .locator('.tmt-ui-rail-sub a[data-id]')
-      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id!.split(':')[0])),
-  ).toEqual(['work-home', 'all', 'templates', 'shell', 'colab-settings']);
+    await menu.locator('.tmt-ui-rail-sub a[data-id]').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const id = (node as HTMLElement).dataset.id!;
+        return id.startsWith('shell:') ? 'shell' : id;
+      }),
+    ),
+  ).toEqual([
+    'work-home',
+    'work:team',
+    'work:todos',
+    'work:pages',
+    'all',
+    'templates',
+    'shell',
+    'colab-settings',
+  ]);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');
