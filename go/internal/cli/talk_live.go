@@ -19,7 +19,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -340,11 +339,8 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := app.requests.Settle(cleanup, prepared.AttemptID, outcome); err != nil {
-			failure := report.observerFailure("REQUEST_STATE_ERROR", "Could not settle request delivery. Inspect before retrying.", 1)
-			if outcome != core.SettlementDefinitelyFailed {
-				failure.Request.DeliveryState = "uncertain"
-			}
-			return failure
+			// Native state_error(error, possible_delivery) sets no delivery state.
+			return report.stateFailure(plan.root, err, outcome != core.SettlementDefinitelyFailed)
 		}
 		return nil
 	}
@@ -353,12 +349,12 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 			if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
 				return failure
 			}
-			return report.observerFailure("REQUEST_STATE_ERROR", "Could not record request notification policy.", 1)
+			return report.stateFailure(plan.root, err, false)
 		}
 	}
 	deadline := time.Now().Add(plan.timeout)
 	if err := app.requests.BeginSend(ctx, prepared.AttemptID); err != nil {
-		return report.observerFailure("REQUEST_STATE_ERROR", "Could not begin request delivery.", 1)
+		return report.stateFailure(plan.root, err, false)
 	}
 	defer func() {
 		if !settled {
@@ -379,7 +375,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 			return err
 		})
 		if err != nil || !reflect.DeepEqual(current, target.Binding) {
-			return report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
+			return report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
 		}
 	}
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
@@ -457,7 +453,7 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		return report
 	}
 	if claim.Generation == nil {
-		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify request wake ownership.", 1)
+		return report.stateFailure(plan.root, nil, false)
 	}
 	proof := core.ReleasedWakeProof{RequestID: query.RequestID, RecipientID: query.RecipientID, Generation: *claim.Generation}
 	// Native settles an offline acceptance as unavailable even if the
@@ -483,11 +479,8 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := app.requests.SettleReleasedWake(cleanup, core.ReleasedWakeSettlement{Proof: proof, Outcome: settlement}); err != nil {
-		failure := report.observerFailure("REQUEST_STATE_ERROR", "Could not settle request delivery. Inspect before retrying.", 1)
-		if settlement != core.WakeUnavailable {
-			failure.Request.DeliveryState = "uncertain"
-		}
-		return failure
+		// Native settle_delivery (:82-97).
+		return report.stateFailure(plan.root, err, settlement != core.WakeUnavailable)
 	}
 	if report.boundOffline {
 		return report
@@ -500,11 +493,11 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 ) (ports.DeliveryOutcome, *output.Failure, bool) {
 	identity, current, err := app.sendNowRecipient(ctx, proof.RecipientID)
 	if err != nil || identity == nil || *identity != target.Identity || !reflect.DeepEqual(current, target.Binding) {
-		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1), false
+		return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1), false
 	}
 	payload, err := app.requests.ReadClaimedWake(ctx, proof)
 	if err != nil || payload == nil || payload.Attempt.AttemptID != prepared.AttemptID || payload.Attempt.RequestID != proof.RequestID {
-		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1), false
+		return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1), false
 	}
 	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
 		return ports.DeliveryNotStarted, failure, false
@@ -521,7 +514,7 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		frame, typed, err = requestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
 			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}, plan.captured)
 		if err != nil {
-			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1), true
+			return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1), true
 		}
 		if !typed {
 			return ports.DeliveryNotStarted, nil, false
@@ -594,12 +587,12 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 						return ports.DeliveryNotStarted, blocked
 					}
 				}
-				return ports.DeliveryNotStarted, report.observerFailure(failure.Code, failure.Message, failure.Status)
+				return ports.DeliveryNotStarted, report.goObserverFailure(failure.Code, failure.Message, failure.Status)
 			}
 			input.Submit = submit
 		}
 		if app.live.deliver == nil {
-			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+			return ports.DeliveryNotStarted, talkChannelFailure(report, "", nil)
 		}
 		if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
 			return ports.DeliveryNotStarted, failure
@@ -631,9 +624,8 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if claudeFault != "" {
 		return delivered, talkChannelFailure(report, claudeFault, nil)
 	}
-	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-	failure.Request.DeliveryState = "not_delivered"
-	return delivered, failure
+	// Native Delivery::Unavailable: unverified_delivery.
+	return delivered, talkChannelFailure(report, "", nil)
 }
 
 // paneRouteFailure is native talk_command.rs's failure for a Pane route
@@ -653,11 +645,10 @@ func paneRouteFailure(report *talkReport, outcome ports.DeliveryOutcome, err err
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		message += " Subprocess cleanup also failed."
 	}
-	failure := report.observerFailure(code, message, 1)
+	failure := report.failure(code, message, 1)
 	failure.Request.DeliveryState = ""
 	failure.Stage = stage
-	failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s' and '%s check %s' before deciding whether to retry.",
-		flavor.Binary, report.RequestID, flavor.Binary, report.Target)
+	failure.Suggestion = report.inspection()
 	return failure
 }
 
@@ -683,9 +674,9 @@ func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepar
 		return failure
 	}
 	if outcome == ports.DeliveryUncertain && report.DeliveryState != "uncertain" {
-		failure := report.observerFailure("DELIVERY_UNCERTAIN", "The request may have reached the pane. Inspect before retrying.", 1)
-		failure.Request.DeliveryState = "uncertain"
-		return failure
+		// Native talk_command.rs :550-561: an Uncertain outcome for a named
+		// recipient carries no suggestion and no delivery state of its own.
+		return report.failure("DELIVERY_UNCERTAIN", "Recipient delivery did not complete; inspect the retained request.", 1)
 	}
 	report.Status = "sent"
 	if plan.detach || plan.passthrough {
@@ -709,14 +700,14 @@ func talkChannelFailure(report *talkReport, fault channel.SendFault, evidence *c
 		case channel.ChannelNotReady, channel.ChannelUnreachable, channel.ChannelStale:
 			evidence = &channel.EvidenceError{Fault: fault}
 		default:
-			failure := report.observerFailure("DELIVERY_PREPARATION_FAILED",
+			failure := report.failure("DELIVERY_PREPARATION_FAILED",
 				"Recipient readiness could not be verified; the request was not delivered live and stays queued.", 1)
 			failure.Request.DeliveryState = "not_delivered"
 			failure.Suggestion = report.recipientRecovery() + " " + report.inspection()
 			return failure
 		}
 	}
-	failure := report.observerFailure(evidence.Fault.ErrorCode(), evidence.Message()+" Nothing was sent and nothing was pasted.", 1)
+	failure := report.failure(evidence.Fault.ErrorCode(), evidence.Message()+" Nothing was sent and nothing was pasted.", 1)
 	failure.Suggestion = report.inspection()
 	if report.Identity != nil {
 		failure.Suggestion = "Check the session, then retry later; the request stays queued. " + failure.Suggestion
@@ -774,24 +765,24 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 	retry := "Retry after it continues; the request stays queued. "
 	switch code {
 	case "MEMBER_PAUSED":
-		failure = report.observerFailure(code, name+" is paused (stopped with Ctrl-Z); nothing was sent. Continue it with terminal.resume or from its terminal.", 1)
+		failure = report.failure(code, name+" is paused (stopped with Ctrl-Z); nothing was sent. Continue it with terminal.resume or from its terminal.", 1)
 	case "MEMBER_ENDED":
-		failure = report.observerFailure(code, name+"'s agent has ended; nothing was sent. Start it again with terminal.relaunch or from the board.", 1)
+		failure = report.failure(code, name+"'s agent has ended; nothing was sent. Start it again with terminal.relaunch or from the board.", 1)
 		retry = "Retry after it runs again; the request stays queued. "
 	case "DELIVERY_AWAITING_APPROVAL":
-		failure = report.observerFailure(code, name+" is waiting on its user; nothing was sent.", 1)
+		failure = report.failure(code, name+" is waiting on its user; nothing was sent.", 1)
 	case "RECIPIENT_NOT_AGENT":
 		program := ""
 		if binding.Session.PlainProgram != nil {
 			program = *binding.Session.PlainProgram
 		}
-		failure = report.observerFailure(code, name+" is running a plain program ("+program+"), not an AI agent; a message pasted there would run as a command. Nothing was sent.", 1)
+		failure = report.failure(code, name+" is running a plain program ("+program+"), not an AI agent; a message pasted there would run as a command. Nothing was sent.", 1)
 		retry = "Nothing was pasted; the request stays queued until an AI agent binds there. "
 	default:
 		// Native Delivery::Unavailable: unverified_delivery.
 		return talkChannelFailure(report, "", nil)
 	}
-	failure.Suggestion = retry + failure.Suggestion
+	failure.Suggestion = retry + report.inspection()
 	return failure
 }
 

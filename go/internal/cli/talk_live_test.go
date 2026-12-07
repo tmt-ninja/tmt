@@ -375,12 +375,15 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 		switch {
 		case tc.claude == channel.SendDenied:
 			failure, ok := result.(*output.Failure)
-			if !ok || failure.Code != "CHANNEL_NOT_READY" || failure.Request.DeliveryState != "not_delivered" {
+			// Native ChannelUnavailable (talk_command.rs :460-467) sets no delivery state.
+			if !ok || failure.Code != "CHANNEL_NOT_READY" || failure.Request.DeliveryState != "" {
 				t.Fatalf("denied channel result: %+v", result)
 			}
 		case tc.pasteUncertain:
 			failure, ok := result.(*output.Failure)
-			if !ok || failure.Code != "DELIVERY_UNCERTAIN" || failure.Request.DeliveryState != "uncertain" {
+			// Native talk_command.rs :550-561: no delivery state, no suggestion.
+			if !ok || failure.Code != "DELIVERY_UNCERTAIN" || failure.Request.DeliveryState != "" || failure.Suggestion != "" ||
+				failure.Message != "Recipient delivery did not complete; inspect the retained request." {
 				t.Fatalf("uncertain result: %+v", result)
 			}
 		default:
@@ -747,5 +750,61 @@ func TestTalkReportJSONKeepsNativeKeyOrder(t *testing.T) {
 		if err != nil || string(got) != tc.want {
 			t.Fatalf("%s:\n got %s (%v)\nwant %s", tc.name, got, err, tc.want)
 		}
+	}
+}
+
+// Native's literal texts for the forms no private fixture reaches as a
+// failure: a Digest-held or bound-offline request returns queued (exit 0)
+// and the interrupt needs a signal. talk_command.rs :126-150 inspection,
+// :191-247 state_error and interrupted, observation.rs :33-51 timeout.
+func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
+	const id = "req_fixture"
+	bin := flavor.Binary
+	live := talkReport{RequestID: id, Target: "worker", Pane: "%1"}
+	inbox := talkReport{RequestID: id, Target: "worker"}
+	unbound := talkReport{RequestID: id, Target: "worker", unbound: true, RecipientIdentityID: "identity-1",
+		Identity: &output.TargetIdentity{Name: "Worker", CanonicalName: "worker"}}
+	liveText := "Inspect with '" + bin + " result " + id + "' and '" + bin + " check worker' before deciding whether to retry."
+	inboxText := "Inspect with '" + bin + " result " + id + "'. Do not resend solely because the observer ended."
+	unboundText := "Inspect with '" + bin + " result " + id + " --json'. The request stays queued for a later reply; do not resend solely because the observer ended." +
+		" recipient pull: " + bin + " inbox --identity 'identity-1' --json." +
+		" recipient inspection: " + bin + " x show " + id + " --incoming --identity 'identity-1' --json."
+	for _, tc := range []struct {
+		report talkReport
+		want   string
+	}{{live, liveText}, {inbox, inboxText}, {unbound, unboundText}} {
+		if got := tc.report.inspection(); got != tc.want {
+			t.Fatalf("inspection = %q, want %q", got, tc.want)
+		}
+		interrupted := tc.report.interrupted()
+		if interrupted.Code != "INTERRUPTED" || interrupted.Message != "Interrupted while waiting for a durable reply." ||
+			interrupted.Status != 1 || interrupted.Suggestion != tc.want {
+			t.Fatalf("interrupted = %+v", interrupted)
+		}
+	}
+	if got, want := unbound.recipientRecovery(), "no live notification was attempted; waiting for the recipient's inbox pull; recipient pull: "+
+		bin+" inbox --identity 'identity-1' --json; recipient inspection: "+bin+" x show "+id+" --incoming --identity 'identity-1' --json"; got != want {
+		t.Fatalf("unbound recovery = %q", got)
+	}
+	root := home.Root{Dir: "/fixture"}
+	before := inbox.stateFailure(root, errors.New("fixture"), false)
+	after := live.stateFailure(root, errors.New("fixture"), true)
+	if before.Code != "REQUEST_STATE_ERROR" || before.Message != "Request state failed before transport; no message was sent." ||
+		before.Suggestion != inboxText || before.Request.DeliveryState != "" ||
+		after.Message != "Request state failed after transport; delivery may have occurred." || after.Suggestion != liveText {
+		t.Fatalf("state failures = %+v / %+v", before, after)
+	}
+	withdrawn := live.stateFailure(root, &core.RequestFailure{Code: "REQUEST_WITHDRAWN", Status: 5}, true)
+	if withdrawn.Code != "REQUEST_WITHDRAWN" || withdrawn.Message != "Request was withdrawn by its originator." ||
+		withdrawn.Status != 5 || withdrawn.Request.DeliveryState != "withdrawn" || withdrawn.Suggestion != "" {
+		t.Fatalf("withdrawn = %+v", withdrawn)
+	}
+	expired := time.Now().Add(-time.Second)
+	uncertain := live
+	uncertain.DeliveryState = "uncertain"
+	timeout := talkObserverState(t.Context(), talkPlan{timeout: time.Second}, uncertain, expired)
+	if timeout == nil || timeout.Code != "TIMEOUT" || timeout.Status != 4 || timeout.Request.Status != "timeout" || timeout.Suggestion != liveText ||
+		timeout.Message != "Timed out waiting for worker after 1s; delivery was uncertain (the channel gave no receipt), so do not resend" {
+		t.Fatalf("uncertain timeout = %+v", timeout)
 	}
 }

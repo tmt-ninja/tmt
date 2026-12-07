@@ -19,7 +19,7 @@ func (app application) talkPassthrough(ctx context.Context, plan talkPlan, recip
 	}
 	person, err := app.identityIsPerson(ctx, req.Originator.IdentityID)
 	if err != nil {
-		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify the sender's identity.", 1)
+		return report.stateFailure(plan.root, err, false)
 	}
 	live := recipient != nil && binding != nil && binding.Session.RuntimeState != "ended" &&
 		!app.talkBindingLost(ctx, *recipient, *binding)
@@ -36,7 +36,7 @@ func (app application) talkPassthrough(ctx context.Context, plan talkPlan, recip
 			"Send it as a request instead: run the command again without --passthrough.")
 	}
 	if _, ok := app.requests.(ports.PassthroughWaker); !ok {
-		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify request wake ownership.", 1)
+		return report.stateFailure(plan.root, nil, false)
 	}
 	req.Wait = false
 	req.Route = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}
