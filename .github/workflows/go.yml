@@ -1043,6 +1043,7 @@ jobs:
                   ("test/e2e/run-harness.e2e.test.ts", "resumes a verified bound seat through its recorded wrapper, observed model and bounded preset"),
                   ("test/e2e/run-harness.e2e.test.ts", "cleans up a failed temporary automatic spawn but retains an explicitly saved identity"),
                   ("test/e2e/run-harness.e2e.test.ts", "refuses runtime-name collisions and accepts the explicit identity-command form"),
+                  ("test/e2e/run-harness.e2e.test.ts", "preserves stop/fg job control, refuses a second stopped runtime and records interrupt and forwarded termination"),
                   ("test/e2e/run-harness.e2e.test.ts", "preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell"),
                   ("test/e2e/runtime-caller.e2e.test.ts", "launches and resumes the managed provider embedded without changing provider configuration"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),

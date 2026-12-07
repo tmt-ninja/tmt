@@ -800,6 +800,28 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 			_, _ = workspace.CaptureBuiltinEvent(ctx, root)
 		}
 	}
+	// Native run.rs:954-965 closes launch storage before waiting, so a
+	// suspended or long-running program never holds the database; the
+	// settlement after the exit opens it again.
+	storeClosed := false
+	if plan.closeStore != nil {
+		storeClosed = true
+		if err := plan.closeStore(); err != nil {
+			_ = warn(stderr, flavor.Binary+": could not close launch state before waiting; the command will not be restarted.")
+		}
+	}
+	settleStore := func(settle func(ports.Store) error) error {
+		if !storeClosed {
+			return settle(store)
+		}
+		open, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		opened, err := storage.Open(open, root)
+		if err != nil {
+			return err
+		}
+		return errors.Join(settle(opened), opened.Close())
+	}
 	waited := reapedErr
 	if !reaped {
 		waited = child.Wait()
@@ -807,19 +829,21 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if admitted != nil && outcome == ports.PlainStopped && child.ProcessState != nil {
 		// Native finish ends a stopped launch through record_launched_exit,
 		// which clears plain_program: the exited admission without one.
-		end, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		err := store.Write(end, func(tx ports.StoreTx) error {
-			_, err := tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *admitted, Owner: owner,
-				Runtime: runtimeChild, Outcome: ports.PlainExited, ObservedAtMs: uint64(wallClock{}.NowMs())})
-			return err
+		err := settleStore(func(store ports.Store) error {
+			end, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer stop()
+			return store.Write(end, func(tx ports.StoreTx) error {
+				_, err := tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: *admitted, Owner: owner,
+					Runtime: runtimeChild, Outcome: ports.PlainExited, ObservedAtMs: uint64(wallClock{}.NowMs())})
+				return err
+			})
 		})
-		stop()
 		if err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	} else if admitted != nil && outcome == ports.PlainRunning && child.ProcessState != nil {
-		if err := settleForeground(ctx, store, *admitted, ""); err != nil {
+		if err := settleStore(func(store ports.Store) error { return settleForeground(ctx, store, *admitted, "") }); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
