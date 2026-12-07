@@ -297,15 +297,31 @@ func (app application) noticeTargetMatches(ctx context.Context, expected deliver
 	return err == nil && current.Identity == expected.Identity && reflect.DeepEqual(current.Binding, expected.Binding)
 }
 
-func (app application) talkBindingLost(ctx context.Context, identity core.Identity, binding core.Binding) bool {
-	if app.tmux == nil || binding.Server.Host != "tmux" {
-		return false
+// talkBindingProbe is the one scoped listing talk makes of a named tmux
+// member's recorded server. It answers the loss that queues for the inbox
+// (Live without the pane, or Dead), the live pane that resolution
+// reconciles, and the error of a tmux command that failed, which is native
+// target.rs resolve's endpoint error. A binding on another host, or a
+// missing tmux client, proves nothing.
+func (app application) talkBindingProbe(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+	if binding.Server.Host != "tmux" {
+		return core.EndpointProbe{}, nil
+	}
+	if app.live.listing != nil {
+		return app.live.listing(ctx, binding)
+	}
+	if app.tmux == nil {
+		return core.EndpointProbe{}, nil
 	}
 	client, err := app.tmux()
 	if err != nil {
-		return false
+		return core.EndpointProbe{}, nil
 	}
-	probe, err := client.ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
+	return client.ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
+}
+
+func (app application) talkBindingLost(ctx context.Context, identity core.Identity, binding core.Binding) bool {
+	probe, err := app.talkBindingProbe(ctx, binding)
 	if err != nil {
 		return false
 	}
