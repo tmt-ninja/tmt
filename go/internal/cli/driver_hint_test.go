@@ -21,7 +21,6 @@ func TestDriverHintEligibilityMatchesNative(t *testing.T) {
 		{[]string{"add", "%1", "worker"}, true},
 		{[]string{"__allowance", "claude"}, true},
 		{[]string{"__flush", "x"}, false},
-		{[]string{"__native-schema"}, false},
 		{[]string{"whoami", "--json"}, false},
 		{[]string{"driver", "ls"}, false},
 		{[]string{"extension", "ls"}, true},
@@ -42,6 +41,11 @@ func TestDriverHintEligibilityMatchesNative(t *testing.T) {
 		if got := driverHintEligible(inv); got != tc.want {
 			t.Errorf("%v eligible = %v, want %v", tc.args, got, tc.want)
 		}
+	}
+	// The schema exporter's grammar differs by flavor (its arguments are
+	// required only where it exists), so its row does not go through parse.
+	if driverHintEligible(invocation{path: []string{"__native-schema"}}) {
+		t.Error("__native-schema is eligible")
 	}
 }
 
