@@ -117,7 +117,7 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 		return false, err
 	}
 	session := current.Session
-	ownerMatches := independent && current.Server.Host == "tmux" && session.LaunchOwner == nil ||
+	ownerMatches := independent && independentHookHost(current) && session.LaunchOwner == nil ||
 		!independent && session.LaunchOwner != nil && *session.LaunchOwner == p.Owner
 	if session.RuntimeState != "running" || session.PlainProgram != nil || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||

@@ -24,7 +24,7 @@ import (
 
 const hookEntryLimit = 131072
 
-// ErrHookQueueUnavailable identifies a missing queue or unsupported version
+// ErrHookQueueUnavailable identifies a missing or incompatible queue
 // detected before attempting to publish an event.
 var ErrHookQueueUnavailable = errors.New("hook queue is unavailable")
 
@@ -68,7 +68,7 @@ func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*Ho
 	}
 	conn, err := db.Conn(ctx)
 	if err == nil {
-		err = errors.Join(validateHookSchema(ctx, conn), conn.Close())
+		err = errors.Join(validateOpenHookCatalog(ctx, conn), conn.Close())
 	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())

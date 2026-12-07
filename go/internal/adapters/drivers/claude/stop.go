@@ -28,6 +28,10 @@ type Stop struct {
 	Continuation   bool
 	CanOfferDigest bool
 	Final          *core.HookFinalText
+	// Transcript is the payload's transcript_path, the source the consented
+	// usage follow-up reads (native observe_turn, provider_hook_command.rs
+	// :537-541). It is only ever read.
+	Transcript *string
 }
 
 // DecodeStop takes the final supplied by Claude before its transcript catches
@@ -42,6 +46,7 @@ func DecodeStop(payload []byte) (Stop, bool) {
 		Model   *string        `json:"model"`
 		Active  jsontext.Value `json:"stop_hook_active"`
 		Answer  jsontext.Value `json:"last_assistant_message"`
+		Source  jsontext.Value `json:"transcript_path"`
 	}
 	if json.Unmarshal(payload, &wire) != nil || wire.Event != "Stop" ||
 		len(wire.Session) > 256 || strings.TrimSpace(wire.Session) == "" ||
@@ -49,6 +54,10 @@ func DecodeStop(payload []byte) (Stop, bool) {
 		return Stop{}, false
 	}
 	stop := Stop{Session: wire.Session, Model: wire.Model}
+	var source string
+	if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+		stop.Transcript = &source
+	}
 	switch string(wire.Active) {
 	case "false":
 		stop.CanOfferDigest = true

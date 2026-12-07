@@ -16,7 +16,7 @@ func (r bindingRows) ObserveIndependentCodexLifecycle(event ports.IndependentCod
 	expected, runtime, session := event.Expected, event.Runtime, event.ProviderSession
 	state := expected.Session
 	starting := event.Transition == core.LaunchTransitionStarted
-	if expected.Server.Host != "tmux" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+	if !independentHookHost(&expected) || state.LaunchOwner != nil || state.PlainProgram != nil ||
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
 		!safeTime(event.ObservedAtMs) || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) || !validStart(session) ||
 		(starting && state.RuntimeState != "running") || (!starting && event.Transition != core.LaunchTransitionEnded) {
@@ -74,7 +74,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	}
 	session := binding.Session
 	if independent {
-		if binding.Server.Host != "tmux" || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != event.Runtime {
+		if !independentHookHost(binding) || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != event.Runtime {
 			return false, nil
 		}
 		return r.observeCodexTurnStart(event, "")
