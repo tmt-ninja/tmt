@@ -5596,6 +5596,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
   published transition from a PR receipt. This also unblocks CLI-41a.
+  Before admission opens, the review starts from the 12-08 read of
+  `native_install/pr_resolver.rs` (go-4): Go's dormant
+  `install/native_pr_resolver.go` equals native :1-520 by reading (the
+  bounded reader, pull, eligibility, inventory, producer, artifact
+  metadata and the selection order), with two known limits: it selects
+  only the "cli" candidate where native takes the request's product
+  (:516-520), and it compares the exact version as text where native
+  parses semver and refuses a candidate version that is not one
+  (:521-529). NOT read yet, owed with this item: native :520-680 (payload
+  members, the manifest check, the second observation, admission and
+  provenance) against Go :723-1042, and `pr_json`, `pr_zip`, `pr_catalog`.
   Slice 1 maps `native_install/pr.rs::admit_schema` and
   `pr_receipt.rs::admit_databases` to `release.AdmitNativeCLISchemas`.
   Pure tests pin the exact Core domain and version bounds, unknown evidence
