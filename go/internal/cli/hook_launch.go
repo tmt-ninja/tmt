@@ -131,6 +131,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 	// selector instead of receiving one; its hooks name the launcher
 	// explicitly. The data root keeps an isolated member's hooks on it.
 	overlay := []string{home.EnvHome + "=" + root.Dir}
+	dataRootOnly := overlay[:1] // a hooks-unavailable launch drops the hook coordinates after it
 	var hooksInstalled bool
 	switch provider {
 	case core.DriverClaude:
@@ -178,7 +179,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 				// Native run.rs prepare_launch_hooks (codex.rs:690): the
 				// original command, still with CodexLifecycle::prepare_launch.
 				unavailable = err
-				overlay = overlay[:1]
+				overlay = dataRootOnly
 			}
 			command = composed
 			hooksInstalled = !slices.Equal(before, command.Args)
@@ -189,7 +190,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			composed, err := codex.ComposeEmbeddedObservers(command, executable)
 			if err != nil {
 				unavailable = err
-				overlay = overlay[:1]
+				overlay = dataRootOnly
 			}
 			command = composed
 			hooksInstalled = !slices.Equal(before, command.Args)
