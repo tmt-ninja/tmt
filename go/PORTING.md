@@ -2276,6 +2276,70 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `check` cannot render native's classified tmux failure there from the
     error alone. To settle with the diagnostic commit that follows
     `recipientEndpointFailure`.
+- [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
+  Colab question): per native, guard removed (go-2, branch
+  go-2/focus-native-order). Nothing else is removed under this decision.
+  - What the guard was: `adapters/tmux/focus.go` invokerPane required this
+    process to run inside the process tree of the pane that TMUX_PANE
+    names (`runtime.Observer.InProcessTree`), for every focus, `focus
+    --client` and swap whose caller names a pane.
+  - What it protected: a process that only carries another pane's
+    TMUX and TMUX_PANE in its environment (a key-binding job, a hook, a
+    script started elsewhere) could not move that pane's client or swap
+    panes around it. Now the claim is believed once the pane is on the
+    named server, as native believes it (`tmux/caller.rs` resolve :106-131,
+    `tmux/focus.rs` invoker_client :114-169, which read no process
+    ancestry when both variables are set).
+  - Also on the branch: plain focus resolves the target before the
+    invoking client, native's order (`focus_command.rs` run :131,
+    `tmux/focus.rs` focus_pane :174-189), so a missing target is
+    PANE_NOT_FOUND while no client is attached. Pair
+    TestFocusFromOutsideThePaneMatchesNative.
+  - Measured on this branch, which selects the rows:
+    `typescript/test/e2e/focus.e2e.test.ts` (8 tests) and
+    `typescript/test/native/ops.test.ts` "uses the installed tmux return
+    command to select the live board for the caller squad" (Ops shells
+    out to `tmt focus <board pane>`, `extensions/tmt-ops` effects.rs
+    :487-497) pass on both arms (runs 47811715246 and 47820588565), and
+    the pair passes in test, race and native-pairs (47820588565). No
+    other Go-only check on the path stops any of the nine.
+  - [ ] Divergence for the final gap review (Ben decides): the focus
+    guards that stay Go-only, unchanged by the decision above, all in
+    `adapters/tmux/focus.go`. Native picks the most recently active client
+    of the session and has none of the first three:
+    - linked or ambiguous row (paneSnapshot): the invoking pane's row, and
+      the target's, must be the only row, not linked to another session,
+      not truncated and without a refusal reason.
+    - client process (readClient): the chosen client's process is
+      observed alive; a control client must be named from its own PID and
+      any other client must have an absolute tty.
+    - second viewer (verifyUnsharedFocus): another client attached to
+      either affected session refuses the focus.
+    - claimed server PID (invokerPane): the server PID in TMUX must equal
+      the invoking pane's server PID. Native has none for a plain focus:
+      the invoker is built from TMUX and TMUX_PANE alone (`tmux/focus.rs`
+      from_environment :27-44, `focus_command.rs` invoker :39-41) and
+      focus_pane compares no PID. For a swap (`--into`) native checks the
+      same claim (`focus_command.rs` :96-101 caller_pane, `tmux/caller.rs`
+      resolve :105-131), so there it is parity.
+    - re-read before the action (checkFocus): the invoking client and the
+      target's row are read again and must be unchanged. Native has none:
+      `tmux/focus.rs` focus_pane :174-207 reads the target once and the
+      client once (invoker_client :114-169) and acts; a bound target is
+      proved present once before that (`host/driver.rs` focus :346-368).
+    - exact client after the action (clientAfter). Native has none:
+      focus_pane returns the client it read before the switch (:207).
+    - conditional action (runPaneAction): the switch runs inside an
+      if-shell that compares the pane, its PID, the server and its start,
+      the session and the window. Native has none: it issues
+      `switch-client -c <client> -t <pane> ; select-window ; select-pane`
+      unconditionally (:187-203), and a plain `swap-pane` (:366-372).
+    Each of these guards is also paid for in tmux commands, and native's
+    command counts are the contract: by source native issues about six
+    per focus and Go about fourteen. The exact lists per arm are pinned by
+    TestFocusTmuxCommandsAgainstNative (branch go-2/focus-counts) and go
+    to Ben as one question; nothing in `focus.go` changes before he
+    answers.
 
 ## go-3 (cli, output)
 
