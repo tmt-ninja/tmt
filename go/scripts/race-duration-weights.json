@@ -369,7 +369,6 @@
     "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill": 0.0,
     "TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr": 0.0,
     "TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes": 0.0,
-    "TestGuidanceRefreshWorkerRefusesLinkedProviderPaths": 0.0,
     "TestGuidedExtensionPreviewMatchesNative": 0.02,
     "TestGuidedExtensionSelectionMatchesNative": 0.0,
     "TestGuidedExtensionWriterKeepsInvalidOrDriftedRelease": 0.03,

@@ -20,7 +20,8 @@
     "TestExtensionUpgradeWorkerRefreshesExactOwnedSkills",
     "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill",
     "TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr",
-    "TestGuidanceRefreshWorkerRefusesLinkedProviderPaths",
+    "TestGuidanceRefreshWorkerLinkedProviderPathFollowsTheFlavor",
+    "TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative",
     "TestGuidedExtensionWriterMatchesNativeInstalledRows",
     "TestGuidedSetupAppliedMatchesNative",
     "TestGuidedSetupCurrentJSONMatchesNative",
@@ -29,12 +30,15 @@
     "TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider",
     "TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink",
     "TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget",
+    "TestInstallLockDirectoryAndFileLeavesMatchNative",
     "TestInstallPiExtensionConsentAndNativeManagedBytes",
     "TestInstallProviderMatrixMatchesNative",
     "TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots",
     "TestMissingExtensionOfferPrivateRoute",
     "TestPublicUpgradeComposesCompletePlan",
     "TestUninstallInstalledGuidanceMatchesNative",
+    "TestUpgradeAccountMatchesNativeSummaryText",
+    "TestUpgradeGuidanceNamesANonDefaultPrefix",
     "TestUpgradeRunsRenameCompactionAndIntegrationsInOrder"
   ]
 }

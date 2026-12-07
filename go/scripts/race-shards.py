@@ -198,8 +198,8 @@ def literal_test_pattern(names):
 
 def nativecompat_groups():
     tests = json.loads(NATIVECOMPAT_TESTS.read_text())
-    if {package: len(names) for package, names in tests.items()} != {CLI: 33, "internal/adapters/install": 1}:
-        raise ValueError("nativecompat selection must contain 33 CLI and one install test")
+    if set(tests) != {CLI, "internal/adapters/install"}:
+        raise ValueError("nativecompat selection must cover the CLI and installer packages")
     if FROZEN_PARENT in tests[CLI]:
         raise ValueError("frozen subtests must run as a separate exact group")
     groups = {

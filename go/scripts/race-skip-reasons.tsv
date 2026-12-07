@@ -31,9 +31,11 @@ github.com/tmt-ninja/tmt/go/internal/cli	TestExtensionUpgradeWorkerRefreshesExac
 github.com/tmt-ninja/tmt/go/internal/cli	TestExternalCallerContextMatchesNative	whoami_context_test.go:368: merged nativecompat and configured native oracle required
 github.com/tmt-ninja/tmt/go/internal/cli	TestGeneratedCompletionMatchesNativeShellCandidates	completion_test.go:369: requires nativecompat and TMT_GO_PARITY_NATIVE
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerConvertsRecordedFormerSkill	guidance_refresh_entry_test.go:323: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerIsRefusedUnderTrial	guidance_refresh_entry_test.go:186: requires the trial build, where the worker must refuse
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr	guidance_refresh_entry_test.go:172: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerLinkedProviderPathFollowsTheFlavor	guidance_refresh_entry_test.go:133: shared installation workers require the merged nativecompat build
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes	guidance_refresh_entry_test.go:25: native compatibility flavor only
-github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerRefusesLinkedProviderPaths	guidance_refresh_entry_test.go:133: shared installation workers require the merged nativecompat build
+github.com/tmt-ninja/tmt/go/internal/cli	TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative	guidance_refresh_entry_test.go:491: only the merged build publishes over an occupied skill target
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedExtensionWriterMatchesNativeInstalledRows	setup_guided_extension_apply_test.go:27: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedSetupAppliedMatchesNative	setup_guided_applied_parity_test.go:36: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestGuidedSetupCurrentJSONMatchesNative	setup_guided_json_test.go:132: shared installation targets require merged nativecompat
@@ -42,6 +44,7 @@ github.com/tmt-ninja/tmt/go/internal/cli	TestInstallClaudePickerHintUsesOnlyBoun
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider	install_guidance_test.go:243: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink	install_herdr_test.go:22: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget	install_guidance_test.go:447: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestInstallLockDirectoryAndFileLeavesMatchNative	install_refusal_parity_test.go:27: only the merged build runs the occupied skill-target and lock-path cases
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallPiExtensionConsentAndNativeManagedBytes	install_guidance_test.go:664: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallProviderMatrixMatchesNative	install_matrix_parity_test.go:36: shared installation targets require merged nativecompat
 github.com/tmt-ninja/tmt/go/internal/cli	TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots	install_guidance_test.go:345: shared installation targets require merged nativecompat
@@ -57,6 +60,8 @@ github.com/tmt-ninja/tmt/go/internal/cli	TestRetiredSquadIsNotASelectableExtensi
 github.com/tmt-ninja/tmt/go/internal/cli	TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink	upgrade_entry_test.go:613: trial flavor only
 github.com/tmt-ninja/tmt/go/internal/cli	TestUninstallEmptyPrivatePrefixMatchesMainJSON	uninstall_entry_test.go:18: main Rust executable not configured
 github.com/tmt-ninja/tmt/go/internal/cli	TestUninstallInstalledGuidanceMatchesNative	uninstall_guidance_parity_test.go:91: shared installation targets require merged nativecompat
+github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeAccountMatchesNativeSummaryText	upgrade_account_test.go:55: the copied text names the merged build command
+github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeGuidanceNamesANonDefaultPrefix	upgrade_account_test.go:300: the standalone flavor reports no guidance
 github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeRunsRenameCompactionAndIntegrationsInOrder	upgrade_entry_test.go:578: replacement flavor only
 github.com/tmt-ninja/tmt/go/internal/cli	TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests	upgrade_entry_test.go:418: main Rust executable not configured
 github.com/tmt-ninja/tmt/go/internal/cli	TestZshCompletionOffersScopedOptions	completion_test.go:332: zsh is unavailable
