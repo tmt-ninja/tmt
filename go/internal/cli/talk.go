@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -182,104 +180,63 @@ func (r talkReport) JSON() any { return r }
 // the order it inserts them (serde_json preserves insertion order, and a key it
 // sets again keeps its first position).
 func (r talkReport) MarshalJSON() ([]byte, error) {
-	var document orderedJSON
-	document.set("requestId", r.RequestID)
-	document.set("target", r.Target)
+	var document orderedDocument
+	setText := func(key, value string) {
+		if value != "" {
+			document.put(key, value)
+		}
+	}
+	setPresent := func(key string, value *uint64) {
+		if value != nil {
+			document.put(key, *value)
+		}
+	}
+	document.put("requestId", r.RequestID)
+	document.put("target", r.Target)
 	if r.Pane != "" {
-		document.set("pane", r.Pane)
+		document.put("pane", r.Pane)
 	}
 	if r.Identity != nil {
-		document.set("identity", r.Identity)
+		document.put("identity", r.Identity)
 		if r.RecipientIdentityID != "" {
-			document.set("recipientIdentityId", r.RecipientIdentityID)
+			document.put("recipientIdentityId", r.RecipientIdentityID)
 		}
 	}
 	if r.Response != nil {
-		document.set("status", r.Status)
-		document.set("response", *r.Response)
-		document.setPresent("bodyBytes", r.BodyBytes)
-		document.setPresent("submittedAtMs", r.SubmittedAtMs)
+		document.put("status", r.Status)
+		document.put("response", *r.Response)
+		setPresent("bodyBytes", r.BodyBytes)
+		setPresent("submittedAtMs", r.SubmittedAtMs)
 	} else {
-		document.set("status", r.Status)
+		document.put("status", r.Status)
 		if r.Offline {
-			document.set("offline", true)
-			document.setText("notification", r.Notification)
-			document.setText("waitingFor", r.WaitingFor)
-			document.setText("suggestion", r.Suggestion)
+			document.put("offline", true)
+			setText("notification", r.Notification)
+			setText("waitingFor", r.WaitingFor)
+			setText("suggestion", r.Suggestion)
 		}
 		if r.Digest {
-			document.set("digest", true)
-			document.setPresent("digestUntilMs", r.DigestUntilMs)
-			document.setPresent("remainingMs", r.RemainingMs)
-			document.setText("notification", r.Notification)
-			document.setText("waitingFor", r.WaitingFor)
+			document.put("digest", true)
+			setPresent("digestUntilMs", r.DigestUntilMs)
+			setPresent("remainingMs", r.RemainingMs)
+			setText("notification", r.Notification)
+			setText("waitingFor", r.WaitingFor)
 		}
 		// held_for_person and any other notice keep the first position native
 		// gives them after status.
-		document.setText("notification", r.Notification)
-		document.setText("waitingFor", r.WaitingFor)
-		document.setText("suggestion", r.Suggestion)
+		setText("notification", r.Notification)
+		setText("waitingFor", r.WaitingFor)
+		setText("suggestion", r.Suggestion)
 	}
 	if r.Mode != "" {
-		document.set("mode", r.Mode)
+		document.put("mode", r.Mode)
 	}
 	if r.DeliveryState != "" {
-		document.set("deliveryState", r.DeliveryState)
+		document.put("deliveryState", r.DeliveryState)
 	}
-	return document.MarshalJSON()
+	return document.bytes(), nil
 }
 
-// orderedJSON is a JSON object that keeps insertion order; setting a present
-// key replaces its value in place, as serde_json's preserve_order map does.
-type orderedJSON struct {
-	keys   []string
-	values map[string]any
-}
-
-func (o *orderedJSON) set(key string, value any) {
-	if o.values == nil {
-		o.values = map[string]any{}
-	}
-	if _, present := o.values[key]; !present {
-		o.keys = append(o.keys, key)
-	}
-	o.values[key] = value
-}
-
-func (o *orderedJSON) setText(key, value string) {
-	if value != "" {
-		o.set(key, value)
-	}
-}
-
-func (o *orderedJSON) setPresent(key string, value *uint64) {
-	if value != nil {
-		o.set(key, *value)
-	}
-}
-
-func (o orderedJSON) MarshalJSON() ([]byte, error) {
-	var buffer bytes.Buffer
-	buffer.WriteByte('{')
-	for i, key := range o.keys {
-		if i > 0 {
-			buffer.WriteByte(',')
-		}
-		name, err := json.Marshal(key)
-		if err != nil {
-			return nil, err
-		}
-		value, err := json.Marshal(o.values[key])
-		if err != nil {
-			return nil, err
-		}
-		buffer.Write(name)
-		buffer.WriteByte(':')
-		buffer.Write(value)
-	}
-	buffer.WriteByte('}')
-	return buffer.Bytes(), nil
-}
 func (r talkReport) HumanStream() output.Stream { return output.Stdout }
 func (r talkReport) ExitStatus() int            { return 0 }
 

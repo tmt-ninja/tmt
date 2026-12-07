@@ -166,18 +166,18 @@ func (r metadataReport) HumanStream() output.Stream { return output.Stdout }
 func (r metadataReport) ExitStatus() int            { return 0 }
 func (r metadataReport) JSON() any {
 	// Native identity_command.rs Report json (:555-580).
-	doc := (&orderedDocument{}).set("identityId", r.id)
+	doc := (&orderedDocument{}).put("identityId", r.id)
 	switch r.action {
 	case "apply":
-		doc.set("changed", r.changed)
+		doc.put("changed", r.changed)
 	case "set":
-		doc.set("key", r.key).set("value", r.value).set("changed", r.changed)
+		doc.put("key", r.key).put("value", r.value).put("changed", r.changed)
 	case "show":
-		doc.set("key", r.key).set("value", r.value)
+		doc.put("key", r.key).put("value", r.value)
 	case "ls":
-		doc.set("metadata", r.metadata)
+		doc.put("metadata", r.metadata)
 	case "rm":
-		doc.set("key", r.key).set("removed", r.changed)
+		doc.put("key", r.key).put("removed", r.changed)
 	}
 	return doc.value()
 }

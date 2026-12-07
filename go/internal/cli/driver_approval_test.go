@@ -152,6 +152,7 @@ esac
 				if !bytes.Equal(listed, expected) {
 					t.Fatalf("driver ls --json differs as text:\n Go   %s\n Rust %s", listed, expected)
 				}
+				t.Logf("DRIVER_LS_TEXT both arms %q", listed)
 			}
 			info, err := os.Stat(registry)
 			if err != nil || info.Mode().Perm() != 0600 {

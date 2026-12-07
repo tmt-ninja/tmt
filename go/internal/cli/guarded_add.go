@@ -62,7 +62,7 @@ func (r guardedAddRefusal) JSON() any {
 	}
 	// Native binding_command.rs GuardedFailure json (:1168-1172): the error
 	// envelope, then status, then pane.
-	return (&orderedDocument{}).set("error", errorFields).set("status", status).set("pane", r.pane).value()
+	return (&orderedDocument{}).put("error", errorFields).put("status", status).put("pane", r.pane).value()
 }
 
 func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv invocation) (report output.Report) {

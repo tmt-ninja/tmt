@@ -777,10 +777,10 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 			var progress strings.Builder
 			result, err := app.applyCompleteExtensionUpgradePlan(ctx, root, env["HOME"], prefix, plan, &progress)
 			interrupted := result.Interrupted
-			var rows []orderedCompleteObject
+			var rows []orderedDocument
 			for _, row := range result.Products {
 				// The plan has no installed row: every product row is an offer's.
-				rows = append(rows, row.(orderedCompleteObject))
+				rows = append(rows, row.(orderedDocument))
 			}
 			if flavor.Trial {
 				if !errors.Is(err, install.ErrTrialInstallation) || acquisitions != 0 || rows != nil || interrupted ||

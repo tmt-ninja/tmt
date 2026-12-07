@@ -472,7 +472,7 @@ type extensionRemoveReport struct {
 func (r extensionRemoveReport) ExitStatus() int            { return 0 }
 func (r extensionRemoveReport) HumanStream() output.Stream { return output.Stdout }
 func (r extensionRemoveReport) JSON() any {
-	document := orderedCompleteObject{
+	document := orderedDocument{
 		{"extension", r.name}, {"installed", false}, {"changed", r.changed},
 		{"skillsRemoved", r.skills.Removed}, {"skillsKept", r.skills.Kept}, {"kept", []string{"releases", "hookConsent"}},
 	}
@@ -661,10 +661,10 @@ func (r localExtensionInstallReport) MarshalJSON() ([]byte, error) {
 }
 
 // extensionReportDocument preserves native field order through the CLI's JSON encoder.
-type extensionReportDocument orderedCompleteObject
+type extensionReportDocument orderedDocument
 
 func (r extensionReportDocument) MarshalJSON() ([]byte, error) {
-	return jsonv2.Marshal(orderedCompleteObject(r), jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
+	return jsonv2.Marshal(orderedDocument(r), jsonv2.FormatNilSliceAsNull(true), jsonv2.FormatNilMapAsNull(true))
 }
 
 func (r localExtensionInstallReport) reportDocument() map[string]any {
@@ -678,7 +678,7 @@ func (r localExtensionInstallReport) reportDocument() map[string]any {
 	return document
 }
 
-func orderedExtensionInstallSkills(skills map[string]any) orderedCompleteObject {
+func orderedExtensionInstallSkills(skills map[string]any) orderedDocument {
 	fields := orderCompleteFields(skills, "status", "available", "published", "removed", "warning", "hint")
 	if warning, ok := skills["warning"].(map[string]any); ok {
 		fields = fields.set("warning", orderCompleteFields(warning, "code", "message"))

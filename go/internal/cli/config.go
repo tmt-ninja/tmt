@@ -72,7 +72,7 @@ func (r configShow) JSON() any {
 	put := func(document *orderedDocument, path string, value any) {
 		container, key := splitSettingPath(path)
 		if container == "" {
-			document.set(key, value)
+			document.put(key, value)
 			return
 		}
 		child := nested[document][container]
@@ -80,8 +80,8 @@ func (r configShow) JSON() any {
 			child = &orderedDocument{}
 			nested[document][container] = child
 		}
-		child.set(key, value)
-		document.set(container, child)
+		child.put(key, value)
+		document.put(container, child)
 	}
 	for _, member := range configShowOrder {
 		field, setting := fields[member.key], r.settings[member.key]
@@ -93,17 +93,17 @@ func (r configShow) JSON() any {
 	// Native keeps the theme in the order the file wrote it.
 	var theme orderedDocument
 	for _, key := range r.themeOrder {
-		theme.set(key, r.theme[key])
+		theme.put(key, r.theme[key])
 	}
-	resolved.set("theme", &theme)
-	sources.set("theme", r.themeSource())
+	resolved.put("theme", &theme)
+	sources.put("theme", r.themeSource())
 	var paths, document orderedDocument
-	paths.set("global", r.paths["global"]).set("local", r.paths["local"])
+	paths.put("global", r.paths["global"]).put("local", r.paths["local"])
 	var problem any
 	if r.problem != nil {
-		problem = (&orderedDocument{}).set("key", r.problem.Key).set("message", r.problem.Message)
+		problem = (&orderedDocument{}).put("key", r.problem.Key).put("message", r.problem.Message)
 	}
-	document.set("resolved", &resolved).set("sources", &sources).set("paths", &paths).set("themeError", problem)
+	document.put("resolved", &resolved).put("sources", &sources).put("paths", &paths).put("themeError", problem)
 	return document.value()
 }
 

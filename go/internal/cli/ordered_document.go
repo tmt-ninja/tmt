@@ -2,61 +2,108 @@ package cli
 
 import (
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 )
 
-// orderedDocument is a JSON object written in the order its members were
-// set. Native builds its --json documents with serde_json's preserve_order,
-// so a document's member order is the order of its source; a Go map prints
-// its keys sorted, which is the same document to a parser and a different
-// text. Every report whose document native writes in a fixed order builds
-// it here.
-type orderedDocument struct {
-	names  []string
-	values map[string][]byte
+// orderedDocument is the one JSON object that keeps the order its members
+// were given. Native builds its --json documents with serde_json's
+// preserve_order, so a document's member order is the order of its source; a
+// Go map prints its keys sorted, which is the same document to a parser and
+// a different text. Every report whose document native writes in a fixed
+// order builds it here.
+//
+// A member is given in one of two ways. set keeps the Go value, and the
+// report's own encoder writes it with that report's options (the upgrade and
+// setup documents, which read their rows back with get). put writes the
+// value at once, as the CLI's report encoder writes a plain member, and
+// changes the document in place.
+type orderedDocument []orderedField
+
+type orderedField struct {
+	name  string
+	value any
 }
 
-// set appends name with value's JSON, or replaces it in place.
-func (o *orderedDocument) set(name string, value any) *orderedDocument {
-	var raw []byte
+func (row orderedDocument) get(name string) any {
+	for _, field := range row {
+		if field.name == name {
+			return field.value
+		}
+	}
+	return nil
+}
+
+// set replaces a field in place, or appends a new field in native order.
+func (row orderedDocument) set(name string, value any) orderedDocument {
+	for i, field := range row {
+		if field.name == name {
+			row[i].value = value
+			return row
+		}
+	}
+	return append(row, orderedField{name, value})
+}
+
+// put is set on the document itself, with the value written now: '<', '>'
+// and '&' are not escaped (plainJSON, providers.go), as the report encoder
+// writes a plain member; json.Marshal would escape them, and no encoder
+// undoes that inside a raw value. A nested document must be complete, or be
+// put again after it changes.
+func (row *orderedDocument) put(name string, value any) *orderedDocument {
 	switch typed := value.(type) {
 	case *orderedDocument:
-		raw = typed.bytes()
+		value = jsontext.Value(typed.bytes())
 	case orderedDocument:
-		raw = typed.bytes()
+		value = jsontext.Value(typed.bytes())
 	case jsontext.Value:
-		raw = typed
 	default:
-		// As the report encoder writes a plain member: '<', '>' and '&' are
-		// not escaped (plainJSON, providers.go). json.Marshal would escape
-		// them, and the encoder does not undo that inside a raw value.
-		raw = []byte(plainJSON(value))
-		if len(raw) == 0 {
+		raw := plainJSON(value)
+		if raw == "" {
 			// Only a type JSON cannot hold reaches this: a programming
 			// error, never printed as a null in its place.
 			panic(fmt.Sprintf("orderedDocument: member %q has a value of type %T that JSON cannot encode", name, value))
 		}
+		value = jsontext.Value(raw)
 	}
-	if o.values == nil {
-		o.values = map[string][]byte{}
-	}
-	if _, seen := o.values[name]; !seen {
-		o.names = append(o.names, name)
-	}
-	o.values[name] = raw
-	return o
+	*row = row.set(name, value)
+	return row
 }
 
-func (o *orderedDocument) bytes() []byte {
+// bytes is the document as the report encoder writes it.
+func (row orderedDocument) bytes() []byte {
 	out := []byte{'{'}
-	for index, name := range o.names {
+	for index, field := range row {
 		if index != 0 {
 			out = append(out, ',')
 		}
-		out = append(append(append(out, plainJSON(name)...), ':'), o.values[name]...)
+		out = append(append(out, plainJSON(field.name)...), ':')
+		switch typed := field.value.(type) {
+		case jsontext.Value:
+			out = append(out, typed...)
+		case orderedDocument:
+			out = append(out, typed.bytes()...)
+		default:
+			out = append(out, plainJSON(field.value)...)
+		}
 	}
 	return append(out, '}')
 }
 
 // value is the document as a report's JSON.
-func (o *orderedDocument) value() jsontext.Value { return jsontext.Value(o.bytes()) }
+func (row orderedDocument) value() jsontext.Value { return jsontext.Value(row.bytes()) }
+
+func (row orderedDocument) MarshalJSONTo(encoder *jsontext.Encoder) error {
+	if err := encoder.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	for _, field := range row {
+		if err := encoder.WriteToken(jsontext.String(field.name)); err != nil {
+			return err
+		}
+		if err := jsonv2.MarshalEncode(encoder, field.value); err != nil {
+			return err
+		}
+	}
+	return encoder.WriteToken(jsontext.EndObject)
+}

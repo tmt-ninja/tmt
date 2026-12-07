@@ -57,25 +57,25 @@ func (r storageReport) JSON() any {
 			pageSize, pageCount = pages.PageSize, pages.PageCount
 			freePages, freeBytes, autoVacuum = pages.FreePages, pages.FreeBytes(), pages.AutoVacuum
 		}
-		database = (&orderedDocument{}).set("path", f.DatabasePath).set("present", true).set("bytes", db.Bytes).
-			set("walBytes", db.WALBytes).set("pageSize", pageSize).set("pageCount", pageCount).set("freePages", freePages).
-			set("freeBytes", freeBytes).set("autoVacuum", autoVacuum).set("error", db.PageError).value()
+		database = (&orderedDocument{}).put("path", f.DatabasePath).put("present", true).put("bytes", db.Bytes).
+			put("walBytes", db.WALBytes).put("pageSize", pageSize).put("pageCount", pageCount).put("freePages", freePages).
+			put("freeBytes", freeBytes).put("autoVacuum", autoVacuum).put("error", db.PageError).value()
 	}
 	if n := f.Notes; n != nil {
-		notes = (&orderedDocument{}).set("path", f.NotesPath).set("present", true).set("bytes", n.Bytes).
-			set("files", n.Files).set("complete", n.Complete).value()
+		notes = (&orderedDocument{}).put("path", f.NotesPath).put("present", true).put("bytes", n.Bytes).
+			put("files", n.Files).put("complete", n.Complete).value()
 	}
 	if c := f.Colab; c != nil {
 		backups := make([]jsontext.Value, 0, len(c.Backups))
 		for _, backup := range c.Backups {
-			backups = append(backups, (&orderedDocument{}).set("path", backup.Path).set("bytes", backup.Bytes).value())
+			backups = append(backups, (&orderedDocument{}).put("path", backup.Path).put("bytes", backup.Bytes).value())
 		}
-		colab = (&orderedDocument{}).set("path", f.ColabPath).set("present", true).set("bytes", c.Bytes).
-			set("walBytes", c.WALBytes).set("backups", backups).value()
+		colab = (&orderedDocument{}).put("path", f.ColabPath).put("present", true).put("bytes", c.Bytes).
+			put("walBytes", c.WALBytes).put("backups", backups).value()
 	}
 	pending, command := r.compaction()
-	return (&orderedDocument{}).set("dataRoot", f.DataRoot).set("database", database).set("notes", notes).set("colab", colab).
-		set("compaction", (&orderedDocument{}).set("pending", pending).set("command", command)).value()
+	return (&orderedDocument{}).put("dataRoot", f.DataRoot).put("database", database).put("notes", notes).put("colab", colab).
+		put("compaction", (&orderedDocument{}).put("pending", pending).put("command", command)).value()
 }
 
 func (r storageReport) Human(w io.Writer) error {
@@ -187,12 +187,12 @@ func (r storageCompactionReport) ExitStatus() int            { return 0 }
 
 func (r storageCompactionReport) JSON() any {
 	// Native database_compaction_command.rs (:16-28).
-	document := (&orderedDocument{}).set("status", r.Status)
+	document := (&orderedDocument{}).put("status", r.Status)
 	switch r.Status {
 	case storage.CompactionCompacted:
-		document.set("bytesBefore", r.BytesBefore).set("bytesAfter", r.BytesAfter)
+		document.put("bytesBefore", r.BytesBefore).put("bytesAfter", r.BytesAfter)
 	case storage.CompactionRefused:
-		document.set("reason", r.Reason)
+		document.put("reason", r.Reason)
 	}
 	return document.value()
 }

@@ -30,6 +30,7 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		}
 		return strings.TrimSuffix(out.String(), "\n")
 	}
+	reply := "use <b> & go"
 	identity, recover := "11111111-1111-4111-8111-111111111111", "tmt channel recover"
 	for _, row := range []struct {
 		name string
@@ -37,13 +38,19 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		want string
 	}{
 		// helper: insertion order, replacement in place, nesting.
-		{"helper", (&orderedDocument{}).set("z", 1).set("a", (&orderedDocument{}).set("y", nil).set("b", "x")).set("z", 2).value(),
+		{"helper", (&orderedDocument{}).put("z", 1).put("a", (&orderedDocument{}).put("y", nil).put("b", "x")).put("z", 2).value(),
 			`{"z":2,"a":{"y":null,"b":"x"}}`},
 		// '<', '>' and '&' are written as they are, in a value, a name and a
 		// nested document, as the report encoder writes a plain member.
-		{"helper, no HTML escapes", (&orderedDocument{}).set("a&b", "tmt x <id> & more").
-			set("inner", (&orderedDocument{}).set("hint", []string{"<placeholder>"})).value(),
+		{"helper, no HTML escapes", (&orderedDocument{}).put("a&b", "tmt x <id> & more").
+			set("inner", (&orderedDocument{}).put("hint", []string{"<placeholder>"})).value(),
 			`{"a&b":"tmt x <id> & more","inner":{"hint":["<placeholder>"]}}`},
+		// The lazy setter (the upgrade and setup documents) keeps the Go
+		// value, replaces in place, and prints the same way here.
+		{"helper, lazy members", orderedDocument{{"a", "<x>"}}.set("b", orderedDocument{{"c", nil}}).set("a", 1).value(), `{"a":1,"b":{"c":null}}`},
+		// talk_command/presentation.rs json_document: a reply body is
+		// written as serde_json writes it, '<' and '&' included.
+		{"talk response", talkReport{RequestID: "req_1", Target: "Ada", Status: "completed", Response: &reply}, `{"requestId":"req_1","target":"Ada","status":"completed","response":"use <b> & go"}`},
 		// A setting's value takes the same path (config --json).
 		{"setting value", jsontext.Value(settingField{fallback: ""}.jsonValue("R&D <team>")), `"R&D <team>"`},
 		// channel_command.rs report_document :330-356 and :424.
@@ -66,7 +73,7 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 			`{"error":{"code":"PANE_CHANGED","message":"m","suggestion":"s"},"status":"refused","pane":"%4"}`},
 		// driver_command.rs record_json :36-63: a host driver, then a runtime one.
 		{"driver record, host", driverDocument(host.DriverInventoryEntry{Name: "fixture", Path: "/p", Digest: "d", Protocol: 1, ApprovedAtMs: 7,
-			Host: &driverprotocol.Capabilities{Version: "1.0.0", Ops: []string{"send"}, CallerEnv: []string{"X"}}}).set("state", "ok").set("reason", nil).value(),
+			Host: &driverprotocol.Capabilities{Version: "1.0.0", Ops: []string{"send"}, CallerEnv: []string{"X"}}}).put("state", "ok").put("reason", nil).value(),
 			`{"name":"fixture","version":"1.0.0","path":"/p","sha256":"d","protocol":1,"ops":["send"],"callerEnv":["X"],"approvedAtMs":7,"state":"ok","reason":null}`},
 	} {
 		if got := text(row.got); got != row.want {

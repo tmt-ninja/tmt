@@ -33,23 +33,23 @@ type driverListReport struct {
 // written order: name, version, path, sha256, protocol, ops, callerEnv (a
 // host driver's), approvedAtMs, then launch or the runtime members.
 func driverDocument(entry host.DriverInventoryEntry) *orderedDocument {
-	row := (&orderedDocument{}).set("name", entry.Name)
+	row := (&orderedDocument{}).put("name", entry.Name)
 	if caps := entry.Host; caps != nil {
-		row.set("version", caps.Version).set("path", entry.Path).set("sha256", entry.Digest).
-			set("protocol", entry.Protocol).set("ops", caps.Ops).set("callerEnv", append([]string{}, caps.CallerEnv...)).
-			set("approvedAtMs", entry.ApprovedAtMs)
+		row.put("version", caps.Version).put("path", entry.Path).put("sha256", entry.Digest).
+			put("protocol", entry.Protocol).put("ops", caps.Ops).put("callerEnv", append([]string{}, caps.CallerEnv...)).
+			put("approvedAtMs", entry.ApprovedAtMs)
 		if caps.Launch != nil {
-			row.set("launch", *caps.Launch)
+			row.put("launch", *caps.Launch)
 		}
 	} else if caps := entry.Runtime; caps != nil {
-		row.set("version", caps.Version).set("path", entry.Path).set("sha256", entry.Digest).
-			set("protocol", entry.Protocol).set("ops", caps.Ops).set("approvedAtMs", entry.ApprovedAtMs).
-			set("kind", "runtime").set("executables", caps.Executables).set("claims", caps.Claims).
-			set("env", append([]string{}, caps.Env...)).set("sessionEnv", caps.SessionEnv).
-			set("hooks", caps.Hooks).set("locations", entry.Locations)
+		row.put("version", caps.Version).put("path", entry.Path).put("sha256", entry.Digest).
+			put("protocol", entry.Protocol).put("ops", caps.Ops).put("approvedAtMs", entry.ApprovedAtMs).
+			put("kind", "runtime").put("executables", caps.Executables).put("claims", caps.Claims).
+			put("env", append([]string{}, caps.Env...)).put("sessionEnv", caps.SessionEnv).
+			put("hooks", caps.Hooks).put("locations", entry.Locations)
 	} else {
-		row.set("path", entry.Path).set("sha256", entry.Digest).set("protocol", entry.Protocol).
-			set("approvedAtMs", entry.ApprovedAtMs)
+		row.put("path", entry.Path).put("sha256", entry.Digest).put("protocol", entry.Protocol).
+			put("approvedAtMs", entry.ApprovedAtMs)
 	}
 	return row
 }
@@ -58,7 +58,7 @@ func (r driverListReport) JSON() any {
 	// Native driver_command.rs :258-263: state and reason follow the record.
 	rows := make([]jsontext.Value, 0, len(r.entries))
 	for _, entry := range r.entries {
-		rows = append(rows, driverDocument(entry).set("state", entry.State).set("reason", entry.Reason).value())
+		rows = append(rows, driverDocument(entry).put("state", entry.State).put("reason", entry.Reason).value())
 	}
 	return map[string][]jsontext.Value{"drivers": rows}
 }
@@ -426,7 +426,7 @@ func listHostTemplates(ctx context.Context, root home.Root, lookup func(string) 
 func (r hostListReport) JSON() any {
 	if r.callerAmbiguous {
 		// Native host_command.rs document (:39-41): version, then hosts.
-		return (&orderedDocument{}).set("version", r.Version).set("hosts", r.Hosts).value()
+		return (&orderedDocument{}).put("version", r.Version).put("hosts", r.Hosts).value()
 	}
 	return r
 }

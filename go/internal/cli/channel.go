@@ -283,17 +283,17 @@ func (r channelInspectReport) JSON() any {
 	for _, report := range r.reports {
 		var pane any
 		if report.Pane != nil {
-			pane = (&orderedDocument{}).set("host", report.Pane.Host).set("serverId", report.Pane.ServerID).
-				set("socketPath", report.Pane.SocketPath).set("paneId", report.Pane.PaneID).set("panePid", report.Pane.PanePID)
+			pane = (&orderedDocument{}).put("host", report.Pane.Host).put("serverId", report.Pane.ServerID).
+				put("socketPath", report.Pane.SocketPath).put("paneId", report.Pane.PaneID).put("panePid", report.Pane.PanePID)
 		}
-		enrollment := (&orderedDocument{}).set("driver", report.Driver).set("record", report.Record).
-			set("identityId", report.IdentityID).set("generation", report.Generation).set("state", report.State).
-			set("pane", pane).set("processes", report.Processes).set("foregroundRecorded", report.ForegroundRecorded).
-			set("verification", report.Verification).set("removes", report.Removes).set("keeps", report.Keeps).
-			set("recover", report.Recover)
+		enrollment := (&orderedDocument{}).put("driver", report.Driver).put("record", report.Record).
+			put("identityId", report.IdentityID).put("generation", report.Generation).put("state", report.State).
+			put("pane", pane).put("processes", report.Processes).put("foregroundRecorded", report.ForegroundRecorded).
+			put("verification", report.Verification).put("removes", report.Removes).put("keeps", report.Keeps).
+			put("recover", report.Recover)
 		enrollments = append(enrollments, enrollment.value())
 	}
-	return (&orderedDocument{}).set("bindingId", r.binding).set("enrollments", enrollments).value()
+	return (&orderedDocument{}).put("bindingId", r.binding).put("enrollments", enrollments).value()
 }
 
 func (r channelInspectReport) Human(w io.Writer) error {

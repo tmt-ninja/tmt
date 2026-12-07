@@ -7270,28 +7270,37 @@ paired row or a port closes it.
   override), byte-equal in run 47867394252. A theme keeps the order the
   global file wrote it and reports the first problem in that order, as
   native (`config/document.rs` theme :194-213): two more worlds in the pair.
-- [ ] `--json` documents in native's member order (go-4). Go printed these
+- [x] `--json` documents in native's member order (go-4). Go printed these
   from maps, so their keys came out sorted where native writes its source
   order (serde_json preserve_order): the same document to a parser, a
-  different text. Each is now built with the one `orderedDocument`
-  (`cli/ordered_document.go`) in native's order:
-  `channel inspect` (`channel_command.rs` :330-356, :424), `storage`
+  different text. There is one helper, `orderedDocument`
+  (`cli/ordered_document.go`); the upgrade and setup documents and the
+  `talk` document, which had their own, use it too. Built in native's
+  order: `channel inspect` (`channel_command.rs` :330-356, :424), `storage`
   (`storage_command.rs` :40-90), the compaction report
   (`database_compaction_command.rs` :16-28), `identity meta`
   (`identity_command.rs` :555-580), `driver ls` and `driver install`
   (`driver_command.rs` :36-63, :258-263), `host ls` with an ambiguous
   caller (`host_command.rs` :39-41) and the guarded add refusal
-  (`binding_command.rs` :1168-1172). Open until the pairs are green:
-  `TestJSONDocumentsKeepNativeMemberOrder` (identity meta set, storage with
-  sizes masked) and the text comparison added to the existing `driver ls`
-  pair in `driver_approval_test.go`.
-  Thin: `channel inspect` with an enrollment, a compacted or refused
-  compaction, the ambiguous `host ls` and the guarded refusal have no
-  both-arm row that reaches them without a live channel, a database with
-  free pages, two caller hosts or a pane; they are pinned to native's
-  source order in the unit `TestOrderedDocumentsFollowNativeSource`.
+  (`binding_command.rs` :1168-1172). Byte-equal on both arms in run
+  47879101205: `TestJSONDocumentsKeepNativeMemberOrder` (identity meta
+  set; storage with sizes masked). The existing `driver ls` pair
+  (`TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe`) also
+  compares the text.
   Read and equal by the alphabet, unchanged: preamble show and set, the
   workspace socket hint, role show, identity status, error objects.
+  `talk --json` wrote '<', '>' and '&' in a member (a reply body) as
+  \u003c, \u003e and \u0026; with the one helper it writes them as they
+  are, as serde_json does. By reading; no pair.
+- [ ] Ordered documents pinned to native's source by a Go unit only
+  (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
+  inspect` with an enrollment, a compacted or refused compaction, `host ls`
+  with an ambiguous caller, the guarded add refusal. Each needs a live
+  channel, a database with free pages, two caller hosts or a pane.
+- [ ] `driver ls` and `driver install` for a record with neither host nor
+  runtime capabilities: Go writes name, path, sha256, protocol,
+  approvedAtMs; native's `record_json` always writes version, ops and
+  callerEnv as well (null without them). As before; unobserved.
 - [ ] Struct-built `--json` reports: field order against native's is
   unaudited. One difference seen while reading: a partial `ls --detected`
   is error, status, identities, detected in native
