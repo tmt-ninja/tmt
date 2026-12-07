@@ -58,6 +58,7 @@ env:
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '27'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+  COLAB_PARITY_SHARD_COUNT: ${{ (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')) && '6' || '4' }}
 
 jobs:
   test:
@@ -1870,6 +1871,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
+    outputs:
+      shards: ${{ steps.colab-matrix.outputs.shards }}
     env:
       CGO_ENABLED: '0'
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -1879,6 +1882,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select the Colab parity shards for this ref
+        id: colab-matrix
+        run: printf 'shards=[%s]\n' "$(seq -s, 1 "$COLAB_PARITY_SHARD_COUNT")" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
@@ -1971,7 +1977,8 @@ jobs:
 
   colab-parity-leg:
     # Both arms use the same app and native companions. Only the selected Core
-    # executable is downloaded. Keep the four shared duration-balanced shards.
+    # executable is downloaded. Integration refs use six duration-balanced
+    # shards; seat refs use the same four as the main acceptance workflow.
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
     needs: colab-parity-bundle
     runs-on: ubuntu-24.04
@@ -1979,7 +1986,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # Keep the producer-failure diagnostic runnable if its output is absent.
+        shard: ${{ fromJSON(needs.colab-parity-bundle.outputs.shards || '[1,2,3,4]') }}
         arm: [native, go]
     env:
       CGO_ENABLED: '0'
@@ -2086,19 +2094,19 @@ jobs:
           trap 'echo "test (Colab selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Record the selected child's status before rendering any report.
           set -uo pipefail
-          read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
-          if [ "${#specs[@]}" -eq 0 ]; then
-            echo "Shard ${{ matrix.shard }} of 4 has no spec files; refusing to run the whole suite." >&2
+          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
+          if ! filters="$(node "$evidence" files "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT")" ||
+            ! read -r -a specs <<< "$filters" || [ "${#specs[@]}" -eq 0 ]; then
+            echo "Shard $PARITY_SHARD of $COLAB_PARITY_SHARD_COUNT has no spec filters; refusing to run the whole suite." >&2
             exit 1
           fi
           base="$RUNNER_TEMP/colab-parity"
-          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
           mkdir -p "$base"
           discovery_start=$(date +%s)
           if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$base/discovery.json" \
             env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
             --list --forbid-only --reporter=json > "$base/discovery.log" 2>&1 ||
-            ! node "$evidence" plan "$base/discovery.json" ${{ matrix.shard }} > "$base/identity-plan.json"; then
+            ! node "$evidence" plan "$base/discovery.json" "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" > "$base/identity-plan.json"; then
             echo "Could not establish the exact Colab acceptance inventory." >&2
             exit 1
           fi
@@ -2146,7 +2154,7 @@ jobs:
           echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
           free -m | sed "s/^/#7402 $arm free: /"
           sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
-          printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Colab acceptance parity, shard %s/%s\n\n%s\n' "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -2178,4 +2186,4 @@ jobs:
           path: ${{ runner.temp }}/parity-proofs
       - name: Verify all colab parity evidence
         if: always()
-        run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs"
+        run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs" "$COLAB_PARITY_SHARD_COUNT"
