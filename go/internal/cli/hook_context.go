@@ -499,12 +499,14 @@ func staleIndependentSessionEnd(current *core.ResumeSnapshot, runtime core.Proce
 		*state.ProviderSessionID != session
 }
 
-// independentTurnover admits an ordinary start after the exact ownerless
-// process ended its previous session, as in the Claude and Codex proposals.
+// independentTurnover admits a started or resumed start after the exact
+// ownerless process ended its previous session, with the event's own
+// transition, as in the Claude and Codex proposals (drivers/claude.rs:97-103,
+// drivers/codex.rs:214-219).
 // The same transaction fences that binding and its remembered selection.
 func (app application) independentTurnover(ctx context.Context, root home.Root, store ports.Store,
 	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
-	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string, transition core.LaunchTransition,
 ) (output.Report, bool) {
 	state := current.PriorBinding.Session
 	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
@@ -512,7 +514,7 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 		return nil, false
 	}
 	return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
-		core.LaunchTransitionStarted), true
+		transition), true
 }
 
 // admitIndependentStart commits the admission of a proved start on an
@@ -562,9 +564,8 @@ var storedRuntimeLiveness = observeRuntimeLiveness
 func refuseIndependentStart(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
 	driver core.DriverName, runtime core.ProcessIncarnation, session string,
 ) bool {
-	binding := *current.PriorBinding
 	previous := livenessUnknown
-	if stored := binding.Session.Runtime; stored != nil && *stored == runtime {
+	if stored := current.PriorBinding.Session.Runtime; stored != nil && *stored == runtime {
 		previous = livenessAlive
 	} else if stored != nil {
 		previous = storedRuntimeLiveness(ctx, *stored)
@@ -573,13 +574,38 @@ func refuseIndependentStart(ctx context.Context, store ports.Store, current *cor
 	if !refused {
 		return false
 	}
+	recordIndependentRefusal(ctx, store, current, driver, session, reason)
+	return true
+}
+
+func recordIndependentRefusal(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, session string, reason ports.StartRefusalReason,
+) {
 	_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
-			Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
+			Expected: *current.PriorBinding, Fence: current.Fence, Driver: driver, ProviderSession: session,
 			Refusal: &reason, ObservedAtMs: hookNowMs(),
 		})
 		return err
 	})
+}
+
+// refusedIndependentAdmission is native's refused proposal for a start
+// (provider_hook_command.rs:1808-1822): the same verified process reports an
+// ordinary start for another session while its recorded one has not ended,
+// which admit refuses, so admission_refused is recorded and the hook fails.
+func refusedIndependentAdmission(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, runtime core.ProcessIncarnation, session string,
+) bool {
+	state := current.PriorBinding.Session
+	if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID == session {
+		return false
+	}
+	if _, ok := state.Admit(runtime, &session, core.LaunchTransitionStarted); ok {
+		return false
+	}
+	recordIndependentRefusal(ctx, store, current, driver, session, ports.StartRefusalAdmissionRefused)
 	return true
 }
 
@@ -600,6 +626,10 @@ func (app application) independentResumedFirstKey(ctx context.Context, root home
 			return failed
 		}
 		if !unadmittedHookKey(current) {
+			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime, driver, mode,
+				session, model, core.LaunchTransitionResumed); handled {
+				return report
+			}
 			*declined = true
 			return hookReport{}
 		}
@@ -641,12 +671,15 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		}
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
-				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model); handled {
+				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model, core.LaunchTransitionStarted); handled {
 				return report
 			}
 		}
 		if !lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionEnded &&
 			staleIndependentSessionEnd(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
+		}
+		if lifecycle.Starting && refusedIndependentAdmission(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
 			return app.hookFailed("claude", body, false)
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||

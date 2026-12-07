@@ -115,12 +115,15 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		}
 		if starting {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, incarnation,
-				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model); handled {
+				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, core.LaunchTransitionStarted); handled {
 				return report
 			}
 		}
 		if event.Transition == codex.HookEnded &&
 			staleIndependentSessionEnd(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session) {
+			return codexHookReport{}
+		}
+		if starting && refusedIndependentAdmission(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
 			return codexHookReport{}
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||

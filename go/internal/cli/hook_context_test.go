@@ -216,7 +216,13 @@ func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason
 	if text, _ := callback(after, incarnation, start(successor)); text != "" {
 		t.Fatalf("different session emitted context while running: %q", text)
 	}
-	assertUnchanged(after)
+	// Native records the refused proposal (admission_refused); nothing else moves.
+	running, err := read()
+	if reason, bare := refusedStart(running); err != nil || reason != string(ports.StartRefusalAdmissionRefused) ||
+		!reflect.DeepEqual(bare, after) {
+		t.Fatalf("different session while running: reason %q, state %+v (%v), want only the recorded refusal", reason, running, err)
+	}
+	after = running
 
 	end := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":%q}`, session, endReason)
 	callback(after, incarnation, end)
@@ -236,8 +242,9 @@ func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason
 	}
 	// Native records why the reused PID's start was refused; nothing else moves.
 	refused, err := read()
+	_, endedBare := refusedStart(ended)
 	if reason, bare := refusedStart(refused); err != nil || reason != string(ports.StartRefusalProcessUnverified) ||
-		!reflect.DeepEqual(bare, ended) {
+		!reflect.DeepEqual(bare, endedBare) {
 		t.Fatalf("wrong incarnation: reason %q, state %+v (%v), want only the recorded refusal", reason, refused, err)
 	}
 	ended = refused

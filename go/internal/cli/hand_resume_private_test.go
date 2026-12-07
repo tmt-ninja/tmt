@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ import (
 // the Go runtime misses the fact the TypeScript row asserts, or differs from
 // native where native is available. Cases are enabled as their root lands:
 // B-this (R1), R-resumed-first and C-pane-process (R2), D-stopped and
-// E-other-driver (R3) now; A-adopt waits for R4.
+// E-other-driver (R3), A-adopt and R-foreign-preferred (R4).
 const (
 	probeOldSession = "11111111-1111-4111-8111-111111111111"
 	probeNewSession = "22222222-2222-4222-8222-222222222222"
@@ -40,11 +41,11 @@ const (
 
 func TestHandResumeMatchesNative(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
-		scenarios := []string{"B-this", "R-resumed-first", "C-pane-process", "D-stopped", "E-other-driver"}
+		scenarios := []string{"A-adopt", "B-this", "R-resumed-first", "R-foreign-preferred", "C-pane-process", "D-stopped", "E-other-driver"}
 		if provider == "codex" {
 			// B-this needs a Codex rollout database this fixture does not
 			// make; the TypeScript rows cover it on both arms.
-			scenarios = []string{"R-resumed-first", "C-pane-process", "D-stopped", "E-other-driver"}
+			scenarios = slices.DeleteFunc(scenarios, func(name string) bool { return name == "B-this" })
 		}
 		for _, scenario := range scenarios {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
@@ -71,7 +72,11 @@ func TestHandResumeMatchesNative(t *testing.T) {
 					// binding with no key admits the start with the event's own
 					// transition, so a first SessionStart with source "resume"
 					// is observed, running and resumed.
-					"R-resumed-first": "first=observed:old,state:running,transition:resumed listed=resume:old,unbound:false",
+					// refused_start's first rule on a binding with no key
+					// (provider_hook_command.rs:2089-2102): another preferred
+					// driver refuses the start; no key, preference unchanged.
+					"R-foreign-preferred": "observed:none refusal=driver_mismatch preferred:other",
+					"R-resumed-first":     "first=observed:old,state:running,transition:resumed listed=resume:old,unbound:false",
 					// refused_start (provider_hook_command.rs:2089-2112): the
 					// pane's own process is never adopted, and the reason is recorded.
 					"C-pane-process": "listed=resume:none,unbound:true refusal=pane_process",
@@ -117,12 +122,13 @@ func handResumeCase(t *testing.T, ctx context.Context, launcher string, fakes ma
 	// $1 first provider, $2 its directory, $3 second provider, $4 its
 	// directory, $5 exit file, $6 gate file.
 	script := map[string]string{
-		"A-adopt":         `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"B-this":          `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"R-resumed-first": `TMT_HOOK_CALLER_DIR="$2" "$1"`,
-		"C-pane-process":  `while [ ! -e "$6" ]; do /bin/sleep 0.05; done; TMT_HOOK_CALLER_DIR="$2" exec "$1"`,
-		"D-stopped":       `TMT_HOOK_CALLER_DIR="$2" "$1" & TMT_HOOK_CALLER_DIR="$4" "$3"; wait`,
-		"E-other-driver":  `TMT_HOOK_CALLER_DIR="$2" "$1" && TMT_HOOK_CALLER_DIR="$4" "$3"`,
+		"A-adopt":             `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"B-this":              `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"R-resumed-first":     `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"R-foreign-preferred": `TMT_HOOK_CALLER_DIR="$2" "$1"`,
+		"C-pane-process":      `while [ ! -e "$6" ]; do /bin/sleep 0.05; done; TMT_HOOK_CALLER_DIR="$2" exec "$1"`,
+		"D-stopped":           `TMT_HOOK_CALLER_DIR="$2" "$1" & TMT_HOOK_CALLER_DIR="$4" "$3"; wait`,
+		"E-other-driver":      `TMT_HOOK_CALLER_DIR="$2" "$1" && TMT_HOOK_CALLER_DIR="$4" "$3"`,
 	}[scenario]
 	secondFake := fakes[provider]
 	if scenario == "E-other-driver" {
@@ -308,6 +314,31 @@ IFS= read -r keep
 		step(first, start(probeOldSession, "resume"))
 		observed, _, _ := row()
 		facts = "first=observed:" + observed + ",state:" + rowState + ",transition:" + rowTransition + " listed=" + ls(first)
+	case "R-foreign-preferred":
+		step(first, "", "name", "Hand Reader", "-s", "--json")
+		// Seeded in the private store: the identity prefers the other provider.
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences(identity_id, preferred_harness)
+ SELECT id, ? FROM identities WHERE name='Hand Reader'
+ ON CONFLICT(identity_id) DO UPDATE SET preferred_harness=excluded.preferred_harness`, other); err != nil {
+			t.Fatal(err)
+		}
+		step(first, start(probeOldSession, "resume"))
+		observed, refusal, _ := row()
+		var preferred sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT p.preferred_harness FROM identity_session_preferences p
+ JOIN identities i ON i.id=p.identity_id WHERE i.name='Hand Reader'`).Scan(&preferred); err != nil {
+			t.Fatal(err)
+		}
+		kept := preferred.String
+		if kept == other {
+			kept = "other"
+		}
+		facts = "observed:" + observed + " refusal=" + refusal + " preferred:" + kept
 	case "D-stopped":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
 		step(first, start(probeOldSession, "resume"))
