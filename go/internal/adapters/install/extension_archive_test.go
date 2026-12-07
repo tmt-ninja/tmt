@@ -56,6 +56,21 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 		wrongTarget  bool
 		wrongDigest  bool
 		linkedInput  bool
+		// archive replaces the compressed bytes; the manifest lists the
+		// digest of what it returns.
+		archive func([]byte) []byte
+		// manifest edits the document, rawManifest replaces it.
+		manifest    func(map[string]any, string)
+		rawManifest string
+		// decoderText: the refusal's wording comes from each runtime's
+		// decoder, so only the refusal and its effects are compared.
+		decoderText bool
+		// fileOnly: the refusal is the input file's own bound, which the
+		// in-memory published path does not have.
+		fileOnly bool
+		// early: refused before archive processing, so native creates no
+		// prefix either.
+		early bool
 	}{
 		{name: "valid archive"},
 		{name: "wrong target", wrongTarget: true, detail: "Native archive metadata or target does not match."},
@@ -112,6 +127,30 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 						name: fmt.Sprintf("dist-hosted/extra-%04d.txt", i), body: "x", mode: 0644})
 				}
 			}},
+		// Native rejects_truncated_archive_after_checksum_verification,
+		// rejects_compressed_archive_above_the_bound_before_checksum,
+		// rejects_expanded_archive_above_the_bound_before_tar_parsing,
+		// malformed_manifest_is_rejected_without_touching_archive_or_extracting,
+		// cross_product_archives_are_rejected_before_creating_installation_prefix
+		// and manifest_selection_rejects_cross_product_claims_and_duplicate_candidates.
+		{name: "truncated after checksum", decoderText: true,
+			archive: func(compressed []byte) []byte { return compressed[:len(compressed)-16] }},
+		{name: "compressed bound", detail: "File exceeds the input bound.", fileOnly: true, early: true,
+			archive: func([]byte) []byte { return make([]byte, 64<<20+1) }},
+		{name: "expanded bound", detail: "Native archive expansion exceeds its bound.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) {
+				(*entries)[7].body = strings.Repeat("\x00", 128<<20+1)
+			}},
+		{name: "malformed manifest", decoderText: true, early: true, rawManifest: `{"artifacts":`},
+		{name: "another product's release", detail: "Native archive must belong to exactly one TMT release.", early: true,
+			manifest: func(document map[string]any, _ string) {
+				document["releases"].([]map[string]any)[0]["app_name"] = "tmt-ops"
+			}},
+		{name: "two releases claim the archive", detail: "Native archive must belong to exactly one TMT release.", early: true,
+			manifest: func(document map[string]any, archiveName string) {
+				document["releases"] = append(document["releases"].([]map[string]any),
+					map[string]any{"app_name": binary, "app_version": "9.9.9", "artifacts": []string{archiveName}})
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			world := t.TempDir()
@@ -120,6 +159,9 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 				tc.mutate(&entries, &assets)
 			}
 			compressed := writeExtensionArchiveFixture(t, root, entries)
+			if tc.archive != nil {
+				compressed = tc.archive(compressed)
+			}
 			archiveName := root + ".tar.gz"
 			archive := filepath.Join(world, archiveName)
 			payload := archive
@@ -144,32 +186,44 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			for _, path := range assets {
 				assetPaths = append(assetPaths, map[string]string{"path": path})
 			}
-			body, err := json.Marshal(map[string]any{
+			document := map[string]any{
 				"artifacts": map[string]any{archiveName: map[string]any{
 					"kind": "executable-zip", "name": archiveName, "target_triples": []string{manifestTarget},
 					"checksums": map[string]string{"sha256": digest}, "assets": assetPaths,
 				}},
 				"releases": []map[string]any{{"app_name": binary, "app_version": version, "artifacts": []string{archiveName}}},
-			})
+			}
+			if tc.manifest != nil {
+				tc.manifest(document, archiveName)
+			}
+			body, err := json.Marshal(document)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.rawManifest != "" {
+				body = []byte(tc.rawManifest)
+			}
+			refused := tc.detail != "" || tc.decoderText
+			// A decoder-worded refusal is any refusal; the rest are exact.
+			refusal := func(err error) bool {
+				return err != nil && (tc.decoderText || err.Error() == tc.detail)
 			}
 			manifest := filepath.Join(world, "dist-manifest.json")
 			if err := os.WriteFile(manifest, body, 0600); err != nil {
 				t.Fatal(err)
 			}
 			got, err := verifyLocalExtensionArchive(product, manifest, archive, target)
-			if tc.detail == "" {
+			if !refused {
 				if err != nil || got.name != archiveName || got.version != version || got.target != target ||
 					got.digest != digest || got.requiresCLI != ">=0.0.1" || len(got.files) != len(healthy)-1 ||
 					!got.files[binary].executable || string(got.files[binary].body) != healthy[0].body ||
 					got.files["dist-hosted/index.html"].executable || len(got.files["dist-hosted/index.html"].body) != 0 {
 					t.Fatalf("invalid verified metadata or payload: %+v (%v)", got, err)
 				}
-			} else if err == nil || err.Error() != tc.detail || got.files != nil {
+			} else if !refusal(err) || got.files != nil {
 				t.Fatalf("verification = %+v (%v), want %q", got, err, tc.detail)
 			}
-			if !tc.linkedInput {
+			if !tc.linkedInput && !tc.fileOnly {
 				provenance := release.NativeReleaseEvidence{Channel: release.NativeAlpha, Version: version, ArchiveName: archiveName,
 					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(compressed)), Target: target, ReleaseID: 42,
 					ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
@@ -181,12 +235,12 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					return provenance, checks.Verify(provenance, body, compressed)
 				}
 				published, err := acquirePublishedExtension(t.Context(), acquire, product, release.NativeAlpha, version, target, nil, nil)
-				if tc.detail == "" {
+				if !refused {
 					got.provenance = &provenance
 					if err != nil || !reflect.DeepEqual(published, got) {
 						t.Fatalf("published payload = %+v (%v)", published, err)
 					}
-				} else if err == nil || err.Error() != tc.detail || published.files != nil || published.provenance != nil {
+				} else if !refusal(err) || published.files != nil || published.provenance != nil {
 					t.Fatalf("published refusal returned evidence or payload: %+v (%v)", published, err)
 				}
 			}
@@ -200,8 +254,8 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			goPrefix := filepath.Join(world, "go-prefix")
 			if !flavor.Trial {
 				result, installErr := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3", nil)
-				if tc.detail != "" {
-					if installErr == nil || installErr.Error() != tc.detail {
+				if refused {
+					if !refusal(installErr) {
 						t.Fatalf("installation error = %v, want %q", installErr, tc.detail)
 					}
 					if _, err := os.Lstat(goPrefix); !os.IsNotExist(err) {
@@ -220,14 +274,14 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 				}
 			}
 			var replacementPrefix string
-			if tc.detail == "" && !flavor.Trial {
+			if !refused && !flavor.Trial {
 				t.Run("Go replacement retains its exact predecessor", func(t *testing.T) {
 					replacementPrefix = checkGoExtensionReplacement(t, world, product, binary, archive, manifest)
 				})
 			}
 
 			var goRepair map[string]any
-			if tc.detail == "" && !flavor.Trial {
+			if !refused && !flavor.Trial {
 				t.Run("Go local archive repair", func(t *testing.T) {
 					repairPrefix := filepath.Join(t.TempDir(), "repair-prefix")
 					run := func(archive, manifest string, repairing bool) (localRepairProbeResult, error) {
@@ -258,7 +312,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if tc.detail == "" {
+				if !refused {
 					if result.ExitCode != 0 {
 						t.Fatalf("native fixture failed: %d %s %s", result.ExitCode, result.Stdout, result.Stderr)
 					}
@@ -313,14 +367,18 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 						checkPairedLocalExtensionReplay(t, nativeInstall, prefix, goPrefix, product, binary, archive, manifest)
 					})
 				} else {
-					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) {
+					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) ||
+						!bytes.Contains(result.Stdout, []byte(`"error"`)) {
 						t.Fatalf("native exit %d, want %q: %s %s", result.ExitCode, tc.detail, result.Stdout, result.Stderr)
+					}
+					if _, err := os.Lstat(prefix); tc.early && !os.IsNotExist(err) {
+						t.Fatalf("native provisioned a prefix for an archive refused before processing (%v)", err)
 					}
 					if _, err := os.Lstat(filepath.Join(prefix, "bin", binary)); !os.IsNotExist(err) {
 						t.Fatalf("rejected native archive published a command (%v)", err)
 					}
 				}
-			} else if tc.detail == "" && !flavor.Trial {
+			} else if !refused && !flavor.Trial {
 				t.Run("same-release replay", func(t *testing.T) {
 					checkPairedLocalExtensionReplay(t, ports.ProcessSpec{Dir: world}, "", goPrefix, product, binary, archive, manifest)
 				})

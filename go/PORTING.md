@@ -6416,18 +6416,33 @@ paired row or a port closes it.
   - [ ] Digest API: no pair found for `digest.policy.set`, `digest.policy.clear`
     (`adapters/src/api/digest.rs:189`), `digest.policy.show`,
     `digest.stats.show` (`:216`) or `digest.checklist.history` (`:262`).
-  - [ ] Install progress screen: `cli/src/native_progress.rs:182` frames are
-    covered by Go-only tests (`cli/extension_upgrade_parent_test.go`); only the
-    plan is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`).
-  - [ ] `adapters/src/native_install/artifact.rs:36`: archive validation is
-    paired (`TestLocalExtensionArchiveMatchesNativeValidation`, 18 rows: the
-    first 11 plus missing, empty and non-executable required files,
-    set-user-ID, executable metadata, duplicate directory and the entry
-    bound). Still without a both-arm row: a truncated archive after the
-    checksum, the compressed (64 MiB) and expanded (128 MiB) bounds, a
-    malformed manifest, a cross-product archive and manifest selection
-    (`select` :136); the download path (`acquire_candidate` :319) rests on
-    the install TypeScript rows.
+  - [x] Install progress screen: `cli/src/native_progress.rs:182` frames are
+    covered by Go-only tests (`cli/upgrade_progress_test.go`,
+    `cli/extension_upgrade_progress_test.go`,
+    `cli/extension_upgrade_parent_test.go`) with native's snapshots as
+    provenance, and stay so: native draws the screen only in `tmt upgrade`
+    and guided setup, which fetch from the public release URLs, so no
+    both-arm frame pair is possible without the network. That covers
+    `observed_install_and_upgrade_share_bounded_plain_frames`, the decoder
+    cases and the terminal cases (cursor hidden and restored, ticker, short
+    PTY compaction, output above running blocks, closed screen). The plan
+    is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`), and
+    the plain output of a local `extension install`, which draws no
+    progress on either arm, by
+    `TestLocalExtensionInstallPlainOutputMatchesNative`.
+  - [x] `adapters/src/native_install/artifact.rs:36`: archive validation is
+    paired (`TestLocalExtensionArchiveMatchesNativeValidation`, 24 rows): the
+    first 11; missing, empty and non-executable required files, set-user-ID,
+    executable metadata, duplicate directory and the entry bound; a
+    truncated archive after the checksum and a malformed manifest (decoder
+    wording differs by runtime, so the refusal and its effects are compared,
+    not the text); the compressed (64 MiB) and expanded (128 MiB) bounds;
+    another product's release and two releases claiming the archive. Rows
+    refused before archive processing also require that native created no
+    prefix. Not paired: manifest `select` (:136) without `--archive`, and
+    the download path (`acquire_candidate` :319): native's release source
+    is the public URLs in `native_install/online.rs` with no private seam,
+    so it rests on the install TypeScript rows.
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);
