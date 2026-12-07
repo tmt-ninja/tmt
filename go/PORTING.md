@@ -3666,17 +3666,58 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - The rename, compaction and integration workers run whenever the upgrade
     has not failed, also when an interrupt arrives during them
     (`native_upgrade_command.rs::finish`); the extension phase reports it.
-  - [ ] Port native's upgrade account (`summary.rs` and
-    `native_upgrade_command.rs::publish_products_with_hints`): Go's
-    `upgrade_report.go` is an earlier layout. JSON: the `guidance` key, the
-    pin-kept sentence and suggestion on a failure, `cause` only for
-    NATIVE_UPGRADE_FAILED, the `releaseUrl` rules per product. Human: one
-    table of every component that is not current, a failed extension as an
-    error line, "Up to date" listing every current component, the summary
-    line and its mark, and the required and optional `Next:` lines (go-4).
-  - [ ] Line-by-line read of `preview.rs`, `summary.rs`, `complete.rs`,
-    `integrations.rs`, `rename.rs`, `compaction.rs` and `database.rs` against
-    the Go files, one report per module (go-4).
+  - The upgrade account is native's (`summary.rs`, `integrations.rs`
+    `write_setup` and `native_upgrade_command.rs::publish_products_with_hints`),
+    owned by `upgrade_report.go` alone. JSON: the `guidance` key beside a
+    report; a failure told with a report says that the pin is kept and names
+    its retry as `suggestion`; `cause` only for NATIVE_UPGRADE_FAILED;
+    `releaseUrl` on the changed CLI and on every changed extension row (pull
+    request for a PR channel, the release list for a build version, else the
+    product's tag). Human: the integration and provider-setup tables first,
+    one table of every component that is not current, a failed extension as
+    an error line, one "Up to date" line, the summary line and its mark, one
+    `Next:` list (required, then optional, each said once), and the PATH
+    warning and the failure on stderr after the account whatever the status.
+    Proof and its limit: native's release source has no test seam
+    (`release_http.rs`), so a native arm never completes an activation under
+    test. `TestUpgradeAccountMatchesNativeSummaryText` gives Go the product
+    rows of native's own `summary/tests.rs` cases and expects their text
+    (file:line beside each row); the pinned upgrade, which asks no server, is
+    compared whole on both arms, human and JSON
+    (`TestPinnedUpgradeRetiredSquadHintMatchesNative`).
+  - An activated executable without whole-plan support whose older plan
+    cannot be read, or names other targets, reports native's rows
+    (`complete.rs:99-123`, `extensions.rs:85-93`): one failed `extensions`
+    row, every offer left waiting with the missing-item sentence. Go rows
+    only (`TestRevalidateCompleteExtensionChildPlan`), for the same seam limit.
+  - Read line by line against Go on 12-07 (base dea4487b03): `preview.rs`,
+    `summary.rs`, `complete.rs`, `integrations.rs`, `rename.rs`,
+    `compaction.rs`, `database.rs`, `extensions.rs` and the plan type
+    (`extension_install_command/upgrade_all.rs`, `upgrade_all/protocol.rs`,
+    `upgrade_all/complete.rs`). The two code findings are the two bullets
+    above; the whole-plan apply order is CLI-41f.
+  - [ ] Divergence for the final gap review (Ben decides): Go escapes control
+    characters in a provider hint shown in the upgrade chooser; native prints
+    the label as it is (`upgrade_preview.go` `reviewUpgradeOffers`).
+  - [ ] Divergence for the final gap review (Ben decides): Go also stops on
+    an interrupt between preview steps; native checks only at its own
+    checkpoints.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: before the whole-plan probe Go inspects the activated executable
+    and requires its prefix to be the approved one
+    (`extension_upgrade_parent.go` `finishCompleteExtensionUpgrade`).
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go confirms the activated release is still the active one after
+    the probe and before every child (`ConfirmActive`).
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: every stderr byte of the applying child must belong to a
+    progress record; native only requires a complete record stream.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go bounds the nesting depth of the apply report as it does the
+    plan's.
+  - [ ] Divergence for the final gap review (Ben decides): Go ends the
+    read-only planning probe on an interrupt; native finishes planning first
+    (`extensions.rs:216-219`, `:249` pass no interrupt).
 - [x] `CLI-39` Compose `uninstall` with go-4.
   Uninstall plans and removes, in native's order, TMT's provider hooks
   (native setup::removal: the recorded and each hook driver's settings file,
@@ -3867,6 +3908,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
   Reuse CLI-48c's authenticated candidate and receipt verification. Native
   `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
+- [ ] `CLI-41f`. Whole-plan apply order (go-4, to scope after CLI-38).
+  Native `upgrade_all/complete.rs::run` defers the single Remote restart
+  until every item is applied, adds its hint to the Remote row then, and
+  holds Colab until Remote settles; Go restarts Remote inside its own step
+  (`extension_upgrade_complete.go` `applyCompleteExtensionUpgradePlan`).
+  Order: the deferred restart and the Colab hold first, concurrent downloads
+  of every item (installed upgrades and missing installs) second. Read
+  `list_upgrade.rs` and `setup::apply_at` so the codes inside a failed
+  install row are checked against native; they are not yet.
 - [x] `CLI-41b`. Standalone extension admission and presentation.
   Slice 1 resolves the prefix before install and upgrade consent using the
   existing prefix owner. Upgrade mirrors native `installed` with lstat of

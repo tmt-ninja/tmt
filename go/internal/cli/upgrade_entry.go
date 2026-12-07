@@ -87,7 +87,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 	screen := app.upgradeScreen(invocation, stdout, stderr)
 	human := app.caller.mayPromptUpgrade(ctx, screen.interaction, os.Getpid())
-	report := upgradeReport{launcher: current.Launcher(), state: current.State(), before: current.State().Version, skippedPinned: selection.SkippedPinned}
+	report := upgradeReport{
+		launcher: current.Launcher(), state: current.State(), skippedPinned: selection.SkippedPinned,
+		before: installedUpgradeVersions(current.Prefix(), current.State().Version),
+		repeat: upgradeRepeatCommand(invocation, channel, exact),
+	}
 
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
@@ -115,7 +119,8 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			report.recordCompleteUpgrade(finishCompleteExtensionUpgrade(ctx, runner, env, current.Executable(), current.Prefix(), plan, consent, stdout, stderr, invocation.json))
 			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 
 	source := app.upgradeSource
@@ -164,7 +169,8 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 			}
 			report.retiredSquadHint = retiredSquadUpgradeHint(current.Prefix())
 		}
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 	if next.Version != metadata.Version {
 		return finish(nil, current.Executable())
@@ -197,7 +203,8 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		}
 		failed := failedUpgrade(err)
 		report.failure, report.exitStatus = failed.failure, failed.exitStatus
-		return publish(stdout, stderr, report, invocation.json)
+		report.readGuidance(ctx, current.Prefix())
+		return report.publish(stdout, stderr, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
 }
@@ -259,7 +266,7 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 	if !flavor.NativeCompatible {
 		if ctx.Err() != nil {
 			progress.settle(true, false)
-			r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: "Binary installation completed; upgrade was interrupted.", Cause: ctx.Err().Error()}
+			r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: "Binary installation completed; upgrade was interrupted."}
 			r.exitStatus = 130
 		} else if r.changed {
 			progress.settle(false, false)
@@ -277,7 +284,7 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 		if r.skills != nil {
 			message = "Native binary installation completed; update was interrupted during managed skill refresh. Inspect the skill report."
 		}
-		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message, Cause: ctx.Err().Error()}
+		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message}
 		r.exitStatus = 130
 		return
 	}

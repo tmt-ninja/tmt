@@ -34,7 +34,7 @@ func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	pane := "Pane option cutover: 1 converted, 0 left unchanged"
 	picker := "Picker advice."
 	squad := "Retired Squad advice."
-	report := upgradeReport{state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
+	report := upgradeReport{launcher: "/prefix/bin/tmt", state: release.NativeInstalledVersion{Version: "1.2.3"}, formerPrefixHint: hint,
 		paneRenameHints: []string{pane}, pickerHint: picker, retiredSquadHint: squad,
 		databaseRename: &upgradeRenameReport{Status: "in-use"}, databaseCompaction: &upgradeCompactionReport{Status: "in-use"}}
 	body, err := json.Marshal(report.JSON())
@@ -74,7 +74,10 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var nativeHint, nativeHuman string
+	// The whole pinned account is compared too: a pinned upgrade asks no
+	// server, so it is the one completed upgrade both arms can run (CLI-38).
+	var nativeHint, nativeHuman, nativeAccount string
+	var nativeDocument any
 	for _, binary := range []struct {
 		name  string
 		bytes []byte
@@ -109,9 +112,10 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 				}
 				return string(result.Stdout)
 			}
+			var raw string
 			readHint := func() string {
 				t.Helper()
-				raw := run("upgrade", "--json")
+				raw = run("upgrade", "--json")
 				var doc struct {
 					SkippedPinned    bool
 					RetiredSquadHint string
@@ -149,10 +153,19 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 			}
 			hint = strings.ReplaceAll(hint, prefix, "<prefix>")
 			line = strings.ReplaceAll(line, prefix, "<prefix>")
+			account := strings.ReplaceAll(human, prefix, "<prefix>")
+			var document any
+			if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, prefix, "<prefix>")), &document); err != nil {
+				t.Fatal(err)
+			}
 			if binary.name == "Rust" {
-				nativeHint, nativeHuman = hint, line
+				nativeHint, nativeHuman, nativeAccount, nativeDocument = hint, line, account, document
 			} else if hint != nativeHint || line != nativeHuman {
 				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
+			} else if account != nativeAccount {
+				t.Fatalf("pinned account differs\nGo:\n%s\nnative:\n%s", account, nativeAccount)
+			} else if !reflect.DeepEqual(document, nativeDocument) {
+				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%v", raw, nativeDocument)
 			}
 		})
 	}
@@ -528,7 +541,7 @@ func TestUpgradeCompactionUsesExactActivatedExecutableAndAdvisoryReport(t *testi
 			if tc.status == "compacted" && (result.BytesBefore == nil || result.BytesAfter == nil || *result.BytesBefore != 40 || *result.BytesAfter != 8) {
 				t.Fatalf("worker counts = %+v", result)
 			}
-			report := upgradeReport{databaseCompaction: result}
+			report := upgradeReport{launcher: "/prefix/bin/tmt", databaseCompaction: result}
 			doc := report.JSON().(upgradeReportDocument)
 			if report.ExitStatus() != 0 || doc.DatabaseCompaction != result || doc.Error != nil {
 				t.Fatalf("worker outcome was not advisory: %v", doc)
