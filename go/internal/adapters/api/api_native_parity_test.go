@@ -738,10 +738,13 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 				t.Fatalf("settle %s = %s", outcome, settled.stdout)
 			}
 		}
-		mask := regexp.MustCompile(`"(settledAtMs|settlementSequence|throughSequence|nextAfter)":\d+`)
+		// Masked: what each runtime's world makes for itself. observedAtMs and
+		// settledAtMs are wall-clock reads, the sequences depend on them, and
+		// the first checklist id is random per world.
+		mask := regexp.MustCompile(`"(observedAtMs|settledAtMs|settlementSequence|throughSequence|nextAfter)":\d+`)
 		var trace []string
 		record := func(label string, result apiResult) {
-			text := strings.NewReplacer(receiver, "<receiver>", sender, "<sender>").Replace(string(result.stdout))
+			text := strings.NewReplacer(receiver, "<receiver>", sender, "<sender>", checklistID, "<first>").Replace(string(result.stdout))
 			trace = append(trace, fmt.Sprintf("%s -> %d %s", label, result.status, mask.ReplaceAllString(text, `"$1":0`)))
 		}
 		after, pages := any(0), 0
