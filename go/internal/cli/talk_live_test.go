@@ -470,6 +470,15 @@ func (s plainClaudeInputStore) ReadResume(core.IdentityID) (*core.ResumeSnapshot
 }
 
 func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
+	for _, preferred := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(preferred), func(t *testing.T) { testPlainLaunchInput(t, preferred) })
+	}
+}
+
+// testPlainLaunchInput: native host/driver.rs send verifies the recorded
+// runtime, not its process name, for a plain Claude and a plain Codex alike
+// (codex-channel.e2e :589 after an exec renamed the launched child).
+func testPlainLaunchInput(t *testing.T, preferred core.DriverName) {
 	identity := core.Identity{ID: "identity", Name: "Fixture", CanonicalName: "fixture"}
 	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/test/private", PID: 9, StartTime: "1700000000"}
 	pane := ports.PaneRef{Server: server.Socket, PaneID: "%1"}
@@ -483,7 +492,9 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 	for _, tc := range []struct {
 		name, screen, code                      string
 		channel, verified, changed, passthrough bool
+		noChannel                               bool
 	}{
+		{name: "no channel preference", verified: true, noChannel: true, code: map[core.DriverName]string{core.DriverClaude: "DELIVERY_PREPARATION_FAILED"}[preferred]},
 		{name: "verified plain child accepts host input", verified: true},
 		// Native tmux host send reads no screen (host/driver.rs:293-325): a
 		// visible approval prompt still receives input. Only an external
@@ -502,7 +513,7 @@ func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
 			}
 			app := application{
 				store: plainClaudeInputStore{snapshot: core.ResumeSnapshot{Identity: identity, PriorBinding: &current,
-					PreferredDriver: new(core.DriverClaude), PreferredChannel: &tc.channel}},
+					PreferredDriver: &preferred, PreferredChannel: map[bool]*bool{false: &tc.channel, true: nil}[tc.noChannel]}},
 				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil }},
 				live: liveTalkHost{
 					launchChild: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error) {
