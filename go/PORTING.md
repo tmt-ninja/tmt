@@ -2057,6 +2057,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   talks pairs, terminal member, every --identity form), which native
   resolves by name without a pane. `profile-binding.e2e.test.ts` :139 is
   selected; unit `TestImplicitCallerReconcilesItsPaneBeforeTheCommand`.
+  Implicit external caller (native caller_context::host, Host::for_caller
+  with the approved drivers): `observeImplicitCaller` serves
+  callerSelector.observe (identity selection, talk sender, terminal
+  sender). With an approved host's locator, the nearest verified pane wins
+  and is observed through that host; doubt or a nearer tmux pane keeps
+  tmux; a cleanup failure is an error. Pair
+  `TestImplicitExternalCallerAttributesSenderMatchesNative` (unmarked pane
+  anonymous; bound pane attributes whoami and talk); `check-routing.e2e.test.ts`
+  :381 is selected.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.

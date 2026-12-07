@@ -36,6 +36,9 @@ type callerSelector struct {
 	// (server identity, then one scoped list-panes); probe stays the
 	// recorded-binding probe. A selector without one observes with probe.
 	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// external observes an implicit caller in an approved external host's
+	// pane (observeImplicitCaller); handled is false when tmux owns it.
+	external func(context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool)
 }
 
 func newTmuxClient() (tmux.Client, error) {
@@ -120,6 +123,11 @@ type callerClaim struct {
 }
 
 func (s callerSelector) observe(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure) {
+	if s.external != nil {
+		if claim, probe, failure, handled := s.external(ctx); handled {
+			return claim, probe, failure
+		}
+	}
 	claim, probe, failure, _ := s.observeCaller(ctx)
 	return claim, probe, failure
 }

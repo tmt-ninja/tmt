@@ -1041,6 +1041,7 @@ jobs:
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
                   ("test/e2e/profile-binding.e2e.test.ts", "does not mutate profiles when caller metadata no longer verifies"),
+                  ("test/e2e/check-routing.e2e.test.ts", "checks and sends by name after the caller tmux context is removed"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
