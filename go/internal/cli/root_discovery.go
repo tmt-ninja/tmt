@@ -63,14 +63,3 @@ func rootDiscoveryFailure(path []string, failure *output.Failure) *output.Failur
 	}
 	return failure
 }
-
-// rootDiscoverySilentStatus is the status of a hidden worker whose native
-// discover() failure is silent.
-func rootDiscoverySilentStatus(path []string) int {
-	if path[0] == "__consumption-sample" {
-		// consumption_sample_command.rs:105-107: silent, status 1.
-		return 1
-	}
-	// allowance_command.rs:17-20: every failure is silent, status 0.
-	return 0
-}

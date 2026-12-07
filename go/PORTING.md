@@ -4568,10 +4568,17 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   reply and result, notes, role and preamble, tick, orch, room (dispatch
   passes it through), storage and mcp. Every other command passes through
   native's INTERNAL_ERROR text. `__allowance` (status 0) and
-  `__consumption-sample` (status 1) stay silent. go-3's
+  `__consumption-sample` discover at native's points: allowance after the
+  provider lookup (usage_consented, setup/mod.rs:179-182), the sample after
+  its request validates (:112-122, aborting its group); both silent. go-3's
   `clitest.NewDefaultRootWorld` (archtest-limited) runs
   `TestDefaultRootCutoverMatchesNative` over five default-root worlds and
   one refused world per family.
+  - [ ] Open: `tmt api` and `api --session` (api_entry.go) resolve the plain
+    root before decoding. Native api_command.rs:59-89 leaves invalid input
+    and the constant capabilities untouched, then discovers (rename
+    included) at the first nonconstant request and answers
+    Fault::unavailable when it refuses.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the

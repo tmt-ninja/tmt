@@ -109,7 +109,15 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 			}
 			r.setup(t, home)
 			w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
-			res, err := w.Run(t.Context(), executable, world, args...)
+			var stdin []byte
+			if args[0] == "__consumption-sample" {
+				// A valid request, so the worker reaches its discovery
+				// (consumption_sample_command.rs:112-122) instead of
+				// refusing the input.
+				stdin = []byte(`{"identityId":"11111111-1111-4111-8111-111111111111",` +
+					`"bindingId":"22222222-2222-4222-8222-222222222222","ownerPid":1,"ownerStart":"start"}`)
+			}
+			res, err := w.RunInput(t.Context(), executable, world, stdin, args...)
 			if err != nil {
 				t.Fatalf("%s: %v", r.name, err)
 			}

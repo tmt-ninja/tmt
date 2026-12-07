@@ -239,15 +239,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	}
 
-	if invocation.path[0] == "__allowance" || invocation.path[0] == "__consumption-sample" {
-		// Native discovers the root here too (rename refusal included) and
-		// stays silent when it fails.
-		if _, failure := app.callbackRoot(home.Root{}); failure != nil {
-			return rootDiscoverySilentStatus(invocation.path)
-		}
-		if invocation.path[0] == "__allowance" {
-			return app.runAllowance(ctx, invocation.operands[0])
-		}
+	if invocation.path[0] == "__allowance" {
+		return app.runAllowance(ctx, invocation.operands[0])
+	}
+
+	if invocation.path[0] == "__consumption-sample" {
 		return app.runUsageSample(ctx, stdout)
 	}
 

@@ -63,6 +63,11 @@ func (w *DefaultRootWorld) Home() string { return w.home }
 // blocker) and the test process's private tmux namespace: no XDG_*,
 // TMT_HOME or TMT_GO_HOME is inherited or set.
 func (w *DefaultRootWorld) Run(ctx context.Context, executable, dir string, args ...string) (ports.Bounded, error) {
+	return w.RunInput(ctx, executable, dir, nil, args...)
+}
+
+// RunInput is Run with stdin.
+func (w *DefaultRootWorld) RunInput(ctx context.Context, executable, dir string, stdin []byte, args ...string) (ports.Bounded, error) {
 	if !filepath.IsAbs(executable) {
 		return ports.Bounded{}, errors.New("Core test executable must be absolute")
 	}
@@ -83,5 +88,5 @@ func (w *DefaultRootWorld) Run(ctx context.Context, executable, dir string, args
 		}
 	}
 	return (process.Runner{}).Run(ctx, ports.ProcessSpec{Path: executable, Args: args, Dir: dir, Env: env,
-		Timeout: 15 * time.Second, MaxOut: 1 << 20})
+		Stdin: stdin, Timeout: 15 * time.Second, MaxOut: 1 << 20})
 }
