@@ -123,17 +123,22 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		return hookReport{}
 	}
 	var attributed *runtime.CodexDigestHostEvidence
-	if launch == nil && (event.Transition == codex.HookResumed || event.Transition == codex.HookCompacted) &&
+	if launch == nil && (ownerlessSharedCodexStart(event.Transition) || event.Transition == codex.HookCompacted) &&
 		independentCodexLocatorsAbsent(app.caller.lookup) {
 		observer := runtime.Observer{Process: process.Runner{}}
 		host, err := observer.ObserveCodexDigestHost(ctx, os.Getpid())
 		if err != nil {
-			return codexHookReport{}
+			// An independent startup already treats failed attribution as
+			// unhandled, leaving its existing unbound fallback available.
+			if event.Transition != codex.HookStarted {
+				return codexHookReport{}
+			}
+		} else {
+			if host.Kind == runtime.CodexDigestHostShared {
+				return app.runOwnerlessSharedCodexLifecycle(ctx, root, event, host.PID, observer)
+			}
+			attributed = &host
 		}
-		if host.Kind == runtime.CodexDigestHostShared {
-			return app.runOwnerlessSharedCodexLifecycle(ctx, root, event, host.PID, observer)
-		}
-		attributed = &host
 	}
 	if launch == nil && event.Transition == codex.HookCompacted &&
 		(attributed == nil || attributed.Kind == runtime.CodexDigestHostIndependent) {
@@ -151,7 +156,14 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 			return report
 		}
 	}
-	if launch == nil && (event.Transition == codex.HookStarted || event.Transition == codex.HookEnded) {
+	if launch == nil && event.Transition == codex.HookStarted && attributed != nil &&
+		attributed.Kind == runtime.CodexDigestHostIndependent {
+		use := app.independentCodexLifecycle(ctx, root, event)
+		if report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use); handled {
+			return report
+		}
+	}
+	if launch == nil && event.Transition == codex.HookEnded {
 		if report, handled := app.runIndependentCodexLifecycle(ctx, root, event); handled {
 			return report
 		}
@@ -214,6 +226,10 @@ func (app application) withAttributedIndependentCodex(ctx context.Context, root 
 	return app.withIndependentTmuxHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use)
 }
 
+func ownerlessSharedCodexStart(transition codex.HookTransition) bool {
+	return transition == codex.HookStarted || transition == codex.HookCleared || transition == codex.HookResumed
+}
+
 // runOwnerlessSharedCodexLifecycle resolves the stored thread before looking
 // up its pane. The app-server's own pane supplies neither binding nor badge.
 func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook,
@@ -271,15 +287,17 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	switch {
 	case compacted && current.Selected.Mode == core.ResumeRuntimeShared && state.RuntimeState == "running":
 		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
-	case event.Transition == codex.HookResumed && current.Selected.Mode == core.ResumeRuntimeShared && shared == *state.Runtime:
-		proposed = proposeSameProcessSharedCodexResume(&write, shared)
-	case event.Transition == codex.HookResumed && current.Selected.Mode == core.ResumeRuntimeEmbedded && shared != *state.Runtime:
+	case ownerlessSharedCodexStart(event.Transition) && current.Selected.Mode == core.ResumeRuntimeShared && shared == *state.Runtime:
+		proposed = proposeSameProcessSharedCodexStart(&write, shared, core.LaunchTransition(event.Transition))
+	case ownerlessSharedCodexStart(event.Transition) && shared != *state.Runtime &&
+		(current.Selected.Mode == core.ResumeRuntimeEmbedded ||
+			event.Transition == codex.HookCleared && current.Selected.Mode == core.ResumeRuntimeShared):
 		prior := runtime.Incarnation{PID: int(state.Runtime.PID), Start: state.Runtime.StartIdentity}
 		observation, err := observer.Observe(ctx, prior.PID)
 		if err != nil {
 			return codexHookReport{}
 		}
-		proposed = proposeSharedCodexResume(&write, shared, prior, observation)
+		proposed = proposeMovedSharedCodexStart(&write, shared, prior, observation, core.LaunchTransition(event.Transition))
 	}
 	if !proposed && write.Refusal == nil {
 		return codexHookReport{}
@@ -302,16 +320,18 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	return hookReport{context: encodeHookContext(text)}
 }
 
-// Native drivers/codex.rs:199–225 admits after a provider end in Unknown.
-// Otherwise Resume transitions the exact key. A truly Ended runtime cannot
-// be revived and records the starting-event refusal (provider_hook_command.rs:1825–1839).
-func proposeSameProcessSharedCodexResume(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation) bool {
+// Native drivers/codex.rs:199–242 admits Started and starts after a
+// provider end in Unknown. Cleared and Resumed otherwise transition the key.
+func proposeSameProcessSharedCodexStart(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
+	transition core.LaunchTransition,
+) bool {
 	state := write.Expected.Session
+	afterEnd := state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded)
 	var proposed bool
-	if state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded) {
-		write.Next, proposed = state.Admit(shared, &write.ProviderSession, core.LaunchTransitionResumed)
+	if transition == core.LaunchTransitionStarted || afterEnd {
+		write.Next, proposed = state.Admit(shared, &write.ProviderSession, transition)
 	} else {
-		write.Next, proposed = state.Transition(shared, &write.ProviderSession, core.LaunchTransitionResumed, nil)
+		write.Next, proposed = state.Transition(shared, &write.ProviderSession, transition, nil)
 	}
 	if !proposed {
 		reason := ports.StartRefusalAdmissionRefused
@@ -320,10 +340,10 @@ func proposeSameProcessSharedCodexResume(write *ports.IndependentSessionCommit, 
 	return proposed
 }
 
-// A stopped incarnation can resume. Only proved loss of the exact old
-// incarnation permits a different runtime to take its thread.
-func proposeSharedCodexResume(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
-	prior runtime.Incarnation, observation runtime.Observation,
+// Prove the incumbent gone before considering admission of a different
+// runtime. Admit still refuses Cleared (binding/session.rs:476–499).
+func proposeMovedSharedCodexStart(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
+	prior runtime.Incarnation, observation runtime.Observation, transition core.LaunchTransition,
 ) bool {
 	if observation.Match(prior) != runtime.Gone {
 		reason := ports.StartRefusalSharedRuntime
@@ -331,7 +351,11 @@ func proposeSharedCodexResume(write *ports.IndependentSessionCommit, shared core
 		return false
 	}
 	var proposed bool
-	write.Next, proposed = write.Expected.Session.Admit(shared, &write.ProviderSession, core.LaunchTransitionResumed)
+	write.Next, proposed = write.Expected.Session.Admit(shared, &write.ProviderSession, transition)
+	if !proposed {
+		reason := ports.StartRefusalAdmissionRefused
+		write.Refusal = &reason
+	}
 	return proposed
 }
 
