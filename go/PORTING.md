@@ -3208,7 +3208,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   name, and a missing UUID refuses without falling back to that name.
   The timed route pair checks both directions before a once plan pauses them,
   then checks the grant's direction and its exact expiry without advancing
-  the storage cursor.
+  the storage cursor. The retained talks pair pins the count after a
+  resume mark, both live and expired holds, and the unchanged cursor.
   `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into

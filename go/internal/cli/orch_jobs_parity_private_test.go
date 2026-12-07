@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // TestOrchJobsAndReadsMatchNative pins native orch_command job writes and
@@ -112,7 +114,7 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 
 	// Give the selector and timed route cases a current database: the
 	// preview sequence above intentionally ends with a future schema.
-	selectionReads := [][]string{{"<publish digest>"}, {"<check plan selectors>"}, {"<check timed routes>"}}
+	selectionReads := [][]string{{"<publish digest>"}, {"<check plan selectors>"}, {"<check timed routes>"}, {"<check retained talks>"}}
 	results = runOrchParitySteps(t, ctx, runtimes, selectionReads, false, nil)
 	compareOrchParity(t, selectionReads, results)
 }
@@ -364,6 +366,103 @@ func checkOrchTimedRoutes(t *testing.T, ctx context.Context, dbPath, alice, bob 
 		answers = append(answers, strings.TrimSpace(body))
 	}
 	return strings.Join(answers, "\n")
+}
+
+// checkOrchRetainedTalks isolates the CLI read from producer policy timing.
+// Both arms receive the same synthetic requests, holds and resume mark.
+func checkOrchRetainedTalks(t *testing.T, ctx context.Context, root home.Root, alice, bob core.IdentityID, run func(...string) (int, string)) string {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	requests := storage.NewRequestService(store, wallClock{})
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now()
+	resumed := uint64(now.Add(-20 * time.Minute).UnixMilli())
+	type retainedRequest struct {
+		from, to          core.IdentityID
+		prepared, expires time.Time
+		heldState         string
+	}
+	rows := []retainedRequest{
+		{alice, bob, now.Add(-45 * time.Minute), now.Add(time.Minute), ""},
+		{bob, alice, now.Add(-10 * time.Minute), now.Add(time.Minute), ""},
+		{alice, bob, now.Add(-5 * time.Minute), now.Add(-time.Minute), "expired_unsent"},
+		{bob, alice, now.Add(-4 * time.Minute), now.Add(10 * time.Minute), "held"},
+	}
+	ids := make([]core.RequestID, len(rows))
+	for i, row := range rows {
+		serial := fmt.Sprintf("dfbcf185-9cba-4feb-8eda-%012d", i+1)
+		id := core.RequestID("req_" + serial)
+		ids[i] = id
+		if _, err := requests.Enqueue(ctx, core.PrepareRequest{
+			RequestID: id, AttemptID: core.AttemptID(serial), Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &row.from},
+			Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &row.to}, Recipient: &row.to,
+			Message: "Retained talk fixture", ExpiresAtMs: uint64(now.Add(10 * time.Minute).UnixMilli()), RetentionDays: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i, row := range rows {
+		if _, err := tx.ExecContext(ctx, "UPDATE request_attempts SET prepared_at_ms=?,expires_at_ms=? WHERE request_id=?",
+			row.prepared.UnixMilli(), row.expires.UnixMilli(), ids[i]); err != nil {
+			t.Fatal(err)
+		}
+		if row.heldState != "" {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO orchestration_talk_holds(request_id,from_id,to_id,held_ms) VALUES(?,?,?,?)",
+				ids[i], row.from, row.to, row.prepared.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO orchestration_talk_resumes(first_id,second_id,resumed_ms) VALUES(?,?,?)",
+		alice, bob, resumed); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	before := orchParityChangeCursor(t, ctx, db)
+	status, body := run("orch", "talks", "--member", "Alice", "--json")
+	var view orchestration.TalksView
+	if err := json.Unmarshal([]byte(body), &view); status != 0 || err != nil ||
+		len(view.Pairs) != 1 || view.WindowMs != 3_600_000 || view.NextAfter != nil {
+		t.Fatalf("retained talks: exit %d, decode %v, body %s", status, err, body)
+	}
+	pair := view.Pairs[0]
+	if pair.Members[0].IdentityID != alice || pair.Members[1].IdentityID != bob ||
+		pair.Count != 1 || pair.WindowStartMs != resumed || pair.LastAtMs == nil ||
+		*pair.LastAtMs != uint64(rows[3].prepared.UnixMilli()) || pair.State != "held" ||
+		pair.HeldCount != 2 || len(pair.Held) != 2 {
+		t.Fatalf("retained pair did not reflect the resume window and holds: %s", body)
+	}
+	for i, hold := range pair.Held {
+		row := rows[i+2]
+		if hold.RequestID != ids[i+2] || hold.FromID != row.from || hold.ToID != row.to ||
+			hold.State != row.heldState || hold.CreatedAtMs != uint64(row.prepared.UnixMilli()) ||
+			hold.ExpiresAtMs != uint64(row.expires.UnixMilli()) {
+			t.Fatalf("held evidence %d did not match its retained request: %s", i, body)
+		}
+	}
+	if after := orchParityChangeCursor(t, ctx, db); after != before {
+		t.Fatalf("talk reads advanced the change cursor from %d to %d", before, after)
+	}
+	return strings.TrimSpace(body)
 }
 
 func requireOrchReadRefusal(t *testing.T, run func(...string) (int, string), wantStatus int, code string, args ...string) string {
