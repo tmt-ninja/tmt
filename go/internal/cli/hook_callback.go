@@ -127,11 +127,12 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 // Observation evidence: the admitted server, a silent turn-end Err, and the
 // parent's publication deadline for its advisory capture.
 type hookRun struct {
-	report      output.Report
-	workspace   *core.ServerEvidence
-	failed      bool
-	turnEnd     bool
-	publication time.Time
+	report       output.Report
+	workspace    *core.ServerEvidence
+	failed       bool
+	turnEnd      bool
+	publication  time.Time
+	writeFailure *storage.HookWriteFailure
 }
 
 // observeHook is native execute up to its result. A worker (native
@@ -190,7 +191,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	}
 	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
-		turnEnd: hookTurnEnd(provider, body), publication: publication}
+		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	spent := !time.Now().Before(deadline)
@@ -271,11 +272,21 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		app.observeClaudeStop(ctx, root, stop, scope, inv.has("activity-only"))
 		return hookReport{}
 	}
+	// Native provider_hook_command.rs :1538-1552: an approval prompt or a
+	// finished tool is observed as activity, for an activity-only hook too.
+	if activity, decoded := claude.DecodeActivity(body); decoded {
+		var scope *hookCoordinates
+		if ok {
+			scope = &launch
+		}
+		return app.runClaudeActivity(ctx, root, activity, scope)
+	}
 	promptSession := claude.PromptSession(body)
 	prompt := promptSession != ""
 	lifecycle, decoded := claude.DecodeLifecycle(body)
 	// Native observe: a payload no turn, prompt, activity or lifecycle decoder
-	// admits is Err. Activity events stay silent until CLI-29 ports them.
+	// admits is Err. An activity event its decoder does not admit (another
+	// tool's PreToolUse, a subagent's event) stays silent.
 	if !prompt && !decoded && !claude.IsActivityEvent(body) {
 		return app.hookFailed("claude", body, false)
 	}
@@ -290,7 +301,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			}
 			if json.Unmarshal(body, &reported) == nil {
 				if report, handled := app.runIndependentCompaction(ctx, root, core.DriverClaude,
-					core.ResumeRuntimeDefault, lifecycle.Session, reported.Model); handled {
+					core.ResumeRuntimeDefault, lifecycle.Session, reported.Model, nil); handled {
 					return report
 				}
 			}
@@ -300,7 +311,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
 				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
 				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
-					lifecycle.Session, claude.StartupModel(body), &declined), app.hookFailed("claude", body, false))
+					lifecycle.Session, claude.StartupModel(body), &declined, app.hookFailed("claude", body, false)),
+				app.hookFailed("claude", body, false))
 			if handled && !declined {
 				return report
 			}
@@ -419,9 +431,17 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			app.refreshHookPaneBadge(ctx, root, capture.Binding)
 			noteHookWorkspace(ctx, capture.Binding.Server)
 		}
-	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err != nil {
+		return hookReport{}
+	}
+	if debug, _ := app.caller.lookup("TMT_HOOK_DEBUG"); debug == "1" {
+		capture.AdmittedWriteContext = storage.WithHookWritePhase
+	}
+	committed, err := claude.AdmitStartup(ctx, body, capture, observer, store)
+	if err != nil {
+		noteHookWriteFailure(ctx, err)
 		return app.hookFailed("claude", body, false)
-	} else if committed {
+	}
+	if committed {
 		noteHookWorkspace(ctx, capture.Binding.Server)
 		context, available := claudeStartContext(ctx, root, store, capture, lifecycle.Transition == core.LaunchTransitionCompacted)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)
@@ -438,7 +458,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 // exact running key through the writer and both context reads. The provider
 // event, not a prior transition in storage, requests the notes reminder.
 func (app application) runIndependentCompaction(ctx context.Context, root home.Root, driver core.DriverName,
-	mode core.ResumeRuntimeMode, session string, model *string,
+	mode core.ResumeRuntimeMode, session string, model *string, attributed *runtime.CodexDigestHostEvidence,
 ) (output.Report, bool) {
 	var otherHost bool
 	use := func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe,
@@ -482,6 +502,10 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 	observe := app.withIndependentClaude
 	if driver == core.DriverCodex {
 		observe = app.withIndependentCodex
+		if attributed != nil {
+			report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
+			return report, handled && !otherHost
+		}
 	}
 	report, handled := observe(ctx, root, nil, use)
 	return report, handled && !otherHost

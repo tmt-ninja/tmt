@@ -250,6 +250,25 @@ func validateHookSchema(ctx context.Context, conn *sql.Conn) error {
 	return validateHookCatalog(ctx, conn, true)
 }
 
+type hookCatalogPrepareError struct{ cause error }
+
+func (e *hookCatalogPrepareError) Error() string {
+	return "incompatible hook queue schema: " + e.cause.Error()
+}
+func (e *hookCatalogPrepareError) Unwrap() error { return e.cause }
+
+// Native hook_queue.rs:383-388 classifies a validation SELECT prepare
+// failure as unavailable at admission, before any append. Bootstrap and
+// trial's write-time revalidation keep the underlying error.
+func validateOpenHookCatalog(ctx context.Context, conn hookCatalogReader) error {
+	err := validateHookCatalog(ctx, conn, true)
+	var prepare *hookCatalogPrepareError
+	if errors.As(err, &prepare) {
+		return fmt.Errorf("%w: incompatible hook queue schema", ErrHookQueueUnavailable)
+	}
+	return err
+}
+
 func validateHookCatalog(ctx context.Context, conn hookCatalogReader, requireWAL bool) error {
 	var version int
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
@@ -275,7 +294,7 @@ func validateHookCatalog(ctx context.Context, conn hookCatalogReader, requireWAL
 	} {
 		statement, err := conn.PrepareContext(ctx, query)
 		if err != nil {
-			return fmt.Errorf("incompatible hook queue schema: %w", err)
+			return &hookCatalogPrepareError{cause: err}
 		}
 		if err := statement.Close(); err != nil {
 			return err

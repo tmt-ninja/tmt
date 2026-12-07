@@ -22,9 +22,7 @@ func independentCodexLocatorsAbsent(lookup func(string) (string, bool)) bool {
 }
 
 func (app application) withIndependentCodex(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
-	tmuxSocket, _ := app.caller.lookup("TMUX")
-	pane, _ := app.caller.lookup("TMUX_PANE")
-	if tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	observed, err := (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())
@@ -71,6 +69,9 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		starting := event.Transition == codex.HookStarted
+		if starting && refuseIndependentStart(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
+			return codexHookReport{}
+		}
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.
 		if starting && unadmittedHookKey(current) {
@@ -112,12 +113,15 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		}
 		if starting {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, incarnation,
-				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model); handled {
+				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, core.LaunchTransitionStarted); handled {
 				return report
 			}
 		}
 		if event.Transition == codex.HookEnded &&
 			staleIndependentSessionEnd(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session) {
+			return codexHookReport{}
+		}
+		if starting && refusedIndependentAdmission(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
 			return codexHookReport{}
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
@@ -177,6 +181,11 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: stop.Session,
 			Turn: &stop.Turn, Model: model, Continuation: stop.Kind == codex.HookContinuationEnded,
 			Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
+		}
+		// Native observe_turn queues the consented usage follow-up with the
+		// turn end (provider_hook_command.rs:504-507, :537-541).
+		if !stop.Interrupted && codex.UsageConsented(root) {
+			preparation.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
 		}
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {

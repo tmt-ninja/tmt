@@ -363,6 +363,161 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 
 }
 
+func TestManagedClaudeStartupStorageDiagnosticMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
+	t.Run("Go", func(t *testing.T) { checkClaudeStartupStorageDiagnostic(t, ctx, bin, fake, goCore) })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+		t.Run("Native", func(t *testing.T) { checkClaudeStartupStorageDiagnostic(t, ctx, bin, fake, native) })
+	}
+}
+
+func checkClaudeStartupStorageDiagnostic(t *testing.T, ctx context.Context, bin, fake, executable string) {
+	t.Helper()
+	world, fixture := t.TempDir(), t.TempDir()
+	nativeRoot, isolatedRoot := filepath.Join(world, "native"), filepath.Join(world, "go")
+	dataRoot := isolatedRoot
+	if flavor.NativeCompatible {
+		dataRoot = nativeRoot
+	}
+	root := storagetest.Seed(t, dataRoot)
+	server := tmuxtest.Start(t)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitFile := filepath.Join(fixture, "launcher-exit")
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg"),
+		"TMT_HOME="+nativeRoot, "TMT_GO_HOME="+isolatedRoot, "PATH="+bin+":"+clitest.ToolPath,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "TMT_EXECUTABLE="+executable,
+		"TMT_FAKE_CLAUDE="+fixture, "TMT_FAKE_CLAUDE_MODEL=before-model", "TMT_HOOK_DEBUG=0")
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-storage", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || exit 97
+/bin/stty -echo || exit
+"$1" run --save --no-channel Worker claude
+printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"
+IFS= read -r keep
+`, "fixture", executable, fake, exitFile, panePath}, Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(step string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", step)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+		if _, err := os.Stat(exitFile); os.IsNotExist(err) {
+			send("exit")
+		}
+		waitPrivateLaunchSettled(t, exitFile, root)
+	})
+	read := func(stage string) []byte {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(fixture, stage))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return data
+	}
+	read("ready")
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	execSQL := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execSQL("PRAGMA busy_timeout=5000")
+	var identity string
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		err := db.QueryRowContext(ctx, `SELECT i.id FROM bindings b JOIN identities i ON i.id=b.identity_id
+			WHERE i.name='Worker' AND b.runtime_state='running' AND b.runtime_pid IS NOT NULL
+			AND b.launch_owner_pid IS NOT NULL AND b.observed_provider_session_id IS NULL`).Scan(&identity)
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	send("startup")
+	if got := string(read("startup")); !strings.Contains(got, identity) {
+		t.Fatalf("initial admitted startup = %q", got)
+	}
+	snapshot := func() (binding, preference string) {
+		t.Helper()
+		err := db.QueryRowContext(ctx, `SELECT json_array(b.id,b.observed_provider_session_id,b.runtime_state,
+			b.last_transition,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,b.launch_owner_start_identity,
+			b.runtime_start_refusal), json_array(p.remembered_harness,p.runtime_mode,p.provider_session_id,
+			p.driver_state_version,p.driver_state) FROM bindings b JOIN identity_session_preferences p
+			ON p.identity_id=b.identity_id WHERE b.identity_id=?`, identity).Scan(&binding, &preference)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return binding, preference
+	}
+	beforeBinding, beforePreference := snapshot()
+	if !strings.Contains(beforePreference, "before-model") {
+		t.Fatalf("initial model was not recorded: %s", beforePreference)
+	}
+	execSQL(`CREATE TRIGGER deny_fixture_claude_start BEFORE UPDATE OF driver_state ON identity_session_preferences
+		WHEN json_extract(NEW.driver_state,'$.model')='after-model'
+		BEGIN SELECT RAISE(ABORT, 'private fixture denial'); END`)
+	run := func(stage string) (stdout, stderr string) {
+		t.Helper()
+		send(stage)
+		var result struct {
+			Status         int
+			Stdout, Stderr string
+		}
+		if err := json.Unmarshal(read(stage), &result); err != nil || result.Status != 0 {
+			t.Fatalf("%s result = %+v (%v)", stage, result, err)
+		}
+		return result.Stdout, result.Stderr
+	}
+	warning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
+	const packet = "tmt: hook storage failure session-start-transaction - unknown 1811 unspent\n"
+	for _, stage := range []struct{ name, stderr string }{
+		{"startup-debug-denied", packet + warning},
+		{"startup-quiet-denied", warning},
+	} {
+		if stdout, stderr := run(stage.name); stdout != "" || stderr != stage.stderr {
+			t.Fatalf("%s stdout=%q stderr=%q, want only %q", stage.name, stdout, stderr, stage.stderr)
+		}
+		if binding, preference := snapshot(); binding != beforeBinding || preference != beforePreference {
+			t.Fatalf("%s did not roll back the binding and preferences: %s %s", stage.name, binding, preference)
+		}
+	}
+	execSQL("DROP TRIGGER deny_fixture_claude_start")
+	if stdout, stderr := run("startup-debug-success"); !strings.Contains(stdout, identity) || stderr != "" {
+		t.Fatalf("debug success stdout=%q stderr=%q", stdout, stderr)
+	}
+	if binding, preference := snapshot(); binding != beforeBinding || !strings.Contains(preference, "after-model") {
+		t.Fatalf("successful retry did not update only the model: %s %s", binding, preference)
+	}
+}
+
 func TestClaudeAwaitingDigestContinuationMatchesNative(t *testing.T) {
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if !flavor.NativeCompatible || native == "" {

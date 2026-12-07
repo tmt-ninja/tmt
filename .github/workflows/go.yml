@@ -269,8 +269,16 @@ jobs:
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          # pair-skips.py prints what a plain run prints and then lists every
+          # paired test that ended as SKIP: a skipped arm is silent otherwise.
+          # It only reports; the step's status is go test's.
+          set -o pipefail
+          status=0
+          env -u TMUX -u TMUX_PANE go test -json -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./... \
+            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" || status=$?
+          cat "$RUNNER_TEMP/pair-skips.txt" >> "$GITHUB_STEP_SUMMARY" || :
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: pair evidence
         # A passing pair prints nothing without -v, so the rows it logs (tmux
         # command lists, timings, both arms' documents) are missing from a green
@@ -1464,6 +1472,7 @@ jobs:
                   ("test/e2e/request-state.e2e.test.ts", "separates identical pane IDs on two private servers sharing one database"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved claude sessions after admitted compaction and obeys the global toggle"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved codex sessions after admitted compaction and obeys the global toggle"),
+                  ("test/e2e/codex-hooks.e2e.test.ts", "maps independent Codex then shared exact-thread hooks without using the server pane"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "codex other session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude logout session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude prompt_input_exit session end permits same-process turnover"),
@@ -1524,6 +1533,7 @@ jobs:
                   ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
                   ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
                   ("test/e2e/activity-hooks.e2e.test.ts", "a Stop returns while Core is locked and its queued activity commits after release"),
+                  ("test/e2e/activity-hooks.e2e.test.ts", "Claude form hooks record forms that close with waiting and refuse every answer (#6424)"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "requires the hook runtime to exit and be reaped after publishing its report"),
                   ("test/e2e/completion.e2e.test.ts", "bash completes identities and delegates command arguments on real Tab input"),
                   ("test/e2e/completion.e2e.test.ts", "fish completes identities and delegates command arguments on real Tab input"),
@@ -1563,6 +1573,10 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: this completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: name completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: add completes its own session before any hook"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "tmux/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "tmux/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "external/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
               ],
           }
           project = "/workspace/typescript"

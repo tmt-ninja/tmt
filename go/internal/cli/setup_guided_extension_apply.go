@@ -42,12 +42,12 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 func finishGuidedExtensionProduct(root home.Root, userHome, prefix, product string,
 	installed install.LocalExtensionInstallation, skillsCurrent bool,
 ) guidedSetupProductOutcome {
-	payload := orderedCompleteObject{
+	payload := orderedDocument{
 		{"extension", product}, {"installed", true}, {"changed", installed.Changed},
 		{"version", installed.Version}, {"executable", installed.Executable},
 	}
 	if skillsCurrent {
-		return guidedSetupProductOutcome{payload: payload.set("skills", orderedCompleteObject{{"status", "current"}})}
+		return guidedSetupProductOutcome{payload: payload.set("skills", orderedDocument{{"status", "current"}})}
 	}
 	publication, err := publishExtensionSkills(prefix, product, root, userHome, installed, false)
 	if err != nil {
@@ -57,7 +57,7 @@ func finishGuidedExtensionProduct(root home.Root, userHome, prefix, product stri
 	}
 	document := publication.document()
 	if warning := publication.warning; warning != nil {
-		document["warning"] = orderedCompleteObject{{"code", warning.Code}, {"message", warning.Message}}
+		document["warning"] = orderedDocument{{"code", warning.Code}, {"message", warning.Message}}
 	}
 	payload = payload.set("skills", orderCompleteFields(document, "status", "available", "published", "removed", "warning"))
 	if product == "ops" {

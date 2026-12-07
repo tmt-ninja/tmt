@@ -273,6 +273,12 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 			Model: stop.Model, Continuation: stop.Continuation, Final: stop.Final, ObservedAtMs: hookNowMs(),
 			CaptureSelectionFingerprint: selection,
 		}
+		// Native observe_turn queues the consented usage follow-up with the
+		// turn end (provider_hook_command.rs:504-507, :537-541); this path is
+		// never activity-only. Without consent nothing of usage is queued.
+		if claude.UsageConsented(root) {
+			preparation.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
+		}
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)

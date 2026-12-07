@@ -346,14 +346,35 @@ func TestExchangeListenerLifecycleMatchesNative(t *testing.T) {
 		t.Run(arm.name, func(t *testing.T) {
 			for _, scenario := range []string{"late_queue", "interrupt", "retire"} {
 				t.Run(scenario, func(t *testing.T) {
-					testExchangeListenerLifecycle(t, arm.path, lsof, scenario)
+					// The retire case's readiness (the listener holds its
+					// database open) comes before the listener resolves its
+					// name, and nothing it does between the two can be seen
+					// from outside: it only reads. A retirement written in
+					// that window binds it to the same-named replacement. An
+					// attempt whose page positively names the replacement is
+					// that race and runs again in a fresh world; a listener
+					// that follows the name does so on every attempt.
+					const attempts = 3
+					var lost []string
+					for attempt := 1; attempt <= attempts; attempt++ {
+						page := testExchangeListenerLifecycle(t, arm.path, lsof, scenario)
+						if page == "" {
+							return
+						}
+						lost = append(lost, page)
+						t.Logf("readiness race, attempt %d of %d", attempt, attempts)
+					}
+					t.Fatalf("the listener held the replacement identity on all %d attempts:\n%s", attempts, strings.Join(lost, "\n"))
 				})
 			}
 		})
 	}
 }
 
-func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario string) {
+// testExchangeListenerLifecycle runs one scenario in a fresh world. It
+// returns a page only for a retire attempt that lost the readiness race: the
+// listener's own answer naming the replacement identity it resolved.
+func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario string) (lostRace string) {
 	t.Helper()
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -385,6 +406,9 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The same-named identity that takes the retired one's place.
+	replacement := *receiver
+	replacement.ID = "33333333-0000-4000-8000-000000000000"
 	const requestID core.RequestID = "req_listener_fixture"
 	writer := storage.NewRequestService(store, exchangeFixtureClock(now))
 	queue := func() {
@@ -407,8 +431,16 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 		t.Fatal(err)
 	}
 	timeout, debounce := "120s", "120s"
-	if scenario == "late_queue" {
+	switch scenario {
+	case "late_queue":
 		timeout, debounce = "5s", "1ms"
+	case "retire":
+		// No item waits for the retiring identity, so the debounce never
+		// starts and the retirement is answered as with any other value
+		// (TestListenDebounceDoesNotStartWithoutAttention; native listen.rs
+		// hard_deadline_wins_and_empty_attention_does_not_start_debounce).
+		// It lets a listener that resolved the replacement say so below.
+		debounce = "1ms"
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
@@ -439,8 +471,6 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 			t.Fatal(err)
 		}
 	case "retire":
-		replacement := *receiver
-		replacement.ID = "33333333-0000-4000-8000-000000000000"
 		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
 			repo := tx.Identities()
 			stored, err := repo.FindByID(receiver.ID)
@@ -462,7 +492,46 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 	select {
 	case <-done:
 	case <-deadline.C:
-		t.Fatal("listener did not respond to the fixture event within 2 seconds")
+		if scenario != "retire" {
+			cancel()
+			<-done
+			t.Fatalf("listener did not respond to the fixture event within 2 seconds\nstdout: %s\nstderr: %s", &stdout, &stderr)
+		}
+		// Ask the silent listener which identity it holds: one request for
+		// the replacement ends a listener bound to it after its 1 ms
+		// debounce, with a page that names it.
+		_, err := writer.Enqueue(t.Context(), core.PrepareRequest{
+			RequestID: "req_listener_replacement", AttemptID: "a_listener_replacement", Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+			Recipient: &replacement.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &replacement.ID},
+			Message: "private listener probe", ExpiresAtMs: uint64(now + 120000), RetentionDays: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		probe := time.NewTimer(time.Second)
+		defer probe.Stop()
+		answered := true
+		select {
+		case <-done:
+		case <-probe.C:
+			answered = false
+			cancel()
+			<-done
+		}
+		if !answered {
+			t.Fatalf("listener did not answer the retirement within 2 seconds and gave no answer to the probe either\nstdout: %s\nstderr: %s",
+				&stdout, &stderr)
+		}
+		// The listener's own complete answer: exit 0 with a messages page
+		// for the replacement and nothing on stderr.
+		var page listenReport
+		if json.Unmarshal(stdout.Bytes(), &page) == nil && cmd.ProcessState.ExitCode() == 0 && page.Reason == "messages" &&
+			page.IdentityID == replacement.ID && stderr.Len() == 0 {
+			return stdout.String()
+		}
+		t.Fatalf("listener did not answer the retirement within 2 seconds and its answer to the probe does not name the replacement (exit %d)\nstdout: %s\nstderr: %s",
+			cmd.ProcessState.ExitCode(), &stdout, &stderr)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected listener stderr: %s", &stderr)
@@ -481,10 +550,15 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 	if scenario == "interrupt" {
 		wantStatus, wantCode = 1, "INTERRUPTED"
 	}
-	var result struct{ Error struct{ Code string } }
+	var result struct {
+		Error struct{ Code, Message string }
+	}
 	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil ||
 		cmd.ProcessState.ExitCode() != wantStatus || result.Error.Code != wantCode {
 		t.Fatalf("listener result: %v, %v: %s, want %d %s", waitErr, err, &stdout, wantStatus, wantCode)
+	}
+	if scenario == "retire" && result.Error.Message != "The selected identity was retired while listening." {
+		t.Fatalf("retirement message: %s", &stdout)
 	}
 	if scenario == "interrupt" {
 		afterCursor, afterUsage, err := store.ReadChangeCursors(t.Context())
@@ -494,6 +568,27 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 			t.Fatalf("interrupt changed attention: cursors %d/%d to %d/%d, page %+v (%v, %v)",
 				cursor, usage, afterCursor, afterUsage, page, err, readErr)
 		}
+	}
+	return ""
+}
+
+// TestListenDebounceDoesNotStartWithoutAttention pins what lets the retire
+// scenario run with a 1 ms debounce: with no incoming item the debounce
+// never starts, so the listener keeps its poll cadence to the hard timeout
+// (native listen.rs Timing::step :50-75).
+func TestListenDebounceDoesNotStartWithoutAttention(t *testing.T) {
+	timing := listenTiming{timeout: 120 * time.Second, debounce: time.Millisecond}
+	for _, elapsed := range []time.Duration{0, time.Second, 119 * time.Second} {
+		if delay, finished := timing.step(elapsed, 0); finished || delay != 250*time.Millisecond {
+			t.Fatalf("step(%v, no attention) = %v, %t; want 250ms and not finished", elapsed, delay, finished)
+		}
+	}
+	// One item does start it.
+	if _, finished := timing.step(time.Second, 7); finished {
+		t.Fatal("the first sight of an item finished the wait")
+	}
+	if _, finished := timing.step(time.Second+2*time.Millisecond, 7); !finished {
+		t.Fatal("a 1 ms debounce did not finish after the item stayed quiet")
 	}
 }
 

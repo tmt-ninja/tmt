@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -294,6 +296,161 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 	t.Logf("go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
 	if goRows["rm --json"] != nativeRows["rm --json"] {
 		t.Errorf("the refused removal's JSON document differs\n    go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
+	}
+}
+
+// TestExtensionInstallPathsBeforeTheDefaultRootCutover observes the extension
+// installs that take the Core root, in the world of
+// TestAbsentExtensionCommandsBeforeTheDefaultRootCutover: the implicit default
+// root, a former ~/.config/tmux-team holding a database, no current root, an
+// unmanaged executable. Each row is a fresh world per arm, installing from a
+// private archive (no network):
+//
+//   - install --skills: native refuses first (extension_install_command.rs
+//     :339 refuse_split_roots, whose global_dir is ConfigPaths::discover) and
+//     changes nothing;
+//   - install without --skills of a release that has skills: native activates
+//     the release and never discovers the root (skills.rs settle_publication
+//     returns on SkillIntent::Skip before :166);
+//   - remote installed over an older remote: native probes the replaced
+//     release's 'status --json' with the caller's own environment
+//     (post_upgrade.rs capture; no discovery). The fixture release records
+//     the TMT_HOME each arm hands that child.
+//
+// The row is the exit status, both streams, every path under HOME outside
+// the prefix with its mode, and the child's record; the former database must
+// keep its bytes and the current root must not appear. An upgrade's skill
+// refresh needs a published release, so no row here reaches it.
+func TestExtensionInstallPathsBeforeTheDefaultRootCutover(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the managed root move exists only in the merged build")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := realGuidanceSnapshot(realHome)
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported archive target")
+	}
+	const former = "former database bytes\n"
+	const recorder = "#!/bin/sh\nprintf '%s TMT_HOME=%s\\n' \"$*\" \"${TMT_HOME-unset}\" >> \"$HOME/remote-calls\"\nprintf '{\"running\":false,\"lastPort\":null}\\n'\n"
+	commands := []string{"install --skills", "install", "install remote over remote"}
+	digest := regexp.MustCompile(`[0-9a-f]{64}`)
+	run := func(t *testing.T, executable string) map[string]string {
+		t.Helper()
+		rows := map[string]string{}
+		for _, command := range commands {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(world, "home")
+			bin, prefix := filepath.Join(home, "bin"), filepath.Join(home, "prefix")
+			formerRoot := filepath.Join(home, ".config", "tmux-team")
+			for _, dir := range []string{bin, formerRoot} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(formerRoot, "tmt.db"), []byte(former), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
+			release := func(product, version string, tree map[string]string) []string {
+				name := "tmt-" + product + "-" + target + ".tar.gz"
+				manifest, archive := privateExtensionArchive(t, product, name, target, version, "", tree)
+				dir := filepath.Join(world, product+"-"+version)
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				manifestPath, archivePath := filepath.Join(dir, "manifest.json"), filepath.Join(dir, name)
+				for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return []string{"extension", "install", product, "--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath, "--yes"}
+			}
+			skills := map[string]string{"skills/ops-test/SKILL.md": "private bundled skill\n"}
+			var args []string
+			switch command {
+			case "install --skills":
+				args = append(release("ops", "1.2.3-alpha.4", skills), "--skills")
+			case "install":
+				args = release("ops", "1.2.3-alpha.4", skills)
+			default:
+				first, err := w.Run(t.Context(), executable, world, release("remote", "1.2.3-alpha.4", map[string]string{"tmt-remote": recorder})...)
+				if err != nil || first.ExitCode != 0 {
+					t.Fatalf("first remote install: %v, exit %d, stdout %q stderr %q", err, first.ExitCode, first.Stdout, first.Stderr)
+				}
+				args = release("remote", "1.2.3-alpha.5", map[string]string{"tmt-remote": recorder})
+			}
+			res, err := w.Run(t.Context(), executable, world, args...)
+			if err != nil {
+				t.Fatalf("extension %s: %v", command, err)
+			}
+			if body, err := os.ReadFile(filepath.Join(formerRoot, "tmt.db")); err != nil || string(body) != former {
+				t.Errorf("extension %s changed the former database: %q, %v", command, body, err)
+			}
+			if _, err := os.Lstat(filepath.Join(home, ".config", "tmt")); !os.IsNotExist(err) {
+				t.Errorf("extension %s created the current root before the managed move: %v", command, err)
+			}
+			var paths []string
+			if err := filepath.WalkDir(home, func(path string, entry os.DirEntry, err error) error {
+				if err != nil || path == home {
+					return err
+				}
+				info, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				paths = append(paths, fmt.Sprintf("%s %v", strings.TrimPrefix(path, home+string(filepath.Separator)), info.Mode()))
+				if path == prefix {
+					return filepath.SkipDir
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			calls, _ := os.ReadFile(filepath.Join(home, "remote-calls"))
+			mask := strings.NewReplacer(home, "<home>", world, "<world>", executable, "<tmt>", filepath.Base(executable)+" extension", "<tmt> extension")
+			rows[command] = digest.ReplaceAllString(fmt.Sprintf("extension %s -> %d stdout=%q stderr=%q paths=%q child=%q", command, res.ExitCode,
+				mask.Replace(string(res.Stdout)), mask.Replace(string(res.Stderr)), paths, mask.Replace(string(calls))), "<sha256>")
+		}
+		return rows
+	}
+	goExecutable := filepath.Join(t.TempDir(), "tmt")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	goRows := run(t, goExecutable)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, command := range commands {
+		t.Logf("DEFAULT_ROOT_EXTENSION_INSTALL arm=go %s", goRows[command])
+	}
+	// Native's refusal, as the removal's in the row above this test.
+	if want := `extension install --skills -> 1 stdout="" stderr="error: Refusing to move Core data directory <home>/.config/tmux-team to <home>/.config/tmt ` +
+		`from an unmanaged executable: This executable is not a managed native installation. Use its original package manager ` +
+		`(for example brew upgrade tmux-team), or install the official native release into a separate prefix. Do not overwrite ` +
+		`npm/pnpm/brew files.. Run the managed release or set TMT_HOME to an isolated directory\n" ` +
+		`paths=[".config drwx------" ".config/tmux-team drwx------" ".config/tmux-team/tmt.db -rw-------" "bin drwx------"] child=""`; goRows["install --skills"] != want {
+		t.Errorf("go, install --skills before the root cutover\n got: %s\nwant: %s", goRows["install --skills"], want)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	nativeRows := run(t, native)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, command := range commands {
+		t.Logf("DEFAULT_ROOT_EXTENSION_INSTALL arm=native %s", nativeRows[command])
+		if goRows[command] != nativeRows[command] {
+			t.Errorf("extension %s before the root cutover differs\n    go: %s\nnative: %s", command, goRows[command], nativeRows[command])
+		}
 	}
 }
 

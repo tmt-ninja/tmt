@@ -100,6 +100,14 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
+		case "startup-debug-denied", "startup-quiet-denied", "startup-debug-success":
+			debug := "1"
+			if step == "startup-quiet-denied" {
+				debug = "0"
+			}
+			if err := startupDiagnostic(binary, fixture, step, debug); err != nil {
+				return err
+			}
 		case "context-prompt", "context-foreign", "context-ended", "context-after-end":
 			event, key := "UserPromptSubmit", session
 			switch step {
@@ -160,6 +168,28 @@ func run() error {
 		case "exit":
 			return nil
 		default:
+			// "payload <name>" sends, byte for byte, the hook payload a test wrote to
+			// <name>.json in the fixture directory and reports the
+			// callback's exit status and output under <name>.
+			if name, ok := strings.CutPrefix(step, "payload "); ok {
+				if name == "" || name == "." || name == ".." || name != filepath.Base(name) {
+					return fmt.Errorf("payload step needs a plain name: %q", step)
+				}
+				data, err := os.ReadFile(filepath.Join(fixture, name+".json"))
+				if err != nil {
+					return err
+				}
+				// The hook reads the file's own bytes: member order, number
+				// forms and repeated members reach it as the test wrote them.
+				if !json.Valid(data) {
+					return fmt.Errorf("payload %s is not JSON", name)
+				}
+				status, out := probeBytes(binary, data)
+				if err := report(fixture, name, fmt.Appendf(nil, "status=%d output=%q", status, out)); err != nil {
+					return err
+				}
+				continue
+			}
 			// Opt in with TMT_FAKE_CLAUDE_REPLY: a pasted request's
 			// receipt-bound reply command is answered once, through the
 			// pinned runtime under test, and the request is reported.
@@ -276,6 +306,11 @@ func probe(binary string, body map[string]any) (int, string) {
 	if err != nil {
 		return -1, err.Error()
 	}
+	return probeBytes(binary, data)
+}
+
+// probeBytes is probe for a body already encoded.
+func probeBytes(binary string, data []byte) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "__hook", "claude")
@@ -299,6 +334,38 @@ func report(fixture, name string, data []byte) error {
 		return err
 	}
 	return os.Rename(path+".temporary", path)
+}
+
+func startupDiagnostic(binary, fixture, step, debug string) error {
+	body, err := json.Marshal(map[string]string{
+		"hook_event_name": "SessionStart", "source": "startup", "session_id": session, "model": "after-model",
+	})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "__hook", "claude")
+	cmd.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()), "TMT_HOOK_DEBUG="+debug)
+	cmd.Stdin = strings.NewReader(string(body))
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var status int
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return err
+		}
+		status = exit.ExitCode()
+	}
+	data, err := json.Marshal(struct {
+		Status         int
+		Stdout, Stderr string
+	}{status, stdout.String(), stderr.String()})
+	if err != nil {
+		return err
+	}
+	return report(fixture, step, data)
 }
 
 // pastedReply finds "<binary> reply <request> --receipt <receipt>" in a
