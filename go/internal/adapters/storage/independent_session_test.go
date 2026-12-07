@@ -292,6 +292,73 @@ func TestCommitIndependentSessionResumedRetainsSameHarnessModel(t *testing.T) {
 	}
 }
 
+// Native SessionPreferences::remember retains the previous same-harness
+// document across threads. The ownerless after_start keeps its model but
+// records a new observation only when the startup supplies one.
+func TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel(t *testing.T) {
+	const valid = `{"model":"old-model","observed":{"model":"old-model","observedAtMs":1400}}`
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		mode, other, otherMode := core.ResumeRuntimeDefault, core.DriverCodex, core.ResumeRuntimeEmbedded
+		if driver == core.DriverCodex {
+			mode, other, otherMode = core.ResumeRuntimeEmbedded, core.DriverClaude, core.ResumeRuntimeDefault
+		}
+		for _, row := range []struct {
+			name        string
+			priorDriver core.DriverName
+			priorMode   core.ResumeRuntimeMode
+			previous    string
+			reported    *string
+			want        *core.ResumeDriverState
+		}{
+			{"unreported", driver, mode, valid, nil, &core.ResumeDriverState{Version: 1, JSON: `{"model":"old-model"}`}},
+			{"reported", driver, mode, valid, new("new-model"), &core.ResumeDriverState{Version: 5,
+				JSON: `{"model":"new-model","observed":{"model":"new-model","observedAtMs":2700}}`}},
+			{"unreadable", driver, mode, `{"model":"old-model"}`, nil, nil},
+			{"foreign harness", other, otherMode, valid, nil, nil},
+		} {
+			t.Run(string(driver)+"/"+row.name, func(t *testing.T) {
+				parallelStorageFixture(t)
+				store := bindingFixture(t)
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+					(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+					VALUES(?,?,?,?, 'old',5,?)`, binding.IdentityID, row.priorDriver, row.priorDriver, row.priorMode, row.previous)
+				before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				process := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:caller"}
+				next, ok := before.PriorBinding.Session.Admit(process, new("next"), core.LaunchTransitionStarted)
+				if !ok {
+					t.Fatal("no keyless Started proposal")
+				}
+				event := ports.IndependentSessionCommit{
+					Expected: *before.PriorBinding, Fence: before.Fence, Next: next, Driver: driver,
+					Mode: mode, ProviderSession: "next", Model: row.reported, ObservedAtMs: 2700,
+				}
+				stale := event
+				stale.Fence.Digest[0]++
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CommitIndependentSession(stale)
+					requireBindingChange(t, ok, err, false)
+					return nil
+				})
+				if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, before) {
+					t.Fatal("a stale keyless start changed the binding or preferences")
+				}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CommitIndependentSession(event)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+				after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				if !reflect.DeepEqual(after.PriorBinding.Session, next) || after.Selected == nil ||
+					after.Selected.Driver != driver || after.Selected.Mode != mode || after.Selected.ProviderSession != "next" ||
+					!reflect.DeepEqual(after.Selected.State, row.want) {
+					t.Fatalf("Started = %+v, preference = %+v, want state %+v", after.PriorBinding.Session, after.Selected, row.want)
+				}
+			})
+		}
+	}
+}
+
 func TestIndependentCompactionPreservesCountersAndTurn(t *testing.T) {
 	const model = `"model":"gpt-5"`
 	const activity = `"activity":{"session":"sess","pid":42,"start":"birth","state":"idle","turn":null,"sinceMs":1,"lastActivityMs":2}`
