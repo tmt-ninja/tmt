@@ -1214,9 +1214,12 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 	if err != nil {
 		return hookReport{}
 	}
-	if displayed == nil || displayed.Driver != core.DriverAgy || displayed.Session != event.Session {
-		// Native observe_bound_main_event_with checks remembered harness and
-		// session before rendering context, even when the running key matches.
+	// The native pair leaves an admitted launch's diagnostic alone when
+	// the remembered harness belongs to another provider.
+	if displayed != nil && displayed.Driver != core.DriverAgy {
+		return hookReport{}
+	}
+	if displayed == nil || displayed.Session != event.Session {
 		if launch != nil && event.Invocation > 1 {
 			recordAgyMainEventNote(ctx, root, *launch, false)
 		}

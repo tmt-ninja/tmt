@@ -4034,14 +4034,16 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&priorStep, &priorReason, &priorDetail); err != nil {
 		t.Fatal(err)
 	}
+	notCurrent := fmt.Sprintf(`["admitted","input",%q,"stopped:unknown:not_current"]`, reason)
 	for _, test := range []struct {
 		name       string
 		preference string
+		diagnostic string
 	}{
-		{"different session", "provider_session_id='other-session'"},
-		{"different harness", "remembered_harness='claude'"},
+		{"different session", "provider_session_id='other-session'", notCurrent},
 		{"missing session", "remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL," +
-			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL"},
+			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL", notCurrent},
+		{"different harness", "remembered_harness='claude'", `["admitted",null,null,null]`},
 	} {
 		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 		write("UPDATE identity_session_preferences SET " + test.preference)
@@ -4053,9 +4055,8 @@ func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context,
 		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
 			t.Fatal(err)
 		}
-		want := fmt.Sprintf(`["admitted","input",%q,"stopped:unknown:not_current"]`, reason)
-		if diagnostic != want {
-			t.Fatalf("%s: later PreInvocation diagnostic = %s, want %s", test.name, diagnostic, want)
+		if diagnostic != test.diagnostic {
+			t.Errorf("%s: later PreInvocation diagnostic = %s, want %s", test.name, diagnostic, test.diagnostic)
 		}
 		write(`UPDATE identity_session_preferences SET remembered_harness='agy',runtime_mode='default',
 			provider_session_id='agy-fixture-session',driver_state=?,driver_state_version=?,stale_at_ms=?,resume_pending_at_ms=?`,
