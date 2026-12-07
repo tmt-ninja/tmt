@@ -2454,17 +2454,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk differs from native in order and in tmux calls
-  (core-opus, open; to be scoped with core-codex, order first). Error
-  precedence: native settles the recipient (status, then resolution)
-  before it resolves the caller; Go resolves the caller first. Observed
-  in run 47811977815: for an unreachable recipient server native issues
-  3 list-panes and never looks at the caller, Go resolves the caller
-  and then refuses. With both wrong at once (a caller that cannot be
-  resolved and a recipient that cannot be reached) the two may report
-  different errors; that double-fault case needs its own pair. Counts,
-  same run: ready 5 list-panes native, 4 Go; pane gone 6 commands
-  native, 7 Go; unreachable 3 native, 6 Go.
+- [ ] Named talk tmux calls differ from native (core-opus, open; with
+  core-codex, after the evidence step prints the lists). Observed in run
+  47811977815 for a member bound with `add`: ready 5 list-panes native,
+  4 Go; pane gone 6 commands native, 7 Go; unreachable 3 list-panes
+  native, 6 commands Go. Unexplained from source: native's third
+  list-panes for an unreachable server. No design before that read.
+- [x] Named talk settles the recipient before the caller (core-opus).
+  Native order (preparation.rs): the implicit caller's host is selected
+  (:20-24), then the recipient's status and resolution (:53-97), the
+  handoff recheck against what resolution observed (:99-143), the
+  caller's observation and identity (:144-157), room membership
+  (:177-190), the delay. Go did the handoff recheck and the whole caller
+  first, and room membership before the recipient. `talkSenderHost` and
+  `talkObservedOriginator` split the caller at native's seam and talk()
+  follows that order; an offline recipient gives the recheck no observed
+  binding, as native. Pinned by
+  `TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff` and three
+  rows of `TestNamedTalkPreparationMatchesNative` (an unknown sender or a
+  room the recipient is not in, each with an unreachable server; an
+  unknown sender with a healthy recipient, comparing what was written).
+  Not pinned on both arms: a caller refused at host selection together
+  with a refused recipient (it needs a recognized provider ancestor),
+  and the handoff recheck, which has no command-line surface (the driver
+  switch sets it); the latter is unit only. Still Go-first: a recipient
+  name that does not exist is answered before the caller's host is
+  selected.
 - [ ] Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the

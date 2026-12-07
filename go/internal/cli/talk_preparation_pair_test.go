@@ -38,7 +38,12 @@ import (
 //     while the socket file exists and refuses, storing nothing. A change to
 //     absentRecordedServer turns this row equal.
 //
-// The documents of the first three cases are compared across the arms. The
+// Three more rows are about order (native settles the recipient before the
+// sender and before room membership): an unknown sender or a room the
+// recipient is not in, each with the unreachable server, and an unknown
+// sender with a healthy recipient, whose row also carries what was written.
+//
+// The documents of every case but the dead server are compared across the arms. The
 // tmux command lists are logged for each arm and held to the three read-only
 // commands; their exact per-arm lists follow this run (PORTING: named talk
 // tmux calls).
@@ -117,6 +122,10 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			newPane(dead)
 			if stale := bind(dead, "Rook"); stale != gone {
 				t.Fatalf("fixture needs the same pane ID for Quill and Rook: %q, %q", gone, stale)
+			}
+			// A room the recipient is not a member of, for the double-fault row.
+			if made := run(launcher.path, home, caller, "room", "create", "Squad", "--json"); made.ExitCode != 0 {
+				t.Fatalf("room create: %q %q", made.Stdout, made.Stderr)
 			}
 			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
 			if err != nil {
@@ -253,10 +262,30 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			defer restore()
 			before := attempts()
 			rows["server unreachable"] = talk("server unreachable", "Able", "unreachable row", "--detach", "--json")
+			// Two things wrong at once. Native settles the recipient before
+			// it reads the sender (preparation.rs :144-157) or checks room
+			// membership (:177-190), so the unreachable server is what both
+			// arms should report; the rows observe it.
+			rows["unknown sender, server unreachable"] = talk("unknown sender, server unreachable",
+				"Able", "double fault", "--identity", "Nobody", "--detach", "--json")
+			rows["not a room member, server unreachable"] = talk("not a room member, server unreachable",
+				"Able", "double fault", "--room", "Squad", "--detach", "--json")
 			if after := attempts(); after != before {
 				t.Errorf("server unreachable: attempts went from %s to %s", before, after)
 			}
 			restore()
+
+			// A sender that cannot be resolved, a healthy recipient. The
+			// refusal comes after the recipient was reconciled, so the row
+			// carries the state with the document: whether the binding was
+			// touched, and that no attempt was stored.
+			if _, err := db.ExecContext(t.Context(), "UPDATE bindings SET last_verified_at='2100'"); err != nil {
+				t.Fatal(err)
+			}
+			before = attempts()
+			refused := talk("unknown sender, healthy recipient", "Able", "caller refused", "--identity", "Nobody", "--detach", "--json")
+			rows["unknown sender, healthy recipient"] = fmt.Sprintf("%s recipient touched=%t attempts stored=%t",
+				refused, verified("able") != "2100", attempts() != before)
 
 			// Dead server with a stale socket file. The server is this
 			// test's own; its process is proved gone before the file is put
@@ -299,7 +328,8 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					t.Errorf("Go dead server (stored %t):\n%s\nwant\n%s", stored, rows["dead server, stale socket"], want)
 				}
 			}
-			for _, row := range []string{"ready", "pane gone", "server unreachable", "dead server, stale socket"} {
+			for _, row := range []string{"ready", "pane gone", "server unreachable", "unknown sender, server unreachable",
+				"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
 				t.Logf("%s %s: %s", implementation.name, row, rows[row])
 			}
 		})
@@ -308,7 +338,8 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	if !ok {
 		return
 	}
-	for _, row := range []string{"ready", "pane gone", "server unreachable"} {
+	for _, row := range []string{"ready", "pane gone", "server unreachable", "unknown sender, server unreachable",
+		"not a room member, server unreachable", "unknown sender, healthy recipient"} {
 		if documents["Go"][row] != oracle[row] {
 			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])
 		}
