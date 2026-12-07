@@ -2393,7 +2393,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] `CLI-19` Complete unchanged notification and batch parity. CLI uses the exact detached worker, fixed window and real typing observation, the worker-owned frame and joined paste admissions, and the final Digest diversion. Native `delivery/notices.rs::full_reply`, short/hostile/limited bodies, Unicode alignment and joined budget map to `TestReplyNoticeFullDigestBytes`, `TestReplyNoticeQuotesExactDisplayLines`, `TestReplyNoticeTransportBounds`, `TestReplyNoticeBatchAlignsUnicodeColumns` and `TestReplyNoticeBatchKeepsLaterRowsAfterBodyBudget`. Native `host/driver.rs::send` unmanaged input and recorded-runtime refusal map to `TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime`. Named Talk keeps the original queued attempt and acknowledges its retained incoming revision through the exact wake generation. Direct pane attempts keep their original path. `TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal` pins the claim, final read and settlement order. The final Digest, denial, uncertainty, and unsupported-channel fallback match `TestNoticeFinalDigestFoldAndChannelOutcomes`. Unchanged detached callback and offline observer crash recovery cases passed on main-native Rust and nativecompat Go. All seven unchanged batching cases passed on main-native Rust and nativecompat Go, covering coalescing, person bypass, zero-window sends, no uncertain replay, binding replacement, serialized typing deferral and quiet-window reset on actual terminal input. Native log-name bounds map to `TestOnlyGeneratedNoticeLogNamesQualifyForPruning`.
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
   Native `talk_command.rs::deliver` settles an offline acceptance as unavailable after claiming its one-shot wake. Go uses the same wake owner as live named Talk and skips transport even if the pane reappears. `TestOfflineTalkSettlesItsClaimWithoutReadingForTransport` pins the exact generation. The unchanged offline timeout in `session-routing.e2e.test.ts` captured the original Go states `not_attempted/not_attempted` (wake/reply) and now matches native `unavailable/not_attempted`. It also verifies the timeout hint, observer cleanup, unread incoming item and no replay after binding. The offline timeout, detached callback and lost-observer cases passed together on main-native Rust and nativecompat Go in private sockets.
-- [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The remaining keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The pair adds preferred Gemini, ownerless Pi and a preferred Claude refusal, with capture-only and single-delivery assertions. Hosted verification for these rows is pending.
+- [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The preferred Gemini, ownerless Pi and preferred Claude control ran in the nativecompat pair gate 47737349257. Explicit API flush shares this predicate in its preclaim and send-time checks. `TestAPIChecklistFlushLiveMatchesNativeBytes` pairs the explicit API cases separately.
   An exact tmux %id selector uses the valid TMUX socket without requiring
   TMUX_PANE. An absent or empty TMUX allows one read-only default lookup.
   Indexed targets still require a complete locator.
@@ -3633,11 +3633,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `consent_stale_snapshot_and_corrupt_digest_cannot_save`'s roster-only
   case. An unchanged configuration revision does not validate a stale
   approval, the refusal leaves the cursor and plan inventory intact, and
-  renewed consent publishes one exact plan. Remaining paired CLI evidence:
+  renewed consent publishes one exact plan. The CLI paging rows check
   filtered job-list continuation and cursor-scope refusal
   (`orchestration/jobs/read.rs:75-92,163-175`), plus exclusive continuation
   for retained talks and directional routes (`orchestration/talks.rs:53-66,111,210-212`).
-  The Go adapter tests already cover those cursor rules in isolation.
+  Each read and refusal leaves the change cursor intact.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
   Method: each TS case is ported 1:1 as a paired native/Go test named after it
   (`internal/cli/workspace_show_parity_test.go`). The fake tmux tripwire comes
@@ -6234,6 +6234,35 @@ both runtimes after receiving sync was added.
         native call counts, so both become required allowlist cases
         (performance-baseline also needs TMT_PERFORMANCE_BASELINE=1 in the
         typescript-parity job). Area: Core.
+    - Test technique for final gap review: exchange-attention.e2e.test.ts
+      :507, :692 and :757 probe the process leader's native poll wait
+      (exchange_command/listen.rs:212, interrupt.rs:137). Go parks a goroutine,
+      so the leader cannot be required to sit in poll without OS-thread
+      pinning. `TestExchangeListenerLifecycleMatchesNative` checks late queue
+      wake, interrupt without mutation and exact identity retirement on both
+      arms using the owned listener's open private database as readiness.
+      The sender-interrupt row (:545) has the same test-technique limit:
+      :568-574 also requires the process leader to sleep in poll after the
+      durable attempt is queued. Native talk_command/observation.rs:77
+      reaches interrupt.rs:137, while Go talk.go:678-731 uses a timer and
+      context cancellation. The row passed on native and timed out before
+      SIGINT on Go in 47784903310 and 47786165675. It remains unselected;
+      the other three exchange-attention selections passed on both arms.
+    - [ ] Scope startup SIGINT parity for Go `talk` and `send-now`.
+      Native foreground Talk latches SIGINT, lets storage open finish,
+      and keeps any preparation error. If preparation succeeds, it
+      returns exit 1 `INTERRUPTED`, “Interrupted before sending; no message
+      was sent.” (`talk_command.rs`:665–676,797–814 and
+      `talk_command/preparation.rs`:189–208). Native `talk --detach` installs
+      no latch. Go cancels Open and can return exit 1 `REQUEST_STATE_ERROR`,
+      “Could not complete the request operation.”
+      Native Send Now installs no handler. SIGINT during Open takes the
+      default process termination path with no JSON
+      (`main.rs`:685–689 and `send_now_command.rs`:80–104). Go installs a
+      cancelling handler and can return exit 1 `SEND_NOW_ERROR`
+      (`request_dispatch.go`:33–48,103–109,167–173 at 1207j).
+      Owner: core-codex. Scope foreground Talk after the CI candidate
+      lands, then review Send Now's effect boundaries before scoping it.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a
