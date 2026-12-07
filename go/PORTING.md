@@ -2230,7 +2230,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestTalkFailuresUseNativeInspectionForms` pins the literals no
   private fixture reaches as a failure; TS `talk-interruption.test.ts`
   (4 rows) is selected.
-- [ ] Talk preparation refusals (unowned, found by the pair fixture).
+- [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
   Native delivery::status (delivery.rs :340-392) answers NotAgent for a
   present binding with a plain program on every host, and talk refuses
   before storing a request (preparation.rs :62-66, not_agent :468-479).
@@ -2238,6 +2238,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   stored, and an external host's member with plain_program set is sent
   to. `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
+- [ ] Talk socket permission (open). Native Delivery::Transport splits a
+  denied tmux socket off to socket_error (talk_command.rs :249-256,
+  :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
+  such site; `paneRouteFailure` reports it as a staged
+  DELIVERY_PREPARATION_FAILED. Also open: a both-arm tmux pair for paste
+  and submit faults (TS transport-safety :159/:273 and request-state :194
+  assert only code and stage; the whole document is pinned by a unit).
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
