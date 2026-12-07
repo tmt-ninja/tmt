@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const OwnersFile = "skill-owners.json"
@@ -34,9 +37,28 @@ func ValidOwner(owner string) bool {
 // ReadOwners is the bounded native ledger projection shared by inventory and publication.
 func ReadOwners(global string) (map[string]OwnerRecord, error) {
 	path := filepath.Join(global, OwnersFile)
-	data, err := readInventoryIndex(path)
+	// Native read_owners (skill_installation/owned.rs :338-392) keeps a
+	// system error as it is: only an entry that is not a regular file, a
+	// file over the bound and a document of the wrong shape are the invalid
+	// registry.
+	system := func(err error) error {
+		return fmt.Errorf("Could not read skill owner registry %s: %s", path, sys.IOErrorText(err))
+	}
+	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return make(map[string]OwnerRecord), nil
+	}
+	if err != nil {
+		return nil, system(err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("Could not read skill owner registry %s: %w", path, errInvalidOwners)
+	}
+	data, err := readInventoryIndex(path)
+	// An open or read that the system refused; the bound and the regular
+	// file rule are not path errors.
+	if refused := (*fs.PathError)(nil); errors.As(err, &refused) {
+		return nil, system(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("Could not read skill owner registry %s: %w", path, errInvalidOwners)

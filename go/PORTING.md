@@ -7339,8 +7339,20 @@ both runtimes after receiving sync was added.
   EXTENSION_UNINSTALL_FAILED. Unit
   `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes` on the three
   pure helpers; the command itself is not run on a seat's host. The
-  existing `TestExtensionRemoveConsentAndOwnedSkills` holds the question
-  for one root, where both orders agree. Open until a run is green.
+  existing `TestExtensionRemoveConsentAndOwnedSkills` stays hosted (it
+  runs `extension rm`); that its one-root question is the same under both
+  orders is a read of its assertion, not a run. Open until a run is green.
+- [ ] A skill owner registry the system refuses to read (go-4; sweep of
+  `skill_installation/owned.rs`). Native `read_owners` (:338-392) keeps the
+  system error in "Could not read skill owner registry <path>: <error>",
+  e.g. "Not a directory (os error 20)"; only an entry that is not a regular
+  file, a file over 1 MiB and a document of the wrong shape are "Invalid
+  skill owner registry; preserve it for inspection.". Go said the invalid
+  sentence for every failure. Ported in `skills.ReadOwners` (the entry is
+  inspected without following a link first, as native does). Unit
+  `TestReadOwnersKeepsASystemErrorAsNative`. Go-only residue: an entry
+  swapped for a link between the inspection and the open is a system error
+  on Go and is followed by native. Open until a run is green.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
