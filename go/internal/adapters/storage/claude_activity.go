@@ -104,7 +104,8 @@ func HasWaitingClaudeToolSession(ctx context.Context, root home.Root, session st
 	waiting := false
 	err := withCurrentReadOnlyDatabase(ctx, root, "Claude tool activity", callerContextWaitMs, func(r records) error {
 		_, activity, err := readToolActivity(r, core.DriverClaude, session)
-		waiting = activity != nil && activity.State == "waiting"
+		// Native :2499-2506 tests the phase and the activity's own session.
+		waiting = activity != nil && activity.State == "waiting" && activity.Session == session
 		return err
 	})
 	return err == nil && waiting
