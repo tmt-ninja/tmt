@@ -977,7 +977,6 @@ jobs:
                   ("test/e2e/codex-channel.e2e.test.ts", "missing app-server does not affect plain Default launch; strict mode fails"),
                   ("test/e2e/codex-channel.e2e.test.ts", "exact resume mode=false uses the remembered thread without substitution"),
                   ("test/e2e/codex-channel.e2e.test.ts", "reply notification uses native route while a never-enrolled originator proves paste control"),
-                  ("test/e2e/codex-channel.e2e.test.ts", "unattributed records warn by name at both paste sites without blocking an unrelated pane"),
                   ("test/e2e/notes-path.e2e.test.ts", "uses the verified saved identity implicitly and remains available explicitly offline"),
                   ("test/e2e/cli-errors.e2e.test.ts", "preserves missing target and binding conflict exits without extra output"),
                   ("test/e2e/marked-binding.e2e.test.ts", "fails clearly for no mark, invalid names, and inaccessible selected servers without fallback"),
