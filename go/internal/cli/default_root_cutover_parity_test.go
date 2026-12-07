@@ -211,7 +211,7 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 	run := func(t *testing.T, executable string) map[string]string {
 		t.Helper()
 		rows := map[string]string{}
-		for _, command := range []string{"rm", "upgrade"} {
+		for _, command := range []string{"rm", "upgrade", "rm --json"} {
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -228,7 +228,8 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
-			res, err := w.Run(t.Context(), executable, world, "extension", command, "ops", "--prefix", filepath.Join(home, "prefix"), "--yes")
+			args := []string{"extension", strings.Fields(command)[0], "ops", "--prefix", filepath.Join(home, "prefix"), "--yes"}
+			res, err := w.Run(t.Context(), executable, world, append(args, strings.Fields(command)[1:]...)...)
 			if err != nil {
 				t.Fatalf("extension %s: %v", command, err)
 			}
@@ -281,6 +282,7 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 	check("go", goRows)
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if native == "" {
+		t.Logf("go: %s", goRows["rm --json"])
 		return
 	}
 	nativeRows := run(t, native)
@@ -288,6 +290,11 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
 	check("native", nativeRows)
+	// The refusal as a document: the code is where the arms could differ.
+	t.Logf("go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
+	if goRows["rm --json"] != nativeRows["rm --json"] {
+		t.Errorf("the refused removal's JSON document differs\n    go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
+	}
 }
 
 // TestDefaultRootIsolatedFlavorIgnoresLegacyRoots proves the isolated tmt-go
