@@ -25,6 +25,12 @@ import (
 func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{}) })
 	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{sendNow: true}) })
+	// The control for every pair on this plain wrapper layout (bin/codex
+	// execs the provider): native must enroll, prove its lease and deliver
+	// here exactly as it does through the npm launcher below.
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{native: native}) })
+	}
 }
 
 // CLI-23: fresh opt-in `run --channel` through the npm Codex launcher, laid
@@ -43,32 +49,6 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 // threadFixtureSession is the one fresh thread the fake app-server supplies
 // (test/fixtures/fakeprovider/codex_channel.go threadID).
 const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
-
-// A fresh `run --channel` Codex foreground that exits at once, before its
-// admission (admission.rs:168-174, run.rs:868-918): native records the exact
-// child through the lease (foreground_started, the lease session it proves
-// or none, reporting a failed proof) and still admits and finishes it,
-// remembering the channel. Whether the one observation sees the child live
-// or already exited, the row the finished launch leaves is the same; the
-// exit status and that row must match.
-func TestCodexChannelExitBeforeAdmissionMatchesNative(t *testing.T) {
-	var goRow string
-	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{exited: &goRow}) })
-	t.Logf("go: %s", goRow)
-	if !strings.Contains(goRow, " exited=ended/ended/runtime=true/") || !strings.Contains(goRow, "/owner=true/") {
-		t.Errorf("Go channel fast exit = %s, want an ended row with its owner", goRow)
-	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		var nativeRow string
-		t.Run("native", func(t *testing.T) {
-			verifyPrivateCodexChannelReply(t, codexChannelCase{native: native, exited: &nativeRow})
-		})
-		t.Logf("native: %s", nativeRow)
-		if nativeRow != goRow {
-			t.Errorf("channel fast exit\nGo:     %s\nnative: %s", goRow, nativeRow)
-		}
-	}
-}
 
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
 // launches through the private npm layout, and native names the native

@@ -172,7 +172,7 @@ func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.Proc
 	if err != nil || thread != "" {
 		return thread, err
 	}
-	thread, err = l.discoverThread(ctx, child, exited)
+	thread, err = l.discoverThread(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -193,22 +193,7 @@ func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.Proc
 	return thread, nil
 }
 
-// freshThreadNeverComes ends a discovery that found no thread: at once for
-// a foreground the caller observed already exited, and for a running one
-// only when its recorded incarnation is proved Gone (read every tenth
-// poll). A stopped or momentarily unreadable foreground (Unknown) can still
-// create its thread, so its wait keeps the whole budget.
-//
-// This is a Go divergence in timing only: native discover_fresh
-// (supervisor.rs:381-413) has no such exception. The result is the one the
-// spent budget would give, an unconfirmed enrollment.
-func freshThreadNeverComes(exited bool, attempt int, foreground func() runtime.State) bool {
-	return exited || attempt%10 == 0 && foreground() == runtime.Gone
-}
-
-// discoverThread waits for the fresh thread of a running foreground; see
-// freshThreadNeverComes for when a wait without a thread ends early.
-func (l *codexLease) discoverThread(ctx context.Context, foreground processRecord, exited bool) (string, error) {
+func (l *codexLease) discoverThread(ctx context.Context) (string, error) {
 	client, err := l.connect(ctx)
 	if err != nil {
 		return "", err
@@ -216,7 +201,7 @@ func (l *codexLease) discoverThread(ctx context.Context, foreground processRecor
 	defer client.close()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	for attempt := 1; ctx.Err() == nil; attempt++ {
+	for ctx.Err() == nil {
 		thread, err := codexLoadedThread(ctx, client)
 		if err != nil {
 			return "", err
@@ -227,9 +212,6 @@ func (l *codexLease) discoverThread(ctx context.Context, foreground processRecor
 				return "", ErrEnrollment
 			}
 			return thread, nil
-		}
-		if freshThreadNeverComes(exited, attempt, func() runtime.State { return processState(ctx, l.observer, foreground) }) {
-			return "", ErrEnrollment
 		}
 		select {
 		case <-ctx.Done():
