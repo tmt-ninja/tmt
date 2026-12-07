@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -65,6 +66,19 @@ func runCodexHookFixture(dir, executable string) error {
 		payload := ""
 		if name == stage {
 			payload = payloads[stage]
+		}
+		// "payload <name>" sends the bytes of <dir>/<name>.json, which must
+		// be JSON, to `__hook codex` unchanged and reports under <name>: a
+		// test's own callback, for members the fixed stages do not carry.
+		if file, custom := strings.CutPrefix(stage, "payload "); custom && !worker {
+			if file == "" || strings.ContainsAny(file, "/\\.") {
+				return fmt.Errorf("unsafe fake Codex payload name %q", file)
+			}
+			body, err := os.ReadFile(filepath.Join(dir, file+".json"))
+			if err != nil || !json.Valid(body) {
+				return fmt.Errorf("fake Codex payload %q is not a JSON file: %v", file, err)
+			}
+			payload, name, report = string(body), "payload", file
 		}
 		if payload == "" {
 			payload = codexActivityFixturePayload(name, thread)
