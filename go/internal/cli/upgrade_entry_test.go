@@ -90,9 +90,15 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 			// Both arms run, one after the other, in the same path: the
 			// document carries absolute paths and a digest of settings that
 			// name the launcher, so only equal paths make it comparable whole.
+			// The path is new for each arm: Mkdir refuses an existing one, so
+			// an arm can never read what the arm before it left, and the
+			// cleanup below removes it before the next arm starts.
 			world := filepath.Join(shared, "world")
 			if err := os.Mkdir(world, 0700); err != nil {
-				t.Fatal(err)
+				t.Fatalf("the arm's world is not fresh: %v", err)
+			}
+			if entries, err := os.ReadDir(world); err != nil || len(entries) != 0 {
+				t.Fatalf("the arm's world is not empty: %v (%v)", entries, err)
 			}
 			t.Cleanup(func() {
 				if err := os.RemoveAll(world); err != nil {
@@ -1538,8 +1544,13 @@ func TestAnIntelMacIsRefusedPlainlyAndSupportedPlatformsAreNot(t *testing.T) {
 }
 
 // concurrentAcquisitionsSorted orders the trailing run of extension
-// acquisitions: a whole plan starts them at once, so their order is not
-// defined, while everything before them and their exact set are.
+// acquisitions before an exact comparison. Native starts them on worker
+// threads and takes results in completion order (complete.rs run :596-611
+// calls the download for every item; native_install/online.rs:430-450
+// spawns the workers in thread::scope and receives over a channel), so
+// their order is not defined. The comparison stays exact in what is
+// defined: the same elements, the same count, nothing optional, and every
+// call before them in order.
 func concurrentAcquisitionsSorted(calls []string) []string {
 	sorted := slices.Clone(calls)
 	first := len(sorted)
