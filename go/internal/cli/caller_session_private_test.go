@@ -68,8 +68,12 @@ func callerSessionCacheOutcome(t *testing.T, ctx context.Context, bin, writer, r
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
-	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath)
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+bin+":"+clitest.ToolPath)
+	if flavor.NativeCompatible {
+		// Native reads the same root; an isolated Go build refuses a root
+		// that overlaps native's.
+		env = append(env, "TMT_HOME="+root.Dir)
+	}
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
 		t.Fatal(err)

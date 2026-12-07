@@ -372,15 +372,13 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"hook worker undecodable": {"__hook", "claude", "--worker"},
 		"hook worker over budget": {"__hook", "claude", "--worker", "--work-budget-ms", "2001"},
 		"hook worker budget text": {"__hook", "claude", "--worker", "--work-budget-ms", "+5"},
+		// The ported caller-session worker with no caller marker refuses at
+		// its environment layer (caller_session_command.rs worker).
+		"hook caller session without marker": {"__hook", "claude", "--caller-session", "--worker"},
 	}
-	// Go-only rows run only in Go: a valid caller-session line that reaches
-	// Go's unported marker would run native's real discovery worker.
-	goOnlyCases := map[string][]string{
-		"unported hook caller session": {"__hook", "claude", "--caller-session", "--worker"},
-	}
-	goOnly := map[string]string{
-		"unported hook caller session": "status=2 error: Command '__hook --caller-session' is not yet ported",
-	}
+	// Go-only rows run only in Go.
+	goOnlyCases := map[string][]string{}
+	goOnly := map[string]string{}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		rows := maps.Clone(cases)

@@ -3061,8 +3061,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `TestRefusalsMatchNativeBytesAndBounds`, `TestSelectMarkerMatchesNativeCoordinates`,
     `TestCallerSessionPrechecksMatchNative`, `TestCallerSessionSchedulingMatchesNative`
     and the cross-runtime pair `TestCallerSessionRefusalCacheIsSharedWithNative`;
-    the output-first flush and the 3 Claude 'preserves successful commands'
-    rows are selected. Open: S2 Codex/Pi/Agy markers and provider readers
+    the output-first flush and Claude 'spoofed-pid' rows are selected. The
+    Claude 'main' and 'hook-primary' rows record the session (their
+    SessionStart-worker wait passes) but the later 'resume Direct' exits 5
+    on Go (run 47763091044, :619); open. Open: S2 Codex/Pi/Agy markers and provider readers
     (the Codex resume-address and 7 Codex rows), external and built-in host
     locators and keys, native's refused_start recording on the worker path,
     and S3 complete_binding for explicit name/add. The 4 'refuses an
