@@ -57,14 +57,17 @@ func (r bindingRows) ReadRememberedStart(harness core.DriverName, session string
 func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session string) bool {
 	waiting := false
 	err := withCurrentReadOnlyDatabase(ctx, root, "Antigravity tool activity", callerContextWaitMs, func(r records) error {
-		_, activity, err := readAgyToolActivity(r, session)
+		_, activity, err := readToolActivity(r, agyDriver, session)
 		waiting = activity != nil && activity.State == "waiting"
 		return err
 	})
 	return err == nil && waiting
 }
 
-func readAgyToolActivity(r records, session string) (core.BindingID, *launchActivity, error) {
+// readToolActivity is the stored activity of the one live binding that
+// observes this provider session, for the read-only shortcut of a finished
+// tool (native Storage::context_by_provider_session).
+func readToolActivity(r records, harness core.DriverName, session string) (core.BindingID, *launchActivity, error) {
 	type toolSession struct {
 		binding core.BindingID
 		state   *core.ResumeDriverState
@@ -73,7 +76,7 @@ func readAgyToolActivity(r records, session string) (core.BindingID, *launchActi
 		FROM bindings b JOIN identities i ON i.id=b.identity_id
 		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
 		WHERE i.retired_at_ms IS NULL AND b.observed_provider_session_id=?1
-		  AND p.provider_session_id=?1 AND p.remembered_harness='agy' LIMIT 2`,
+		  AND p.provider_session_id=?1 AND p.remembered_harness=?2 LIMIT 2`,
 		func(row scanner) (toolSession, error) {
 			var found toolSession
 			var raw *string
@@ -83,7 +86,7 @@ func readAgyToolActivity(r records, session string) (core.BindingID, *launchActi
 				found.state = &core.ResumeDriverState{JSON: *raw, Version: *version}
 			}
 			return found, err
-		}, session)
+		}, session, harness)
 	if err != nil || len(sessions) != 1 {
 		return "", nil, err
 	}

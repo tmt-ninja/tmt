@@ -192,7 +192,7 @@ func (s *Storage) recordDirectHookLearningAs(ctx context.Context, learning core.
 	var changed bool
 	err := s.transact(ctx, false, func(r records) error {
 		if workingSession != "" {
-			bindingID, activity, err := readAgyToolActivity(r, workingSession)
+			bindingID, activity, err := readToolActivity(r, agyDriver, workingSession)
 			if err != nil || bindingID != launch.BindingID || activity == nil || activity.State != "working" {
 				return err
 			}
