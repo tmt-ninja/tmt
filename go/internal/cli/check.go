@@ -357,10 +357,13 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	}
 	raw, _ := app.caller.lookup("TMUX")
 	socket, _, _, ok := parseTmuxClaim(raw)
-	if !ok {
+	exactPane := validCallerPane(core.TargetText(target))
+	// With no caller socket, an explicit %id may use the read-only default
+	// lookup. ResolvePane pins all later operations to the observed socket.
+	if !ok && (raw != "" || !exactPane) {
 		return callerPaneMissing()
 	}
-	if !validCallerPane(core.TargetText(target)) {
+	if !exactPane {
 		paneID, _ := app.caller.lookup("TMUX_PANE")
 		if !validCallerPane(paneID) {
 			return callerPaneMissing()
@@ -375,7 +378,7 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	}
 	pane, err := client.ResolvePane(ctx, socket, target)
 	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
-		return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+		return tmuxSocketPermissionFailure()
 	}
 	if failure := directCheckTmuxBudgetFailure(err); failure != nil {
 		return failure

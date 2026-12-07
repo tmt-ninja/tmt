@@ -94,12 +94,16 @@ func TestPaneLookupSocketPermissionRequiresExactConnectDiagnostic(t *testing.T) 
 		return &commandExit{op: op, status: status, diagnostic: "error connecting to " + path + " (Zugriff verweigert)"}
 	}
 	for _, tc := range []struct {
-		name    string
-		err     error
-		confirm bool
-		called  bool
+		name          string
+		err           error
+		defaultLookup bool
+		confirm       bool
+		called        bool
 	}{
 		{name: "localized connect failure", err: denied("display-message", socket, 1), confirm: true, called: true},
+		{name: "default lookup connect failure", err: denied("display-message", socket, 1), defaultLookup: true, confirm: true, called: true},
+		{name: "default lookup needs kernel denial", err: denied("display-message", socket, 1), defaultLookup: true, called: true},
+		{name: "default lookup refuses relative diagnostic", err: denied("display-message", "private.sock", 1), defaultLookup: true},
 		{name: "kernel denial absent", err: denied("display-message", socket, 1), called: true},
 		{name: "different socket", err: denied("display-message", "/fixture/foreign.sock", 1)},
 		{name: "different operation", err: denied("list-panes", socket, 1)},
@@ -109,7 +113,11 @@ func TestPaneLookupSocketPermissionRequiresExactConnectDiagnostic(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			if got := paneLookupSocketDenied(socket, tc.err, func(path string) bool {
+			selected := socket
+			if tc.defaultLookup {
+				selected = ""
+			}
+			if got := paneLookupSocketDenied(selected, tc.err, func(path string) bool {
 				calls++
 				if path != socket {
 					t.Fatalf("permission check addressed unexpected socket %q", path)

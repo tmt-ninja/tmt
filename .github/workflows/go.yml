@@ -1180,6 +1180,7 @@ jobs:
                   ("test/e2e/rooms.e2e.test.ts", "sends a room-scoped pane request to one member and rejects another bound pane"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures an unchanged 32-pane workspace with one topology read and no recovery rewrite"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures admitted launch, resume and provider hook observations"),
+                  ("test/e2e/check-routing.e2e.test.ts", "keeps UTF-8 capture byte-identical and classifies real socket denial under the C locale"),
                   ("test/e2e/ops.e2e.test.ts", "shows the selected agent live screen, with its colours, and stops reading when left (#3536)"),
                   ("test/e2e/ops.e2e.test.ts", "pairs a raw Ops chat with its captured turn and settles only the oldest question"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains claude's exact session across a codex switch in a caller pane"),
