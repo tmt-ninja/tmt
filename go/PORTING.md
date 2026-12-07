@@ -4964,8 +4964,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   locator or ready lease uses that reader only for refusal diagnostics,
   in caller storage, stored tmux pane, attributed process and launch
   order. The fallback cannot claim or continue a session
-  (`provider_hook_command.rs:875-948,1201-1225`). Host evidence reuse
-  remains open.
+  (`provider_hook_command.rs:875-948,1201-1225`). The Codex Stop worker
+  shares attribution across BeforeDigest capture and full launch proof
+  (`provider_hook_command.rs:402-408,739-783,1224-1229`). An attributed
+  runtime is reused only when one native link read agrees on the precise
+  start and live/stopped state. A missing first link triggers fresh
+  attribution. A failed recheck refuses `launch:host` after the worker
+  store opens. The capture phase still uses the existing caller and
+  channel-lease proof.
   Full embedded Codex Digest refuses `launch:process` if either inherited
   channel locator is present after bound caller proof
   (`codex.rs:705-720`, `codex/channel_hooks.rs:44-95`).

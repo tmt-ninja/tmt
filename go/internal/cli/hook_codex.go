@@ -179,6 +179,13 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
 		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, drainBeforeSnapshot, runner, apply)
 	}
+	return app.withEmbeddedCodexHookEvidence(ctx, root, launch, event, drainBeforeSnapshot, runtime.Observer{Process: runner}, apply)
+}
+
+func (app application) withEmbeddedCodexHookEvidence(ctx context.Context, root home.Root, launch *hookCoordinates,
+	event codex.LifecycleHook, drainBeforeSnapshot bool, observer embeddedCodexHookProof,
+	apply func(ports.Store, codexHookEvidence) error,
+) error {
 	// Native observed_hook_pane resolves every provider callback through
 	// Host::for_verified_caller, so inside a built-in member the caller is the
 	// member, as for Claude and Pi.
@@ -200,7 +207,6 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	if drainBeforeSnapshot {
 		app.drainProviderSnapshot(ctx, root, store)
 	}
-	observer := runtime.Observer{Process: runner}
 	evidence, err := prepareCodexHook(ctx, store, launch, claim, probe, observer, os.Getpid(), event)
 	if err != nil || evidence == nil {
 		return err
