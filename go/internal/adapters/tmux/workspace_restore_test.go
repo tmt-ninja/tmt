@@ -392,6 +392,89 @@ func TestWorkspaceRevivalShellWordsReachTheProgramAsLiteralBytes(t *testing.T) {
 	}
 }
 
+// sessionListProcess is a scripted ports.Process for one answer: it runs every
+// tmux call for real and rewrites only the stdout of `list-panes -a`.
+type sessionListProcess struct {
+	process.Runner
+	path    string
+	rewrite func(real string) string
+}
+
+func (p sessionListProcess) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	result, err := p.Runner.Run(ctx, spec)
+	if err == nil && spec.Path == p.path && slices.Contains(spec.Args, "list-panes") && slices.Contains(spec.Args, "-a") {
+		result.Stdout = []byte(p.rewrite(string(result.Stdout)))
+	}
+	return result, err
+}
+
+// Native tmux/workspace_restore/tests.rs:822
+// a_shapeless_session_list_is_refused_with_its_cause: when tmux's session
+// list cannot be read, the restore stops and says so in native's sentence
+// (unexpected("the session list"), tmux/workspace_restore.rs:771-773,
+// :1218-1221), not that the server or target changed.
+//
+// Divergence for the final gap review (Ben decides): one malformed row among
+// valid ones. Native skips a row without its fields and refuses only when
+// every row is shapeless (:744-752, :771), because a session name with a line
+// break reaches it as fragments; Go refuses at the first such row, with the
+// same sentence. Go does not need the skip: its field encoding escapes a line
+// break into the row (evidence.go fields), so that name is one valid row,
+// which the third case shows on the decoded answer. (tmux 3.3 and later no
+// longer keep a raw line break in a session name, so the case rewrites the
+// answer instead of naming a real session that way.)
+func TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unexpected = "tmux answered with something unexpected about the session list, so the restore stopped. " +
+		"A different tmux version may be running; restore again, and report it if it repeats"
+	sessions := func() string {
+		return server.Run("list-sessions", "-F", "#{session_id} #{session_name} #{session_windows}")
+	}
+	before := sessions()
+	for _, test := range []struct {
+		name    string
+		rewrite func(string) string
+		refused bool
+	}{
+		{"every row shapeless", func(string) string { return "not\x1ffields\n" }, true},
+		{"one malformed row among valid ones", func(real string) string { return real + "not\tfields\n" }, true},
+		{"a session name with a line break", func(real string) string {
+			first, rest, _ := strings.Cut(real, "\n")
+			fields := strings.Split(first, "\t")
+			if len(fields) != 11 {
+				t.Fatalf("real session list row = %q", first)
+			}
+			// The escaped form tmux's own substitution in fields() produces.
+			fields[3] = "line\\nbreak"
+			return strings.Join(fields, "\t") + "\n" + rest
+		}, false},
+	} {
+		client := Client{Path: path, Process: sessionListProcess{path: path, rewrite: test.rewrite}}
+		restore, err := client.BeginWorkspaceRestore(t.Context(), server.Socket)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		found, err := restore.RestoreSessions(t.Context())
+		if test.refused {
+			if err == nil || err.Error() != unexpected {
+				t.Fatalf("%s: refusal = %v, want %q", test.name, err, unexpected)
+			}
+		} else if err != nil || len(found) == 0 || found[0].Name != "line\nbreak" {
+			t.Fatalf("%s: sessions = %+v, %v", test.name, found, err)
+		}
+		if after := sessions(); after != before {
+			t.Fatalf("%s: reading the session list changed the server from %q to %q", test.name, before, after)
+		}
+	}
+}
+
 // Native tmux/workspace_restore/tests.rs:379
 // directory_readback_refuses_silent_tmux_fallback_and_preserves_literal_newlines,
 // its newline half on a private server: a pane started in a directory whose
