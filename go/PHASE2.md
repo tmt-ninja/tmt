@@ -205,18 +205,45 @@ the measurement and plan and for every go.yml change. core-agy reviews and
 comments only: it makes no commits and no edits.
 Runs alongside the remaining port; it does not wait for PORTING to empty.
 
-Measured 2026-12-07 (tmt-core-pm): go.yml median wall 14.7 min, p90 21.8; a
-full dispatch is 63 job-minutes in 6 jobs; race 16.5 min is the longest;
-typescript-parity 14.8 and native-pairs 11.1 exist only for the port. Native
-Rust CI is about 54 job-minutes in 19 small jobs, the longest 5.8 min.
+Measured 2026-12-07 on `poc/go` `dea4487b03`: eight comparable
+dispatches had a 43.6-minute median wall (47.0 p90) and 234 median
+job-minutes. Median race was 20.0 minutes, native-pairs 16.2, TypeScript
+native/e2e 30.7/27.6, and the longest Colab shard 36.8. This sample
+supersedes the earlier Go timing estimate. The linked measurement
+includes the full cohort and per-step costs.
+[Measurement and plan](https://github.com/tmt-ninja/tmt/issues/6938#issuecomment-7476401416)
+
+Job timings in seconds from the eight-run baseline (six dist jobs
+completed). Stage medians are independent, so their sum can differ from
+the median job wall time.
+
+| Job | Wall median / p90 | Setup | Build and fixtures | Test |
+| --- | ---: | ---: | ---: | ---: |
+| Go test (Linux) | 554 / 609 | 11 | 88 | 452 |
+| Race | 1,198 / 1,567 | 10 | 41 | 1,141 |
+| Native pairs | 973 / 1,101 | 9 | 110 | 852 |
+| Dist | 140 / 185 | 11 | 122 | — |
+| TypeScript native | 1,842 / 2,075 | 21 | 512 | 1,293 |
+| TypeScript E2E | 1,656 / 2,032 | 23 | 510 | 1,120 |
+| Colab shard 1 | 1,314 / 1,680 | 80 | 156 | 1,073 |
+| Colab shard 2 | 2,047 / 2,615 | 69 | 159 | 1,819 |
+| Colab shard 3 | 2,207 / 2,813 | 79 | 171 | 1,966 |
+| Colab shard 4 | 1,995 / 2,422 | 87 | 160 | 1,747 |
+
+The split-cache pilot is parked. Only 20 of 40 recent workflow runs
+had a previous run on the same ref, an upper bound on branch-local
+reuse. Existing setup-go archives account for about 7.7 GB of the
+shared repository quota. The active proposal disables setup-go caching
+and records per-stage timings. Next come race shards, then TypeScript
+and Colab parallelism, then same-run reuse of parity preparation.
+[Cache decision](https://github.com/tmt-ninja/tmt/issues/6938#issuecomment-7476713591)
 
 Done condition:
 
 - A full dispatch has no job over 8 minutes and a median wall under 10.
 - The race job is sharded or scoped by package with the same tests in total
   (no test dropped, none skipped; the shard union equals today's list).
-- Go build and module caches are restored on every job and measured hits are
-  recorded here.
+- Measure the value and quota cost of any cross-run cache before enabling it.
 - Path filters skip jobs a change cannot affect, with the rule written here.
 - A table names each parity job (typescript-parity, native-pairs,
   colab-parity) as "retires at the switch" or "stays", with what replaces it.
@@ -235,8 +262,17 @@ Done condition:
 Never loosen a bound or an assertion to meet a time, and never count a
 skipped test as coverage.
 
-Practices checked (link, date read, adopt or decline, reason): pending the
-first measurement and plan.
+Current practices reviewed **2026-12-07**:
+
+| Practice | Decision and reason | Source |
+| --- | --- | --- |
+| Go version | Adopt the tested 1.27.4 pin, also the latest stable on the read date. Evaluate security updates separately. | [Go releases](https://go.dev/doc/devel/release#go1.27.0), [Go 1.27 notes](https://go.dev/doc/go1.27) |
+| Go cache behavior | Keep same-job compiler reuse and `-count=1` so commands run the actual tests. | [Go build and test caching](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) |
+| Actions caches | Disable the setup-go composite cache. Decline the split-cache pilot because the measured reuse and expected savings do not justify its shared quota cost. Consider same-run artifacts for repeated builds. | [setup-go v5](https://github.com/actions/setup-go/blob/v5/src/cache-restore.ts), [GitHub caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), [Rust cache](https://github.com/Swatinem/rust-cache), [BuildKit cache](https://docs.docker.com/build/cache/backends/gha/) |
+| Race and test splitting | Adopt duration-weighted exact-identity sharding without dropping tests. Decline external splitting tools and automatic retries. Go supplies test identities and JSON timings. | [Race overhead](https://go.dev/doc/articles/race_detector#Runtime_Overhead), [Go test flags](https://pkg.go.dev/cmd/go#hdr-Testing_flags), [Timing-based splitting](https://circleci.com/docs/guides/optimize/parallelism-faster-jobs/), [gotestsum](https://github.com/gotestyourself/gotestsum) |
+| Runner size | Adopt existing standard Linux runners for like-for-like measurement. Decline larger runners for the pilot. | [Hosted runner specs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-runners-for-public-repositories) |
+| Changed-path dispatch | Adopt conservative opt-in filtering with an explicit full-run fallback. Decline trigger-only selection as proof of coverage. | [GitHub diff comparisons](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons) |
+| Packaging | Decline GoReleaser adoption. Reuse existing archive, notice, index and verification contracts and rehearse without publishing. | [GoReleaser builds](https://goreleaser.com/customization/builds/builders/go/), [Archives](https://goreleaser.com/customization/package/archives/) |
 
 ## Fix-PR rule on poc/go
 
