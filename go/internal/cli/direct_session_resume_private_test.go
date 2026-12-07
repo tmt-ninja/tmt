@@ -160,9 +160,19 @@ IFS= read -r keep
 		// continue it before its cleanup kill.
 		server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
 		t.Cleanup(func() { server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid)) })
-		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
-		if err != nil || observed.State != runtime.Suspended {
-			t.Fatalf("stopped runtime = %+v, %v", observed, err)
+		// SIGSTOP takes effect when the kernel next schedules the process, so
+		// a state read right after the signal can still be Running: wait,
+		// bounded by the test context, for the observable stopped state.
+		for {
+			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+			if err == nil && observed.State == runtime.Suspended {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("stopped runtime = %+v, %v", observed, err)
+			case <-time.After(25 * time.Millisecond):
+			}
 		}
 	}
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
