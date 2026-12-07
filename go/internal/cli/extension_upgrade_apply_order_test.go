@@ -204,6 +204,26 @@ func TestCompleteApplyInstallerInterruptStopsLaterItems(t *testing.T) {
 	}
 }
 
+// complete.rs Run::apply :693-695: an interrupt inside an earlier installer
+// stops a later upgrade item too, here the Colab upgrade that was held
+// behind the Remote install (tests.rs:196-215 has the install-only plan).
+func TestCompleteApplyInstallerInterruptStopsALaterUpgrade(t *testing.T) {
+	f := newApplyOrderFixture(t,
+		`{"products":[],"pending":[{"product":"colab","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
+		applyOrderMissing("remote"))
+	f.fail["remote"] = context.Canceled
+	f.run.settle()
+	if want := []string{"remote"}; !slices.Equal(f.log, want) {
+		t.Fatalf("called = %v, want %v", f.log, want)
+	}
+	if got, want := f.statuses(), []string{"colab failed", "remote failed"}; !f.run.interrupted || !slices.Equal(got, want) {
+		t.Fatalf("interrupted=%t rows = %v", f.run.interrupted, got)
+	}
+	if message, _ := f.run.rows[0].get("message").(string); message != "Upgrade interrupted; no later item was changed." {
+		t.Fatalf("Colab row = %v", f.run.rows[0])
+	}
+}
+
 // complete/tests.rs:544-597 (Staggered): every item downloads at once and
 // each activates when its own download is ready. Ops downloads last; Colab
 // finishes before Remote and still waits for it. The fake releases the
