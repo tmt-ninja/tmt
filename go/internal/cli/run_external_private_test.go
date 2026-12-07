@@ -336,7 +336,21 @@ func assertAgyExternalBeforeDigest(t *testing.T, ctx context.Context, root home.
 		t.Fatal(err)
 	}
 	defer store.Close()
-	seedPrivateDigestItem(t, ctx, store, db, worker)
+	// The snapshot reader stays read-only throughout the callback assertions.
+	// Seed the private database through a separate writable connection.
+	seed, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.Close()
+	seed.SetMaxOpenConns(1)
+	if _, err := seed.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
+	seedPrivateDigestItem(t, ctx, store, seed, worker)
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
