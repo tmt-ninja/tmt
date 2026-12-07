@@ -1,7 +1,6 @@
 import {
   createContext,
   useCallback,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,11 +36,7 @@ function scrollerOf(history: HTMLElement): HTMLElement {
 }
 /** Owns history scrolling; callers retain placement, draft and action lifetimes. */
 export function ConversationWindow({
-  title,
-  hideHeader = false,
   historyLabel,
-  caption,
-  actions,
   messageIds,
   ownWriter,
   historyClassName = '',
@@ -55,12 +50,9 @@ export function ConversationWindow({
   children,
   className = '',
   ...attributes
-}: Omit<ComponentPropsWithoutRef<'section'>, 'title'> & {
-  title: ReactNode;
-  hideHeader?: boolean;
-  historyLabel?: string;
-  caption?: string;
-  actions: ReactNode;
+}: ComponentPropsWithoutRef<'section'> & {
+  /** Names the history region: a conversation draws no title row of its own. */
+  historyLabel: string;
   messageIds: readonly string[];
   ownWriter?: string;
   historyClassName?: string;
@@ -76,9 +68,6 @@ export function ConversationWindow({
    * not found), and the host mounts the next batch. The reading position stays where it was. */
   earlier?: () => void;
 }) {
-  if (hideHeader && !historyLabel)
-    throw new Error('A headerless conversation requires a history label');
-  const headingId = useId();
   const root = useRef<HTMLElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -87,7 +76,10 @@ export function ConversationWindow({
   const following = useRef(true);
   const position = useRef<ReturnType<typeof scrollPosition> | undefined>(undefined);
   const [pending, setPending] = useState(false);
-  const [historyReady, setHistoryReady] = useState(!waitForFonts);
+  // Fonts that are already loaded leave nothing to wait for: the history shows in its first frame.
+  const [historyReady, setHistoryReady] = useState(
+    () => !waitForFonts || document.fonts.status === 'loaded',
+  );
   const notification = useNotificationConversation(notificationDestination);
   const notificationRef = useRef(notification);
   const revealFrame = useRef<number>(undefined);
@@ -181,7 +173,7 @@ export function ConversationWindow({
     reportReading();
   }, [clearPending, reportReading]);
   useLayoutEffect(() => {
-    if (!waitForFonts) return;
+    if (!waitForFonts || historyReady) return;
     let active = true;
     const show = () => {
       if (active) setHistoryReady(true);
@@ -195,7 +187,7 @@ export function ConversationWindow({
       active = false;
       window.clearTimeout(timeout);
     };
-  }, [waitForFonts]);
+  }, [historyReady, waitForFonts]);
   useLayoutEffect(() => {
     if (!waitForFonts || !historyReady) return;
     latest();
@@ -297,24 +289,12 @@ export function ConversationWindow({
   return (
     <ConversationOwnWriter value={ownWriter}>
       <section {...attributes} ref={root} className={`conversation-window ${className}`}>
-        {!hideHeader && (
-          <header className="conversation-window-bar thread-bar">
-            <div className="conversation-heading">
-              <h2 className="conversation-title" id={headingId}>
-                {title}
-              </h2>
-              {caption && <span className="conversation-caption">{caption}</span>}
-            </div>
-            <span className="thread-bar-actions">{actions}</span>
-          </header>
-        )}
         {notice}
         <div className="conversation-history" hidden={!historyReady}>
           <div
             className={`conversation-messages ${historyClassName}`}
             ref={history}
             role="region"
-            aria-labelledby={historyLabel ? undefined : headingId}
             aria-label={historyLabel}
             tabIndex={-1}
             onScroll={scrolled}

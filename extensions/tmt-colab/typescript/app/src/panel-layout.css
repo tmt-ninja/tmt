@@ -21,10 +21,10 @@
   padding-bottom: var(--tmt-ui-space-s);
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
-/* From its first send (its echo, then its thread) the window is a selected thread (m3; #4144 kept):
-   it takes the Comments region, its history scrolls and its composer rests on the region's bottom,
-   so an arriving reply never moves it. The list shows under the window only while it is still an
-   unsent new thread. */
+/* From its first send (its echo, then its thread) the window is a selected thread (m3; #4144 kept),
+   drawn as a thread's view is: it takes the Comments region, its history scrolls and its composer
+   rests on the region's bottom, so an arriving reply never moves it. The list shows under the window
+   only while it is still an unsent new thread. */
 .discussion-region[data-panel='comments']:has(
     > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
   ) {
@@ -40,7 +40,8 @@
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {
   flex: 1;
   max-height: none;
-  padding-bottom: 0;
+  /* The inset a thread's view keeps from the panel's edges, so the hand-over moves nothing. */
+  padding: 0 var(--tmt-ui-space-l);
   border-bottom: 0;
 }
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) > * {
@@ -125,7 +126,7 @@
 /* A new thread's window is a card at the top of Comments, above the list (m3, #7089): the sheet
    surface inside an ink rule at the card radius, its quote under the annotation rule, then the field,
    which draws no box of its own, and Cancel and Comment ending its row. From its first send (its
-   echo) it is a thread that takes the region, so the echo and its record sit in one place. */
+   echo) it is a thread's view that takes the region, so the echo and its record sit in one place. */
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-card]) {
   padding: var(--tmt-ui-space-l) var(--tmt-ui-space-l) 0;
   border-bottom: 0;

@@ -432,8 +432,8 @@ test.describe('the door serving the TMT app', () => {
       );
       await page.goto(`${door!.origin}/colab/pages/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
-      // Colab's notices row is the bar's last line, under the header it adopted on mount.
-      const row = page.locator('.tmt-ui-shell-bar > .colab-shell-notices > [data-update-notice]');
+      // The shell's notices row is the bar's last line, under the header Colab adopted on mount.
+      const row = page.locator('.tmt-ui-shell-bar > .tmt-ui-shell-notices > [data-update-notice]');
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute('role', 'status');
       expect(reads).toBeGreaterThanOrEqual(1);
@@ -450,7 +450,7 @@ test.describe('the door serving the TMT app', () => {
       await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       await expect(page.locator('[data-update-notice]')).toHaveCount(0);
-      await expect(page.locator('.tmt-ui-shell-bar .colab-shell-notices')).toHaveCount(0);
+      await expect(page.locator('.tmt-ui-shell-bar .tmt-ui-shell-notices')).toHaveCount(0);
       await (await openShellMenu(page)).getByRole('link', { name: 'Colab', exact: true }).click();
       await expect(page.locator('.colab-route')).toBeVisible();
       await expect(row).toBeVisible();
