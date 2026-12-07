@@ -38,6 +38,9 @@ func (app application) talkPassthrough(ctx context.Context, plan talkPlan, recip
 	if _, ok := app.requests.(ports.PassthroughWaker); !ok {
 		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify request wake ownership.", 1)
 	}
+	// Native preparation.rs: the passthrough gate (:210-212) comes first, then
+	// the same idle flush as an ordinary talk (:236-259), then the store.
+	app.flushTalkRecipient(ctx, plan, *recipient, binding)
 	req.Wait = false
 	req.Route = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}
 	req.Recipient = &recipient.ID

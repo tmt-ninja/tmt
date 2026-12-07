@@ -5596,7 +5596,7 @@ both runtimes after receiving sync was added.
   `digest.checklist.dueNow` TestAPIChecklistClaimMatchesNativeBytes;
   `digest.checklist.flush` TestAPIChecklistFlushLiveMatchesNativeBytes;
   `digest.checklist.history`
-  TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative;
+  TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor;
   `digest.checklist.read` TestAPIValidInputAnswersMatchNativeBytes;
   `digest.checklist.settle`
   TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor;
@@ -5969,8 +5969,24 @@ both runtimes after receiving sync was added.
   and systemd call order, consent refusal, no-follow ownership, lock contention,
   and preservation after manager failure or an edit during stop.
   The isolated Go flavor sets `TMT_GO_HOME` in generated units.
-- [ ] Port lifecycle-hook enable, disable and delivery with executable verification
+- [x] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
+  - Enable and settings refusals are paired in
+    `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` (native
+    `adapters/src/extension_hooks.rs`): a group-writable executable and a
+    world-writable directory (`:292`), a wrong protocol line and an unknown
+    capability set (`:314-348`), a probe past its one-second deadline (`:80`,
+    #2352: retryable, never incompatible), a disable that changes nothing
+    (`:200`), a consent file others can read (`:176`) and invalid settings
+    (`:142`). Run 47787825359 passed these rows on both arms; its only reds
+    were the `TestIndependentClaudeStopMatchesNative` baseline and a trace
+    mask in an unrelated history test (fixed, 93ca82fd99). Staying Go-only
+    units: lock contention and concurrent enable/disable
+    (`TestConsentUpdateUsesNativeLockAndWithdrawsOnlyTheNamedHook`), unsafe
+    lock or staging entries
+    (`TestConsentUpdateRefusesWrongModeAndForeignStaging`), the capability
+    grammar (`TestCapabilitiesAreAVersionedTokenSet`) and summary bounds
+    (`TestExtensionContextSummaryStrictShapeAndScalarLimit`).
   - Go storage mirrors native `extension_hooks.rs::CAPTURE_SQL`
     and `collect` on the pinned write connection. The opted-in sink runs
     after commit and connection release. `TestLifecycleCaptureEmitsOnlyCommittedTypedEvidence`
@@ -6353,11 +6369,57 @@ paired row or a port closes it.
     and `core/src/request/inbox.rs:57-58` (`ANSWER_NOT_WAITING`,
     `ANSWER_AMBIGUOUS`) and the `--request` selection rest on one TypeScript
     case (`test/native/answer.test.ts`); no paired Go test.
-  - [ ] Digest summary text: no paired test cites
-    `adapters/src/digest/summary.rs:5` `wake_step`.
-  - [ ] Digest API: no pair found for `digest.policy.set`, `digest.policy.clear`
-    (`adapters/src/api/digest.rs:189`), `digest.policy.show`,
-    `digest.stats.show` (`:216`) or `digest.checklist.history` (`:262`).
+  - [x] Digest summary (`adapters/src/digest/summary.rs:5` `wake_step`, the
+    body of `digest.wake.step`). The states were already paired by behaviour
+    (`TestAPIWakeStepLiveMatchesNativeBytes`: unavailable, delivered with
+    the pasted summary line, nothing_due inside the spacing;
+    `TestAPIWakeStepOfflineMatchesNativeBytes`); no test cited the file.
+    Added: `TestAPIWakeStepScanCursorMatchesNative` for the scan over more
+    candidates than the limit and its stored resume point (`:41-86`). Not
+    paired: the `uncertain` state (`:68-72`) and the budget deadline
+    (`:42-45`), which need a paste failing halfway or timing; their cover is
+    the Go-only `adapters/digest/wake_test.go`
+    (`TestWakeSpendsOneAdmissionAndSettlesExactClaim`,
+    `TestWakeCanceledAfterClaimReleasesWithoutTransport`). An urgent count
+    above zero in the answer and the pasted line is not paired either: an
+    urgent request is not held under a plain policy, so it needs a
+    receiving-hold world the live pair does not seed.
+  - Talk-side Digest flush (TS gap group 12): native
+    `cli/src/talk_command/preparation.rs:236-259` maps to
+    `cli/talk.go` `flushTalkRecipient`, one owner with check
+    (`cli/check.go` `flushIdleDigest`). Pair
+    `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` names
+    its sender; the anonymous shape is covered by the TypeScript row only
+    (`digest-delivery.test.ts` "diagnoses a target checklist error without
+    rejecting a new talk from its sender"). The warning's detail after the
+    id is each runtime's storage error text and is not compared yet. The
+    passthrough call has no pair of its own.
+  - [ ] Open: map Go's warning detail to native's. For the fixture's
+    refused checklist row Go prints its raw driver text (`sql: Scan error on
+    column index 5, name "created_at_ms": converting driver.Value type int64
+    ("-1") to a uint64: invalid syntax`), which is not acceptable as the
+    final user-facing text. Native's text is not known yet: it needs one
+    verbose run of
+    `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` with
+    the native arm, or a read of `storage/requests/rows.rs` `checked_u64`
+    via `storage/requests/digest.rs:197` and `:293`.
+  - [x] Digest API. The first reading ("no pair found") was wrong: the
+    accepted path of `digest.policy.set`, `clear`, `show` and
+    `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
+    malformed input in
+    `TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation`, and
+    `digest.checklist.history` in
+    `TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor`.
+    Added for what those left out: `TestAPIDigestPolicyRefusalsMatchNativeBytes`
+    (`core/src/request/service/digest.rs:225-275`: inactive identity, owner
+    or setter, `untilMs` not in the future, `maxHoldMs` out of range or on a
+    clear, stale revision on set and clear, a list naming an inactive
+    identity, a policy read after expiry),
+    `TestAPIDigestStatsMomentsMatchNativeBytes` (`:304-350`: held, due,
+    claimed and delivered; the branch taking the next orchestration
+    receiving change is not paired, the world seeds no schedule), and in the
+    history test paging through `nextAfter`, a non-delivered outcome and the
+    codes of its three refusals (`:397-440`).
   - [ ] Install progress screen: `cli/src/native_progress.rs:182` frames are
     covered by Go-only tests (`cli/extension_upgrade_parent_test.go`); only the
     plan is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`).

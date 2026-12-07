@@ -665,6 +665,12 @@ func (w *apiWorld) exec(statement string, args ...any) {
 }
 
 func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor(t *testing.T) {
+	paged := map[string][]string{}
+	defer func() {
+		if native, ok := paged["native"]; ok && !slices.Equal(paged["go"], native) {
+			t.Errorf("history paging and refusals differ\n    go: %s\nnative: %s", paged["go"], native)
+		}
+	}()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		receiver, sender := w.identity("History receiver"), w.identity("History sender")
 		checklistID, token := randomUUID(t), randomUUID(t)
@@ -718,6 +724,54 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 		if invalid := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "limit": 129}); errorCode(invalid.body) != "API_INPUT_INVALID" {
 			t.Fatalf("limit 129 = %s", invalid.stdout)
 		}
+		// Native request/service/digest.rs:397-440: more settled checklists
+		// than the limit page through nextAfter, a row keeps its own outcome,
+		// and each refusal has its code. Compared across the runtimes below.
+		second, third := "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
+		for i, id := range []string{second, third} {
+			w.exec(`INSERT INTO focus_checklists
+          (id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+          VALUES (?,?,?,1,'claimed',?)`, id, receiver, id, 2000+i)
+			outcome := []string{"uncertain", "delivered"}[i]
+			if settled := w.api("digest.checklist.settle", map[string]any{"identityId": receiver, "checklistId": id,
+				"attemptToken": id, "outcome": outcome}); settled.status != 0 {
+				t.Fatalf("settle %s = %s", outcome, settled.stdout)
+			}
+		}
+		// Masked: what each runtime's world makes for itself. observedAtMs and
+		// settledAtMs are wall-clock reads, the sequences depend on them, and
+		// the first checklist id is random per world.
+		mask := regexp.MustCompile(`"(observedAtMs|settledAtMs|settlementSequence|throughSequence|nextAfter)":\d+`)
+		var trace []string
+		record := func(label string, result apiResult) {
+			text := strings.NewReplacer(receiver, "<receiver>", sender, "<sender>", checklistID, "<first>").Replace(string(result.stdout))
+			trace = append(trace, fmt.Sprintf("%s -> %d %s", label, result.status, mask.ReplaceAllString(text, `"$1":0`)))
+		}
+		after, pages := any(0), 0
+		for after != nil {
+			next := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "after": after, "limit": 1})
+			rows, _ := next.body["checklists"].([]any)
+			if pages++; next.status != 0 || len(rows) != 1 || pages > 3 {
+				t.Fatalf("page %d = %s", pages, next.stdout)
+			}
+			record(fmt.Sprintf("page %d", pages), next)
+			after = next.body["nextAfter"]
+		}
+		if pages != 3 {
+			t.Fatalf("three settled checklists paged in %d steps: %v", pages, trace)
+		}
+		missing := w.api("digest.checklist.history", map[string]any{"identityId": receiver, "checklistId": "44444444-4444-4444-8444-444444444444"})
+		wrong := w.api("digest.checklist.history", map[string]any{"identityId": sender, "checklistId": checklistID})
+		w.requireOK(w.runCli(nil, "rm", "History sender", "--force", "--json"), "rm History sender")
+		retired := w.api("digest.checklist.history", map[string]any{"identityId": sender})
+		record("unknown checklist", missing)
+		record("another identity", wrong)
+		record("retired identity", retired)
+		if errorCode(missing.body) != "DIGEST_STATE_INVALID" || errorCode(wrong.body) != "DIGEST_ATTEMPT_MISMATCH" ||
+			errorCode(retired.body) != "DIGEST_IDENTITY_UNAVAILABLE" {
+			t.Fatalf("history refusals = %v", trace[3:])
+		}
+		paged[w.rt.name] = trace
 	})
 }
 
