@@ -7148,18 +7148,24 @@ paired row or a port closes it.
     `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` names
     its sender; the anonymous shape is covered by the TypeScript row only
     (`digest-delivery.test.ts` "diagnoses a target checklist error without
-    rejecting a new talk from its sender"). The warning's detail after the
-    id is each runtime's storage error text and is not compared yet. The
-    passthrough call has no pair of its own.
-  - [ ] Open: map Go's warning detail to native's. For the fixture's
-    refused checklist row Go prints its raw driver text (`sql: Scan error on
-    column index 5, name "created_at_ms": converting driver.Value type int64
-    ("-1") to a uint64: invalid syntax`), which is not acceptable as the
-    final user-facing text. Native's text is not known yet: it needs one
-    verbose run of
-    `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` with
-    the native arm, or a read of `storage/requests/rows.rs` `checked_u64`
-    via `storage/requests/digest.rs:197` and `:293`.
+    rejecting a new talk from its sender"). The whole warning line is
+    compared, with only the checklist owner's ID masked. The passthrough
+    call has no pair of its own.
+  - [x] The warning's detail is native's text (go-2). For the fixture's
+    refused checklist row (created_at_ms -1) both readers refuse; native
+    prints classify's "<operation> failed" for the read
+    (`storage/requests/digest.rs` active :317-323, `storage/errors.rs`
+    :130-142; Display is the message only) and Go printed the driver's
+    `sql: Scan error …`. `adapters/storage/digest.go` activeDigest now
+    answers "Read active digest checklist failed" with the driver error
+    kept as its cause (`TestActiveDigestReadFailureCarriesNativeText`).
+  - [ ] Open: only the active read carries native's label, because it is
+    the one a user reads. Native labels every checklist read the same way
+    and Go's others still return the driver's text: "Read digest checklist
+    attempt" (`digest.rs` checklist :305-315, Go exactDigest), "Read
+    stranded digest claim" (:540-548, Go `digest_claim.go` :232) and "Read
+    checklist history" (:745-763). Whether to label each site or add one
+    helper is go-1's decision for its package.
   - [x] Digest API. The first reading ("no pair found") was wrong: the
     accepted path of `digest.policy.set`, `clear`, `show` and
     `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
