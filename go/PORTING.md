@@ -6730,7 +6730,8 @@ paired row or a port closes it.
   before the typed decode of the workspace generations index
   (`workspace/generations.rs:62`), snapshot and built-in snapshot
   (`workspace/wire.rs:137`, `:243`), external command marker (`wire.rs:99`),
-  capture stamp (`workspace/capture.rs:67`) and tmux pane metadata
+  capture stamps (`workspace/capture.rs:67` and the built-in store's
+  periodic one, `:118`) and tmux pane metadata
   (`tmux/binding.rs:85`, `:163`, `:370`, `discovery.rs:145`,
   `metadata.rs:5`), so a field written `1.0` or `1e3` reads as an integer;
   Go decodes those fields straight into unsigned integers and refuses the
@@ -6742,11 +6743,18 @@ paired row or a port closes it.
   `TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative` and no pair of
   its own, because it uses the same reader the workspace pair proves on
   both arms.
-- [ ] Driver address colour (go-5). Native `cli/src/driver_style.rs:7` `token`
-  maps a driver descriptor's hue to a style role (magenta review, cyan link,
-  amber waiting, green working, neutral dimmed) for human output. No hue to
-  role mapping exists in `go/internal/cli`. Port with a clistyle unit against
-  native's mapping and one paired human row.
+- [ ] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
+  `token` maps a driver descriptor's hue to a style role (magenta review,
+  cyan link, amber waiting, green working, neutral or not built in dimmed)
+  for the address cell of the human `ls` row
+  (`binding_command/presentation.rs:421`). Ported: `core/driver.go`
+  `BuiltinDriverHue` (88f3b2ccd2, drift guard f84f0bebd1) and
+  `cli/driver_style.go` `driverToken`, used by `binding_list.go`
+  `writeListRow` (11c98d2e5d), with the units `core/driver_hue_test.go` and
+  `cli/driver_style_test.go`. Open until its pair is green:
+  `TestListPaintsDriverAddressesLikeNative` runs `ls` with CLICOLOR_FORCE
+  on both arms for one offline member per hue class (amber, green, neutral,
+  not built in) and compares the bytes; Go's four cells are pinned.
 - Thin coverage, found by counting native-paired tests per module (each needs
   pairs, not a port):
   - [ ] `tmt answer`: native `cli/src/answer_command.rs:61` `answer_failure`
