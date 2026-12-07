@@ -3697,6 +3697,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     actions, repair and listing hints), as native writes them all with that
     function; the wider `ExtensionCommandWord` stays with the declared-use
     lines (`uses.rs:211`).
+    What changes: a word made only of characters the old set left bare and
+    the new one quotes (`/ : = @ % + ,`), in practice a plain `--prefix`
+    path, on five surfaces: the upgrade account's Next lines, the guidance
+    lines of bare `tmt` and of guided setup, the EXTENSION_REPAIR_REQUIRED
+    message, and the listing hints (rm, install, repair, move or remove).
+    No row caught it because every prefix in the existing rows has a space
+    or a quote (`extension-install.test.ts:668` and its neighbours), which
+    both sets quote the same way: a plain path was never exercised. The Go
+    pin is `TestExtensionCommandQuotesWordsAsNativeCommandWord`; the pinned
+    pair is the both-arm one.
   - An activated executable without whole-plan support whose older plan
     cannot be read, or names other targets, reports native's rows
     (`complete.rs:99-123`, `extensions.rs:85-93`): one failed `extensions`
