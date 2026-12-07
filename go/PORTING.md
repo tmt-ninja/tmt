@@ -2217,6 +2217,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `run_foreground.go`, `talk_recovery.go`, `hook_agy.go`,
     `hook_codex_shared.go` twice) are not compared with native for an
     absent pane or unreadable evidence; they are unchanged here.
+  - [ ] Open, owner go-2: the tmux commands `check <name>` issues are not
+    counted on either arm for a member whose server is unreachable, whose
+    server is dead, whose pane is gone or whose socket is denied. Go makes
+    one scoped `list-panes` (ProbeBinding) and, for a pane it could not
+    prove, one more listing with the server read (ProbeBindings); native's
+    lists are unverified. `performance-baseline.e2e` cannot show it: its
+    `check` series reads reachable panes. To do when `tmuxtest.TraceWrapper`
+    is on poc/go: counted both-arm rows for the four cases in
+    TestCheckOfAGonePaneMatchesNative, each arm's own list asserted and
+    any excess or shortfall labelled.
 
 ## go-3 (cli, output)
 
