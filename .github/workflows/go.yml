@@ -1460,6 +1460,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Require every typescript matrix leg to pass
         env:
           LEG_RESULT: ${{ needs.typescript-parity-leg.result }}
@@ -1475,8 +1477,8 @@ jobs:
 
   colab-parity-leg:
     # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
-    # both arms: the native bin dir, and a dir holding the Go tmt beside the same native
-    # tmt-remote, tmt-colab and provider fixture. tmt-colab and tmt-remote reach Core only
+    # both arms, using companions from the same Cargo package selection. Only the
+    # selected Core executable is available to the harness. tmt-colab and tmt-remote reach Core only
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
@@ -1530,17 +1532,15 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
-      - name: Build the native companions and selected executables
+      - name: Build the same native package set on both arms
         working-directory: .
         run: |
           start=$(date +%s)
-          trap 'echo "compile and fixture (Colab native arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          packages=(-p tmt-remote -p tmt-colab)
-          if [ "$PARITY_ARM" = native ]; then packages+=(-p tmt-cli); fi
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 "${packages[@]}" --bins
+          trap 'echo "compile and fixture (Colab native packages): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
       - *parity-workspace-version
-      - name: Assemble the Go arm beside the same native companions
+      - name: Assemble the Go arm and remove the native CLI
         if: matrix.arm == 'go'
         shell: bash
         run: |
@@ -1554,13 +1554,24 @@ jobs:
           test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
           cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
           cp "$native/examples/provider-script-fixture" "$arm/examples/"
+          # The Rust cache restore and Cargo builds are already finished.
+          rm -f "$native/tmt"
       - name: Verify the selected Colab executable set
         run: |
           base="$RUNNER_TEMP/colab-parity"
-          if [ "$PARITY_ARM" = native ]; then dir="$GITHUB_WORKSPACE/rust/target/debug"; else dir="$base/go-bin"; fi
+          native="$GITHUB_WORKSPACE/rust/target/debug"
+          if [ "$PARITY_ARM" = native ]; then
+            dir="$native"
+          else
+            if [ -e "$native/tmt" ] || [ -L "$native/tmt" ]; then
+              echo "Native CLI is still present on the Go Colab arm." >&2
+              exit 1
+            fi
+            dir="$base/go-bin"
+          fi
           test "$("$dir/tmt" --version)" = "$PARITY_CLI_VERSION"
           mkdir -p "$base/reports"
-          sha256sum "$dir/tmt" "$dir/tmt-remote" "$dir/tmt-colab" "$dir/examples/provider-script-fixture" > "$base/reports/binaries.sha256"
+          (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$base/reports/binaries.sha256"
       - name: Run this Colab acceptance shard on the selected arm
         working-directory: typescript
         shell: bash
@@ -1648,6 +1659,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Require every colab matrix leg to pass
         env:
           LEG_RESULT: ${{ needs.colab-parity-leg.result }}

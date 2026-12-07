@@ -4,6 +4,7 @@ import { acceptanceCasesPerShard } from './colab-parity-identities.mjs';
 
 const arms = ['native', 'go'];
 const suites = ['native', 'e2e'];
+const companions = ['tmt-remote', 'tmt-colab', 'examples/provider-script-fixture'];
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -73,6 +74,30 @@ function verifyTypeScript(directory) {
   }
 }
 
+function companionHashes(directory) {
+  try {
+    const lines = readFileSync(join(directory, 'reports', 'binaries.sha256'), 'utf8').trim().split('\n');
+    return new Map(lines.flatMap((line) => {
+      const match = /^([a-f0-9]{64})  ([a-z/\-]+)$/.exec(line);
+      return match && companions.includes(match[2]) ? [[match[2], match[1]]] : [];
+    }));
+  } catch {
+    // The reproducibility measurement is diagnostic, independent of the case gate.
+    return new Map();
+  }
+}
+
+function reportCompanionHashes(shard, directories) {
+  const [native, go] = directories.map(companionHashes);
+  for (const companion of companions) {
+    const nativeHash = native.get(companion);
+    const goHash = go.get(companion);
+    const state = !nativeHash || !goHash ? 'unavailable' : nativeHash === goHash ? 'match' : 'differ';
+    console.log('Colab shard ' + shard + ' ' + companion + ' SHA-256: native=' +
+      (nativeHash ?? 'unavailable') + ' go=' + (goHash ?? 'unavailable') + ' (' + state + ').');
+  }
+}
+
 function verifyColab(directory) {
   const shards = acceptanceCasesPerShard.map((_, index) => index + 1);
   const name = (shard, arm) => 'colab-parity-proof-' + shard + '-' + arm;
@@ -102,6 +127,7 @@ function verifyColab(directory) {
     totalSkips += proofs[0].skipped;
     console.log('Colab shard ' + shard + ': ' + proofs[0].passed + ' exact passes and ' +
       proofs[0].skipped + ' declared skips on each arm.');
+    reportCompanionHashes(shard, arms.map((arm) => join(directory, name(shard, arm))));
   }
   check(totalSkips === 1, 'Expected exactly one declared Colab skip per arm');
 }
