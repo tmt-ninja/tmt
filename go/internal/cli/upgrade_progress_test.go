@@ -12,7 +12,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
-func TestUpgradeProgressMatchesNativePlainFrames(t *testing.T) {
+// The same bounds as native's own test of these seven events,
+// presentation_tests::observed_install_and_upgrade_share_bounded_plain_frames
+// (rust tmt-cli native_progress.rs :927-986): no escape byte, four lines a
+// frame, every line within the width at 20, 40 and 80, and at 80 the text
+// holds "4 B of 4 B" and "bundled skills ready". Neither test compares a
+// frame with the other side: no native arm runs here, and native's test holds
+// no literal frame.
+func TestUpgradeProgressPlainFramesKeepNativeTestBounds(t *testing.T) {
 	for _, width := range []int{20, 40, 80} {
 		var output bytes.Buffer
 		p := newUpgradeProgress(&output, false)
