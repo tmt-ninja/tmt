@@ -5532,7 +5532,7 @@ both runtimes after receiving sync was added.
   `digest.checklist.dueNow` TestAPIChecklistClaimMatchesNativeBytes;
   `digest.checklist.flush` TestAPIChecklistFlushLiveMatchesNativeBytes;
   `digest.checklist.history`
-  TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative;
+  TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor;
   `digest.checklist.read` TestAPIValidInputAnswersMatchNativeBytes;
   `digest.checklist.settle`
   TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor;
@@ -6289,11 +6289,38 @@ paired row or a port closes it.
     and `core/src/request/inbox.rs:57-58` (`ANSWER_NOT_WAITING`,
     `ANSWER_AMBIGUOUS`) and the `--request` selection rest on one TypeScript
     case (`test/native/answer.test.ts`); no paired Go test.
-  - [ ] Digest summary text: no paired test cites
-    `adapters/src/digest/summary.rs:5` `wake_step`.
-  - [ ] Digest API: no pair found for `digest.policy.set`, `digest.policy.clear`
-    (`adapters/src/api/digest.rs:189`), `digest.policy.show`,
-    `digest.stats.show` (`:216`) or `digest.checklist.history` (`:262`).
+  - [x] Digest summary (`adapters/src/digest/summary.rs:5` `wake_step`, the
+    body of `digest.wake.step`). The states were already paired by behaviour
+    (`TestAPIWakeStepLiveMatchesNativeBytes`: unavailable, delivered with
+    the pasted summary line, nothing_due inside the spacing;
+    `TestAPIWakeStepOfflineMatchesNativeBytes`); no test cited the file.
+    Added: `TestAPIWakeStepScanCursorMatchesNative` for the scan over more
+    candidates than the limit and its stored resume point (`:41-86`). Not
+    paired: the `uncertain` state (`:68-72`) and the budget deadline
+    (`:42-45`), which need a paste failing halfway or timing; their cover is
+    the Go-only `adapters/digest/wake_test.go`
+    (`TestWakeSpendsOneAdmissionAndSettlesExactClaim`,
+    `TestWakeCanceledAfterClaimReleasesWithoutTransport`). An urgent count
+    above zero in the answer and the pasted line is not paired either: an
+    urgent request is not held under a plain policy, so it needs a
+    receiving-hold world the live pair does not seed.
+  - [x] Digest API. The first reading ("no pair found") was wrong: the
+    accepted path of `digest.policy.set`, `clear`, `show` and
+    `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
+    malformed input in
+    `TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation`, and
+    `digest.checklist.history` in
+    `TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicCursor`.
+    Added for what those left out: `TestAPIDigestPolicyRefusalsMatchNativeBytes`
+    (`core/src/request/service/digest.rs:225-275`: inactive identity, owner
+    or setter, `untilMs` not in the future, `maxHoldMs` out of range or on a
+    clear, stale revision on set and clear, a list naming an inactive
+    identity, a policy read after expiry),
+    `TestAPIDigestStatsMomentsMatchNativeBytes` (`:304-350`: held, due,
+    claimed and delivered; the branch taking the next orchestration
+    receiving change is not paired, the world seeds no schedule), and in the
+    history test paging through `nextAfter`, a non-delivered outcome and the
+    codes of its three refusals (`:397-440`).
   - [ ] Install progress screen: `cli/src/native_progress.rs:182` frames are
     covered by Go-only tests (`cli/extension_upgrade_parent_test.go`); only the
     plan is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`).
