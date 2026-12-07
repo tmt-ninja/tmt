@@ -3210,6 +3210,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     record, no invented turn id). Without consent nothing is prepared.
     First runs declared: the pair's `codex without a turn id` cases and
     usage-hooks `records codex usage only for the remembered conversation`.
+  - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
+    it is fenced out of the direct capture, as native skips that capture
+    when there is no activity (`provider_hook_command.rs:586-592`), but
+    native then samples usage directly (:619-623) and Go does not.
   - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
     (`runCodexLifecycle`); native queues the same usage-only event for it.
   - [ ] The independent Stop's queue-unavailable branch closes its direct

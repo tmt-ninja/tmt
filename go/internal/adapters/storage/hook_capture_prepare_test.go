@@ -1097,8 +1097,8 @@ func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
 	}
 	coordinates := *event
 	coordinates.FollowUp.Transcript = nil
-	if _, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil {
-		t.Fatalf("usage target after a Stop with no admitted turn: %v", err)
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil {
+		t.Fatalf("usage target after a Stop with no admitted turn = %+v (%v)", target, err)
 	}
 	plain := p
 	plain.FollowUp = core.HookCaptureFollowUp{}
@@ -1156,10 +1156,52 @@ func TestIndependentCodexUsageOnlyStopAdmitsNoCapture(t *testing.T) {
 	}
 	coordinates := *event
 	coordinates.FollowUp.Transcript = nil
-	if _, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil {
-		t.Fatalf("usage target of a usage-only Stop: %v", err)
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil || target.WakeEndedAtMs != nil {
+		t.Fatalf("usage target of a usage-only Stop = %+v (%v), want one that closes no wake", target, err)
 	}
+	// The direct path of an unavailable queue has no capture for it.
+	if _, err := store.CommitIndependentDirectCapture(ctx, *event, p); err == nil {
+		t.Fatal("a usage-only Stop was taken by the direct capture")
+	}
+	// With a real open batch that names a turn, the event keeps that batch,
+	// still captures nothing, and neither the batch nor the activity changes.
 	turn := "turn-one"
+	const tagged = "b0be3c52-44c8-44e5-922b-000000000001"
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms,closed_ms)
+		VALUES (?,?,?,'codex',?,?,?,?,?,NULL)`, tagged, binding.IdentityID, binding.ID, adoption.ProviderSession,
+		adoption.Runtime.PID, adoption.Runtime.StartIdentity, turn, p.ObservedAtMs); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var batches, document string
+		if err := store.db.QueryRowContext(ctx, `SELECT
+			(SELECT group_concat(id || ':' || COALESCE(provider_turn,'none') || ':' || COALESCE(closed_ms,'open')) FROM capture_batches),
+			COALESCE((SELECT driver_state FROM identity_session_preferences WHERE identity_id=?),'none')`,
+			binding.IdentityID).Scan(&batches, &document); err != nil {
+			t.Fatal(err)
+		}
+		return batches + " | " + document
+	}
+	before := state()
+	p.ObservedAtMs++
+	kept, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || kept == nil || kept.Capture.Batch == nil || *kept.Capture.Batch != tagged || kept.Capture.Provisional ||
+		kept.Capture.Admitted != core.HookCaptureNotApplicable {
+		t.Fatalf("usage-only event beside a tagged batch = %+v (%v)", kept, err)
+	}
+	receipt, err = store.CommitCapture(ctx, *kept)
+	if err != nil || receipt.Outcome != core.HookCaptureNotApplicable || receipt.BatchID == nil || *receipt.BatchID != tagged {
+		t.Fatalf("usage-only commit beside a tagged batch = %+v (%v)", receipt, err)
+	}
+	coordinates = *kept
+	coordinates.FollowUp.Transcript = nil
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil || target.WakeEndedAtMs != nil {
+		t.Fatalf("usage target beside a tagged batch = %+v (%v), want one that closes no wake", target, err)
+	}
+	if after := state(); after != before {
+		t.Fatalf("a usage-only Stop changed stored state\nbefore: %s\n after: %s", before, after)
+	}
 	for name, refused := range map[string]func(*ports.HookCapturePreparation){
 		"a turn":   func(p *ports.HookCapturePreparation) { p.Turn = &turn },
 		"a final":  func(p *ports.HookCapturePreparation) { p.Final = &core.HookFinalText{Text: "a", OriginalBytes: 1} },

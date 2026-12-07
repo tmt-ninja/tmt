@@ -184,7 +184,12 @@ func (app application) observeIndependentCodexUsageStop(ctx context.Context, roo
 		if err != nil {
 			noteHookFailure(ctx)
 		} else if event != nil {
-			app.publishIndependentStop(ctx, root, preparation, *event)
+			// Queue only. With no activity native skips the direct capture
+			// of an unavailable queue (:586-592); its usage sample on that
+			// path (:619-623) is not ported (PORTING), so nothing is written.
+			if _, err := app.publishHookCapture(ctx, root, *event); err != nil {
+				noteHookFailure(ctx)
+			}
 		}
 		return hookReport{}
 	})
