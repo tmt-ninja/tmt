@@ -39,7 +39,7 @@ const (
 
 func TestHandResumeProbe(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
-		for _, scenario := range []string{"A-adopt", "B-this", "C-pane-process", "D-stopped", "E-other-driver"} {
+		for _, scenario := range []string{"B-this"} {
 			t.Run(provider+"/"+scenario, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 				defer cancel()

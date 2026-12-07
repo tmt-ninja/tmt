@@ -82,7 +82,7 @@ jobs:
           start=$(date +%s)
           # Package budget, matching the local gate: internal/cli alone runs about
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
-          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -run '^TestHandResumeProbe$' ./internal/cli/ # PROBE ONLY
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests
         # Runs even when the parallel step failed, so these tests are always reported.
@@ -133,7 +133,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race:
-    if: github.event_name == 'workflow_dispatch'
+    if: false # PROBE ONLY
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -174,7 +174,7 @@ jobs:
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
   native-pairs:
-    if: github.event_name == 'workflow_dispatch'
+    if: false # PROBE ONLY
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -281,7 +281,7 @@ jobs:
           retention-days: 14
 
   typescript-parity:
-    if: github.event_name == 'workflow_dispatch'
+    if: false # PROBE ONLY
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # One job per TypeScript suite, each on both executables, so the growing
@@ -1472,7 +1472,7 @@ jobs:
     # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
-    if: github.event_name == 'workflow_dispatch'
+    if: false # PROBE ONLY
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:

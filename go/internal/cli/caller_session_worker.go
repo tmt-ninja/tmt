@@ -117,6 +117,8 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 ) string {
 	binding := *current.PriorBinding
 	if expected != nil && !reflect.DeepEqual(binding, *expected) {
+		// PROBE ONLY trace.
+		fmt.Fprintf(os.Stderr, "PROBE binding layer\n stored=%+v\n expect=%+v\n", binding, *expected)
 		return "binding"
 	}
 	if layer := verifyCallerSessionProof(ctx, candidate, app.caller.lookup, deadline); layer != "" {

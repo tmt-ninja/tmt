@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -34,11 +36,16 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 	attempted := app.completeCallerBinding(ctx, root, binding)
 	var completion bindCompletion
 	current := app.readBoundResume(ctx, root, binding)
+	// PROBE ONLY trace.
+	fmt.Fprintf(os.Stderr, "PROBE completeBinding attempted=%q storeNil=%t rereadNil=%t binding=%s identity=%s\n",
+		attempted, app.store == nil, current == nil, binding.ID, binding.IdentityID)
 	if current == nil {
 		return completion
 	}
 	state := current.PriorBinding.Session
 	completion.unbound = sessionUnbound(state, current.Selected)
+	fmt.Fprintf(os.Stderr, "PROBE reread state=%q runtime=%v session=%v refusal=%v selected=%+v unbound=%v\n",
+		state.RuntimeState, state.Runtime, state.ProviderSessionID != nil, state.StartRefusal != nil, current.Selected, completion.unbound != nil)
 	deadline := time.Now().Add(callerSessionBudget)
 	readCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
@@ -96,6 +103,12 @@ func (app application) readBoundResume(ctx context.Context, root home.Root, bind
 		if err == nil && current != nil && current.PriorBinding != nil && current.PriorBinding.ID == binding.ID {
 			snapshot = current
 		}
+		// PROBE ONLY trace.
+		prior := "none"
+		if current != nil && current.PriorBinding != nil {
+			prior = string(current.PriorBinding.ID)
+		}
+		fmt.Fprintf(os.Stderr, "PROBE readBoundResume err=%v snapshotNil=%t prior=%s want=%s\n", err, current == nil, prior, binding.ID)
 		return err
 	})
 	return snapshot
