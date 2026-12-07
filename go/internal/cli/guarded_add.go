@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -71,24 +72,28 @@ func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv in
 	refuse := func(failure *output.Failure, partial bool) output.Report {
 		return guardedAddRefusal{styledFailure{failure}, pane, partial}
 	}
+	// Native prepare_guarded validates the name with its admitted grammar
+	// before observing the candidate, and uses those approvals for adoption.
+	approvals := host.ReadExternalApprovals(root)
+	targets := approvals.Targets()
+	selected := bindingSelection{id: core.IdentityID(inv.options["identity"]), save: inv.has("save")}
+	if selected.id == "" {
+		name, err := targets.ValidateName(inv.operands[1])
+		if err != nil {
+			return refuse(bindingFailure("USAGE_ERROR", err.Error(), 1), false)
+		}
+		selected.name, selected.guardedName = name, true
+	}
 	var frozen *tmux.PaneSnapshot
 	var external *guardedExternalTarget
 	var failure *output.Failure
-	if name, _ := (core.HostTargets{}).PaneIDHost(pane); name == "tmux" {
+	if name, _ := targets.PaneIDHost(pane); name == "tmux" {
 		frozen, failure = b.guardedTmuxCandidate(ctx, root, pane, socket, expect)
 	} else {
-		external, failure = b.guardedExternalCandidate(ctx, root, pane, socket, expect)
+		external, failure = b.guardedExternalCandidate(ctx, root, approvals, pane, socket, expect)
 	}
 	if failure != nil {
 		return refuse(failure, false)
-	}
-	selected := bindingSelection{id: core.IdentityID(inv.options["identity"]), save: inv.has("save")}
-	if selected.id == "" {
-		name, err := core.ValidateName(inv.operands[1])
-		if err != nil {
-			return refuse(bindingRejected(err), false)
-		}
-		selected.name, selected.guardedName = name, true
 	}
 	if b.store == nil {
 		opened, err := storage.Open(ctx, root)

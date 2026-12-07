@@ -217,6 +217,49 @@ type CodexDigestHostEvidence struct {
 	PID  int
 }
 
+// CodexDigestWorkerHost retains attribution within one Stop worker.
+type CodexDigestWorkerHost struct {
+	evidence CodexDigestHostEvidence
+	link     callerLink
+	read     bool
+	linked   bool
+}
+
+// Observe reuses attributed hosts only while native process evidence agrees.
+func (h *CodexDigestWorkerHost) Observe(ctx context.Context, observer Observer, caller int) (CodexDigestHostEvidence, error) {
+	return h.observe(ctx, observer, func() (CodexDigestHostEvidence, error) {
+		return observer.ObserveCodexDigestHost(ctx, caller)
+	})
+}
+
+func (h *CodexDigestWorkerHost) observe(ctx context.Context, observer Observer,
+	attribute func() (CodexDigestHostEvidence, error),
+) (CodexDigestHostEvidence, error) {
+	if h.read && h.evidence.PID == 0 {
+		return h.evidence, nil
+	}
+	if h.linked {
+		if ctx.Err() != nil {
+			return CodexDigestHostEvidence{}, errCallerAncestry
+		}
+		current, ok := observer.nativeLink(ctx, h.evidence.PID)
+		if !ok || current.seconds != h.link.seconds || current.micros != h.link.micros ||
+			current.stopped != h.link.stopped {
+			return CodexDigestHostEvidence{}, errCallerAncestry
+		}
+		return h.evidence, nil
+	}
+	evidence, err := attribute()
+	if err != nil {
+		return CodexDigestHostEvidence{}, err
+	}
+	h.evidence, h.read = evidence, true
+	if evidence.PID != 0 {
+		h.link, h.linked = observer.nativeLink(ctx, evidence.PID)
+	}
+	return evidence, nil
+}
+
 // ObserveCodexDigestHost classifies one bounded caller chain. The result
 // names a host mode and candidate PID, with identity and liveness left to
 // the caller's subsequent proofs.

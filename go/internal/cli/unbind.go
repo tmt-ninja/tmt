@@ -43,6 +43,10 @@ func (r unbindReport) Human(w io.Writer) error {
 }
 
 func (app application) runUnbind(ctx context.Context, root home.Root) output.Report {
+	// Native binding_command.rs:221.
+	if failure := requireIndependentHost(ctx, ""); failure != nil {
+		return failure
+	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	// Native binding_command.rs run_with: unbind takes the caller's host
 	// (caller_host with CallerNeed::Pane): the built-in member's pane, else

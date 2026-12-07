@@ -36,7 +36,7 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"claude-ended", "claude-running"}
+	modes := []string{"claude-ended", "claude-running", "claude-marker-cleared-ended"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -45,9 +45,11 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
 		}
 	}
+	removed := `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=gone`
 	want := map[string]string{
-		"claude-ended":   `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=gone`,
-		"claude-running": "identities=1 bindings=1 socket=kept",
+		"claude-ended":                removed,
+		"claude-running":              "identities=1 bindings=1 socket=kept",
+		"claude-marker-cleared-ended": `api=0 {"outcome":"removed","identityId":"<id>","name":"Member"} identities=0 bindings=0 socket=kept`,
 	}
 	for _, mode := range modes {
 		if !strings.Contains(results["go"][mode], want[mode]) {

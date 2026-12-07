@@ -114,10 +114,15 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		session == (core.BindingSessionState{RuntimeState: "unknown"})
 	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
 	ptyStartup := expected.Server.Host == "pty" &&
-		(!replacement && (event.Owner != nil || emptyPTYStart || ptySameStart) ||
+		(!replacement && (event.Owner != nil || emptyPTYStart || ptySameStart || samePlain) ||
 			replacement && !event.FirstPreInvocation && expected.PaneIncarnation != nil)
 	externalStartup := externalAgyBinding(expected) && event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation
-	if (expected.Server.Host != "tmux" && !ptyStartup && !externalStartup) || !event.IncumbentEvidence.Valid() ||
+	// A managed launch in an approved external pane is fenced like tmux:
+	// native observes every provider's callback through for_verified_caller
+	// and its storage has no host gate; the owner, intent and process
+	// fences below stay exact.
+	externalManaged := externalAgyBinding(expected) && event.Owner != nil
+	if (expected.Server.Host != "tmux" && !ptyStartup && !externalStartup && !externalManaged) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
@@ -404,8 +409,7 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	hostSupported := expected.Server.Host == "tmux" || expected.Server.Host == "pty" ||
-		externalAgyBinding(expected) && owner == nil
+	hostSupported := expected.Server.Host == "tmux" || expected.Server.Host == "pty" || externalAgyBinding(expected)
 	// An unscoped tmux or external callback (owner nil) is admitted with a
 	// retained launch owner, as native observe_bound_main_event_with; an
 	// owner-scoped one, and the built-in host until paired, need the exact

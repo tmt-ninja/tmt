@@ -35,6 +35,12 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
+	// retireFailedAuto is native run.rs:827-836: a spawn that failed before
+	// any child existed retires the temporary automatic identity it created.
+	retireFailedAuto func(context.Context) error
+	// admissionOff is native can_admit false: the launch runs, but its
+	// foreground is never admitted (automatic delivery is off).
+	admissionOff bool
 	// builtin: the caller is in no host, so the built-in host runs it.
 	builtin       bool
 	binding       bindingSelection
@@ -296,7 +302,7 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	// Native parses run's name without validating it (parser.rs:345-353)
 	// and validates it when binding, after host startup. This early check
 	// keeps only the built-in target rules; the approved hosts' targets
-	// refuse at the bind (bindingCLI.targets).
+	// refuse at the bind in runProvider.
 	name, err := (core.HostTargets{}).ValidateName(inv.operands[0])
 	if err != nil {
 		return runPlan{}, bindingRejected(err)
@@ -432,6 +438,13 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
+	// Native run_command.rs run_observed (:245) fences the implicit caller
+	// before anything can bind or execute the supplied child.
+	if len(inv.operands) > 0 {
+		if failure := requireIndependentHost(ctx, inv.operands[0]); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	if failure := requireLaunchSettings(root, inv); failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
@@ -502,6 +515,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
+	// Native create_or_resolve and create_auto_named both validate the
+	// binding name after host preflight. Automatic runs use the generated
+	// name selected above, and PTY supervisor re-entry reaches this check.
+	if _, err := core.ValidateName(string(plan.binding.name.DisplayName())); err != nil {
+		return publish(stdout, stderr, bindingRejected(err), false)
+	}
 	plan.binding.reconcileSavedName = true
 	var entry bindingEntry
 	switch {
@@ -516,6 +535,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if plan.binding.autoNamed && entry.created {
+		created := entry
+		plan.retireFailedAuto = func(ctx context.Context) error { return bindings.retireFailedAutoLaunch(ctx, created) }
 	}
 	if plan.binding.autoNamed && entry.identity != nil {
 		// Native run.rs:688-695: the launch reports an automatic name just

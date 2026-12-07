@@ -80,7 +80,13 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	}
 	proof := core.ReleasedWakeProof{RequestID: id, RecipientID: query.RecipientID, Generation: *claim.Generation}
 	outcome := core.WakeUnavailable
+	keepClaim := false
 	defer func() {
+		if keepClaim {
+			// Native deliver_released propagates a capture storage error
+			// before settling (delivery.rs:228-238): the claim stays.
+			return
+		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		err := app.requests.SettleReleasedWake(cleanup, core.ReleasedWakeSettlement{Proof: proof, Outcome: outcome})
@@ -161,7 +167,17 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	if root := payload.ThreadRoot; root != nil {
 		thread = &output.RequestThreadRoot{RequestID: string(root.RequestID), Text: root.Text}
 	}
-	frame := output.RequestFrame(payload.Message, sender, string(id), string(receipt), thread)
+	frame, typed, err := releasedRequestText(ctx, app.requests, releasedRequest{ID: id, Recipient: proof.RecipientID,
+		Message: payload.Message, Sender: sender, Receipt: string(receipt), Thread: thread})
+	if err != nil {
+		keepClaim = true
+		return sendNowFailure(err)
+	}
+	if !typed {
+		// Native deliver_released: a capture that cannot start settles the
+		// wake unavailable and types nothing (Released::Closed).
+		return sendNowClosed()
+	}
 	if ctx.Err() != nil {
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	}

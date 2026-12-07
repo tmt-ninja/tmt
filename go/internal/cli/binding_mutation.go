@@ -130,13 +130,12 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			}
 			// Native name_bound_agent asks every non-tmux host to name the
 			// agent; the built-in host has no agent names (not_linked).
+			// The completion then inserts session after agentName, and its
+			// warning after session (eb41d40f64, binding_command.rs:953-971).
 			report := bindingSuccess(entry)
 			report.badge = nil
-			report.document = struct {
-				boundIdentityDocument
-				AgentName map[string]string    `json:"agentName"`
-				Session   bindingCallerSession `json:"session"`
-			}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"}, bindingCallerSession{}}
+			report.complete = builtInNameDocument(entry)
+			report.document = report.complete(bindCompletion{})
 			return report
 		}
 		if selection.renameAuto && b.externalCaller != nil {
@@ -180,12 +179,22 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	}
 	report := bindingSuccess(entry)
 	report.badge = nil
-	report.document = struct {
-		boundIdentityDocument
-		AgentName map[string]string    `json:"agentName,omitempty"`
-		Warnings  []map[string]string  `json:"warnings,omitempty"`
-		Session   bindingCallerSession `json:"session"`
-	}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, names.warnings, bindingCallerSession{}}
+	report.complete = func(completion bindCompletion) any {
+		var warnings []any
+		for _, warning := range names.warnings {
+			warnings = append(warnings, warning)
+		}
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
+			boundIdentityDocument
+			AgentName map[string]string    `json:"agentName,omitempty"`
+			Warnings  []any                `json:"warnings,omitempty"`
+			Session   bindingCallerSession `json:"session"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, warnings, completion.document()}
+	}
+	report.document = report.complete(bindCompletion{})
 	return guardedAddSuccess{report, names.diagnostic, names.hint}
 }
 
@@ -228,19 +237,47 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 	return entry, endpoint, failure
 }
 
+// builtInNameDocument is native's Bound name in a built-in member pane:
+// name_bound_agent asks every non-tmux host, and the built-in host has no
+// agent names, so agentName is not_linked.
+func builtInNameDocument(entry bindingEntry) func(bindCompletion) any {
+	return func(completion bindCompletion) any {
+		var warnings []any
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
+			boundIdentityDocument
+			AgentName map[string]string    `json:"agentName"`
+			Session   bindingCallerSession `json:"session"`
+			Warnings  []any                `json:"warnings,omitempty"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"},
+			completion.document(), warnings}
+	}
+}
+
 func bindingSuccess(entry bindingEntry) bindingReport {
+	document := func(completion bindCompletion) any {
+		var warnings []any
+		if warning := completion.jsonWarning(); warning != nil {
+			warnings = append(warnings, warning)
+		}
+		return struct {
+			boundIdentityDocument
+			Session  bindingCallerSession `json:"session"`
+			Warnings []any                `json:"warnings,omitempty"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), completion.document(), warnings}
+	}
 	var created *core.Identity
 	if entry.created {
 		created = entry.identity
 	}
 	return bindingReport{
 		created: created,
-		server:  workspaceBindingServer(entry.binding),
-		badge:   &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
-		document: struct {
-			boundIdentityDocument
-			Session bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), bindingCallerSession{}},
+		bound:   entry.binding, completion: &bindCompletion{}, complete: document,
+		server:   workspaceBindingServer(entry.binding),
+		badge:    &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
+		document: document(bindCompletion{}),
 		render: func(w io.Writer) error {
 			return success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
 		},
@@ -276,6 +313,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if failure != nil && created {
 			failure = b.settleCreation(ctx, original, failure)
 		}
+		entry.created = failure == nil && created
 	}()
 	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||
@@ -1335,6 +1373,39 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			}
 			return warnRunningTerminals(w, left)
 		}}}
+}
+
+// retireFailedAutoLaunch is native binding::retire_failed_auto_launch
+// (binding/operations.rs:1513-1550): a spawn failed before any child
+// existed, so only this exact unchanged temporary automatic identity is
+// retired with its binding (end_captured_binding, FailedAutomatic), never a
+// replacement or a saved identity. A changed or saved entry is left alone;
+// unknown host evidence refuses.
+func (b bindingCLI) retireFailedAutoLaunch(ctx context.Context, entry bindingEntry) error {
+	if entry.identity == nil || entry.binding == nil {
+		return nil
+	}
+	var current bindingEntry
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByID(entry.identity.ID)
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		current = bindingEntry{identity: identity, binding: binding}
+		return err
+	}); err != nil {
+		return err
+	}
+	if current.identity == nil || current.identity.Lifetime != core.LifetimeTemporary || !current.identity.AutoNamed ||
+		current.binding == nil || !reflect.DeepEqual(*current.binding, *entry.binding) {
+		return nil
+	}
+	state, _ := core.EvaluateBinding(*current.identity, current.binding, b.recordedProbe(ctx, *current.binding))
+	if state == core.BindingUnknown {
+		return errors.New("the failed launch's host could not be observed")
+	}
+	return b.retireIdentity(ctx, *current.identity, current.binding, state == core.BindingActive)
 }
 
 // retireIdentity uses the same exact binding writer for CLI removal and an

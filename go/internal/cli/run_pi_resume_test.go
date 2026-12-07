@@ -46,7 +46,7 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	argv := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		argv[rt.name] = map[string]string{}
-		for _, model := range []string{"fixture/model", "auto", "missing", "channel-saved", "no-channel"} {
+		for _, model := range []string{"fixture/model", "auto", "missing", "channel-saved", "no-channel", "stale"} {
 			argv[rt.name][model] = resumedPiArgs(t, ctx, world, rt.name, rt.executable, rt.rootKey, rt.scope, fakePi, model)
 			t.Logf("%s %s resume argv: %s", rt.name, model, argv[rt.name][model])
 		}
@@ -74,6 +74,13 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	// An explicit --no-channel overrides it and records the choice.
 	if got := argv["go"]["no-channel"]; strings.Contains(got, "channel-v1.mjs") || !strings.HasSuffix(got, " channel=0") {
 		t.Fatalf("Go explicit --no-channel resume = %s", got)
+	}
+	// A stale running row whose recorded Pi is gone resumes like a settled
+	// one: native can_admit proves the process gone (run_command/run.rs
+	// :548-566) and admit_foreground fences only the exact row.
+	argvOnly := func(got string) string { argvPart, _, _ := strings.Cut(got, " channel="); return argvPart }
+	if got, want := argvOnly(argv["go"]["stale"]), argvOnly(argv["go"]["fixture/model"]); got != want {
+		t.Fatalf("Go resume over a stale running row = %s, want %s", got, want)
 	}
 	if native, ok := argv["native"]; ok {
 		for model, got := range argv["go"] {
@@ -186,6 +193,9 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 		if dir == first {
 			waitForManagedPi(t, ctx, status("run.status"))
 			prepareSavedPiChannel(t, ctx, root, env, executable, model)
+			if model == "stale" {
+				markPiRowRunning(t, ctx, root)
+			}
 			trigger(private, "gate")
 			if model == "missing" || model == "channel-saved" {
 				waitForManagedPi(t, ctx, func() bool {
@@ -276,6 +286,24 @@ func savedPiChannel(t *testing.T, ctx context.Context, root home.Root) string {
 		return "1"
 	}
 	return "0"
+}
+
+// markPiRowRunning leaves the exited first Pi's row running, as a launch
+// whose settle never ran: its recorded process is gone.
+func markPiRowRunning(t *testing.T, ctx context.Context, root home.Root) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	result, err := db.ExecContext(ctx, "UPDATE bindings SET runtime_state='running' WHERE runtime_pid IS NOT NULL AND runtime_state<>'running'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := result.RowsAffected(); rows != 1 {
+		t.Fatalf("stale running rows = %d", rows)
+	}
 }
 
 // setSavedChannel writes the single remembered channel choice in a private

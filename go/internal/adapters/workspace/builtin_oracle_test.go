@@ -126,9 +126,17 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 	// came independently from the read-only Go storage and PTY observers.
 	observed.CapturedAtMs = nativePublication.document.snapshot.CapturedAtMs
 	root := home.Root{Dir: goDir, Config: filepath.Join(goDir, "config.json")}
-	published, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) {
-		return observed, nil
-	})
+	// Observation is complete. Compare the actual locked publication bytes
+	// independently of the production event's host-acquisition deadline.
+	if err := ensureWorkspaceStore(root, builtinStoreKey); err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := openPublicationKey(root, builtinStoreKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := publisher.commitBuiltin(observed, nil, nil, nil)
+	publisher.close()
 	if err != nil || !published {
 		t.Fatalf("Go built-in publication: %v (%v)", published, err)
 	}

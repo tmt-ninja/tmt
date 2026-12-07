@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const codexHookSnapshot = "10 1 10 20 sh\n15 10 20 20 tmt-go\n20 15 20 20 codex\n30 20 20 20 sh\n40 30 20 20 tmt-go\n50 15 20 20 tmt-go"
@@ -91,6 +92,72 @@ func TestObserveCodexDigestHostUsesBoundedCallerChain(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), hidden) {
 				t.Fatal("host observation error contains argv")
+			}
+		})
+	}
+}
+
+func TestCodexDigestWorkerHostReuse(t *testing.T) {
+	const pid = 20
+	original := liveLink(10, 42, 100)
+	reparented, replaced, stopped := original, original, original
+	reparented.Parent = 1
+	replaced.Micros++
+	stopped.State = 'T'
+	independent := CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: pid}
+	shared := CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}
+	for _, tc := range []struct {
+		name                        string
+		first, second               *sys.ProcessStart
+		host                        CodexDigestHostEvidence
+		retryAfterError, expired    bool
+		wantErr                     bool
+		wantAttributions, wantReads int
+	}{
+		{name: "same link", first: &original, second: &original, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "parent changes", first: &original, second: &reparented, host: shared, wantAttributions: 1, wantReads: 2},
+		{name: "same stopped link", first: &stopped, second: &stopped, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "precise start changes", first: &original, second: &replaced, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
+		{name: "process stops", first: &original, second: &stopped, host: shared, wantErr: true, wantAttributions: 1, wantReads: 2},
+		{name: "process goes missing", first: &original, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
+		{name: "missing initial link reattributes", second: &original, host: independent, wantAttributions: 2, wantReads: 2},
+		{name: "unsupported has no link", wantAttributions: 1},
+		{name: "failed attribution is not cached", first: &original, host: independent, retryAfterError: true, wantAttributions: 2, wantReads: 1},
+		{name: "expired before recheck", first: &original, host: independent, expired: true, wantErr: true, wantAttributions: 1, wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := map[int]sys.ProcessStart{}
+			if tc.first != nil {
+				tree[pid] = *tc.first
+			}
+			runner := newNativeLinkRunner(t, tree).then(pid, tc.second)
+			ctx := soonContext(t)
+			observer := Observer{Process: runner}
+			var host CodexDigestWorkerHost
+			attributions := 0
+			attribute := func() (CodexDigestHostEvidence, error) {
+				attributions++
+				if attributions == 1 && tc.retryAfterError {
+					return CodexDigestHostEvidence{}, errCallerAncestry
+				}
+				return tc.host, nil
+			}
+			first, err := host.observe(ctx, observer, attribute)
+			if (err != nil) != tc.retryAfterError || err == nil && first != tc.host {
+				t.Fatalf("capture host = %+v, %v", first, err)
+			}
+			if tc.expired {
+				expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+				ctx = expired
+			}
+			second, err := host.observe(ctx, observer, attribute)
+			if (err != nil) != tc.wantErr || err == nil && second != tc.host {
+				t.Fatalf("launch host = %+v, %v", second, err)
+			}
+			if attributions != tc.wantAttributions || runner.reads[pid] != tc.wantReads {
+				t.Fatalf("attributions = %d, link reads = %d, want %d and %d",
+					attributions, runner.reads[pid], tc.wantAttributions, tc.wantReads)
 			}
 		})
 	}

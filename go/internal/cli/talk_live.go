@@ -188,12 +188,6 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	}
 }
 
-// liveDriver is the orch job advisory wake's screen-gated driver. It has no
-// native counterpart (see PORTING); the send path never reads the screen.
-func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
-	return app.liveDriverForInput(ctx, recipient, binding, pane, false, true)
-}
-
 // liveDriverForInput proves the recipient's endpoint and runtime and picks the
 // driver whose submit plan types the message. Like native host::driver::send
 // (host/driver.rs:293-325), delivery checks presence and the recorded
@@ -441,7 +435,13 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	outcome := ports.DeliveryNotStarted
 	var failure *output.Failure
 	if !report.boundOffline {
-		outcome, failure = app.sendClaimedTalk(ctx, plan, target, prepared, &report, deadline, proof, sender)
+		var keepClaim bool
+		outcome, failure, keepClaim = app.sendClaimedTalk(ctx, plan, target, prepared, &report, deadline, proof, sender)
+		if keepClaim {
+			// Native talk_command.rs:405-412 propagates a capture storage
+			// error before settle_delivery: the claim stays, unsettled.
+			return failure
+		}
 	}
 	settlement := core.WakeUnavailable
 	switch outcome {
@@ -467,26 +467,38 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 
 func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
 	prepared core.PreparedRequest, report *talkReport, deadline time.Time, proof core.ReleasedWakeProof, sender string,
-) (ports.DeliveryOutcome, *output.Failure) {
+) (ports.DeliveryOutcome, *output.Failure, bool) {
 	identity, current, err := app.sendNowRecipient(ctx, proof.RecipientID)
 	if err != nil || identity == nil || *identity != target.Identity || !reflect.DeepEqual(current, target.Binding) {
-		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
+		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1), false
 	}
 	payload, err := app.requests.ReadClaimedWake(ctx, proof)
 	if err != nil || payload == nil || payload.Attempt.AttemptID != prepared.AttemptID || payload.Attempt.RequestID != proof.RequestID {
-		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1)
+		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1), false
 	}
 	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
-		return ports.DeliveryNotStarted, failure
+		return ports.DeliveryNotStarted, failure, false
 	}
 	frame := payload.Message
 	if !plan.passthrough {
 		if prepared.InjectPreamble {
 			frame = "[SYSTEM: " + plan.preamble + "]\n\n" + frame
 		}
-		frame = output.RequestFrame(frame, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+		// Native talk preparation.rs:213-357 and talk_command.rs:405-412:
+		// a capturing driver gets the captured frame, whose capture starts
+		// before input; a false start leaves the wake unavailable, untyped.
+		var typed bool
+		frame, typed, err = requestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
+			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}, plan.captured)
+		if err != nil {
+			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1), true
+		}
+		if !typed {
+			return ports.DeliveryNotStarted, nil, false
+		}
 	}
-	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
+	outcome, failure := app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
+	return outcome, failure, false
 }
 
 func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,

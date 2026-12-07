@@ -73,7 +73,7 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		starting := event.Transition == codex.HookStarted
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.
-		if starting && canAdmitInitialHookKey(current) {
+		if starting && unadmittedHookKey(current) {
 			current = admitIndependentHookKey(ctx, store, current, incarnation, core.DriverCodex, event.Session, read)
 			if current == nil {
 				return hookReport{}
@@ -81,6 +81,35 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		}
 		binding := *current.PriorBinding
 		state := binding.Session
+		if starting && event.Transition == codex.HookStarted && state.PlainProgram != nil &&
+			state.Runtime != nil && *state.Runtime == incarnation {
+			// Native refused_start (provider_hook_command.rs:2097-2106): a plain
+			// program is not a session; Codex starting in its own process is
+			// admitted, clearing the program and keeping its launch owner.
+			next, ok := state.ProposeCodex(incarnation, event.Session, core.LaunchTransitionStarted, true)
+			if !ok {
+				return codexHookReport{}
+			}
+			var committed bool
+			if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+				var err error
+				committed, err = tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+					Expected: binding, Fence: current.Fence, Next: next, Driver: core.DriverCodex,
+					Mode: core.ResumeRuntimeEmbedded, ProviderSession: event.Session, Model: event.Model,
+					ObservedAtMs: hookNowMs(),
+				})
+				return err
+			}); err != nil || !committed || associateStartedPreset(ctx, store, binding, next) != nil {
+				return codexHookReport{}
+			}
+			app.refreshHookPaneBadge(ctx, root, binding)
+			noteHookWorkspace(ctx, binding.Server)
+			text, available := hookStartContextTextWithSession(ctx, root, binding, event.Session, probe, false, &next)
+			if !available {
+				return codexHookReport{}
+			}
+			return hookReport{context: encodeHookContext(text)}
+		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 			return hookReport{}

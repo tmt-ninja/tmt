@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,10 @@ clear)
   printf null > "$d/marker"
   printf '%s\n' '{"ok":{"cleared":true}}'
   exit ;;
+name-agent)
+  printf '%s' "$request" > "$d/name-agent.request"
+  printf '%s\n' '{"ok":{}}'
+  exit ;;
 esac
 cat "$d/$op"
 `
@@ -94,15 +99,22 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	}
 	// "explicit" names --host herdr; "elected" names no host, so native
 	// Host::for_caller elects the caller's herdr pane (run_observed).
-	for _, mode := range []string{"explicit", "elected"} {
-		host := map[string]string{"explicit": "--host herdr", "elected": ""}[mode]
+	// "named" is an elected run on a driver that declares name-agent while
+	// the pane reports no agent name: native run_command/agent_name.rs names
+	// the agent after admission (first attempt 1 s later), once.
+	for _, mode := range []string{"explicit", "elected", "named"} {
+		host := map[string]string{"explicit": "--host herdr", "elected": "", "named": ""}[mode]
+		marker := map[string]herdrMarkerMode{"explicit": herdrStaleMarker, "elected": herdrPlainMarker, "named": herdrNamingMarker}[mode]
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, herdrClaudeLaunch, mode == "explicit")
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, host, herdrClaudeLaunch, marker)
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name])
 		}
-		for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
-			"final=herdr/herdr-1/Member/ended"} {
+		parts := []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member", "final=herdr/herdr-1/Member/ended"}
+		if mode == "named" {
+			parts = append(parts, `named={`, `"name":"Member"`, `"paneId":"herdr-1"`, `"bindingId":"<id>"`)
+		}
+		for _, part := range parts {
 			if !strings.Contains(results["go"], part) {
 				t.Fatalf("Go run in herdr (%s) = %s; missing %q", mode, results["go"], part)
 			}
@@ -121,9 +133,165 @@ type herdrLaunch struct {
 	argv    string
 	started string
 	running bool
+	// env adds pane variables; <world> is the run's private directory.
+	env []string
+	// steps are files, relative to the world, written in order after the
+	// running admission; each waits for its "<step>.done" reply.
+	steps []string
+	// stop, relative to the world, ends a provider that does not read the
+	// pane; empty types "exit".
+	stop string
+	// session reports the binding's observed provider session after steps.
+	session bool
+	// replies reports each step's .done reply and the binding state after it.
+	replies bool
+	// typed steps and stop are typed into the pane by their base name, and
+	// each step's reply is the file it names (no .done suffix).
+	typed bool
+	// prepare readies provider files in the world before the pane starts.
+	prepare func(t *testing.T, world, executable string)
 }
 
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
+
+// TestRunPiInHerdrPaneMatchesNative pins a managed Pi run in an approved
+// herdr pane (CLI-25/27): native run_observed binds the caller's pane and
+// admits the launched Pi; its callbacks observe the caller through the
+// herdr host (for_verified_caller), so a forged-owner start is refused, the
+// real startup records the session, and a prompt and its settled turn end
+// are answered; every callback's reply and the binding after it are compared.
+func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hpi-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "pi"), "../../test/fixtures/fakepi")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	// Each arm's launcher writes its own launch observation variable.
+	launch := herdrLaunch{argv: "Member pi", started: "pi/ready", running: true,
+		env: []string{"TMT_PI_FIXTURE_DIR=<world>/pi", "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
+			"PI_CODING_AGENT_DIR=<world>/pi-home", "TMT_PI_FIXTURE_TURN=1"},
+		steps: []string{"pi/forged", "pi/startup", "pi/prompt", "pi/settled"}, stop: "pi/stop", session: true, replies: true}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=11111111-1111-4111-8111-111111111111",
+		"| prompt=", "@herdr/herdr-1/Member/running | settled="} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Pi run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Pi run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
+
+// TestRunCodexInHerdrPaneMatchesNative pins a managed Codex run in an
+// approved herdr pane (CLI-25/27): native run_observed binds the caller's
+// pane and admits the launched Codex with its embedded observers; its
+// callbacks observe the caller through the herdr host (for_verified_caller).
+// The start, one prompt and its Stop are answered on both arms with the
+// binding state after each.
+func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hcx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	launch := herdrLaunch{argv: "Member codex", started: "cx/provider-ready", running: true, typed: true, replies: true, session: true,
+		env:   []string{"TMT_GO_CODEX_HOOK_FIXTURE=<world>/cx", "CODEX_HOME=<world>/codex-home"},
+		steps: []string{"cx/start", "cx/turn-start@1", "cx/turn-stop@1"}, stop: "cx/quit",
+		prepare: func(t *testing.T, world, executable string) {
+			home := filepath.Join(world, "codex-home")
+			if err := os.Mkdir(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			installPrivateCodexStop(t, home, executable)
+		}}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		// --no-channel keeps the launch on the embedded observers, as the
+		// tmux Codex pairs do.
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--no-channel", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=60000000-0000-4000-8000-000000000001",
+		"start=", "| turn-start@1=", "| turn-stop@1="} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Codex run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Codex run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
+
+// TestRunAgyInHerdrPaneMatchesNative pins a managed Antigravity run in an
+// approved herdr pane (CLI-25/27): native prepares the launch with no host
+// gate (drivers/agy.rs prepare_launch), binds the caller's pane and admits
+// the launched Agy; its callbacks observe the caller through the herdr
+// host. A forged-scope start, the startup, one prompt and its Stop are
+// answered on both arms with the binding state after each.
+func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-hag-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "agy"), "../../test/fixtures/fakeprovider")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	// Each arm's launcher writes its own launch observation variable.
+	launch := herdrLaunch{argv: "Member agy", started: "ag/provider-ready", running: true, typed: true, replies: true, session: true,
+		env: []string{"TMT_GO_AGY_DIGEST_FIXTURE=<world>/ag", "TMT_GO_AGY_MANAGED_SCOPE=" + hookLaunchEnv,
+			"ANTIGRAVITY_APP_DATA_DIR=<world>/agy-home"},
+		steps: []string{"ag/managed-forged", "ag/startup", "ag/managed-first", "ag/stop-activity-owned"}, stop: "ag/quit"}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--no-channel", launch, herdrPlainMarker)
+		t.Logf("%s: %s", rt.name, results[rt.name])
+	}
+	for _, part := range []string{"run=0 ", "during=herdr/herdr-1/Member/running", "marker=Member",
+		"final=herdr/herdr-1/Member/ended", "session=agy-fixture-session",
+		"managed-forged=", "| startup=", "| managed-first=", "| stop-activity-owned="} {
+		if !strings.Contains(results["go"], part) {
+			t.Fatalf("Go Antigravity run in herdr = %s; missing %q", results["go"], part)
+		}
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("Antigravity run in herdr\nGo:     %s\nnative: %s", results["go"], native)
+	}
+}
 
 // TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
 // plain program in an approved herdr pane (CLI-25 L1): the same bind and
@@ -157,7 +325,7 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--host herdr", row.launch, false)
+			results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--host herdr", row.launch, herdrPlainMarker)
 			t.Logf("%s %s: %s", rt.name, row.name, results[rt.name])
 		}
 		for _, part := range row.want {
@@ -171,13 +339,31 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	}
 }
 
-func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch, staleMarker bool) string {
+// herdrMarkerMode is how the fixture herdr host treats the run's marker and
+// naming: plain declares no name-agent; stale declares it, leaves the first
+// publish stale and reports an agent name; naming declares it and reports
+// none, so the run names the agent.
+type herdrMarkerMode uint8
+
+const (
+	herdrPlainMarker herdrMarkerMode = iota
+	herdrStaleMarker
+	herdrNamingMarker
+)
+
+func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, host string, launch herdrLaunch, mode herdrMarkerMode) string {
 	t.Helper()
+	staleMarker := mode == herdrStaleMarker
 	world, err := os.MkdirTemp("/tmp", "g2-hr-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(world) })
+	if dir := filepath.Dir(launch.started); dir != "." {
+		if err := os.MkdirAll(filepath.Join(world, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	claudeDir := filepath.Join(world, "claude-fixture")
 	if err := os.Mkdir(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -227,6 +413,9 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 		"HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=",
 		"TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config"),
 	}))
+	if launch.prepare != nil {
+		launch.prepare(t, world, executable)
+	}
 	driver := filepath.Join(world, "tmt-driver-herdr")
 	if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0o700); err != nil {
 		t.Fatal(err)
@@ -235,6 +424,8 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 	writeFile("marker", "null")
 	if staleMarker {
 		writeFile("stale-first-publish", "")
+	}
+	if mode != herdrPlainMarker {
 		capabilities, err := os.ReadFile(filepath.Join(world, "capabilities"))
 		if err != nil {
 			t.Fatal(err)
@@ -257,11 +448,14 @@ shift 2
 env -u TMUX -u TMUX_PANE FIXTURE_HERDR_PANE=herdr-1 "$exe" run $host --save -- "$@"
 printf '%s' "$?" > status
 while [ ! -f done ]; do sleep 0.05; done`
-	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
-		"env", "-i", "PATH="+bin+":"+clitest.ToolPath, "HOME="+filepath.Join(world, "home"),
-		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE="+claudeDir, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"),
-		"/bin/sh", "-c", script, "herdr-pane", executable, host, launch.argv))
+	window := []string{"new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
+		"env", "-i", "PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"TMT_EXECUTABLE=" + executable, "TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config")}
+	for _, assignment := range launch.env {
+		window = append(window, strings.ReplaceAll(assignment, "<world>", world))
+	}
+	pane := strings.TrimSpace(server.Run(append(window, "/bin/sh", "-c", script, "herdr-pane", executable, host, launch.argv)...))
 	t.Cleanup(func() {
 		_ = os.WriteFile(filepath.Join(world, "done"), nil, 0o600)
 		if !exists("status") {
@@ -340,13 +534,82 @@ while [ ! -f done ]; do sleep 0.05; done`
 	if strings.Contains(string(marker), `"name":"`+name+`"`) {
 		markerName = name
 	}
-	if launch.running {
+	var replies []string
+	typeLine := func(line string) {
+		server.Run("send-keys", "-t", pane, "-l", line)
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
+	for _, step := range launch.steps {
+		reply := step + ".done"
+		if launch.typed {
+			reply = step
+			typeLine(filepath.Base(step))
+		} else {
+			writeFile(step, "")
+		}
+		waitFor(step+" reply", func() bool { return exists(reply) })
+		if launch.replies {
+			data, err := os.ReadFile(filepath.Join(world, reply))
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies = append(replies, filepath.Base(step)+"="+strings.TrimSpace(string(data))+"@"+herdrBindingRow(t, ctx, root))
+		}
+	}
+	session := ""
+	if launch.session {
+		session = " session=" + herdrObservedSession(t, ctx, root)
+	}
+	if len(replies) != 0 {
+		// Per-run identity, binding and private paths differ between arms.
+		text := strings.ReplaceAll(strings.Join(replies, " | "), world, "<world>")
+		session += " replies=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).
+			ReplaceAllStringFunc(text, func(id string) string {
+				if id == "11111111-1111-4111-8111-111111111111" || strings.HasPrefix(id, "60000000-0000-4000-8000-") {
+					return id
+				}
+				return "<id>"
+			})
+	}
+	named := ""
+	if mode == herdrNamingMarker {
+		// The request bytes as sent (native serde order, deadlineMs first);
+		// only the run's private socket, binding and pane process are
+		// normalized.
+		waitFor("agent naming", func() bool { return exists("name-agent.request") })
+		data, err := os.ReadFile(filepath.Join(world, "name-agent.request"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := regexp.MustCompile(`"panePid":[0-9]+`).ReplaceAllString(strings.ReplaceAll(string(data), world, "<world>"), `"panePid":"<pid>"`)
+		named = " named=" + regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`).ReplaceAllString(request, "<id>")
+	}
+	if launch.stop != "" && launch.typed {
+		typeLine(filepath.Base(launch.stop))
+	} else if launch.stop != "" {
+		writeFile(launch.stop, "")
+	} else if launch.running {
 		server.Run("send-keys", "-t", pane, "-l", "exit")
 		server.Run("send-keys", "-t", pane, "Enter")
 	}
 	waitFor("run exit", func() bool { return exists("status") })
 	status, _ := os.ReadFile(filepath.Join(world, "status"))
-	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root)
+	return "run=" + string(status) + " during=" + during + " marker=" + markerName + " final=" + herdrBindingRow(t, ctx, root) + session + named
+}
+
+// herdrObservedSession is the binding's observed provider session.
+func herdrObservedSession(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var session sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT observed_provider_session_id FROM bindings`).Scan(&session); err != nil {
+		return "none"
+	}
+	return session.String
 }
 
 func herdrBindingRow(t *testing.T, ctx context.Context, root home.Root) string {

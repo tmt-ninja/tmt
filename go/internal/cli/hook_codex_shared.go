@@ -16,12 +16,12 @@ import (
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
-	return app.withSharedCodexHookProof(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, 0, nil, apply)
+	return app.withSharedCodexHookProof(ctx, root, scope, session, wait, drainBeforeSnapshot, runner, 0, false, nil, apply)
 }
 
 func (app application) withSharedCodexHookProof(ctx context.Context, root home.Root, scope channel.CodexHookScope,
 	session string, wait, drainBeforeSnapshot bool, runner ports.Process,
-	digestHostPID int, diagnoseMissingLease func() error, apply func(ports.Store, codexHookEvidence) error,
+	hostPID int, fullDigest bool, diagnoseMissingLease func() error, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || app.caller.probe == nil {
@@ -33,8 +33,7 @@ func (app application) withSharedCodexHookProof(ctx context.Context, root home.R
 		}
 		return nil
 	}
-	fullDigest := digestHostPID != 0
-	if fullDigest && !lease.MatchesReadyServerPID(digestHostPID) {
+	if hostPID != 0 && !lease.MatchesReadyServerPID(hostPID) {
 		return nil
 	}
 	store, closeStore, err := app.openCodexHookStore(ctx, root)

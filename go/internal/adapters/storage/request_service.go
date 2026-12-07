@@ -143,6 +143,13 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		return core.PreparedRequest{}, false, err
 	}
 	requests := requestRows{r}
+	var originatorRevision uint64
+	if in.Originator.IdentityID != nil {
+		originatorRevision, err = reserveAttentionRevision(r, *in.Originator.IdentityID)
+		if err != nil {
+			return core.PreparedRequest{}, false, err
+		}
+	}
 	injectPreamble := false
 	if in.PreambleEvery > 0 {
 		injectPreamble, err = requests.reservePreamble(*in.Recipient, in.PreambleEvery, now)
@@ -151,7 +158,7 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		}
 		attempt.CadenceReserved = true
 	}
-	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble); err != nil {
+	if err := requests.insert(attempt, in.Message, in.PreambleEvery, injectPreamble, originatorRevision); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
 	if hold == nil && notifications != nil {
@@ -164,11 +171,6 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	}
 	if in.DeliveryPolicy != nil {
 		if err := insertRequestDeliveryPolicy(r, in.RequestID, *in.DeliveryPolicy); err != nil {
-			return core.PreparedRequest{}, false, err
-		}
-	}
-	if in.Originator.IdentityID != nil {
-		if err := raiseAttention(r, in.RequestID, *in.Originator.IdentityID, false); err != nil {
 			return core.PreparedRequest{}, false, err
 		}
 	}
@@ -412,25 +414,20 @@ func (s *RequestService) ReleaseWait(ctx context.Context, id core.AttemptID) err
 
 // The recipient stream shares the identity's revision allocator with reply
 // notices so a combined incoming list has no duplicate cursor positions.
-func raiseAttention(r records, id core.RequestID, identity core.IdentityID, incoming bool) error {
-	if _, err := r.exec(`INSERT INTO request_attention_identities (identity_id, latest_revision, acknowledged_through)
-		VALUES (?, 0, 0) ON CONFLICT(identity_id) DO NOTHING`, identity); err != nil {
-		return err
-	}
-	result, err := r.exec(`UPDATE request_attention_identities SET latest_revision = latest_revision + 1
-		WHERE identity_id = ? AND latest_revision < ?`, identity, core.MaxJSSafeInteger)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count != 1 {
-		return requestFailure("X_REVISION_EXHAUSTED", "Exchange attention revision counter is exhausted.", 1)
-	}
+func reserveAttentionRevision(r records, identity core.IdentityID) (uint64, error) {
 	var revision uint64
-	if err := r.one("SELECT latest_revision FROM request_attention_identities WHERE identity_id = ?", identity).Scan(&revision); err != nil {
+	err := r.one(`INSERT INTO request_attention_identities (identity_id, latest_revision, acknowledged_through)
+		VALUES (?, 1, 0) ON CONFLICT(identity_id) DO UPDATE SET latest_revision = latest_revision + 1
+		WHERE latest_revision < ? RETURNING latest_revision`, identity, core.MaxJSSafeInteger).Scan(&revision)
+	if isNoRows(err) {
+		return 0, requestFailure("X_REVISION_EXHAUSTED", "Exchange attention revision counter is exhausted.", 1)
+	}
+	return revision, err
+}
+
+func raiseAttention(r records, id core.RequestID, identity core.IdentityID, incoming bool) error {
+	revision, err := reserveAttentionRevision(r, identity)
+	if err != nil {
 		return err
 	}
 	if incoming {

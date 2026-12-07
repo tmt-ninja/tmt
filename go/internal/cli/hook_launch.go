@@ -130,10 +130,21 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			return ports.ProcessSpec{}, nil, false, err
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
-		command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
 		before := command.Args
-		command = codex.RegisterEmbeddedObservers(command, executable)
-		hooksInstalled = !slices.Equal(before, command.Args)
+		if expectation != nil {
+			// Native run.rs prepares an exact resume's session hooks
+			// (prepare_launch_hooks) before CodexLifecycle::prepare_launch
+			// splices the state-root grant after 'resume' (codex.rs:505-513):
+			// 'resume --add-dir <root> -c hooks=... <thread>'.
+			command = codex.RegisterEmbeddedObservers(command, executable)
+			hooksInstalled = !slices.Equal(before, command.Args)
+			command = codex.PrepareManagedLaunch(command, root.Dir, true)
+		} else {
+			command = codex.PrepareManagedLaunch(command, root.Dir, false)
+			before = command.Args
+			command = codex.RegisterEmbeddedObservers(command, executable)
+			hooksInstalled = !slices.Equal(before, command.Args)
+		}
 	case "pi":
 		// A resumed Pi launches like a fresh one (native PiRuntime::resume
 		// only changes the arguments); the intent carries the expectation.
@@ -150,11 +161,13 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverAgy:
-		if (binding.Server.Host != "tmux" && binding.Server.Host != "pty") ||
-			expectation != nil && (binding.Server.Host != "tmux" || expectation.IdentityID != binding.IdentityID ||
-				expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
-				expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
-				expectation.Channel != nil && *expectation.Channel) {
+		// Native AgyLifecycle::prepare_launch (drivers/agy.rs:518-560) and
+		// run.rs prepare_launch_hooks have no host gate: a fresh launch on any
+		// approved host (an external herdr pane too) is prepared the same.
+		if expectation != nil && (binding.Server.Host != "tmux" || expectation.IdentityID != binding.IdentityID ||
+			expectation.Driver != provider || !drivers.ExactSession(expectation.ProviderSession) ||
+			expectation.PendingAtMs != nil || expectation.AdmissionFence != nil ||
+			expectation.Channel != nil && *expectation.Channel) {
 			return ports.ProcessSpec{}, nil, false, errors.New("unsupported Antigravity launch coordinates")
 		}
 		hooksInstalled = expectation != nil && agy.HasSetupStartObserver()

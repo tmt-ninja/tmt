@@ -475,6 +475,28 @@ func ReadExternalApprovals(root home.Root) ExternalApprovals {
 	return approvals
 }
 
+// CallerHost is one approved host's declared caller variables.
+type CallerHost struct {
+	Name      string
+	CallerEnv []string
+}
+
+// CallerHosts lists the approved hosts with their declared caller variables,
+// in registry order and once per name (native host.rs named_host reads the
+// approved records the same way). Gaps are not approved and are omitted.
+func (a ExternalApprovals) CallerHosts() []CallerHost {
+	var hosts []CallerHost
+	for _, approval := range a.records {
+		if approval.reason != "" || slices.ContainsFunc(hosts, func(host CallerHost) bool {
+			return host.Name == approval.record.Name
+		}) {
+			continue
+		}
+		hosts = append(hosts, CallerHost{Name: approval.record.Name, CallerEnv: slices.Clone(approval.caps.CallerEnv)})
+	}
+	return hosts
+}
+
 // NamesExternalCaller checks the approved caller locators without running a driver.
 func (a ExternalApprovals) NamesExternalCaller(lookup func(string) (string, bool)) bool {
 	for _, approval := range a.records {
@@ -675,7 +697,6 @@ const (
 // Error keeps the Go text existing matchers read; HostText is native
 // host.rs HostError Display. errors.As still reaches a refusal's
 // *DriverError and a decode's *DecodeError.
-// NOT PORTED (CLI-24): ServerIds and Process.
 type DriverFailure struct {
 	Driver string
 	Kind   DriverFailureKind
@@ -683,8 +704,8 @@ type DriverFailure struct {
 	Reason string
 	*driverprotocol.DriverError
 	Decode *driverprotocol.DecodeError
-	// Command is native CommandFailure's Debug text, empty when Go cannot
-	// name it (a signal exit); cleanup marks an unconfirmed child cleanup.
+	// Command is native CommandFailure's Debug text; cleanup marks an
+	// unconfirmed child cleanup.
 	Command string
 	cleanup bool
 	cause   error
@@ -784,11 +805,15 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 		return nil, &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, Command: commandFailure(err),
 			cleanup: errors.Is(err, process.ErrChildCleanupUnconfirmed), cause: fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)}
 	}
-	if got.Truncated || got.ExitCode != 0 {
+	if got.Truncated || got.ExitCode != 0 || got.Signal != 0 {
 		failure := &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, cause: fmt.Errorf("driver %s failed %s", d.record.Name, op)}
 		switch {
 		case got.Truncated:
 			failure.Command = "OutputLimit"
+		case got.Signal != 0:
+			// Native process.rs CommandFailure::Exit from ExitStatus: a
+			// signal exit has no code.
+			failure.Command = fmt.Sprintf("Exit { code: None, signal: Some(%d) }", got.Signal)
 		case got.ExitCode > 0:
 			failure.Command = fmt.Sprintf("Exit { code: Some(%d), signal: None }", got.ExitCode)
 		}

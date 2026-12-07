@@ -330,10 +330,8 @@ func TestDiscoverAndMarkedOnPrivateTmux(t *testing.T) {
 	}
 }
 
-func TestMarkedUsesApprovedGrammarMatchesNative(t *testing.T) {
-	world := t.TempDir()
-	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, t.Context(), goBinary, "../../cmd/tmt-go")
+func writeAdmittedGrammarFixture(t *testing.T, world string) string {
+	t.Helper()
 	driver := filepath.Join(world, "fixture-driver")
 	if err := os.WriteFile(driver, []byte(`#!/bin/sh
 [ "$1/$2/$3" = "__tmt-driver/1/capabilities" ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 93
@@ -341,6 +339,14 @@ printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
+	return driver
+}
+
+func TestCLIAdmittedGrammarMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), goBinary, "../../cmd/tmt-go")
+	driver := writeAdmittedGrammarFixture(t, world)
 	for _, arm := range []struct{ name, binary, rootKey string }{
 		{"go", goBinary, flavor.EnvHome},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
@@ -383,6 +389,23 @@ printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"
 				if failure["code"] != "INVALID_NAME" {
 					t.Fatalf("marked %s: %+v", name, refused)
 				}
+			}
+			for _, target := range []string{pane, "fixture_1"} {
+				// The unusable digest and capabilities-only driver cannot prove a
+				// candidate. The name must be refused before either is used.
+				refused := run(1, "add", target, "fx2", "--expect", strings.Repeat("0", 64), "--socket", server.Socket)
+				failure, _ := refused["error"].(map[string]any)
+				if refused["status"] != "refused" || refused["pane"] != target || failure["code"] != "USAGE_ERROR" ||
+					failure["message"] != core.ErrNamePaneTarget.Error() {
+					t.Fatalf("guarded add %s: %+v", target, refused)
+				}
+			}
+			run(0, "identity", "create", "Sender")
+			report := run(0, "talk", "fx1", "legacy name is an inbox target", "--identity", "Sender", "--detach")
+			legacy, _ := before["identity"].(map[string]any)
+			if report["status"] != "queued" || report["recipientIdentityId"] != legacy["id"] ||
+				report["pane"] != nil || legacy["id"] == nil {
+				t.Fatalf("talk selected the wrong target: report %+v, identity %+v", report, legacy)
 			}
 			if after := run(0, "identity", "show", "fx1"); !reflect.DeepEqual(before, after) {
 				t.Fatalf("legacy identity changed: before %+v, after %+v", before, after)

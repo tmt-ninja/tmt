@@ -16,10 +16,47 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// NativeExecutables follows tmt-core driver/descriptor.rs::ALL. Admission
-// reserves these names independently of which drivers Go can launch.
-func NativeExecutables() [8]string {
-	return [8]string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent"}
+// HookClass is how a native driver receives lifecycle hooks.
+type HookClass uint8
+
+const (
+	NoHooks HookClass = iota
+	InstalledHooks
+	PerLaunchHooks
+)
+
+// Native driver metadata follows tmt-core driver/descriptor.rs::ALL.
+var nativeDrivers = [...]struct {
+	name  string
+	hooks HookClass
+}{
+	{"claude", InstalledHooks},
+	{"codex", InstalledHooks},
+	{"gemini", NoHooks},
+	{"agy", InstalledHooks},
+	{"pi", PerLaunchHooks},
+	{"opencode", NoHooks},
+	{"muse", NoHooks},
+	{"cursor-agent", NoHooks},
+}
+
+// NativeExecutables lists the names reserved independently of launch support.
+func NativeExecutables() [len(nativeDrivers)]string {
+	var names [len(nativeDrivers)]string
+	for i, driver := range nativeDrivers {
+		names[i] = driver.name
+	}
+	return names
+}
+
+// NativeDriverHooks reports the hook class of a built-in driver.
+func NativeDriverHooks(name string) (HookClass, bool) {
+	for _, driver := range nativeDrivers {
+		if driver.name == name {
+			return driver.hooks, true
+		}
+	}
+	return NoHooks, false
 }
 
 // HasSessionEnvironment follows the native runtime registry's session_env

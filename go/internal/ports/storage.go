@@ -58,6 +58,12 @@ type BindingRepo interface {
 	// and no valid preset, forgets the launch preset (launch_preset::clear).
 	// remembered reports which branch ran.
 	RecordLaunchPreset(identity core.IdentityID, preset *LaunchPresetCapture, clear bool) (bool, error)
+	// AssociateAdmittedLaunchPreset is native run.rs
+	// associate_remembered_preset after the foreground admission: while this
+	// owner still holds the exact binding, its launch preset is tied to the
+	// session the admission committed, or with no admission the one the
+	// binding committed (a start hook can race the admission).
+	AssociateAdmittedLaunchPreset(expected core.Binding, owner core.ProcessIncarnation, admitted *core.Binding) error
 	// RetainLaunchPreset is native launch_preset::retain at a handoff
 	// (run.rs:473-484): the remembered session's matching preset is kept under
 	// its driver's key.
@@ -91,6 +97,13 @@ type BindingRepo interface {
 	RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
+	// CommitIndependentSession is native commit_session for an ownerless
+	// independent start: the proposed state, then launched and remember.
+	CommitIndependentSession(IndependentSessionCommit) (bool, error)
+	// FenceUnconfirmedRuntime is native can_admit's Unknown fence: on the
+	// exact row with the same recorded process and launch owner, a running
+	// state becomes unknown. It returns the current row, or nil if changed.
+	FenceUnconfirmedRuntime(expected core.Binding) (*core.Binding, error)
 	ReadCaptureSelectionFingerprint(core.BindingID) (string, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
@@ -141,6 +154,25 @@ type IndependentClaudeStart struct {
 	ProviderSession string
 	Model           *string
 	ObservedAtMs    uint64
+}
+
+// IndependentSessionCommit is native provider_hook_command.rs
+// commit_session (:2360-2430) with no launch and fenced preferences: Next
+// replaces Expected's session state exactly, and the started driver
+// session is remembered in Mode. With Refusal set it is instead native
+// record_start_refusal (:2150-2190): a diagnostic-only refusal under the
+// same fence, and Next is ignored.
+type IndependentSessionCommit struct {
+	Expected        core.Binding
+	Fence           core.ResumeFence
+	Next            core.BindingSessionState
+	Driver          core.DriverName
+	Mode            core.ResumeRuntimeMode
+	ProviderSession string
+	// Model is the model the start reported, kept in the driver state.
+	Model        *string
+	Refusal      *StartRefusalReason
+	ObservedAtMs uint64
 }
 
 type IndependentCodexLifecycle struct {

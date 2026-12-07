@@ -28,6 +28,17 @@ defaults:
   run:
     working-directory: go
 
+# #7400: the workspace tests that measure a real 200 ms capture budget (native
+# workspace.rs CAPTURE_BUDGET and its Go port) against live tmux or the native
+# oracle. They run in their own step at -p 1 after the parallel suite, so no
+# other package's load shares their CPU; the budget and every assertion are
+# unchanged. One exact-name list drives both -skip and -run, and the guard
+# fails if any name no longer matches a test.
+env:
+  WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
+  WORKSPACE_BUDGET_COUNT: '27'
+  WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+
 jobs:
   test:
     strategy:
@@ -71,8 +82,17 @@ jobs:
           start=$(date +%s)
           # Package budget, matching the local gate: internal/cli alone runs about
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
-          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m ./...
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget tests
+        # Runs even when the parallel step failed, so these tests are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: ''
+        run: |
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
       - &parity-workspace-version
         name: Read the native workspace version
         if: runner.os == 'Linux'
@@ -129,8 +149,17 @@ jobs:
       - name: race
         run: |
           start=$(date +%s)
-          env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m ./...
+          env -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "race: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget tests (race)
+        # Runs even when the parallel step failed, so these tests are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: ''
+        run: |
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -race -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   # The nativecompat flavor against the native oracle built from this ref's
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
@@ -166,8 +195,36 @@ jobs:
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m ./...
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: trial build tests
+        # The binary Ben runs on his native root before merge (-tags
+        # nativecompat,trial): its tag-only and flavor.Trial branches, which
+        # the vet step above only compiles. The rehearsal pair runs here too.
+        if: ${{ !cancelled() }}
+        run: |
+          start=$(date +%s)
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m ./internal/home ./internal/adapters/install
+          # host's flavor.Trial branches only skip under trial, so it is not
+          # listed: a skipped test is no trial coverage. cli's shipped Herdr
+          # approval does real work under the trial build and stays.
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m \
+            -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
+          echo "trial: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: workspace budget pairs
+        # Runs even when the parallel step failed, so these tests are always reported.
+        if: ${{ !cancelled() }}
+        env:
+          TAGS: -tags nativecompat
+        run: |
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # Same version stamp as the parallel pairs step (native workspace version).
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
@@ -417,6 +474,20 @@ jobs:
           # One list selects the suite cases and defines the expected counts.
           cases = {
               "native": [
+                  ("test/native/cli.test.ts", "rejects misplaced run options before binding, configuration or storage effects"),
+                  ("test/native/cli.test.ts", "queries completion without configuration, tmux probing or storage initialization"),
+                  ("test/native/cli.test.ts", "prints scoped help without loading configuration, touching tmux or creating state"),
+                  ("test/native/cli.test.ts", "generates valid shells without offering rejected or unrelated options"),
+                  ("test/native/cli.test.ts", "prints version and grammar-backed help without bootstrapping storage"),
+                  ("test/native/cli.test.ts", "rejects invalid options before root help or version with JSON diagnostics"),
+                  ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),
+                  ("test/native/cli.test.ts", "rejects ignored options in every placement before storage or tmux effects"),
+                  ("test/native/cli.test.ts", "gives scoped corrective usage for a rejected placement option in both output modes"),
+                  ("test/native/cli.test.ts", "rejects former no-op output flags before effects without confusing version or literal values"),
+                  ("test/native/cli.test.ts", "rejects JSON mode for text-only commands before side effects"),
+                  ("test/native/cli.test.ts", "rejects unmanaged upgrades before effects and supports structured alias failures"),
+                  ("test/native/cli.test.ts", "keeps diagnostic mode out of literal values and honors later real flags"),
+                  ("test/native/cli.test.ts", "runs the selected native executable from a path containing spaces and quotes"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 0 to the current native schema without changing durable data"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 1 to the current native schema without changing durable data"),
                   ("test/native/storage.test.ts", "upgrades closed TypeScript schema 2 to the current native schema without changing durable data"),
@@ -811,17 +882,6 @@ jobs:
                   ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a current CLI"),
                   ("test/native/extension-upgrade-proof.test.ts", "upgrades colab through public commands, driven by a CLI published before companions"),
                   ("test/native/binding.test.ts", "rejects malformed guarded selectors in the parser before probing or initialization"),
-                  ("test/native/cli.test.ts", "rejects misplaced run options before binding, configuration or storage effects"),
-                  ("test/native/cli.test.ts", "queries completion without configuration, tmux probing or storage initialization"),
-                  ("test/native/cli.test.ts", "prints scoped help without loading configuration, touching tmux or creating state"),
-                  ("test/native/cli.test.ts", "prints version and grammar-backed help without bootstrapping storage"),
-                  ("test/native/cli.test.ts", "rejects invalid options before root help or version with JSON diagnostics"),
-                  ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),
-                  ("test/native/cli.test.ts", "rejects ignored options in every placement before storage or tmux effects"),
-                  ("test/native/cli.test.ts", "rejects former no-op output flags before effects without confusing version or literal values"),
-                  ("test/native/cli.test.ts", "rejects JSON mode for text-only commands before side effects"),
-                  ("test/native/cli.test.ts", "rejects unmanaged upgrades before effects and supports structured alias failures"),
-                  ("test/native/cli.test.ts", "runs the selected native executable from a path containing spaces and quotes"),
                   ("test/native/profile.test.ts", "prints the role lifecycle in human mode and retains the durable profile"),
                   ("test/native/profile.test.ts", "reports human role file failures without changing the stored profile"),
                   ("test/native/profile.test.ts", "prints the preamble show/set/clear lifecycle and preserves the paired JSON state"),
@@ -859,6 +919,24 @@ jobs:
                   ("test/e2e/remote-operations.e2e.test.ts", "bullets 1/4: delivers direct intent once, recovers its receipt and refuses changed intent"),
                   ("test/e2e/remote-operations.e2e.test.ts", "#6967: a short owner message is answered from its wake alone; a long one keeps the pointer"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 2: held intent has no core effect until explicit local confirmation; refusal/EOF/cancel never dispatch"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (false)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (false)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (true)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (true)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude main preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex main preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude hook-primary preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex hook-primary preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "claude spoofed-pid preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex held-index preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex unknown-header preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex subagent preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex hook-subagent preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "codex hook-unknown-header preserves successful commands and admits only exact main sessions"),
+                  ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (fresh)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (remembered)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "Codex publishes fresh, same-session and switched resume addresses (hook-switch)"),
+                  ("test/e2e/direct-session.e2e.test.ts", "flushes the user result before an optional native probe may complete"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 3: permits its selected identity, refuses another identity and refuses an expired grant"),
                   ("test/e2e/remote-operations.e2e.test.ts", "owner-device reads: permitted projections and pending/empty final result work; out-of-scope read refuses"),
                   ("test/e2e/remote-operations.e2e.test.ts", "bullet 6: an enrolled pane receives Remote through its channel and is never pasted to"),
@@ -1010,16 +1088,21 @@ jobs:
                   ("test/e2e/rooms.e2e.test.ts", "sends a room-scoped pane request to one member and rejects another bound pane"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures an unchanged 32-pane workspace with one topology read and no recovery rewrite"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "captures admitted launch, resume and provider hook observations"),
-                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (false)"),
-                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (false)"),
-                  ("test/e2e/direct-session.e2e.test.ts", "claude refuses an unbound provider or unrelated bound shell (true)"),
-                  ("test/e2e/direct-session.e2e.test.ts", "codex refuses an unbound provider or unrelated bound shell (true)"),
                   ("test/e2e/ops.e2e.test.ts", "shows the selected agent live screen, with its colours, and stops reading when left (#3536)"),
                   ("test/e2e/ops.e2e.test.ts", "pairs a raw Ops chat with its captured turn and settles only the oldest question"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains claude's exact session across a codex switch in a caller pane"),
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
+                  ("test/e2e/runtime-caller.e2e.test.ts", "explains the shared runtime refusal without anonymous delivery and honors explicit identity"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook in tmux inside an external pane records its session on the tmux pane"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook whose external driver cannot answer refuses instead of using tmux"),
+                  ("test/e2e/run-harness.e2e.test.ts", "resumes a verified bound seat through its recorded wrapper, observed model and bounded preset"),
+                  ("test/e2e/run-harness.e2e.test.ts", "cleans up a failed temporary automatic spawn but retains an explicitly saved identity"),
+                  ("test/e2e/run-harness.e2e.test.ts", "refuses runtime-name collisions and accepts the explicit identity-command form"),
+                  ("test/e2e/run-harness.e2e.test.ts", "preserves stop/fg job control, refuses a second stopped runtime and records interrupt and forwarded termination"),
+                  ("test/e2e/run-harness.e2e.test.ts", "preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell"),
+                  ("test/e2e/runtime-caller.e2e.test.ts", "launches and resumes the managed provider embedded without changing provider configuration"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
@@ -1042,8 +1125,6 @@ jobs:
                   ("test/e2e/ops.e2e.test.ts", "creates from the empty workspace only after exact review and keeps section keys out of fields"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "restarts at the same endpoint with intact grants and keeps calling Core after its old release is pruned"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "replaces real release bytes, hints once and preserves the door, paired device and held approval"),
-                  ("test/e2e/run-harness.e2e.test.ts", "refuses runtime-name collisions and accepts the explicit identity-command form"),
-                  ("test/e2e/run-harness.e2e.test.ts", "preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "cleans the native-selected fixture after an intentional scenario failure"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "rejects malformed and conflicting context without choosing the active pane"),
                   ("test/e2e/tmux-adapter.e2e.test.ts", "preserves endpoint and marker bytes outside tmux under the C locale"),
@@ -1353,15 +1434,27 @@ jobs:
             private="$base/$arm/colab-acceptance-private"
             mkdir -p "$private"
             echo "Running the $arm arm from $dir"
-            TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
+            # Browser stderr (DEBUG=pw:browser) can carry capability URLs, so it
+            # stays in the private file; the public log gets the other URL-free stderr lines
+            # and only URL-free crash signatures (#7402).
+            TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" DEBUG=pw:browser \
               env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
-              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}"
+              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log"
             status=$?
+            grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
+            grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
+              | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true
             row="$(node -e 'const s=require(process.argv[1]).stats;console.log(`${s.expected} | ${s.unexpected} | ${s.flaky} | ${s.skipped}`)' "$private/results.json" 2>/dev/null || echo "unavailable | - | - | -")"
             rows+=$'\n'"| $arm | $row |"
             (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
               node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
             if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+            # #7402 memory evidence per arm: this job's cgroup limit and running
+            # peak, host memory, and any kernel OOM kill (no page content).
+            cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+            echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
+            free -m | sed "s/^/#7402 $arm free: /"
+            sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
           done
           printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"

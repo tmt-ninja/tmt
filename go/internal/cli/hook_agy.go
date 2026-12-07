@@ -85,7 +85,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
 	independentActivity := launch == nil && (isPrompt || isTool || isStop)
 	managedStop := launch != nil && isStop && !stop.Interrupted && !activityOnly
-	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
+	// A managed callback may come from an approved external pane too; its
+	// launch scope still proves the exact owner downstream.
+	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity || launch != nil, launch == nil)
 	if failure != nil {
 		if launch != nil && (managedStop || isPrompt) && caller.unobservedTmux &&
 			proveAgyCallbackOwner(ctx, launch.Owner) {
@@ -230,6 +232,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			session.StartRefusal = nil
 			empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
 			if !empty && (session.Runtime == nil || *session.Runtime == incarnation &&
+				!binding.MatchesSessionlessPlainRuntime(incarnation) &&
 				(session.LaunchOwner != nil || session.PlainProgram != nil || session.ProviderSessionID == nil)) {
 				return hookReport{}
 			}
@@ -921,30 +924,6 @@ func recordAgyInputStage(ctx context.Context, root home.Root, launch hookCoordin
 	_, _ = writer.RecordHookInputStage(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, core.DriverAgy, agyBindingRole(body))
-}
-
-// recordAgyHookFailure is native execute's learning.fail for a failed Agy
-// callback: budget_timeout once the work deadline passed, else worker_error.
-// A turn end defers its diagnostics to the Stop capture, so it records
-// nothing here. Only the live launch owner's existing row changes.
-func recordAgyHookFailure(ctx context.Context, root home.Root, launch hookCoordinates, body []byte, spent bool) {
-	name := agy.HookEventName(body)
-	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
-		return
-	}
-	reason := "worker_error"
-	if spent {
-		reason = "budget_timeout"
-	}
-	// Native Learning::fail tries once within the remaining budget.
-	writer, err := storage.OpenExistingCapture(ctx, root, 0)
-	if err != nil || writer == nil {
-		return
-	}
-	defer writer.Close()
-	_, _ = writer.RecordHookFailure(ctx, core.HookCaptureLaunch{
-		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
-	}, core.DriverAgy, reason, agyBindingRole(body))
 }
 
 // agyBindingRole is native hook_role: only a lifecycle event that no

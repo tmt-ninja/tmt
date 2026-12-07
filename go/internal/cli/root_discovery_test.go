@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -12,6 +13,7 @@ import (
 // receives a root. Every other family is refused in execute.
 func TestRefusedRootReachesEachFamilysDiscoveryPoint(t *testing.T) {
 	refused := &output.Failure{Code: "SENTINEL_REFUSAL", Message: "refused", Status: 1}
+	missingRoleFile := filepath.Join(t.TempDir(), "absent-role.md")
 	// No caller locators: an implicit caller is IDENTITY_REQUIRED.
 	app := application{}
 	for _, tc := range []struct {
@@ -25,8 +27,10 @@ func TestRefusedRootReachesEachFamilysDiscoveryPoint(t *testing.T) {
 		{[]string{"inbox", "--identity", "Someone", "--json"}, "SENTINEL_REFUSAL"},
 		{[]string{"notes", "path", "--json"}, "IDENTITY_REQUIRED"},
 		{[]string{"notes", "path", "--identity", "Someone", "--json"}, "SENTINEL_REFUSAL"},
-		// profile_command.rs:114: set's input is read before the identity.
-		{[]string{"role", "set", "--json"}, "USAGE_ERROR"},
+		// profile_command.rs:114 role_input: set's input is read before the
+		// identity and discovery (a missing source is a parse-time usage
+		// error, parser.rs:1054-1057, so a missing file is what reaches here).
+		{[]string{"role", "set", "--file", missingRoleFile, "--json"}, "ROLE_FILE_ERROR"},
 		{[]string{"role", "set", "Lead", "--json"}, "IDENTITY_REQUIRED"},
 		{[]string{"role", "show", "--identity", "Someone", "--json"}, "SENTINEL_REFUSAL"},
 		{[]string{"preamble", "--json"}, "SENTINEL_REFUSAL"},

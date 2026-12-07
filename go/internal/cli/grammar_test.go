@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGrammarRecognizesAliasesAndDataBoundaries(t *testing.T) {
@@ -61,6 +64,8 @@ func TestGrammarRejectsInvalidOptionsBeforeExecution(t *testing.T) {
 		{args: []string{"x", "--limit", "2", "listen"}, want: []string{"limit", "listen"}, code: "USAGE_ERROR"},
 		{args: []string{"reply", "req", "--receipt", "token", "--message=", "--stdin"}, want: []string{"exactly one"}, code: "USAGE_ERROR"},
 		{args: []string{"run", "--json", "worker"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
+		{args: []string{"role", "show", "--timeout", "1s"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR"},
+		{args: []string{"role", "show", "--timeout", "1s", "--json"}, want: []string{"Usage: " + flavor.Binary + " role show [OPTIONS]", "Try `" + flavor.Binary + " help role show`"}, code: "USAGE_ERROR", json: true},
 		{args: []string{"name", "--help", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
 		{args: []string{"attach", "--detach-others", "worker"}, want: []string{"--detach-others"}, code: "USAGE_ERROR"},
 		{args: []string{"--version", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
@@ -107,6 +112,77 @@ func TestHelpAndVersionUseNoDataRoot(t *testing.T) {
 	}
 }
 
+func TestBareRootHelpSharesExtensionInventory(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["TMT_GO_HOME"] = filepath.Join(world, "unused-go")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	fakeOps := filepath.Join(env["PATH"], "tmt-ops")
+	if err := os.WriteFile(fakeOps, []byte("#!/bin/sh\n: > \"$HOME/extension-executed\"\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, world)
+	check := func(t *testing.T, binary string, run func(...string) string) string {
+		t.Helper()
+		var inventory extensionListReport
+		if err := json.Unmarshal([]byte(run("extension", "ls", "--json")), &inventory); err != nil {
+			t.Fatal(err)
+		}
+		lines := []string{"Start here:"}
+		exploresOps := false
+		for _, action := range inventory.Guidance.Actions {
+			lines = append(lines, "  "+extensionCommand(action.Args)+"  — "+action.Description)
+			exploresOps = exploresOps || slices.Equal(action.Args, []string{binary, "ops", "--help"})
+		}
+		bare := run()
+		block, _, found := strings.Cut(bare, "\n\n")
+		if !found || block != strings.Join(lines, "\n") || !exploresOps ||
+			!strings.Contains(bare, "Usage:") || strings.Contains(block, "tmt ops ui") {
+			t.Fatalf("bare guidance differs from the local inventory: %q / %v", bare, lines)
+		}
+		for _, args := range [][]string{{"--help"}, {"help"}, {"help", "setup"}} {
+			if stdout := run(args...); strings.Contains(stdout, "Start here:") {
+				t.Fatalf("explicit help %v included bare guidance: %q", args, stdout)
+			}
+		}
+		if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
+			t.Fatal("inventory or help changed the private namespace")
+		}
+		return block
+	}
+	goBlock := check(t, flavor.Binary, func(args ...string) string {
+		var stdout, stderr bytes.Buffer
+		if status := (application{}).run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go %v exit=%d stderr=%q", args, status, &stderr)
+		}
+		return stdout.String()
+	})
+	t.Run("native", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("native guidance oracle unavailable")
+		}
+		var environment []string
+		for name, value := range env {
+			environment = append(environment, name+"="+value)
+		}
+		nativeBlock := check(t, "tmt", func(args ...string) string {
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: native, Args: args, Dir: world, Env: environment, Timeout: 5 * time.Second, MaxOut: 32 << 10,
+			})
+			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+				t.Fatalf("native %v exit=%d stderr=%q (%v)", args, result.ExitCode, result.Stderr, err)
+			}
+			return string(result.Stdout)
+		})
+		if expected := strings.ReplaceAll(nativeBlock, "  tmt ", "  "+flavor.Binary+" "); goBlock != expected {
+			t.Fatalf("Go guidance differs from native:\nGo: %s\nNative: %s", goBlock, nativeBlock)
+		}
+	})
+}
+
 func TestHiddenNamesAreReservedButAbsentFromHelp(t *testing.T) {
 	for _, name := range []string{"__complete", "__digest-hook", "__focus-hook", "__native-install", "team"} {
 		child := grammar.child(name)
@@ -120,6 +196,28 @@ func TestHiddenNamesAreReservedButAbsentFromHelp(t *testing.T) {
 }
 
 func TestParseFailureOutputStreams(t *testing.T) {
+	for _, args := range [][]string{
+		{"role", "set", "body", "--file=--json"},
+		{"list", "--", "--json", "extra"},
+		{"learn", "--config", "--json"},
+	} {
+		parsed, failure := parse(args)
+		if failure == nil || failure.Status != 1 || failure.Code != "USAGE_ERROR" || parsed.json {
+			t.Errorf("%q: parsed JSON=%t, failure %+v", args, parsed.json, failure)
+		}
+	}
+	for _, args := range [][]string{
+		{"list", "--identity", "caller", "--json"},
+		{"--identity", "caller", "talk", "peer", "hello", "--json"},
+		{"talk", "peer", "--identity", "--json", "hello"},
+		{"talk", "peer", "--identity", "--json", "hello", "--nope"},
+		{"no-command", "talk", "peer", "--identity", "--json", "--nope"},
+	} {
+		parsed, failure := parse(args)
+		if failure == nil || failure.Status != 1 || failure.Code != "USAGE_ERROR" || !parsed.json {
+			t.Errorf("%q: parsed JSON=%t, failure %+v", args, parsed.json, failure)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	if status := Main([]string{"name", "--json"}, &stdout, &stderr); status != 1 || stderr.Len() != 0 {
 		t.Fatalf("exit %d, stderr %q", status, &stderr)
@@ -250,7 +348,10 @@ func TestDigestHookGrammarRejectsInvalidSourcesAndBudgets(t *testing.T) {
 	reject("__digest-hook", "claude", "--launch", "{}", "--activity-only")
 	reject("__digest-hook", "claude", "--discover-launch", "--activity-only")
 	reject("__digest-hook", "gemini", "--discover-launch")
-	reject("__digest-hook", "pi", "--discover-launch")
+	for _, command := range []string{"__digest-hook", "__focus-hook"} {
+		reject(command, "pi", "--discover-launch")
+		reject(command, "pi", "--discover-launch", "--worker", "--work-budget-ms", "999")
+	}
 	reject("__digest-hook", "codex", "--discover-launch", "--work-budget-ms", "1")
 	for _, budget := range []string{"", "-1", "+1", "1.5", "1s", "2001", "18446744073709551616"} {
 		reject("__digest-hook", "codex", "--discover-launch", "--worker", "--work-budget-ms="+budget)

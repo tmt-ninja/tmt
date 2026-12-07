@@ -87,6 +87,81 @@ func directCheckSnapshotReply(spec ports.ProcessSpec, socket, pane string) (port
 	return ports.Bounded{}, false
 }
 
+// Both check modes initialize only the selected private tmux server, then
+// capture the same pane with the same ID on subsequent calls.
+func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if goCLI.err != nil {
+		t.Fatal(goCLI.err)
+	}
+	for _, impl := range []struct{ name, path string }{
+		{"Go", goCLI.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	} {
+		t.Run(impl.name, func(t *testing.T) {
+			if impl.name == "Rust" && (impl.path == "" || !flavor.NativeCompatible) {
+				t.Skip("nativecompat oracle not configured")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			nativeRoot, goRoot := filepath.Join(world, "unused-native"), root.Dir
+			if flavor.NativeCompatible {
+				nativeRoot, goRoot = root.Dir, filepath.Join(world, "unused-go")
+			}
+			server := tmuxtest.Start(t)
+			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+				"/bin/sh", "-c", `printf 'private server identity fixture\n'; read -r ignored`))
+			pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
+			var screen string
+			waitForPrivateFake(t, t.Context(), func() (bool, error) {
+				screen = server.Run("capture-pane", "-p", "-t", pane, "-S", "-1")
+				return strings.Contains(screen, "private server identity fixture"), nil
+			})
+			option := func(name string) string {
+				return strings.TrimSuffix(server.Run("show-options", "-s", "-q", "-v", name), "\n")
+			}
+			if id := option(tmux.ServerIDOption); id != "" {
+				t.Fatalf("private server already has an ID: %q", id)
+			}
+			const unrelated = "@fixture-check-identity-peer"
+			server.Run("set-option", "-s", unrelated, "stay")
+			marker := server.Run("show-options", "-p", "-q", "-v", "-t", pane, tmux.AgentOption)
+			want, err := json.Marshal(checkReport{Target: pane, Pane: pane, Lines: 1, Output: screen})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var firstID string
+			for _, captureOnly := range []bool{true, false} {
+				args := []string{"check", pane, "--lines=1", "--json"}
+				if captureOnly {
+					args = append(args, "--capture-only")
+				}
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: impl.path, Args: args, Dir: world, Timeout: 8 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
+					Env: []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+						"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + clitest.ToolPath,
+						"TMUX=" + server.Socket + "," + pid + ",0", "TMUX_PANE=" + pane},
+				})
+				if err != nil || result.Truncated || result.ExitCode != 0 || len(result.Stderr) != 0 ||
+					!bytes.Equal(result.Stdout, append(want, '\n')) {
+					t.Fatalf("%v exit=%d stdout=%q stderr=%q (%v), want %s", args, result.ExitCode, result.Stdout, result.Stderr, err, want)
+				}
+				gotID := option(tmux.ServerIDOption)
+				if !core.IsCanonicalIdentityID(gotID) || gotID[14] != '4' || firstID != "" && firstID != gotID {
+					t.Fatalf("invalid or replaced server ID: prior=%q current=%q", firstID, gotID)
+				}
+				firstID = gotID
+			}
+			if option(unrelated) != "stay" ||
+				server.Run("show-options", "-p", "-q", "-v", "-t", pane, tmux.AgentOption) != marker {
+				t.Fatal("check changed unrelated server or pane metadata")
+			}
+		})
+	}
+}
+
 func TestDirectCheckExactPaneUsesSocketWithoutCallerPane(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
@@ -175,9 +250,12 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 	root := t.TempDir()
 	socket := filepath.Join(root, "private.sock")
 	pane := ports.PaneRef{Server: socket, PaneID: target}
+	const generic = `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not verify the recipient's tmux endpoint."}}` + "\n"
+	const genericHuman = "error: Could not verify the recipient's tmux endpoint\n"
 	const missing = `{"error":{"code":"PANE_NOT_FOUND","message":"Pane target '%4' was not found."}}` + "\n"
 	for _, tc := range []struct {
 		name   string
+		failAt string
 		reply  ports.Bounded
 		err    error
 		status int
@@ -207,23 +285,56 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 			human: "error: Pane target '%4' was not found\n"},
 		{name: "cleanup not confirmed", err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),
 			status: 3, json: missing, human: "error: Pane target '%4' was not found\n"},
+		{name: "scoped snapshot timed out", failAt: "list-panes", err: context.DeadlineExceeded, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ETIMEDOUT)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ETIMEDOUT)\n"},
+		{name: "scoped snapshot output limit", failAt: "list-panes", err: process.ErrOutputLimit, status: 1,
+			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ENOBUFS)."}}` + "\n",
+			human: "error: Could not execute tmux operation (ENOBUFS)\n"},
+		{name: "scoped snapshot cleanup not confirmed", failAt: "list-panes",
+			err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed), status: 1, json: generic, human: genericHuman},
+		{name: "pane process proof timed out", failAt: "ps", err: context.DeadlineExceeded, status: 1, json: generic, human: genericHuman},
 		{name: "resolved pane", reply: ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")},
 			json:  `{"target":"%4","pane":"%4","lines":2,"output":"private capture"}` + "\n",
 			human: "OUTPUT %4 %4\nprivate capture\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lookups, captures := 0, 0
+			var calls []string
+			captures := 0
 			client := tmux.Client{Path: filepath.Join(root, "fake-tmux"),
 				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					op := "ps"
+					if spec.Path != "/bin/ps" {
+						if len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", socket}) || spec.Timeout <= 0 {
+							t.Fatalf("unexpected tmux command: %+v", spec)
+						}
+						op = spec.Args[3]
+					}
+					calls = append(calls, op)
+					switch op {
+					case "display-message":
+						want := []string{"-p", "-t", target}
+						if len(spec.Args) != 8 || !slices.Equal(spec.Args[4:7], want) {
+							t.Fatalf("unexpected pane lookup: %+v", spec)
+						}
+						if tc.failAt != "" {
+							return ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")}, nil
+						}
+						return tc.reply, tc.err
+					case "list-panes":
+						want := []string{"-a", "-f", "#{==:#{pane_id}," + target + "}", "-F"}
+						if len(spec.Args) != 9 || !slices.Equal(spec.Args[4:8], want) {
+							t.Fatalf("unexpected pane snapshot: %+v", spec)
+						}
+					}
+					if op == tc.failAt {
+						return tc.reply, tc.err
+					}
 					if reply, ok := directCheckSnapshotReply(spec, socket, target); ok {
 						return reply, nil
 					}
-					lookups++
-					want := []string{"-u", "-S", socket, "display-message", "-p", "-t", target}
-					if len(spec.Args) != len(want)+1 || !slices.Equal(spec.Args[:len(want)], want) || spec.Timeout <= 0 {
-						t.Fatalf("unexpected pane lookup: %+v", spec)
-					}
-					return tc.reply, tc.err
+					t.Fatalf("unexpected probe command: %+v", spec)
+					return ports.Bounded{}, nil
 				}),
 			}
 			app := application{
@@ -260,12 +371,19 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 				status != 0 && (stderr.String() != tc.human || stdout.Len() != 0) {
 				t.Fatalf("human: status=%d stdout=%q stderr=%q", status, &stdout, &stderr)
 			}
+			wantCalls := []string{"display-message"}
+			if tc.failAt != "" || tc.status == 0 {
+				wantCalls = append(wantCalls, "show-options", "list-panes")
+			}
+			if tc.failAt == "ps" || tc.status == 0 {
+				wantCalls = append(wantCalls, "ps")
+			}
 			wantCaptures := 0
 			if tc.status == 0 {
 				wantCaptures = 1
 			}
-			if lookups != 1 || captures != wantCaptures {
-				t.Fatalf("lookups=%d captures=%d; want one lookup and %d captures", lookups, captures, wantCaptures)
+			if !slices.Equal(calls, wantCalls) || captures != wantCaptures {
+				t.Fatalf("commands=%q captures=%d; want %q and %d captures", calls, captures, wantCalls, wantCaptures)
 			}
 		})
 	}
@@ -727,44 +845,47 @@ func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
 }
 
 func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyOrdinaryCheckDigest(t, "", false)
-	})
-	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyOrdinaryCheckDigest(t, executable, false)
+	for _, tc := range []struct {
+		name string
+		checkDigestFixture
+	}{
+		{name: "unmanaged"},
+		{name: "preferred basic", checkDigestFixture: checkDigestFixture{preferred: core.DriverGemini}},
+		{name: "preferred per-launch without owner", checkDigestFixture: checkDigestFixture{preferred: "pi"}},
+		{name: "preferred installed hooks", checkDigestFixture: checkDigestFixture{preferred: core.DriverClaude, expectHeld: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", tc.checkDigestFixture) })
+			if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+				t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, tc.checkDigestFixture) })
+			}
 		})
 	}
 }
 
 func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyOrdinaryCheckDigest(t, "", true)
-	})
+	fixture := checkDigestFixture{direct: true}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
 	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyOrdinaryCheckDigest(t, executable, true)
-		})
+		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
 	}
 }
 
 func TestCheckRememberedTmuxPiDigestMatchesNative(t *testing.T) {
-	t.Run("go", func(t *testing.T) {
-		verifyCheckDigest(t, "", false, true)
-	})
+	fixture := checkDigestFixture{rememberedPi: true}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
 	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) {
-			verifyCheckDigest(t, executable, false, true)
-		})
+		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
 	}
 }
 
-func verifyOrdinaryCheckDigest(t *testing.T, native string, direct bool) {
-	t.Helper()
-	verifyCheckDigest(t, native, direct, false)
+type checkDigestFixture struct {
+	direct, rememberedPi bool
+	preferred            core.DriverName
+	expectHeld           bool
 }
 
-func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
+func verifyCheckDigest(t *testing.T, native string, fixture checkDigestFixture) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -803,7 +924,7 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world,
 				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+root.Dir,
 				"PATH="+filepath.Dir(tmuxPath)+":/usr/bin:/bin")
-			if direct {
+			if fixture.direct {
 				cmd.Env = append(cmd.Env, "TMUX="+server.Socket+","+serverPID+",0", "TMUX_PANE="+pane)
 			}
 			cmd.Dir, cmd.Stdout, cmd.Stderr = world, &stdout, &stderr
@@ -862,7 +983,18 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		t.Fatalf("mark due: %+v %v", due, err)
 	}
 	run("name", "Worker", "-s")
-	if rememberedPi {
+	if fixture.preferred != "" {
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO identity_session_preferences(identity_id,preferred_harness)
+			VALUES (?,?)`, worker.ID, fixture.preferred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fixture.rememberedPi {
 		pid, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")))
 		if err != nil {
 			t.Fatal(err)
@@ -887,11 +1019,11 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		return page
 	}
 	target := "Worker"
-	if direct {
+	if fixture.direct {
 		target = pane
 	}
 	captured := run("check", target, "--capture-only")
-	if direct {
+	if fixture.direct {
 		want := map[string]any{"name": "Worker", "canonicalName": "worker"}
 		if identity := captured["identity"]; !reflect.DeepEqual(identity, want) {
 			t.Fatalf("capture-only identity = %v, want %v", identity, want)
@@ -907,7 +1039,7 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		if doc["pane"] != pane || doc["target"] != target || !ok {
 			t.Fatalf("ordinary check lost capture output: %v", doc)
 		}
-		if direct && i == 0 {
+		if !fixture.expectHeld && i == 0 {
 			first := history()
 			if len(first.Checklists) != 1 || first.Checklists[0].Outcome != core.DigestStateDelivered {
 				t.Fatalf("first check did not complete delivery: %+v", first)
@@ -915,6 +1047,18 @@ func verifyCheckDigest(t *testing.T, native string, direct, rememberedPi bool) {
 		}
 	}
 	page := history()
+	if fixture.expectHeld {
+		input, readErr := os.ReadFile(received)
+		policies, err := store.ReadPolicies(t.Context(), core.DigestIdentityQuery{
+			IdentityIDs: []core.IdentityID{worker.ID}, NowMs: uint64(time.Now().UnixMilli()),
+		})
+		if readErr != nil || len(input) != 0 || len(page.Checklists) != 0 ||
+			err != nil || len(policies) != 1 || policies[0].HeldCount != 1 {
+			t.Fatalf("ineligible check changed held work: input=%q (%v), history=%+v, policies=%+v (%v)",
+				input, readErr, page, policies, err)
+		}
+		return
+	}
 	if len(page.Checklists) != 1 || page.Checklists[0].Summary != nil ||
 		page.Checklists[0].Outcome != core.DigestStateDelivered {
 		t.Fatalf("expected one delivered full checklist: %+v", page)

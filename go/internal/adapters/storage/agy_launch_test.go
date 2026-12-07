@@ -13,13 +13,21 @@ import (
 func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, name := range []string{"early", "conflicting stage", "stale foreground", "late", "first prompt", "reaped",
-		"pty early", "pty stale foreground", "pty late", "pty first prompt"} {
+		"pty early", "pty stale foreground", "pty late", "pty first prompt",
+		// A fresh managed launch in an approved external pane is fenced like
+		// tmux (native has no host gate in prepare_launch or storage).
+		"external early", "external stale foreground", "external late", "external first prompt"} {
 		t.Run(name, func(t *testing.T) {
 			store, key := piHookFixture(t)
 			scenario, builtin := strings.CutPrefix(name, "pty ")
 			if builtin {
 				key.Host = "pty"
 				editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
+			}
+			if external, ok := strings.CutPrefix(name, "external "); ok {
+				scenario = external
+				key.Host = "fixture"
+				editResumeFixture(t, store, "UPDATE bindings SET transport='fixture'")
 			}
 			target := func() ports.AgyHookTarget {
 				t.Helper()

@@ -494,3 +494,19 @@ func TestRuntimeDeclarationValidationClaimsAndHooks(t *testing.T) {
 		}
 	}
 }
+
+// Native serde writes deadlineMs, then the body's fields in declaration
+// order; an empty body is the deadline alone.
+func TestRequestEnvelopeKeepsNativeFieldOrder(t *testing.T) {
+	name := "Member"
+	got, err := json.Marshal(Request[NameAgentRequest]{DeadlineMs: 1999, Body: NameAgentRequest{
+		Socket: "/s", PaneID: "herdr-1", PanePID: 7, BindingID: "b", Name: &name}})
+	want := `{"deadlineMs":1999,"socket":"/s","paneId":"herdr-1","panePid":7,"bindingId":"b","name":"Member"}`
+	if err != nil || string(got) != want {
+		t.Fatalf("envelope = %s, %v; want %s", got, err, want)
+	}
+	empty, err := json.Marshal(Request[struct{}]{DeadlineMs: 5})
+	if err != nil || string(empty) != `{"deadlineMs":5}` {
+		t.Fatalf("empty envelope = %s, %v", empty, err)
+	}
+}

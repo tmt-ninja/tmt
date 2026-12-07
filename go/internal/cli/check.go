@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -330,8 +331,20 @@ func (app application) checkOrdinaryDigestTarget(ctx context.Context, identity c
 		current, err = tx.Bindings().ReadResume(identity.ID)
 		return err
 	})
-	return err == nil && current != nil && current.Identity == identity && reflect.DeepEqual(current.PriorBinding, &binding) &&
-		current.Selected == nil && current.PreferredDriver == nil, err
+	if err != nil || current == nil || current.Identity != identity || !reflect.DeepEqual(current.PriorBinding, &binding) ||
+		current.Selected != nil {
+		return false, err
+	}
+	if current.PreferredDriver == nil {
+		return true, nil
+	}
+	if binding.Server.Host != "tmux" {
+		return false, nil
+	}
+	// Native can_report_idle: a keyless pane receives an ordinary wake when
+	// its preferred driver has no hooks or cannot load hooks without an owner.
+	hooks, known := drivers.NativeDriverHooks(string(*current.PreferredDriver))
+	return known && (hooks == drivers.NoHooks || hooks == drivers.PerLaunchHooks), nil
 }
 
 func checkIdentityFailure(err error) *output.Failure {
@@ -376,11 +389,8 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
 		return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
 	}
-	if errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ETIMEDOUT).", 1)
-	}
-	if errors.Is(err, process.ErrOutputLimit) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return bindingFailure("RECONCILIATION_FAILED", "Could not execute tmux operation (ENOBUFS).", 1)
+	if failure := directCheckTmuxBudgetFailure(err); failure != nil {
+		return failure
 	}
 	if errors.Is(err, process.ErrChildNotStarted) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		errno := process.ExecPermissionErrno(err)
@@ -435,6 +445,9 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	// record names the pane.
 	probe, err := client.SnapshotPane(ctx, pane)
 	if err != nil {
+		if failure := directCheckTmuxBudgetFailure(err); failure != nil {
+			return bindingEntry{}, failure
+		}
 		return bindingEntry{}, checkEndpointFailure()
 	}
 	if len(candidates) == 0 || probe.State != core.EndpointProbeLive {
@@ -454,6 +467,22 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 		break
 	}
 	return bindingEntry{}, nil
+}
+
+// Only a tmux command failure carries native's command diagnostic. A
+// process observation can spend the same deadline while proving the pane.
+func directCheckTmuxBudgetFailure(err error) *output.Failure {
+	if !tmux.IsCommandFailure(err) || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return nil
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return directCheckTmuxExecFailure("ETIMEDOUT")
+	case errors.Is(err, process.ErrOutputLimit):
+		return directCheckTmuxExecFailure("ENOBUFS")
+	default:
+		return nil
+	}
 }
 
 func directCheckTmuxExecFailure(errno string) *output.Failure {
@@ -582,8 +611,8 @@ func captureExternalCheck(ctx context.Context, root home.Root, target string, se
 // external host: a driver refusal names the driver and its answer; another
 // error shows its HostError Display (host.DriverFailure.HostText, which
 // covers untrusted drivers and Core's evidence).
-// NOT PORTED (CLI-14): HostError Display for ServerIds and Process errors,
-// which fall back to the Go error text.
+// HostError::Process is raised only by native host/nested.rs caller
+// ancestry and host/pty.rs, never on an external capture.
 func externalCaptureFailure(hostName, paneID string, err error) *output.Failure {
 	prefix := fmt.Sprintf("Failed to capture pane %s on host %s: ", paneID, hostName)
 	var driver *host.DriverFailure

@@ -50,29 +50,40 @@ func (c Client) ResolvePane(ctx context.Context, socket, target string) (ports.P
 // completed display-message diagnostic and requires kernel confirmation.
 func PaneLookupSocketPermissionDenied(ctx context.Context, socket string, err error) bool {
 	return paneLookupSocketDenied(socket, err, func(path string) bool {
-		if ctx.Err() != nil {
-			return false
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return errors.Is(err, fs.ErrPermission)
-		}
-		if info.Mode()&os.ModeSocket == 0 {
-			return false
-		}
-		if errors.Is(sys.CheckWriteAccess(path), fs.ErrPermission) {
-			return true
-		}
-		ctx, cancel := context.WithTimeout(ctx, operationTimeout)
-		defer cancel()
-		var dialer net.Dialer
-		conn, err := dialer.DialContext(ctx, "unix", path)
-		if err == nil {
-			_ = conn.Close()
-			return false
-		}
-		return errors.Is(err, fs.ErrPermission)
+		return confirmSocketPermissionDenied(ctx, path)
 	})
+}
+
+// Confirm only paths already matched to an explicit socket diagnostic.
+func confirmSocketPermissionDenied(ctx context.Context, path string) bool {
+	var dialer net.Dialer
+	return confirmSocketPermissionDeniedWithDial(ctx, path, dialer.DialContext)
+}
+
+func confirmSocketPermissionDeniedWithDial(ctx context.Context, path string,
+	dial func(context.Context, string, string) (net.Conn, error),
+) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrPermission)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	if errors.Is(sys.CheckWriteAccess(path), fs.ErrPermission) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	conn, err := dial(ctx, "unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return false
+	}
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func paneLookupSocketDenied(socket string, err error, confirm func(string) bool) bool {
