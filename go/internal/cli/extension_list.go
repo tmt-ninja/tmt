@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -134,11 +135,17 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 	if inv.has("prefix") {
 		prefix = inv.options["prefix"]
 	}
-	prefixArg := ""
-	if userHome != "" && canonicalExtensionPath(prefix) != canonicalExtensionPath(defaultPrefix) {
-		prefixArg = prefix
+	return readExtensionListing(ctx, prefix, nonDefaultExtensionPrefix(prefix), searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
+}
+
+// nonDefaultExtensionPrefix is native non_default: the prefix a suggested
+// command has to name, empty for the default installation prefix.
+func nonDefaultExtensionPrefix(prefix string) string {
+	userHome, err := invoke.UserHomeDir()
+	if err != nil || userHome == "" || canonicalExtensionPath(prefix) == canonicalExtensionPath(filepath.Join(userHome, ".local")) {
+		return ""
 	}
-	return readExtensionListing(ctx, prefix, prefixArg, searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
+	return prefix
 }
 
 func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, agent string, latest extensionLatestVersion, confirmed map[string]string) extensionListReport {
@@ -174,7 +181,7 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 		case "unmanaged":
 			row.Path = path
 			invocation := []string{flavor.Binary, "extension", "install", product.name, "--yes", "--prefix", prefix}
-			row.Hint = "move or remove " + install.ExtensionCommandWord(path) + ", then install the managed one with: " + extensionCommand(invocation)
+			row.Hint = "move or remove " + core.CommandWord(path) + ", then install the managed one with: " + extensionCommand(invocation)
 			row.notes = append(row.notes, row.Hint)
 		case "repairRequired":
 			row.Path = path
@@ -279,10 +286,15 @@ func appendExtensionAction(actions []extensionAction, next extensionAction) []ex
 	return append(actions, next)
 }
 
+// extensionCommand is native install_guidance::command: every word through
+// core's command word (tmt-core names.rs command_word), which leaves only
+// ASCII letters, digits and "-._" bare, so a path is always quoted. The
+// adapter's wider ExtensionCommandWord is native uses.rs shell_word and
+// belongs to the declared-use lines only.
 func extensionCommand(argv []string) string {
 	words := make([]string, len(argv))
 	for i, word := range argv {
-		words[i] = install.ExtensionCommandWord(word)
+		words[i] = core.CommandWord(word)
 	}
 	return strings.Join(words, " ")
 }

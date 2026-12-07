@@ -174,6 +174,27 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 	if old, err := os.ReadFile(oldBinary); err != nil || string(old) != "damaged fixture" {
 		t.Fatalf("refused install changed old payload %q (%v)", old, err)
 	}
+	// The same failure inside a whole plan's row (complete.rs rows are built
+	// by super::failed over native failure()): both row mappers name the
+	// repair too, and no acquisition is attempted over the damage.
+	probe := app
+	probe.extensionAcquire = func(context.Context, string, release.NativeChannel, string, string,
+		func(release.NativeProgress), release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+		t.Fatal("a damaged release reached acquisition")
+		return release.NativeReleaseEvidence{}, nil
+	}
+	applied, _, upgradeErr := probe.applyInstalledExtensionUpgrade(t.Context(), prefix,
+		extensionUpgradePlanPending{Product: "ops", Version: version, Selected: "9.9.9"}, prefetchedExtensionUpgrade{}, false,
+		&extensionProgressSender{}, nil, nil)
+	for name, failure := range map[string]*extensionUpgradePlanError{
+		"upgrade row": applied.Error, "offer row": new(completeProductApplyError(upgradeErr, false)),
+	} {
+		if upgradeErr == nil || failure == nil || failure.Code != "EXTENSION_REPAIR_REQUIRED" ||
+			!strings.HasPrefix(failure.Message, "Managed ops release "+version+" failed verification: ") ||
+			!strings.Contains(failure.Message, "Repair this release with: ") || strings.Contains(failure.Message, "Inspect with:") {
+			t.Fatalf("%s over damage = %+v (%v)", name, failure, upgradeErr)
+		}
+	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := app.run(t.Context(), append(repair, "--yes"), &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
@@ -1779,7 +1800,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 `
 	const restartHint = "Remote upgraded and restarted in the background."
 	for _, tc := range []string{"published upgrade", "published install", "local replacement", "fresh", "pinned", "repair", "drift", "non-remote",
-		"frozen", "frozen stale", "frozen pinned", "frozen drift", "frozen unchanged"} {
+		"frozen", "frozen stale", "frozen pinned", "frozen drift", "frozen unchanged", "frozen whole plan"} {
 		t.Run(tc, func(t *testing.T) {
 			if !flavor.NativeCompatible && strings.HasPrefix(tc, "frozen") {
 				t.Skip("the shared extension worker requires merged nativecompat")
@@ -1861,7 +1882,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 				selected, script = oldVersion, beforeScript
 			}
 			manifestPath, archivePath, manifest, archive := writeArchive(selected, script)
-			wantReplacement := tc == "published upgrade" || tc == "published install" || tc == "local replacement" || tc == "frozen"
+			wantReplacement := tc == "published upgrade" || tc == "published install" || tc == "local replacement" || tc == "frozen" || tc == "frozen whole plan"
 			var commands []string
 			app := application{
 				hookFlusherExecutable: coreExecutable,
@@ -1899,7 +1920,14 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 					if gotProduct != product || tc == "pinned" || pinned || stale || gotTarget != target || channel != release.NativeAlpha || exact != expected {
 						t.Fatalf("unexpected acquisition %s %s %q %s", gotProduct, channel, exact, gotTarget)
 					}
-					if (wantReplacement || drift) && !slices.Equal(commands, []string{"status"}) {
+					// A whole plan downloads ahead of the step that observes the
+					// predecessor (complete.rs run, then list_upgrade.rs capture):
+					// there the status precedes the activation, not the download.
+					if tc == "frozen whole plan" {
+						if len(commands) != 0 {
+							t.Errorf("the download did not run ahead of the Remote step: %v", commands)
+						}
+					} else if (wantReplacement || drift) && !slices.Equal(commands, []string{"status"}) {
 						t.Fatalf("status did not precede acquisition: %v", commands)
 					}
 					if drift {
@@ -1949,6 +1977,15 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 				}
 				defer app.stdin.Close()
 				args = []string{"__native-upgrade-extensions", "--yes", "--json"}
+				if tc == "frozen whole plan" {
+					// The whole-plan worker defers the restart of the running
+					// Remote to the end of the plan (complete.rs Run::restart):
+					// the same status-then-restart pair and the hint on its row.
+					if err := os.WriteFile(path, []byte(`{"version":2,"installed":`+input+`,"missing":[],"providers":[]}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+					args = append(args, "--complete")
+				}
 			}
 			var stdout, stderr bytes.Buffer
 			code := app.run(t.Context(), args, &stdout, &stderr)
