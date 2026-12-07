@@ -464,6 +464,9 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	runtimeOffline := false
 	if !directPane && !plan.passthrough && binding != nil {
 		binding, runtimeOffline, err = app.recoverTalkRuntime(ctx, plan.root, *recipient, binding)
+		if err == nil && !runtimeOffline {
+			runtimeOffline, err = app.observeTalkRuntimeOffline(ctx, *recipient, binding)
+		}
 		if err != nil {
 			return bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1)
 		}

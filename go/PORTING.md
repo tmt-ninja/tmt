@@ -1277,8 +1277,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     the key and launch owner (native `delivery.rs::recover` and
     `BindingSessionState::record_runtime_lost`). That request queues
     offline with no live input. A later talk can recover a proved
-    replacement without replaying the offline request. The scoped Go
-    checks cover uncertain observations and stale snapshots, and the
+    replacement without replaying the offline request. A failed replacement
+    lookup after exact loss still records the loss. Inconclusive checks and
+    CAS misses leave recovery as a no-op; a fresh sample decides whether to
+    queue offline. The scoped Go checks pin these paths, and the
     unchanged `session-routing.e2e.test.ts` ended-shell case checks both
     requests and their wake states on the real runtimes.
   - Divergence for the final gap review (Ben decides): live talk input screen gate. Native `rust/crates/tmt-adapters/src/host/driver.rs:296` `send` verifies the recorded runtime and types, reading no screen state, for every harness. Go types into Claude, Codex and Gemini only after their screen classifier reports Idle (`go/internal/cli/talk_live.go:236` `driver.Classify(screen)`; `drivers/claude/driver.go:60`, `drivers/codex/driver.go:102`, `drivers/gemini/driver.go:44`), and refuses Busy or an approval prompt. Pi and Agy follow native (no gate). Unchanged until Ben decides.
