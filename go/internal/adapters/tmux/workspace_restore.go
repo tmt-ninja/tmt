@@ -21,6 +21,12 @@ import (
 
 var ErrWorkspaceRestoreChanged = errors.New("The tmux server or restore target changed while the workspace was being restored.")
 
+// ErrWorkspaceSessionListUnexpected is native unexpected("the session list")
+// (tmux/workspace_restore.rs:1218-1221): tmux's own answer could not be read,
+// which is not a change of server or target.
+var ErrWorkspaceSessionListUnexpected = errors.New("tmux answered with something unexpected about the session list, so the restore stopped. " +
+	"A different tmux version may be running; restore again, and report it if it repeats")
+
 const workspaceRestoredOption = flavor.OptionNamespace + "workspace-restored"
 const restoreRefused = "__TMT_GO_RESTORE_REFUSED__"
 
@@ -428,8 +434,14 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	sessions := make(map[string]*pending)
 	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
 		row, ok := decodeRow(line, 11)
-		if !ok || row[0] != strconv.Itoa(h.server.PID) || row[1] != h.nativeTime ||
-			!workspaceTopologyID(row[2], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[6]) {
+		// A row that is not a row is tmux answering unexpectedly (native
+		// inspect_live, :744-773). Native skips such a row and refuses only
+		// when every row is shapeless; Go refuses at the first one, a
+		// labelled divergence (PORTING CLI-34).
+		if !ok || !workspaceTopologyID(row[2], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[6]) {
+			return nil, ErrWorkspaceSessionListUnexpected
+		}
+		if row[0] != strconv.Itoa(h.server.PID) || row[1] != h.nativeTime {
 			return nil, ErrWorkspaceRestoreChanged
 		}
 		session := sessions[row[2]]
