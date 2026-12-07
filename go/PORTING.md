@@ -4632,6 +4632,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     channel requires matching Actions provenance.",
     `install/extension_receipt.go` decodeExtensionReceipt), so those three
     rules are never reached. Neither changes anything.
+- [x] Extension `rm` and `upgrade` of a product that is not installed, on an
+  empty prefix with no data root yet (go-4, found by go-2).
+  `TestAbsentExtensionCommandsListWhatTheyCreate` lists everything each arm
+  leaves behind, with modes (run 47846592515, explicit root). `rm` exits 0
+  with the same document on both arms and creates the data root with
+  `skill-install.lock` (0600, empty) and `skill-owners.json` (0600, 25
+  bytes): native does it, so the merged Go build follows. `upgrade` exits 1
+  `EXTENSION_NOT_INSTALLED` and creates nothing on either arm. The isolated
+  flavor creates nothing for either command, also not under the native root.
+  The default-root world before the root move is go-2's row.
+  - Divergence for the final gap review (Ben decides): data root created by
+    extension rm of an absent product: native 0755, Go 0700 (run
+    47846592515). Go is the stricter one; no Go change (lead, 12-08).
 - [x] `CLI-41f`. Whole-plan apply order (go-4). Native
   `upgrade_all/complete.rs::run` against `extension_upgrade_complete.go`.
   Proof and its limit: no TypeScript row drives the whole-plan worker (no
@@ -4881,7 +4894,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and provider roots. The writer opens the destination relative to that
   state directory and excludes recorded former shared targets. The isolated
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
-  namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
+  namespaces. Merged from go-1/isolation-wip; the refusal rows run in the
+  default flavor of the hosted test job.
+  Audit of 12-07/08 (go-4), open until its table is finished:
+  - Hole found: `uninstall` had no fence and planned provider hooks, the
+    Claude mod, the Pi extension, Herdr keys and skills in the isolated
+    flavor too, where a hook counts as TMT's whatever launcher it names.
+    Fixed on go-4/isolated-uninstall: the isolated flavor plans only its own
+    prefix namespace and data root (`TestIsolatedUninstallLeavesNativeIntegrations`,
+    hosted CI only).
+  - `TestIsolatedInstallAndSetupLeaveSharedTargets`: a successful extension
+    install on an explicit prefix, `setup --status` and the per-launch Pi
+    consent change nothing outside the isolated root and that prefix, and
+    the install keeps no skill ledger.
+  - `extension rm` and `upgrade` of an absent product create nothing in the
+    isolated flavor (`TestAbsentExtensionCommandsListWhatTheyCreate`).
+  - Read, no hole: the data root guard (`home.Guard`), tmux user options
+    (all under the flavor's namespace, no hooks set), driver registry,
+    channel records, sockets, leases, hints, allowance store and notes
+    (all under the root), launches (provider arguments only). Outside the
+    root by design: `tick timer install` writes its own launchd or systemd
+    user unit, labelled by the root, after consent; `init` and local
+    `config` write the workspace file in the current directory. Not yet
+    read: `terminal` and the terminal-send request kind, `providers show`,
+    `mcp`, `orch` writers and the api operations one by one.
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
@@ -7139,7 +7175,7 @@ paired row or a port closes it.
   hint at most once a day for each place. Neither `hints.json` nor
   `herdr-driver` occurs in `go/`, and `skill-reminder.e2e.test.ts` has no case
   on Go.
-- [ ] JavaScript number rules for editable JSON, read side (go-5). Native
+- [x] JavaScript number rules for editable JSON, read side (go-4, from go-5). Native
   `adapters/src/json_document.rs:6` `parse` normalises every number the way
   `JSON.parse` and `JSON.stringify` do (whole values become integers,
   non-finite values become null). The config half is already ported:
@@ -7149,7 +7185,8 @@ paired row or a port closes it.
   before the typed decode of the workspace generations index
   (`workspace/generations.rs:62`), snapshot and built-in snapshot
   (`workspace/wire.rs:137`, `:243`), external command marker (`wire.rs:99`),
-  capture stamp (`workspace/capture.rs:67`) and tmux pane metadata
+  capture stamps (`workspace/capture.rs:67` and the built-in store's
+  periodic one, `:118`) and tmux pane metadata
   (`tmux/binding.rs:85`, `:163`, `:370`, `discovery.rs:145`,
   `metadata.rs:5`), so a field written `1.0` or `1e3` reads as an integer;
   Go decodes those fields straight into unsigned integers and refuses the
@@ -7161,11 +7198,29 @@ paired row or a port closes it.
   `TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative` and no pair of
   its own, because it uses the same reader the workspace pair proves on
   both arms.
-- [ ] Driver address colour (go-5). Native `cli/src/driver_style.rs:7` `token`
-  maps a driver descriptor's hue to a style role (magenta review, cyan link,
-  amber waiting, green working, neutral dimmed) for human output. No hue to
-  role mapping exists in `go/internal/cli`. Port with a clistyle unit against
-  native's mapping and one paired human row.
+  The built-in store's periodic stamp (`hook_capture.go` `admitPeriod`,
+  native `capture.rs:118`) decoded the bytes directly and refused 1.0 or
+  1e5; it now reads through the same normaliser, unit
+  `TestBuiltinHookCaptureStampReadsNumbersAsJavaScriptDoes`. Thin: no pair
+  possible, the stamp is read only by the hook worker of a live built-in
+  host member and its result is not reported. The config read side has the
+  pair `TestConfigReadNumberFormsOnBothArms`: 7, 7.0, 7e0 and 0.7e1 resolve
+  to 7 and 1e400 and 7.5 are refused with the same document on both arms
+  (run 47857485170).
+- [x] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
+  `token` maps a driver descriptor's hue to a style role (magenta review,
+  cyan link, amber waiting, green working, neutral or not built in dimmed)
+  for the address cell of the human `ls` row
+  (`binding_command/presentation.rs:421`). Ported: `core/driver.go`
+  `BuiltinDriverHue` (88f3b2ccd2, drift guard f84f0bebd1) and
+  `cli/driver_style.go` `driverToken`, used by `binding_list.go`
+  `writeListRow` (11c98d2e5d), with the units `core/driver_hue_test.go` and
+  `cli/driver_style_test.go`. Pair:
+  `TestListPaintsDriverAddressesLikeNative` runs `ls` with CLICOLOR_FORCE
+  on both arms for one offline member per hue class (amber, green, neutral,
+  not built in) and compares the bytes; Go's four cells are pinned. Green
+  and byte-equal in run 47857485170; native colours on a pipe under
+  CLICOLOR_FORCE too.
 - Thin coverage, found by counting native-paired tests per module (each needs
   pairs, not a port):
   - [ ] `tmt answer`: native `cli/src/answer_command.rs:61` `answer_failure`

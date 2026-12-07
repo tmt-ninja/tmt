@@ -7,3 +7,6 @@
 ./internal/cli TestTalkRecoversAnIndependentPiReplacementMatchesNative
 ./internal/cli TestNamedTalkPreparationMatchesNative
 ./internal/adapters/tick TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative
+./internal/cli TestAbsentExtensionCommandsListWhatTheyCreate
+./internal/cli TestListPaintsDriverAddressesLikeNative
+./internal/cli TestConfigReadNumberFormsOnBothArms
