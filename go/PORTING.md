@@ -7406,6 +7406,22 @@ both runtimes after receiving sync was added.
   :392-401), and for the caller's own declaration (:367) a failure is
   only "unavailable", never an offer. Go stops at the same places
   (`ReadExtensionInstallation`: partiallyRemoved before the receipt).
+- [ ] Upgrade's two early exits show no prior version (go-4; sweep of
+  tmt-cli `native_upgrade_command.rs`), ported. An interrupt after
+  activation and before the skill refresh (:183-196) and an activation
+  error that carries an activated report (:154-166) leave through
+  `publish()` with `Notices::default()` (:487-510): the human account's
+  failed Core row shows only its version ("tmt  1.2.3  failed"), where
+  every exit through `finish()` shows "1.2.2 → 1.2.3". Go kept the prior
+  versions on every publish. JSON was and is equal. Unit
+  `TestUpgradeEarlyExitsShowNoPriorVersionAsNative` (both exits, and the
+  interrupt during the refresh keeping them); a probe printed Go's former
+  line. Open until a run is green.
+  - [ ] OPEN PROOF, not a claim: on an interrupt of an explicit
+    same-version upgrade whose block was shown, native neither settles nor
+    fails the block (:205-214 requires `changed`) and Go marks it stopped
+    (`finishActivatedUpgrade` settles before it looks at `changed`). No row
+    reaches it and the screen has no pair.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
