@@ -3705,7 +3705,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   install, upgrade and rm refusals byte for byte. Bulk upgrade excludes
   Squad from discovery and product rows. Its surviving advisory is covered
   by CLI-48h.
-- [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
+- [x] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
   and `driver_protocol/registry.rs::state` map to
@@ -3771,7 +3771,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   a compatible candidate (`registry.rs:401-409`). `register_approved`
   then probes again and adopts it through `host/external.rs:67-84` and
   `registry.rs:676-707`. Go also probes once for a widened `driver ls`
-  row where native registration and listing can each probe. Go keeps
+  row where native registration and listing can each probe.
+  - [ ] Divergence for the final gap review (Ben decides): Go probes the
+    shipped Herdr companion once where native probes twice. Registry bytes,
+    output and status are the same, with one fewer driver process, and only
+    on a drifted declaration.
+  Go keeps
   detected listings, workspace recovery, explicit driver management and
   paths that bypass ordinary dispatch on their existing approval policy.
   Approved host grammars are registered once per process like native
