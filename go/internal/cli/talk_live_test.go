@@ -295,9 +295,9 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 						}
 						return nil, nil
 					},
-					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 						t.Fatal("unavailable runtime received input")
-						return ports.DeliveryNotStarted, nil
+						return talkPaste{Outcome: ports.DeliveryNotStarted}, nil
 					},
 				},
 				requests: liveRequestFake{
