@@ -5,6 +5,8 @@ import './page-list.css';
 import './work-home.css';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
 import { WorkOrderView } from './work-order-view.js';
+import { teamTree } from './team-work-model.js';
+import { TeamTreeView } from './team-work.js';
 import { Popover, PopoverContent, PopoverTrigger, UiTheme } from '@tmt/browser-ui/ui';
 import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
@@ -42,7 +44,9 @@ const rootRoute = getRouteApi('__root__');
 const workRoute = getRouteApi('/work/');
 const t = text.workHome;
 const PROJECT_KEY = 'tmt-colab-work-project';
-const VIEW_KEY = 'tmt-colab-work-home-view';
+// The team tree (#7314) is what Work home opens on; the key changed so an older choice does not
+// hide it.
+const VIEW_KEY = 'tmt-colab-work-home-view-2';
 const SHOWN = 5;
 const pageCountLabels = {
   working: t.inProgressPages,
@@ -88,13 +92,14 @@ function storeProject(project: string | undefined) {
   }
 }
 
-type HomeView = 'pages' | 'todos';
+type HomeView = 'team' | 'todos' | 'pages';
 
 function storedView(): HomeView {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'todos' ? 'todos' : 'pages';
+    const stored = localStorage.getItem(VIEW_KEY);
+    return stored === 'todos' || stored === 'pages' ? stored : 'team';
   } catch {
-    return 'pages';
+    return 'team';
   }
 }
 
@@ -359,6 +364,17 @@ export function WorkHome() {
   const [view, setView] = useState(storedView);
   useSpaceTitle(t.title, 'Colab');
   const all = useMemo(() => workItems(pages), [pages]);
+  const tree = useMemo(() => teamTree(pages), [pages]);
+  const opened = new Set(search.open);
+  const toggleOpen = (pageId: string) => {
+    const next = new Set(opened);
+    if (!next.delete(pageId)) next.add(pageId);
+    go({ open: next.size ? [...next] : undefined });
+  };
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const updatedToday = pages.filter(
+    (page) => !page.archived && (page.lastUpdateAtMs ?? 0) >= midnight,
+  ).length;
   const reread = useMemo(() => () => void router.invalidate(), [router]);
   useOwnerActivity(transport, all, space.pages, reread);
   const projectNames = useMemo(() => {
@@ -434,41 +450,44 @@ export function WorkHome() {
       <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
         <div className="work-home-head" data-shell-head-row>
           <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
-          <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
-            {[
-              undefined,
-              ...projectNames.filter(
-                (name) =>
-                  name === scope ||
-                  (view === 'pages'
-                    ? openIn(name) > 0
-                    : todoItems.some((item) => inProject(item, name))),
-              ),
-            ].map((name) => (
-              <button
-                key={name ?? ''}
-                type="button"
-                className="work-home-project"
-                aria-pressed={scope === name}
-                onClick={() => {
-                  storeProject(name);
-                  go({ project: name, day: undefined, more: undefined, order: undefined });
-                }}
-              >
-                {name ?? t.all}
-                <span>{openIn(name)}</span>
-              </button>
-            ))}
-            {canOpenOrder && (
-              <button
-                type="button"
-                className="work-home-project"
-                onClick={() => go({ order: editingOrder ? undefined : true })}
-              >
-                {editingOrder ? t.backToHome : t.projectOrder}
-              </button>
-            )}
-          </div>
+          {/* The team tree spans every project (#7314): its view has no project filter. */}
+          {view !== 'team' && (
+            <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
+              {[
+                undefined,
+                ...projectNames.filter(
+                  (name) =>
+                    name === scope ||
+                    (view === 'pages'
+                      ? openIn(name) > 0
+                      : todoItems.some((item) => inProject(item, name))),
+                ),
+              ].map((name) => (
+                <button
+                  key={name ?? ''}
+                  type="button"
+                  className="work-home-project"
+                  aria-pressed={scope === name}
+                  onClick={() => {
+                    storeProject(name);
+                    go({ project: name, day: undefined, more: undefined, order: undefined });
+                  }}
+                >
+                  {name ?? t.all}
+                  <span>{openIn(name)}</span>
+                </button>
+              ))}
+              {canOpenOrder && (
+                <button
+                  type="button"
+                  className="work-home-project"
+                  onClick={() => go({ order: editingOrder ? undefined : true })}
+                >
+                  {editingOrder ? t.backToHome : t.projectOrder}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {editingOrder ? (
@@ -515,7 +534,7 @@ export function WorkHome() {
             )}
             <div className="work-home-view-bar">
               <div className="work-home-view" role="group" aria-label={t.view}>
-                {(['pages', 'todos'] as const).map((choice) => (
+                {(['team', 'todos', 'pages'] as const).map((choice) => (
                   <button
                     key={choice}
                     type="button"
@@ -525,17 +544,31 @@ export function WorkHome() {
                       storeView(choice);
                     }}
                   >
-                    {choice === 'pages' ? t.pagesOnly : t.todosOnly}
+                    {choice === 'team'
+                      ? text.teamWork.view
+                      : choice === 'pages'
+                        ? t.pagesOnly
+                        : t.todosOnly}
                   </button>
                 ))}
               </div>
-              <span>
-                {view === 'pages'
-                  ? t.byAttention
-                  : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
-              </span>
+              {view !== 'team' && (
+                <span>
+                  {view === 'pages'
+                    ? t.byAttention
+                    : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
+                </span>
+              )}
             </div>
-            {view === 'todos' ? (
+            {view === 'team' ? (
+              <TeamTreeView
+                tree={tree}
+                open={opened}
+                onToggle={toggleOpen}
+                now={now}
+                updatedToday={updatedToday}
+              />
+            ) : view === 'todos' ? (
               <div>
                 {todos.length ? (
                   <ul className="work-home-todos">

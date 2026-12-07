@@ -29,6 +29,23 @@ async function choose(dialog: Locator, label: string, option: string) {
     .click();
 }
 
+async function expectMountedManagementWrite(
+  page: Page,
+  mount: string,
+  action: () => Promise<void>,
+) {
+  const [write] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.endsWith('/api/management'),
+    ),
+    action(),
+  ]);
+  expect(write.url()).toBe(new URL('api/management', mount).href);
+  expect(write.ok()).toBe(true);
+}
+
 test.afterEach(disposeActiveWorlds);
 test('native sharing and lifecycle verification preserve Ask, page recovery and last-page uncertainty', async () => {
   const testInfo = test.info();
@@ -193,7 +210,8 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await expect(managementStatus(dialog)).toContainText('Done.');
     // Navigate explicitly: the archived page has no editing route.
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await openMountedList(page, `${door.address}/x/colab/`);
+    const mount = `${door.address}/x/colab/`;
+    await openMountedList(page, mount, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     await page.getByRole('tab', { name: /^Archived/ }).click();
     const row = page.locator(`.page-list-table [role="row"][data-page-id="${first.pageId}"]`);
@@ -207,7 +225,9 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     ).toBeDisabled();
     await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
     await expect(dialog).toContainText('Copies already made cannot be taken back');
-    await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      dialog.getByRole('button', { name: 'Delete page', exact: true }).click(),
+    );
     await expect(managementStatus(dialog)).toContainText('Done.');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
@@ -219,7 +239,9 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     dialog = page.locator('dialog.management-dialog');
     await expect(dialog.getByRole('button', { name: 'Delete page…', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      dialog.getByRole('button', { name: 'Delete page', exact: true }).click(),
+    );
     await expect(dialog.getByRole('alert')).toContainText(
       'Your machine accepted the deletion, but it is not confirmed yet',
     );
@@ -480,7 +502,7 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     const created = createPage(world, 'Shortcut source', '<p>Shortcut source.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openMountedList(page, `${door.address}/x/colab/`);
+    await openMountedList(page, `${door.address}/x/colab/`, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     // The owner's real list carries no sample-preview notice (#6636).
     await expect(
@@ -538,11 +560,14 @@ test('a page-list Pin is confirmed by the real owner and survives a reload', asy
     const created = createPage(world, 'Pin target', '<p>Pin target.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openMountedList(page, `${door.address}/x/colab/`);
+    const mount = `${door.address}/x/colab/`;
+    await openMountedList(page, mount, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     const row = page.getByRole('row').filter({ hasText: 'Pin target' });
     await row.hover();
-    await row.getByRole('button', { name: /^Pin Pin target/ }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      row.getByRole('button', { name: /^Pin Pin target/ }).click(),
+    );
     await expect(page.getByText('Pinned “Pin target”.')).toBeVisible();
     await expect(page.getByText(/The result is unknown/)).toHaveCount(0);
     await expect(page.getByRole('list', { name: 'Pinned pages' })).toContainText('Pin target');

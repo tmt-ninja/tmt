@@ -1,5 +1,6 @@
 import { validTicketRepository } from './ticket-links.js';
 import { validPageIcon } from './page-icon.js';
+import { validTeam } from './team.js';
 import { entryHash, entryMount, entryOpenTarget, publicEntry } from './entry.js';
 import {
   binary,
@@ -112,7 +113,7 @@ export interface PageActivity {
   needsYou: number;
   /** The page's creation label (`meta.originalAuthor`); omitted when it has none. */
   author?: string;
-  fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked'>;
+  fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team'>;
   /** The page's sub-pages; omitted for a page with none, so a fresh summary without it is in
    * discussion. */
   work?: PageWorkRow;
@@ -415,9 +416,10 @@ export function activity(value: unknown): asserts value is PageActivity {
     requireValue(fields !== null && typeof fields === 'object' && !Array.isArray(fields));
     exactKeys(
       fields,
-      ['owner', 'priority', 'next', 'blocked'].filter((key) => key in fields),
+      ['owner', 'priority', 'next', 'blocked', 'team'].filter((key) => key in fields),
     );
     if ('owner' in fields) validateRegisteredAgent(fields.owner);
+    if ('team' in fields) requireValue(validTeam(fields.team));
     if ('priority' in fields)
       requireValue(['high', 'normal', 'low'].includes(fields.priority as string));
     for (const key of ['next', 'blocked'] as const) {

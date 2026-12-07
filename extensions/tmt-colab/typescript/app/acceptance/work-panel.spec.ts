@@ -256,6 +256,14 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await page.setViewportSize(compactViewport);
     await assertCompactProgress('Done');
     await page.goto(new URL('/colab/work', door.origin).href);
+    const workView = page.getByRole('group', { name: 'Work Home view', exact: true });
+    await expect(workView.getByRole('button', { name: 'Team', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const pages = workView.getByRole('button', { name: 'Pages only', exact: true });
+    await pages.click();
+    await expect(pages).toHaveAttribute('aria-pressed', 'true');
     await expect(
       page
         .locator('.work-home-row')

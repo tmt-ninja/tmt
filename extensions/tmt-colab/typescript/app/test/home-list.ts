@@ -10,15 +10,23 @@ export const homeOverview = (page: Page) => page.locator('[data-home]');
 export const listUrl = (base: string) => `${base}#/work/list`;
 /** The list's public address on a mount (#7113), which a mounted owner's address becomes. */
 export const LIST_ADDRESS = /\/colab\/\?work=list$/;
-/**
- * A mounted owner's bare address opens Home (#7113) and pins its space; the list then opens by its
- * public address, as a reload of it does.
- */
-export async function openMountedList(page: Page, mount: string) {
+/** A mounted owner enters through Home and uses the admitted catalog on the shell’s List route. */
+export async function openMountedList(page: Page, mount: string, listPath = '/colab/?work=list') {
   await page.goto(mount);
+  const admittedMount = new URL(mount, page.url());
   await expect(homeOverview(page)).toBeVisible();
-  await page.goto(new URL('/colab/?work=list', page.url()).href);
+  const [catalog] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname.endsWith('/api/pages'),
+    ),
+    backToPageList(page),
+  ]);
+  expect(catalog.url()).toBe(new URL('api/pages', admittedMount).href);
+  expect(catalog.ok()).toBe(true);
   await expect(homeList(page)).toBeVisible();
+  await expect(page).toHaveURL(new URL(listPath, admittedMount).href);
 }
 
 /**

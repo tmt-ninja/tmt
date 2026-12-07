@@ -36,6 +36,7 @@ import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js'
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
+import { PageMyTeam } from './team-work.js';
 import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
@@ -173,7 +174,12 @@ import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
-import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
+import {
+  focusNeedsYouTarget,
+  pendingNeedsYou,
+  workQuestionAttention,
+  type NeedsYouCandidate,
+} from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
 import { REPLY_REVEAL_WAIT_MS, useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
@@ -987,9 +993,10 @@ async function loadSpaceHome({ context }: { context: AppContext }) {
   context.rememberPages?.(
     home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false })),
   );
-  // A quick switcher opened later shows this list at once and refreshes it.
+  // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
+  // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
-  return home;
+  return { ...home, pages: rememberedPages(context.transport, context.space) ?? home.pages };
 }
 function HomePending() {
   const workView = useRouterState({
@@ -2964,7 +2971,8 @@ function OpenPage({
   );
   // A question block waits while its registered question has no answer (#6997). Keyed by the IDs, so
   // the set (and the sections counted from it) changes only when an answer does.
-  const waitingKey = (verifiedQuestionStates(view) ?? [])
+  const verifiedQuestions = verifiedQuestionStates(view);
+  const waitingKey = (verifiedQuestions ?? [])
     .filter((question) => question.state === 'open')
     .map((question) => question.id)
     .join('\n');
@@ -3402,6 +3410,7 @@ function OpenPage({
   );
   const attentionBinding = snapshot.binding?.discussion;
   const attentionScope = attentionBinding?.scope;
+  const workBlocks = blockPage && view.team;
   const attentionVersions = useNeedsYouVersions(view.source, [
     ...readingLayer.items
       .filter((item) => inlineSlots.readingIds.has(item.id))
@@ -3410,18 +3419,20 @@ function OpenPage({
         kind: 'reading' as const,
         agents: [readings.find((reading) => reading.id === item.id)?.agent ?? ''].filter(Boolean),
       })),
-    ...(view.questions === undefined
-      ? questionLayer.navigation
-      : (verifiedQuestionStates(view) ?? [])
-          .filter((question) => question.state === 'open' && questionLayer.attached(question.id))
-          .map((question) => ({
-            kind: 'answer' as const,
-            version: JSON.stringify([question, questionLayer.version(question.id)]),
-            state: 'unanswered' as const,
-            id: question.id,
-            title: question.title ?? question.id,
-            agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
-          }))),
+    ...(workBlocks
+      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.creator?.agent.name)
+      : view.questions === undefined
+        ? questionLayer.navigation
+        : (verifiedQuestions ?? [])
+            .filter((question) => question.state === 'open' && questionLayer.attached(question.id))
+            .map((question) => ({
+              kind: 'answer' as const,
+              version: JSON.stringify([question, questionLayer.version(question.id)]),
+              state: 'unanswered' as const,
+              id: question.id,
+              title: question.title ?? question.id,
+              agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
+            }))),
     ...reviewLayer.navigation,
   ]);
   const needsYouItems: NeedsYouCandidate[] = pendingNeedsYou(
@@ -3649,16 +3660,20 @@ function OpenPage({
               <NeedsYouHeader
                 ready={
                   !discussionPending &&
-                  questionLayer.ready &&
-                  reviewLayer.ready &&
-                  readingLayer.ready &&
+                  (workBlocks
+                    ? verifiedQuestions !== undefined
+                    : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
                   attentionVersions.ready
                 }
                 menuFocus={needsYouMenuFocus}
                 href={(item) =>
                   routing.pageHref(
                     snapshot.id,
-                    item.kind === 'reading' ? { read: item.id } : undefined,
+                    item.blockId
+                      ? { anchor: `block-${item.blockId}` }
+                      : item.kind === 'reading'
+                        ? { read: item.id }
+                        : undefined,
                   )
                 }
                 items={needsYouItems}
@@ -3682,8 +3697,13 @@ function OpenPage({
                 onPick={(item) => {
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
-                    if (!questionLayer.open(item.targetId ?? item.id))
-                      setMetadataDialog('questions');
+                    if (item.blockId) {
+                      const target = structuredStage.current?.querySelector<HTMLElement>(
+                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
+                      );
+                      if (focusNeedsYouTarget(target ?? undefined)) return;
+                    } else if (questionLayer.open(item.targetId ?? item.id)) return;
+                    setMetadataDialog('questions');
                   } else if (item.kind === 'review') reviewLayer.jump(item.id);
                 }}
               />
@@ -4190,6 +4210,14 @@ function OpenPage({
                     }
                   }}
                 >
+                  {view.team && (
+                    <PageMyTeam
+                      transport={transport}
+                      space={space}
+                      pageId={snapshot.id}
+                      work={view.work}
+                    />
+                  )}
                   <LazyStructuredPage
                     key={snapshot.id}
                     pageId={snapshot.id}

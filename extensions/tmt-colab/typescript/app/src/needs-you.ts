@@ -1,3 +1,6 @@
+import type { BlockRecord } from './block-model.js';
+import { askedForm, blockQuestion } from './question-form.js';
+import type { QuestionState } from './question-registry.js';
 import { needsYouKey } from './needs-you-acknowledgement.js';
 import { canonicalQuestionThread, currentAnswer, type Question } from './questions.js';
 import type { ThreadView } from './thread-records.js';
@@ -7,6 +10,7 @@ type Target = {
   title: string;
   agents: readonly string[];
   targetId?: string;
+  blockId?: string;
   version?: string;
 };
 export type NeedsYouCandidate = Target &
@@ -19,6 +23,37 @@ export type NeedsYouCandidate = Target &
       }
     | { kind: 'review'; state: 'waiting' | 'changes' | 'closed' }
   );
+
+/** Work uses registered question state and the admitted block form for each waiting item. */
+export function workQuestionAttention(
+  blocks: readonly BlockRecord[],
+  questions: readonly QuestionState[] | undefined,
+  creator: string | undefined,
+): NeedsYouCandidate[] {
+  const open = new Map(
+    questions
+      ?.filter((question) => question.state === 'open')
+      .map((question) => [question.id, question]),
+  );
+  if (!open.size) return [];
+  return blocks.flatMap((block) => {
+    const state = open.get(block.id);
+    if (block.type !== 'question' || !state) return [];
+    const question = blockQuestion(block);
+    const agent = state.agent?.name ?? creator;
+    return [
+      {
+        kind: 'answer',
+        state: 'unanswered',
+        id: block.id,
+        blockId: block.id,
+        title: question.title || state.title || block.id,
+        agents: agent ? [agent] : [],
+        version: JSON.stringify([askedForm(question), state, agent]),
+      },
+    ];
+  });
+}
 
 /** Each admitted owner supplies its existing state. The header adds no independent state. */
 export function pendingNeedsYou(
