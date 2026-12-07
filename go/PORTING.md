@@ -2067,11 +2067,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   observed before the write and compared inside it.
   `TestReserveRefusesAPaneAnotherBindIsPublishing` pins the three cases;
   the `publication-race.e2e` 'serializes … on the same pane' cases are the
-  native pair. Open port line, owner go-2 (not a deliberate guard): a
-  reservation of the pane whose publisher is gone but which has not expired,
-  with no marker on the pane, is still refused (RECONCILIATION_FAILED),
-  because storage `Reserve` refuses any reservation of the endpoint; native's
-  target_stale (operations.rs:537-560) releases it and lets the bind proceed.
+  native pair.
+- Dead publisher's reservation (#6938): native reserve
+  (binding/operations.rs:540-569) finishes a stale reservation (lease
+  expired, or publisher Gone, stale_reservation :355-370) and lets the bind
+  proceed: the pane's own when the pane has no marker or exactly that
+  reservation's marker, and one of the same identity for another pane; a
+  live identity reservation elsewhere, a failed finish and a reservation
+  that changed since the observation are Unverified. `reserveBinding`
+  observes the identity's reservation with the pane's before the write and
+  finishes both inside it (the marker case stays with orphanRecovery).
+  `TestReserveRecoversADeadPublishersReservation` pins the five cases on the
+  real store; `TestBindRecoversADeadPublishersReservationLikeNative` is the
+  nativecompat pair (stale row seeded in each arm's store, `name` in a
+  private tmux pane). Open, owner go-2: tmux targets only. For herdr,
+  external and built-in terminal targets an unexpired dead publisher's
+  reservation without a marker is still refused (RECONCILIATION_FAILED)
+  until it is confirmed that `selected.orphan == nil` means 'no marker on
+  the pane' on those hosts.
 - Required caller budget (#4260): native `tmux/mod.rs` REQUIRED_CALLER_TIMEOUT
   and caller_pane_required (:49-66, :401-422) map to
   `tmux.RequiredCallerTimeout`, `Client.DiscoverRequiredCaller` and

@@ -93,19 +93,88 @@ func TestReserveRefusesAPaneAnotherBindIsPublishing(t *testing.T) {
 		t.Fatalf("disappeared reservation: %+v", failure)
 	}
 	b.process = observe
-	// The publisher of the first reservation is gone: a stale reservation
-	// is not a bound pane.
-	alive[os.Getpid()] = false
-	b.process = func(_ context.Context, pid int) (runtime.Observation, error) {
-		if pid == os.Getpid() && !alive[pid] {
-			// The new publisher is this process under another start.
-			return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: "ps-v1:Mon Dec 7 09:42:24 2026"}}, nil
+}
+
+// Native reserve (binding/operations.rs:540-569) for a publisher that died
+// between reserving and publishing: its reservation of the pane (no marker
+// on the pane) and its reservation of the same identity for another pane
+// are finished and the bind proceeds; a live reservation of the identity
+// elsewhere stays Unverified. Hosts other than tmux keep the refusal until
+// their marker reading is confirmed (PORTING).
+func TestReserveRecoversADeadPublishersReservation(t *testing.T) {
+	const first, second = "ps-v1:Sun Dec 6 09:42:24 2026", "ps-v1:Mon Dec 7 09:42:24 2026"
+	selection := func(text string) bindingSelection {
+		name, err := core.ValidateName(text)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return runtime.Observation{State: runtime.Gone}, nil
+		return bindingSelection{name: name}
 	}
-	_, _, _, failure := b.reserveBinding(t.Context(), selection("Late"), bindingEntry{},
-		target("33333333-3333-4333-8333-333333333333", "%1"))
-	if failure == nil || failure.Code == "PANE_ALREADY_BOUND" {
-		t.Fatalf("stale reservation: %+v", failure)
+	target := func(host, id, pane string) core.Binding {
+		return core.Binding{ID: core.BindingID(id), PaneID: pane, PanePID: 42,
+			Server: core.ServerEvidence{Host: host, ID: "server-1", Socket: "/tmp/private-test/s", PID: 7, StartTime: "1"}}
+	}
+	for _, tc := range []struct {
+		name, host, bind, pane string
+		publisherDies          bool
+		sameIdentity           bool
+		code                   string
+	}{
+		{"stale reservation of the pane, no marker", "tmux", "Late", "%1", true, false, ""},
+		{"stale reservation of the identity elsewhere", "tmux", "Anchor", "%2", true, true, ""},
+		{"live reservation of the identity elsewhere", "tmux", "Anchor", "%2", false, true, "RECONCILIATION_FAILED"},
+		{"live reservation of the pane", "tmux", "Late", "%1", false, false, "PANE_ALREADY_BOUND"},
+		{"stale reservation of another host's pane", "herdr", "Late", "%1", true, false, "RECONCILIATION_FAILED"},
+	} {
+		root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+		store, err := storage.Open(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		start := first
+		b := bindingCLI{store: store, now: func() uint64 { return 1000 },
+			process: func(_ context.Context, pid int) (runtime.Observation, error) {
+				return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: start}}, nil
+			}}
+		anchor, _, _, failure := b.reserveBinding(t.Context(), selection("Anchor"), bindingEntry{},
+			target(tc.host, "11111111-1111-4111-8111-111111111111", "%1"))
+		if failure != nil {
+			t.Fatalf("%s: first reservation: %+v", tc.name, failure)
+		}
+		if tc.publisherDies {
+			// The same PID under another start: the first publisher is gone.
+			start = second
+		}
+		existing := bindingEntry{}
+		if tc.sameIdentity {
+			existing.identity = anchor
+		}
+		_, reserved, _, failure := b.reserveBinding(t.Context(), selection(tc.bind), existing,
+			target(tc.host, "22222222-2222-4222-8222-222222222222", tc.pane))
+		switch {
+		case tc.code == "" && failure != nil:
+			t.Errorf("%s: refused: %+v", tc.name, failure)
+		case tc.code != "" && (failure == nil || failure.Code != tc.code):
+			t.Errorf("%s: %+v, want %s", tc.name, failure, tc.code)
+		}
+		if tc.code != "" {
+			continue
+		}
+		// The dead publisher's reservation is gone and only the new one is held.
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			for _, pane := range []string{"%1", "%2"} {
+				held, err := tx.Bindings().FindReservationByEndpoint(core.EndpointKey{Host: tc.host, ServerID: "server-1", PaneID: pane})
+				if err != nil {
+					return err
+				}
+				if want := pane == tc.pane; (held != nil) != want || want && held.Target.ID != reserved.Target.ID {
+					t.Errorf("%s: reservation of %s = %+v", tc.name, pane, held)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

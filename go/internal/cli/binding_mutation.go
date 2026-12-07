@@ -672,7 +672,24 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	}); err != nil {
 		return nil, core.BindingReservation{}, false, bindingRejected(err)
 	}
+	// The identity's own reservation is observed the same way
+	// (identity_reservation, identity_stale); a new identity has none.
+	var observedOwn *core.BindingReservation
+	if existing.identity != nil {
+		if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			observedOwn, err = tx.Bindings().FindReservationByIdentity(existing.identity.ID)
+			return err
+		}); err != nil {
+			return nil, core.BindingReservation{}, false, bindingRejected(err)
+		}
+	}
 	liveHeld := observedHeld != nil && !b.stalePublisher(ctx, *observedHeld)
+	liveOwn := observedOwn != nil && !b.stalePublisher(ctx, *observedOwn)
+	// Recovering a dead publisher's reservation without a marker is ported
+	// for tmux targets, where the pane's marker is read in the same
+	// observation (selected.orphan is nil exactly when it has none).
+	recovers := target.Server.Host == "tmux"
 	var identity *core.Identity
 	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
@@ -680,8 +697,7 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		// release: the target pane's reservation must be the observed one
 		// (one present now is PaneAlreadyBound, an observed one that
 		// disappeared is Unverified), and one whose publisher is alive is
-		// PaneAlreadyBound. A stale one is left to the steps below, and a
-		// reservation of the identity elsewhere stays Unverified.
+		// PaneAlreadyBound. A stale one is finished below.
 		held, err := tx.Bindings().FindReservationByEndpoint(key)
 		if err != nil {
 			return err
@@ -725,6 +741,43 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 			}
 		}
 		reservation.Target.IdentityID = identity.ID
+		if recovers {
+			// Native reserve (:540-569): a stale reservation of the pane is
+			// finished when the pane has no marker (the marker case is
+			// orphan.recheck's above), and a stale reservation of this
+			// identity for another pane is finished too; a live one, one
+			// that changed since the observation, and a failed finish are
+			// Unverified.
+			finish := func(stale *core.BindingReservation) error {
+				released, err := tx.Bindings().ReleaseReservation(*stale)
+				if err == nil && !released {
+					err = bindingUnverified()
+				}
+				return err
+			}
+			if held != nil && selected.orphan == nil {
+				if err := finish(held); err != nil {
+					return err
+				}
+			}
+			// The pane's reservation may be this identity's own; it was
+			// handled as the pane's.
+			ownIsPane := observedOwn != nil && observedHeld != nil && observedOwn.Target.ID == observedHeld.Target.ID
+			if existing.identity != nil && !ownIsPane {
+				own, err := tx.Bindings().FindReservationByIdentity(identity.ID)
+				if err != nil {
+					return err
+				}
+				if !reflect.DeepEqual(own, observedOwn) || own != nil && liveOwn {
+					return bindingUnverified()
+				}
+				if own != nil {
+					if err := finish(own); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		for _, read := range []func() (*core.BindingReservation, error){
 			func() (*core.BindingReservation, error) { return tx.Bindings().FindReservationByIdentity(identity.ID) },
 			func() (*core.BindingReservation, error) { return tx.Bindings().FindReservationByEndpoint(key) },
