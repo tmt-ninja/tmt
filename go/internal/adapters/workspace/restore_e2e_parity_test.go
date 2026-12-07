@@ -1186,6 +1186,9 @@ func TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissi
 	})
 }
 
+// Native tmux/workspace_restore/tests.rs:267
+// successful_link_is_required_before_bootstrap_removal_and_failed_link_retains_it
+// (link) and :340 bootstrap_pid_or_process_mismatch_removes_nothing (pid).
 func TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched(t *testing.T) {
 	for _, fault := range []string{"link", "pid"} {
 		label := map[string]string{"link": "after failed linking", "pid": "after fresh pid mismatch"}[fault]
@@ -1558,7 +1561,10 @@ func (w *restoreWorld) crashServer() {
 // Native workspace_restore.rs remove_bootstrap and kill_bootstrap keep an
 // unproven placeholder with an exact reason and never kill it. Each row fails
 // one proof on a private server; both runtimes must keep the pane and report
-// the same reason.
+// the same reason. Native tests.rs:340
+// bootstrap_pid_or_process_mismatch_removes_nothing (pid, tty) and :496
+// bootstrap_with_a_different_start_command_is_retained_before_terminal_or_kill_checks
+// (command).
 func TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason(t *testing.T) {
 	for _, row := range []struct{ fault, reason string }{
 		{"pid", "its shell, command or terminal changed"},
@@ -1785,6 +1791,9 @@ func (w *restoreWorld) readReport(path string) restoreReport {
 	return report
 }
 
+// Also native tmux/workspace_restore/tests.rs:23
+// revival_startup_preserves_literal_hash_arguments_and_expands_only_cwd: the
+// board argv below carries native's own literal through a real revival.
 func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 		labels := []string{"Exact Agent", "Stale Agent", "Missing Agent", "Replaced Agent", "Renamed Agent", "No Session", "board", "shell"}

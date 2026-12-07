@@ -253,6 +253,9 @@ func TestWorkspaceRestoreRefusesAReplacementWindowAtTheSavedIndex(t *testing.T) 
 	}
 }
 
+// Native tmux/workspace_restore/tests.rs:65
+// revival_never_starts_an_unowned_or_replaced_pane_process, for the replaced
+// shell on a private server.
 func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
 	dir := t.TempDir()
 	server := tmuxtest.Start(t)
@@ -364,6 +367,28 @@ func TestWorkspaceRevivalStartsOnlyInThePaneCreatedAsARevivalTarget(t *testing.T
 	}
 	if got := pane(other, "#{pane_pid}"); got != otherPID {
 		t.Fatalf("the pane that is not a revival target changed from %s to %s", otherPID, got)
+	}
+}
+
+// Native tmux/workspace_restore/tests.rs:47
+// revival_shell_command_preserves_posix_arguments_and_executes_return_command:
+// the words StartRevival hands the pane's shell are run by a real /bin/sh and
+// reach the program byte for byte, then the return command runs. The
+// composition is StartRevival's own (words, `; exec`, the shell word).
+func TestWorkspaceRevivalShellWordsReachTheProgramAsLiteralBytes(t *testing.T) {
+	const literal = "'\"$()#{pid};\n\\literal"
+	words := make([]string, 0, 3)
+	for _, arg := range []string{"printf", "%s", literal} {
+		words = append(words, restoreShellWord(arg))
+	}
+	command := strings.Join(words, " ") + "; exec " + restoreShellWord("/bin/echo")
+	ran, err := process.Runner{}.Run(t.Context(), ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", command},
+		Env: []string{"PATH=/usr/bin:/bin"}, Timeout: 5 * time.Second, MaxOut: 4096})
+	if err != nil || ran.ExitCode != 0 || string(ran.Stdout) != literal+"\n" || len(ran.Stderr) != 0 {
+		t.Fatalf("shell ran %q: %v, exit %d, stdout %q, stderr %q", command, err, ran.ExitCode, ran.Stdout, ran.Stderr)
+	}
+	if got := restoreShellWord("/path/to/user's shell"); got != `'/path/to/user'\''s shell'` {
+		t.Fatalf("quoted shell path = %s", got)
 	}
 }
 
