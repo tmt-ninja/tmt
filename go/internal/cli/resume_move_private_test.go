@@ -117,7 +117,9 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 				t.Fatalf("Go resume --move %s = %s; missing %q", mode, got, part)
 			}
 		}
-		if mode != "move" && strings.Contains(got, "resumed=true") {
+		// move-unbound falls through to the ordinary bind, which resumes here
+		// (native move_session.rs:114-115 then bind_existing_identity).
+		if mode != "move" && mode != "move-unbound" && strings.Contains(got, "resumed=true") {
 			t.Fatalf("Go resume --move %s launched: %s", mode, got)
 		}
 	}
