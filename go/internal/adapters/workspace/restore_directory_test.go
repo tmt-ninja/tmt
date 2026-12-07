@@ -3,6 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -88,5 +91,34 @@ func TestRestoreSessionFailureReportsOnlyProvedPartialSession(t *testing.T) {
 				t.Fatalf("message = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// Native tmux/workspace_restore/tests.rs
+// a_missing_directory_falls_back_to_the_nearest_existing_parent: a recorded
+// directory that exists is kept without a report, and one that is gone opens
+// in its nearest existing parent and is reported once with what was wanted.
+func TestRestoreDirectoryFallsBackToTheNearestExistingParent(t *testing.T) {
+	existing := filepath.Join(t.TempDir(), "here")
+	if err := os.Mkdir(existing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(existing, "gone", "deeper")
+	if got := restoreDirectory(gone); got != existing {
+		t.Fatalf("nearest directory = %q, want %q", got, existing)
+	}
+	restore := &restoreApplication{}
+	if got := restore.chooseDirectory(SnapshotPane{ID: "%1", Cwd: existing}); got != existing {
+		t.Fatalf("existing directory = %q, want %q", got, existing)
+	}
+	if got := restore.chooseDirectory(SnapshotPane{ID: "%2", Cwd: gone}); got != existing {
+		t.Fatalf("missing directory = %q, want %q", got, existing)
+	}
+	want := []RestoreFallback{{Pane: "%2", Wanted: gone, Used: existing}}
+	if !reflect.DeepEqual(restore.result.Fallbacks, want) {
+		t.Fatalf("fallbacks = %+v, want %+v", restore.result.Fallbacks, want)
+	}
+	if got := restoreDirectory("/no/such/place"); got != "/" {
+		t.Fatalf("directory with no existing parent = %q, want /", got)
 	}
 }
