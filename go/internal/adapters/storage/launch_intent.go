@@ -406,12 +406,14 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	if admission.Intent.Driver == core.DriverClaude {
 		return lease == ""
 	}
-	// A fresh Codex lease whose proof failed is still admitted with the
-	// channel it enrolled and no lease session (run.rs:900-918); a resume
-	// proves its lease on the exact resumed thread above.
+	// A fresh, live Codex lease whose proof failed is still admitted with
+	// the channel it enrolled and no lease session (run.rs:900-918). A resume
+	// proves its lease on the exact resumed thread above; a stopped child
+	// holds no channel (the CLI keeps channel launches off that admission).
 	return admission.Intent.Driver == core.DriverCodex &&
 		(lease == "" || core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000") &&
-		(admission.Channel == nil || !*admission.Channel || lease != "" || admission.Intent.Resume == nil)
+		(admission.Channel == nil || !*admission.Channel || lease != "" ||
+			admission.Intent.Resume == nil && admission.Observed == ports.LaunchLive)
 }
 
 // Like native SessionPreferences::launched and set_launch_preferences, select

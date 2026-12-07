@@ -878,7 +878,8 @@ func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
 // session, remembering the enrolled channel: Running for a live child
 // (admit_launched), Ended for one that already exited (client_exit, the
 // unlearned observation Settled LaunchEnded). A resume proves its lease on
-// the exact resumed thread and stays refused without one.
+// the exact resumed thread and a stopped child holds no channel: neither
+// has this leaseless shape.
 func TestCodexLeaseProofFailureStillAdmitsWithItsChannel(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {
@@ -902,14 +903,21 @@ func TestCodexLeaseProofFailureStillAdmitsWithItsChannel(t *testing.T) {
 			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
 			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
 				Observed: tc.observed, Channel: new(true)}
-			resumed := attempt
+			// The rule itself: the same admission for a resume, or for a
+			// stopped child, has no leaseless channel shape.
+			resumed, stopped := attempt, attempt
 			resumed.Intent.Resume = &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverCodex,
 				ProviderSession: savedResumeSession}
+			stopped.Observed = ports.LaunchStopped
+			if !validLaunchChannel(attempt) || validLaunchChannel(resumed) || validLaunchChannel(stopped) {
+				t.Fatalf("leaseless channel shapes: fresh %t, resume %t, stopped %t", validLaunchChannel(attempt),
+					validLaunchChannel(resumed), validLaunchChannel(stopped))
+			}
 			var got *core.Binding
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
-				refused, err := tx.Bindings().AdmitLaunch(resumed)
+				refused, err := tx.Bindings().AdmitLaunch(stopped)
 				if err != nil || refused != nil {
-					t.Fatalf("leaseless channel resume admitted %+v, %v", refused, err)
+					t.Fatalf("stopped leaseless channel admitted %+v, %v", refused, err)
 				}
 				got, err = tx.Bindings().AdmitLaunch(attempt)
 				return err
