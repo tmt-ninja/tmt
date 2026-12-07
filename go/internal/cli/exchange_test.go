@@ -511,19 +511,27 @@ func testExchangeListenerLifecycle(t *testing.T, executable, lsof, scenario stri
 		}
 		probe := time.NewTimer(time.Second)
 		defer probe.Stop()
+		answered := true
 		select {
 		case <-done:
 		case <-probe.C:
+			answered = false
 			cancel()
 			<-done
 		}
+		if !answered {
+			t.Fatalf("listener did not answer the retirement within 2 seconds and gave no answer to the probe either\nstdout: %s\nstderr: %s",
+				&stdout, &stderr)
+		}
+		// The listener's own complete answer: exit 0 with a messages page
+		// for the replacement and nothing on stderr.
 		var page listenReport
-		if json.Unmarshal(stdout.Bytes(), &page) == nil && page.Reason == "messages" && page.IdentityID == replacement.ID &&
-			stderr.Len() == 0 {
+		if json.Unmarshal(stdout.Bytes(), &page) == nil && cmd.ProcessState.ExitCode() == 0 && page.Reason == "messages" &&
+			page.IdentityID == replacement.ID && stderr.Len() == 0 {
 			return stdout.String()
 		}
-		t.Fatalf("listener did not answer the retirement within 2 seconds and does not hold the replacement\nstdout: %s\nstderr: %s",
-			&stdout, &stderr)
+		t.Fatalf("listener did not answer the retirement within 2 seconds and its answer to the probe does not name the replacement (exit %d)\nstdout: %s\nstderr: %s",
+			cmd.ProcessState.ExitCode(), &stdout, &stderr)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected listener stderr: %s", &stderr)
