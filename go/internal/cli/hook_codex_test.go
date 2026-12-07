@@ -255,3 +255,36 @@ func TestSharedCodexResumeRequiresGoneIncarnation(t *testing.T) {
 		})
 	}
 }
+
+func TestSameProcessSharedCodexResumeProposal(t *testing.T) {
+	runtime := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:app-server"}
+	for _, row := range []struct {
+		state, last string
+		want        bool
+	}{
+		{"running", "compacted", true},
+		{"unknown", "ended", true},
+		{"ended", "ended", false},
+	} {
+		t.Run(row.state, func(t *testing.T) {
+			session := "thread"
+			state := core.BindingSessionState{RuntimeState: row.state, LastTransition: &row.last,
+				ProviderSessionID: &session, Runtime: &runtime}
+			write := ports.IndependentSessionCommit{Expected: core.Binding{Session: state}, ProviderSession: session}
+			if got := proposeSameProcessSharedCodexResume(&write, runtime); got != row.want {
+				t.Fatalf("Resume proposal = %t, want %t", got, row.want)
+			}
+			if row.want {
+				next := write.Next
+				if write.Refusal != nil || next.RuntimeState != "running" || next.LastTransition == nil ||
+					*next.LastTransition != string(core.LaunchTransitionResumed) || next.Runtime == nil || *next.Runtime != runtime ||
+					next.ProviderSessionID == nil || *next.ProviderSessionID != session || next.LaunchOwner != nil {
+					t.Fatalf("same-process Resume must keep its ownerless key: %+v", write)
+				}
+			} else if write.Refusal == nil || *write.Refusal != ports.StartRefusalAdmissionRefused ||
+				write.Next != (core.BindingSessionState{}) {
+				t.Fatalf("expected admission refusal without a replacement: %+v", write)
+			}
+		})
+	}
+}

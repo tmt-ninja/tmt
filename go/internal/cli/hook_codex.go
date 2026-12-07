@@ -175,7 +175,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	}
 	if refresh == nil {
 		if launch == nil && event.Transition != codex.HookEnded {
-			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session)
+			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session, false)
 			if failed {
 				return app.hookFailed("codex", body, false)
 			}
@@ -271,6 +271,8 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	switch {
 	case compacted && current.Selected.Mode == core.ResumeRuntimeShared && state.RuntimeState == "running":
 		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+	case event.Transition == codex.HookResumed && current.Selected.Mode == core.ResumeRuntimeShared && shared == *state.Runtime:
+		proposed = proposeSameProcessSharedCodexResume(&write, shared)
 	case event.Transition == codex.HookResumed && current.Selected.Mode == core.ResumeRuntimeEmbedded && shared != *state.Runtime:
 		prior := runtime.Incarnation{PID: int(state.Runtime.PID), Start: state.Runtime.StartIdentity}
 		observation, err := observer.Observe(ctx, prior.PID)
@@ -298,6 +300,24 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 		return codexHookReport{}
 	}
 	return hookReport{context: encodeHookContext(text)}
+}
+
+// Native drivers/codex.rs:199–225 admits after a provider end in Unknown.
+// Otherwise Resume transitions the exact key. A truly Ended runtime cannot
+// be revived and records the starting-event refusal (provider_hook_command.rs:1825–1839).
+func proposeSameProcessSharedCodexResume(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation) bool {
+	state := write.Expected.Session
+	var proposed bool
+	if state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded) {
+		write.Next, proposed = state.Admit(shared, &write.ProviderSession, core.LaunchTransitionResumed)
+	} else {
+		write.Next, proposed = state.Transition(shared, &write.ProviderSession, core.LaunchTransitionResumed, nil)
+	}
+	if !proposed {
+		reason := ports.StartRefusalAdmissionRefused
+		write.Refusal = &reason
+	}
+	return proposed
 }
 
 // A stopped incarnation can resume. Only proved loss of the exact old

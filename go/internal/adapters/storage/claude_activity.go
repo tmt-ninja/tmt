@@ -38,7 +38,9 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		return nil, err
 	}
 	session := current.Session
-	ownerMatches := independent && current.Server.Host == "tmux" && session.LaunchOwner == nil ||
+	// An independent caller's host is a tmux pane or an approved external
+	// host's pane, as for its start and its prompt (independentHookHost).
+	ownerMatches := independent && independentHookHost(current) && session.LaunchOwner == nil ||
 		!independent && session.LaunchOwner != nil && *session.LaunchOwner == event.Owner
 	if session.RuntimeState != "running" || session.PlainProgram != nil || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != event.Runtime ||
