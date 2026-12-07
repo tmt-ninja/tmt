@@ -405,11 +405,11 @@ func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 	}
 	activated = true
 	if err := directory.Sync(); err != nil {
-		return relative, fmt.Errorf("release activated, but installation durability could not be confirmed: %w", err)
+		return relative, nativeActivatedError{err}
 	}
 	if finalize != nil {
 		if err := finalize(); err != nil {
-			return relative, fmt.Errorf("release activated, but installation finalization failed: %w", err)
+			return relative, nativeActivatedError{err}
 		}
 	}
 	if retention.previous != "" {
@@ -536,3 +536,13 @@ func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
 	}
 	return lock, nil
 }
+
+// nativeActivatedError is native publication.rs ActivatedError: any failure
+// after the current pointer moved, the root directory's sync as well as
+// finalization, is reported with this one text.
+type nativeActivatedError struct{ cause error }
+
+func (e nativeActivatedError) Error() string {
+	return "Release activated, but installation finalization failed; retry to repair command links: " + e.cause.Error()
+}
+func (e nativeActivatedError) Unwrap() error { return e.cause }

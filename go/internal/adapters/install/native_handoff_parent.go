@@ -22,6 +22,19 @@ var ErrNativeHandoffUnsupported = errors.New("This release needs a newer install
 
 var errNativeHandoffReport = errors.New("Invalid candidate installer report; inspect the active installation before retrying.")
 
+// nativeHandoffReportMismatch is a well-formed candidate report that names
+// another installation: native handoff.rs validate_report's two texts. It is
+// still an invalid report to callers that ask errors.Is.
+type nativeHandoffReportMismatch string
+
+const (
+	nativeHandoffReportPath  nativeHandoffReportMismatch = "Invalid candidate installation path."
+	nativeHandoffReportOther nativeHandoffReportMismatch = "Candidate installation report does not match the selected release."
+)
+
+func (e nativeHandoffReportMismatch) Error() string        { return string(e) }
+func (e nativeHandoffReportMismatch) Is(target error) bool { return target == errNativeHandoffReport }
+
 // ActivateNativeHandoff gives one staged, verified candidate the publication
 // request. The parent holds no installation lock and never retries a child.
 func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []string, current NativeInstallation,
@@ -228,15 +241,24 @@ func validateNativeHandoffActivation(fields map[string]json.RawMessage, current 
 	var launcher, active, version *string
 	var changed *bool
 	if len(fields) != 4 ||
-		json.Unmarshal(fields["executable"], &launcher) != nil || launcher == nil || *launcher != current.Launcher() ||
+		json.Unmarshal(fields["executable"], &launcher) != nil || launcher == nil ||
 		json.Unmarshal(fields["active_executable"], &active) != nil || active == nil ||
-		json.Unmarshal(fields["version"], &version) != nil || version == nil || *version != next.Version ||
+		json.Unmarshal(fields["version"], &version) != nil || version == nil ||
 		json.Unmarshal(fields["changed"], &changed) != nil || changed == nil {
 		return NativeActivation{}, errNativeHandoffReport
 	}
+	// Native validate_report (handoff.rs :748-776), in its order: an active
+	// path without a parent, then a report for another version, launcher or
+	// release directory.
+	if *active == "" || *active == "/" {
+		return NativeActivation{}, nativeHandoffReportPath
+	}
 	parent := filepath.Dir(*active)
-	if filepath.Base(*active) != flavor.Binary || filepath.Clean(*active) != *active ||
-		filepath.Dir(parent) != filepath.Join(current.activationRoot(), "releases") || !core.ValidUUID(filepath.Base(parent)) ||
+	if *version != next.Version || *launcher != current.Launcher() || filepath.Base(*active) != flavor.Binary ||
+		filepath.Dir(parent) != filepath.Join(current.activationRoot(), "releases") || !core.ValidUUID(filepath.Base(parent)) {
+		return NativeActivation{}, nativeHandoffReportOther
+	}
+	if filepath.Clean(*active) != *active ||
 		*changed == (*active == current.Executable()) || current.RequiresLayoutMove() && !*changed {
 		return NativeActivation{}, errNativeHandoffReport
 	}

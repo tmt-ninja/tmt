@@ -7257,6 +7257,30 @@ both runtimes after receiving sync was added.
   literal: the binding mutation documents, `x show` detail, `x ack` all,
   `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
   nested order below the top level of the matched ones.
+- [ ] Refusal texts from the install-area sweep (go-4). Fixed, units only
+  (`TestCandidateReportRefusalsUseNativeTexts`,
+  `TestActivatedFailureUsesNativeText`), open until a run is green: a
+  well-formed candidate report that names another version, launcher or
+  release directory is refused with native's "Candidate installation
+  report does not match the selected release." or "Invalid candidate
+  installation path." (`native_install/handoff.rs` validate_report
+  :748-776) where Go gave the generic invalid-report text; a failure
+  after the current pointer moved says "Release activated, but
+  installation finalization failed; retry to repair command links:
+  <cause>" (`native_install/publication.rs` ActivatedError :13-23, raised
+  at :481 for the root directory's sync as well as for finalization). Go
+  had two lower-case texts there; its "durability could not be confirmed"
+  was the same native condition under native's one text, not a Go-only
+  refusal. Go-only and unchanged: an unclean active path and a `changed`
+  flag that contradicts the path keep the generic invalid-report text;
+  native's validate_report does not check them. No pair: both need a
+  candidate or a filesystem that misbehaves.
+  Native texts with no Go counterpart text, no work: "Product has no
+  former installation." (`publication.rs` open_former), "Repair refused:
+  release inventory exceeds the inspection bound." and "Repair requires
+  an existing managed extension release." (`repair.rs` :90-160), "the
+  Herdr configuration has no directory" (`setup/herdr_keys.rs` publish),
+  "The mod path has no parent." (`setup/provider_mod.rs` publish_files).
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
