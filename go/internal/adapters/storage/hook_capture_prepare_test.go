@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -20,6 +21,69 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+type busyHookCatalogPrepare struct {
+	*sql.Conn
+	cause error
+}
+
+func (c busyHookCatalogPrepare) PrepareContext(context.Context, string) (*sql.Stmt, error) {
+	return nil, c.cause
+}
+
+func TestHookQueuePrepareBusyAllowsOneDirectCapture(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store, stop := capturePreparationFixture(t)
+	queue := testHookOpen(t, home.Root{Dir: filepath.Dir(store.path), Database: store.path})
+	stop.Turn = nil
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{
+			Expected: stop.Expected, Owner: stop.Owner, Runtime: stop.Runtime,
+			ProviderSession: stop.ProviderSession, ObservedAtMs: stop.ObservedAtMs - 1,
+		})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	event, err := store.PrepareHookCapture(ctx, stop)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("prepare direct final = %+v, %v", event, err)
+	}
+	conn, err := queue.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := busyHookCatalogPrepare{Conn: conn, cause: &BusyError{cause: errors.New("private validation prepare failure")}}
+	if err := validateHookCatalog(ctx, fault, false); !IsBusy(err) || errors.Is(err, ErrHookQueueUnavailable) {
+		t.Errorf("write-time catalog validation should preserve BUSY: %v", err)
+	}
+	admission := validateOpenHookCatalog(ctx, fault)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(admission, ErrHookQueueUnavailable) || IsBusy(admission) {
+		t.Fatalf("prepare BUSY did not select direct fallback: %v", admission)
+	}
+	first, err := store.CommitCapture(ctx, *event)
+	if err != nil || first.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("direct final = %+v, %v", first, err)
+	}
+	replay, err := store.CommitCapture(ctx, *event)
+	if err != nil || !reflect.DeepEqual(first, replay) {
+		t.Fatalf("replay = %+v, %v; want %+v", replay, err, first)
+	}
+	var queued, receipts, finals int
+	if err := queue.db.QueryRowContext(ctx, "SELECT count(*) FROM hook_writes WHERE event_id=?", event.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hook_capture_receipts WHERE event_id=?),
+		(SELECT count(*) FROM recent_responses WHERE text=?)`, event.ID, stop.Final.Text).Scan(&receipts, &finals); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 || receipts != 1 || finals != 1 {
+		t.Fatalf("published %d queue rows, %d receipts and %d finals", queued, receipts, finals)
+	}
+}
 
 func TestHookWriteDiagnosticKeepsTransactionPhase(t *testing.T) {
 	store := bindingFixture(t)
@@ -803,6 +867,10 @@ func TestLateClaudeFinalLeavesNewerBoundPassthroughOpen(t *testing.T) {
 		event.Capture.Provisional || event.Capture.Batch == nil {
 		t.Fatalf("first batch final preparation = %+v, %v", event, err)
 	}
+	queue := testHookOpen(t, home.Root{Dir: filepath.Dir(store.path), Database: store.path})
+	if publication, err := queue.Enqueue(ctx, *event); err != nil || publication.Status != core.HookPublicationQueued {
+		t.Fatalf("enqueue older final = %+v, %v", publication, err)
+	}
 	next := stop.ObservedAtMs + 1
 	prompt(next)
 	seedClaudeCaptureInputs(t, store, stop.ProviderSession, next)
@@ -821,8 +889,15 @@ func TestLateClaudeFinalLeavesNewerBoundPassthroughOpen(t *testing.T) {
 		return value
 	}
 	before := snapshot()
-	if receipt, err := store.CommitCapture(ctx, *event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+	entry, err := queue.NextUncommitted(ctx, nil)
+	if err != nil || entry == nil || entry.Event.ID != event.ID {
+		t.Fatalf("older queued final = %+v, %v", entry, err)
+	}
+	if receipt, err := store.CommitCapture(ctx, entry.Event); err != nil || receipt.Outcome != core.HookCaptureCommitted {
 		t.Fatalf("late final = %+v, %v", receipt, err)
+	}
+	if err := queue.MarkCommitted(ctx, entry.Event.ID); err != nil {
+		t.Fatal(err)
 	}
 	if after := snapshot(); after != before {
 		t.Fatalf("late final changed the new prompt or passthrough: before=%s after=%s", before, after)

@@ -1406,40 +1406,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   queue completion before asserting the same finals, phases, refusals,
   continuation confirmation, and reaped runtime. Usage follow-up is
   tracked separately in GO1-43.
-  - [ ] Open, go-1, after the shared Codex route. If SQLite returns BUSY
-    exactly while preparing a queue validation SELECT, native treats the
-    queue as incompatible and tries to capture the Stop directly. Digest
-    ingest treats that queue as a no-op. Go preserves BUSY, leaves the
-    Stop unpublished, and refuses Digest ingest
-    (`storage/hook_queue.rs:383-388`, `provider_hook_command.rs:567-571`,
-    `storage/hook_queue/capture.rs:678-684`, and
-    `hook_queue_bootstrap.go:270-278`). Neither CI result shows this
-    branch. Outside this classification difference, both builds leave an
-    open-BUSY Stop unpublished and fail open silently at turn end
-    (`hook_capture_publish.go:75-95`, `hook_digest.go:307-320`,
-    `provider_hook_command.rs:205-216,612-616`). A busy drain leaves its
-    queued row for a later flush and refuses Digest ingest
-    (`hook_flush_publish.go:64-96`, `hook_digest.go:200-202`,
-    `storage/hook_queue/capture.rs:678-703`, `digest_hook_command.rs:103-107`).
-
-    Thin, unit-only. A native pair requires a lock injected at the
-    validation prepare. Scope these three pins before coding.
-
-    - Inject BUSY at validation prepare. Native fails before enqueue,
-      so the same Stop has no queue row. The direct writer records the
-      final and one disposition receipt by event ID in an IMMEDIATE
-      transaction. Replaying that ID reuses the receipt without a second
-      final. The direct-capture assertion must fail on current Go
-      (`hook_flush_command.rs:27-35`, `responses/capture.rs:89-122,372-374`,
-      `storage/hook_queue/capture.rs:741-756`).
-    - Drain a distinct older queued final after a newer direct Stop.
-      Commit order can differ, but the older final keeps its recorded
-      input batch and cannot settle the newer turn
-      (`storage/hook_queue/capture.rs:926-943,1033-1076`).
-    - Inject an uncertain append outcome. The test must fail if this
-      invokes direct capture. Native reserves that fallback for
-      definitely unpublished work at queue admission
-      (`provider_hook_command.rs:567-575,612-616`).
+  - [x] Initial queue validation SELECT preparation follows
+    `storage/hook_queue.rs:383-388`. A prepare error, including BUSY,
+    marks the queue unavailable before enqueue. Stop uses the existing
+    direct capture and Digest ingest treats the queue as unavailable.
+    Thin: no native pair possible without injecting the lock during
+    SQLite prepare. `TestHookQueuePrepareBusyAllowsOneDirectCapture`
+    injects BUSY at that boundary and checks one main receipt and final,
+    idempotent replay, and no queue row. Write-time validation retains
+    the original error. `TestLateClaudeFinalLeavesNewerBoundPassthroughOpen`
+    drains the older queued final into its original batch without idling
+    or settling the newer prompt (`hook_queue/capture.rs:926-943,1033-1076`).
+    `TestHookPublicationPreservesRecordedAndUnknownWithoutSpawning` checks
+    that an attempted append with unobservable publication never reaches
+    the direct writer (`provider_hook_command.rs:567-575,612-616`).
 - GO1-43 queued Claude and Codex usage: native
   `provider_hook_command.rs::flush_capture_follow_up` uses the durable
   Stop fence and consent before bounded turn metadata. Native Claude
