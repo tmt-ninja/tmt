@@ -2436,26 +2436,48 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   stored. Before this item it refused at send time. Ben decides
   absentRecordedServer's extra condition at the gap review.
   tmux call count for a named talk (owner: core-opus; native's counts
-  bind, Ben 12-05). From source, unverified until the run of
-  `TestNamedTalkPreparationMatchesNative`, which logs each arm's whole
-  tmux command list for four cases; scoped `list-panes -a` at
-  preparation only, native / Go: present member with a recorded runtime
-  3 / 3; present member without one (a plain `add`) 3 / 2, a shortfall:
-  the second status probe is missing in observeTalkRuntimeOffline; pane
-  gone 1 / up to 3; server unreachable 2 / up to 3. Not yet counted: the
-  caller's own resolution and the delivery phase. Native: delivery::status
-  probes twice when present and target::resolve snapshots once; a failed
-  list-panes in status is Unknown or Dead, not an error, and the
-  endpoint error comes from resolve's snapshot. Go: recoverTalkRuntime,
-  observeTalkRuntimeOffline and one listing that resolution reuses.
+  bind, Ben 12-05). Observed in run 47811977815
+  (`TestNamedTalkPreparationMatchesNative`, a member bound with `add`,
+  the whole command, caller resolution included; the ready row also had
+  one first-use set-option on both arms, since removed by a warm-up).
+  Ready, interrupted in the delay: native 5 list-panes (3 for the
+  recipient, then display-message and show-options for the caller, then
+  2), Go 4 (display-message and show-options for the caller first, then
+  4). Pane gone: native 6 commands (list-panes, display-message x2,
+  show-options, list-panes x2), Go 7 (display-message, show-options,
+  list-panes x3, display-message, list-panes). Server unreachable:
+  native 3 list-panes and nothing else, Go 6 (display-message,
+  show-options, list-panes x4). From source and not yet separated in a
+  run: at preparation alone native probes twice in status when the pane
+  is present and snapshots once in resolve; Go has recoverTalkRuntime,
+  observeTalkRuntimeOffline (no probe without a recorded runtime) and
+  one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk tmux calls differ from native (core-opus, open). Pane
-  gone: Go up to 3 scoped list-panes, native 1. Server unreachable: Go up
-  to 3, native 2. Present member without a recorded runtime: Go 2,
-  native 3. All three come from where recoverTalkRuntime and
-  observeTalkRuntimeOffline probe; one design that makes them exact is
-  to be scoped with core-codex.
+- [ ] Named talk differs from native in order and in tmux calls
+  (core-opus, open; to be scoped with core-codex, order first). Error
+  precedence: native settles the recipient (status, then resolution)
+  before it resolves the caller; Go resolves the caller first. Observed
+  in run 47811977815: for an unreachable recipient server native issues
+  3 list-panes and never looks at the caller, Go resolves the caller
+  and then refuses. With both wrong at once (a caller that cannot be
+  resolved and a recipient that cannot be reached) the two may report
+  different errors; that double-fault case needs its own pair. Counts,
+  same run: ready 5 list-panes native, 4 Go; pane gone 6 commands
+  native, 7 Go; unreachable 3 native, 6 Go.
+- [ ] Thin row: the live inspection for a named recipient's staged
+  transport error (core-opus, open, low). For a named, bound recipient
+  whose wake was claimed and whose host input then failed, the
+  suggestion (the live form) and the pane in the envelope rest on a Go
+  unit (`TestTalkFailuresUseNativeInspectionForms`, the staged rows)
+  and a source reading of talk_command.rs :118-124 and :138-149, with
+  Correlation.inbox set only at preparation.rs :170 and :336-340 and
+  talk_command.rs :388 and :454. Three selected TypeScript rows reach
+  the case on both arms (transport-safety.e2e :122 and :263,
+  request-state.e2e :181) and assert the code and the stage only; they
+  are not edited for the port. A both-arm pin needs a tmux wrapper that
+  fails after the real paste (about an hour on tmuxtest.TraceWrapper)
+  and a mock-agent member both arms type into, which is the real cost.
 - [ ] Talk resolution edges (core-opus, open; from go-2's review).
   A listed pane that is there but not Active (its marker missing or
   another binding's) is left to the send-time checks; native reconciles

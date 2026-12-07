@@ -266,12 +266,21 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			if _, err := fmt.Sscanf(serverPID, "%d", &pid); err != nil || pid <= 0 {
 				t.Fatalf("dead server pid %q: %v", serverPID, err)
 			}
+			// Killing this server is allowed only because this test started
+			// it, on a private socket tmuxtest asserted is not the host's.
 			dead.Run("kill-server")
 			waitForPrivateFake(t, t.Context(), func() (bool, error) {
 				found, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), pid)
 				return err == nil && found.State == runtime.Gone, nil
 			})
-			if err := os.WriteFile(dead.Socket, nil, 0600); err != nil {
+			// The stale file is the socket inode tmux leaves behind when
+			// its server is killed (observed on Linux, run 47811977815); a
+			// plain file stands in only where tmux removed it.
+			if _, err := os.Lstat(dead.Socket); os.IsNotExist(err) {
+				if err := os.WriteFile(dead.Socket, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err != nil {
 				t.Fatal(err)
 			}
 			before = attempts()
