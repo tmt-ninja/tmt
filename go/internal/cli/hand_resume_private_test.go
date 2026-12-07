@@ -78,11 +78,15 @@ func TestHandResumeMatchesNative(t *testing.T) {
 					"D-stopped":      "first=observed:old listed=resume:old,unbound:true refusal=previous_session_unknown",
 					"E-other-driver": "listed=resume:old,unbound:true refusal=driver_mismatch",
 				}[scenario]
+				// The facts of a passing case are the pair's evidence
+				// (go/test/parity/pair-evidence.txt).
+				t.Logf("Go %s/%s: %s", provider, scenario, facts)
 				if facts != want {
 					t.Errorf("Go %s/%s\n got: %s\nwant: %s\n%s", provider, scenario, facts, want, transcript)
 				}
 				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
 					nativeFacts, nativeTranscript := handResumeCase(t, ctx, native, fakes, provider, scenario)
+					t.Logf("native %s/%s: %s", provider, scenario, nativeFacts)
 					if nativeFacts != want || nativeFacts != facts {
 						t.Errorf("native %s/%s\n got: %s\nwant: %s\n  Go: %s\n%s", provider, scenario, nativeFacts, want, facts, nativeTranscript)
 					}
@@ -249,6 +253,7 @@ IFS= read -r keep
 	ls := func(dir string) string { return listed(step(dir, "", "ls", "--json")) }
 
 	var facts string
+	var continued bool
 	switch scenario {
 	case "A-adopt":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
@@ -311,7 +316,13 @@ IFS= read -r keep
 		if pid > 1 {
 			// Stopped and continued from the test's own private tmux server.
 			server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
-			t.Cleanup(func() { server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid)) })
+			// Continued below; the cleanup only covers a failure before that,
+			// since the process has exited by the end of a completed case.
+			t.Cleanup(func() {
+				if !continued {
+					server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid))
+				}
+			})
 			waitForPrivateFake(t, ctx, func() (bool, error) {
 				observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
 				return err == nil && observed.State == runtime.Suspended, nil
@@ -323,6 +334,7 @@ IFS= read -r keep
 		facts += " refusal=" + refusal
 		if pid > 1 {
 			server.Run("run-shell", "/bin/kill -CONT "+strconv.Itoa(pid))
+			continued = true
 		}
 	case "E-other-driver":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
