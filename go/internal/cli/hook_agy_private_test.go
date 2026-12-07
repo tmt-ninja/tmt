@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -825,12 +827,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		if out := callback(f.stop); out != "{}" {
 			t.Fatalf("independent Stop returned context: %q", out)
 		}
-		waitPrivateHookCaptures(t, ctx, root)
-		waitForPrivateFake(t, ctx, func() (bool, error) {
-			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-			return len(logs) == 0, err
-		})
-		return f.stopRows(t, ctx, db, ready)
+		return f.assertStopRows(t, f.waitForStopRows(t, ctx, root, db, ready))
 	}
 	seedAgyAdoptionIncoming(write, member)
 	stage, hasTurn := "adopt-first", true
@@ -1004,19 +1001,15 @@ func (p agyPlainPromptFixture) run(t *testing.T, ctx context.Context, binding co
 
 func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.DB, ready string) string {
 	t.Helper()
-	var rows string
-	if err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
-		b.observed_provider_session_id,COALESCE(CAST(b.runtime_pid AS TEXT)=?,0),
-		b.runtime_start_identity IS NOT NULL,b.launch_owner_pid,p.preferred_harness,p.channel,
-		p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
-		json_extract(p.driver_state,'$.activity.state'),json_extract(p.driver_state,'$.model'),
-		(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_batches WHERE closed_ms IS NULL),
-		(SELECT COUNT(*) FROM recent_responses),
-		json((SELECT json_group_array(json_array(outcome,batch_id IS NULL)) FROM hook_capture_receipts)),
-		json((SELECT json_group_array(json_array(failure,batch_id IS NULL)) FROM capture_entries WHERE kind='failure')))
-		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, ready).Scan(&rows); err != nil {
-		t.Fatal(err)
+	rows, _, err := readAgyStopRows(ctx, db, ready, "")
+	if err != nil {
+		t.Fatalf("final stopRows SELECT: %v", err)
 	}
+	return f.assertStopRows(t, rows)
+}
+
+func (f agyAdoptionFixture) assertStopRows(t *testing.T, rows string) string {
+	t.Helper()
 	pref, _ := json.Marshal(f.preferred)
 	channel := "null"
 	if f.channel != nil {
@@ -1044,6 +1037,94 @@ func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.
 		t.Fatalf("independent Stop rows = %s, want %s", rows, want)
 	}
 	return rows
+}
+
+// waitForStopRows waits for a settled fixture snapshot without replaying Stop.
+func (f agyAdoptionFixture) waitForStopRows(t *testing.T, ctx context.Context, root home.Root, db *sql.DB, ready string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	var queue *storage.HookQueue
+	defer func() {
+		if queue != nil {
+			_ = queue.Close()
+		}
+	}()
+
+	wantReceipt := "no_admitted_start"
+	if f.seedTurn {
+		wantReceipt = "committed"
+	}
+	var rows string
+	probe := func() (string, error) {
+		if queue == nil {
+			var err error
+			queue, err = storage.OpenHookQueue(ctx, root, 100*time.Millisecond)
+			if err != nil {
+				return "queue open", err
+			}
+		}
+		entry, err := queue.NextUncommitted(ctx, nil)
+		if err != nil {
+			return "queue read", err
+		}
+		if entry != nil {
+			return "uncommitted event remains", nil
+		}
+		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+		if err != nil || len(logs) != 0 {
+			return "flusher has not exited", err
+		}
+		snapshot, hasReceipt, err := readAgyStopRows(ctx, db, ready, wantReceipt)
+		if err != nil {
+			return "final stopRows SELECT", err
+		}
+		if !f.skipStop && !hasReceipt {
+			return "missing Stop receipt " + wantReceipt, nil
+		}
+		rows = snapshot
+		return "", nil
+	}
+	for {
+		waiting, err := probe()
+		if waiting == "" {
+			return rows
+		}
+		// The driver's low byte is SQLite's primary result code. Only
+		// SQLITE_BUSY is transient for this fixture, including extended BUSY codes.
+		const sqliteBusy = 5
+		var coded interface{ Code() int }
+		if err != nil && (!errors.As(err, &coded) || coded.Code()&0xff != sqliteBusy) {
+			t.Fatalf("fixture Stop readiness wait: %s: %v", waiting, err)
+		}
+		select {
+		case <-ctx.Done():
+			if err != nil {
+				t.Fatalf("fixture Stop readiness wait: %s: %v (last read: %v)", waiting, ctx.Err(), err)
+			}
+			t.Fatalf("fixture Stop readiness wait: %s: %v", waiting, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func readAgyStopRows(ctx context.Context, db *sql.DB, ready, wantReceipt string) (string, bool, error) {
+	var rows string
+	var hasReceipt bool
+	err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
+		b.observed_provider_session_id,COALESCE(CAST(b.runtime_pid AS TEXT)=?,0),
+		b.runtime_start_identity IS NOT NULL,b.launch_owner_pid,p.preferred_harness,p.channel,
+		p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
+		json_extract(p.driver_state,'$.activity.state'),json_extract(p.driver_state,'$.model'),
+		(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_batches WHERE closed_ms IS NULL),
+		(SELECT COUNT(*) FROM recent_responses),
+		json((SELECT json_group_array(json_array(outcome,batch_id IS NULL)) FROM hook_capture_receipts)),
+		json((SELECT json_group_array(json_array(failure,batch_id IS NULL)) FROM capture_entries WHERE kind='failure'))),
+		EXISTS(SELECT 1 FROM hook_capture_receipts WHERE outcome=?)
+		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, ready, wantReceipt).Scan(&rows, &hasReceipt)
+	return rows, hasReceipt, err
 }
 
 type agyReplacementFixture struct {
