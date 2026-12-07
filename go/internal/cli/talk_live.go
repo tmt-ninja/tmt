@@ -22,7 +22,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -643,18 +642,11 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
-	if delivered == ports.DeliveryUncertain && target.Binding == nil && !handled {
-		return delivered, paneRouteFailure(report, delivered, err)
-	}
-	// Native talk_command.rs:536-551: an Inbox route whose host transport
-	// failed mid-input reports that DeliveryError with its stage too, with
-	// the inbox inspection and no delivery state.
 	var staged *delivery.StageError
-	if delivered == ports.DeliveryUncertain && target.Binding != nil && !handled && errors.As(err, &staged) {
-		failure := paneRouteFailure(report, delivered, err)
-		failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s'. Do not resend solely because the observer ended.",
-			flavor.Binary, report.RequestID)
-		return delivered, failure
+	if delivered == ports.DeliveryUncertain && !handled && (target.Binding == nil || errors.As(err, &staged)) {
+		// Native Delivery::Transport (:536-551) for a pane or a named
+		// recipient whose host input failed mid-way.
+		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
@@ -794,11 +786,25 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
+	if !handled && err != nil && delivered != ports.DeliveryDelivered &&
+		!errors.Is(err, host.ErrExternalAwaitingApproval) && !errors.Is(err, delivery.ErrChannelEvidence) {
+		// Native Delivery::Transport (talk_command.rs :536-551): the host's
+		// DeliveryError with its stage and the inspection, sent or not.
+		return delivered, paneRouteFailure(report, delivered, err)
+	}
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
 	}
 	if errors.Is(err, host.ErrExternalAwaitingApproval) {
 		return delivered, hostTalkRefusal(report, target.Identity, binding, "DELIVERY_AWAITING_APPROVAL")
+	}
+	var refusal channelRefusal
+	if errors.As(err, &refusal) {
+		var evidence *channel.EvidenceError
+		if refusal.unavailable {
+			evidence = &channel.EvidenceError{Fault: refusal.fault}
+		}
+		return delivered, talkChannelFailure(report, refusal.fault, evidence)
 	}
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
