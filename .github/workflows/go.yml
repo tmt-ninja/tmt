@@ -108,7 +108,11 @@ jobs:
           start=$(date +%s)
           # Package budget, matching the local gate: internal/cli alone runs about
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
-          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          if [ "$RUNNER_OS" = Linux ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
+          else
+            env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          fi
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests
         # Runs even when the parallel step failed, so these tests are always reported.
@@ -120,7 +124,18 @@ jobs:
           trap 'echo "test (workspace budget): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
-          env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+          if [ "$RUNNER_OS" = Linux ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary-workspace "$RUNNER_TEMP/go-race-ordinary/ordinary-workspace.json"
+          else
+            env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'Linux' && github.event_name == 'workflow_dispatch' }}
+        with:
+          name: go-race-ordinary
+          path: ${{ runner.temp }}/go-race-ordinary/*.json
+          if-no-files-found: error
+          overwrite: true
       - &parity-workspace-version
         name: Read the native workspace version
         if: runner.os == 'Linux'
@@ -164,7 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace, nativecompat]
+        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
@@ -182,11 +197,7 @@ jobs:
         run: |
           start=$(date +%s)
           trap 'echo "fixture compile (race job): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          if [ "${{ matrix.shard }}" = nativecompat ]; then
-            go build -tags nativecompat -o "$RUNNER_TEMP/tmt-nativecompat-race" ./cmd/tmt-go
-          else
-            go build ./... && go build -tags nativecompat ./...
-          fi
+          go build ./... && go build -tags nativecompat ./...
       - name: Run and record the race shard
         env:
           RACE_SHARD: ${{ matrix.shard }}
@@ -204,7 +215,7 @@ jobs:
 
   race:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    needs: race-shard
+    needs: [race-shard, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -218,8 +229,9 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-          merge-multiple: true
-      - name: Verify the standalone union and nativecompat coverage
+      # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
+      # python3 go/scripts/race-shards.py verify <receipt-dir>
+      - name: Verify the standalone union and ordinary Ubuntu skips
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 

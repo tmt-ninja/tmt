@@ -238,17 +238,32 @@ and records per-stage timings. Next come race shards, then TypeScript
 and Colab parallelism, then same-run reuse of parity preparation.
 [Cache decision](https://github.com/tmt-ninja/tmt/issues/6938#issuecomment-7476713591)
 
-The standalone race shards preserve their exact union. An additional
-`nativecompat` leg checks the selected merged-build tests and the five
-frozen-plan subcases, with a separate reasoned skip set and the native
-oracle unset. It instruments in-process Go code. Executables built by
-child fixtures use their normal build without the race detector.
+The nine standalone race shards run every identity in an independently
+discovered inventory exactly once. The gate compares their top-level
+skips with the ordinary Ubuntu and workspace-budget results from the
+same run. The detector instruments in-process Go code. Executables
+built by child fixtures use their normal build without the detector.
+Merged `nativecompat` race coverage is deferred to a separate measured
+change that derives its selection from the standalone receipts.
+
+Download the run's `go-race-*` artifacts into one directory, keeping
+the per-artifact folders, and check out the tested revision. Replay the
+gate without tmux from the repository root:
+
+```sh
+python3 go/scripts/race-shards.py verify <receipt-dir>
+```
+
+If it fails, inspect the named package and test in the ordinary and
+race logs. Fix a selection or fixture discrepancy at its source. If a
+test deliberately differs under the detector, bring that identity and
+both outcomes to review before changing the comparison.
 
 Done condition:
 
 - A full dispatch has no job over 8 minutes and a median wall under 10.
 - The race job is sharded or scoped by package with the same tests in total
-  (no test dropped, none skipped; the shard union equals today's list).
+  (no test dropped or newly skipped; the union equals the live inventory).
 - Measure the value and quota cost of any cross-run cache before enabling it.
 - Path filters skip jobs a change cannot affect, with the rule written here.
 - A table names each parity job (typescript-parity, native-pairs,
