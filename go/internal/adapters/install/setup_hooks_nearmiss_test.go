@@ -61,6 +61,8 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 		{"two owned handlers, then an unparsable one", "claude", "", `{"hooks":[` + c + `,` + c + `,{"command":5}]}`, invalid},
 		{"two owned handlers, then a foreign one", "claude", "", `{"hooks":[` + c + `,` + c + `,{"command":"echo"}]}`, edited},
 		{"only a foreign handler", "claude", "", handler(`"type":"command","command":"echo hi"`), absent},
+		// A handler without a command is skipped, not invalid (document.rs :183).
+		{"a handler without a command", "claude", "", handler(`"type":"prompt","prompt":"hi"`), absent},
 		// agy without a matcher is not grouped: the outer entry has no command.
 		{"agy in the grouped form", "agy", "", `{"hooks":[` + a + `]}`, absent},
 	} {
