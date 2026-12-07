@@ -416,7 +416,10 @@ jobs:
             '
           # createArtifact copies the CLI release's Herdr companion from the
           # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
-          cp "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
+          # The suites run as root in the container and the driver trust rule
+          # (owned by the caller, not writable by others) reads this copy through
+          # /parity-bin, so it is installed root-owned like the native arm's.
+          sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
