@@ -1175,3 +1175,39 @@ func TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore(t *testing.T
 		})
 	}
 }
+
+// Preparation refuses a plain program only when it proved the binding
+// present. Where it could not, native's send-time status still answers
+// NotAgent and nothing is delivered (delivery.rs :471-484): an external
+// host's member is stopped before the channel and before host input.
+func TestExternalHostTalkNeverTypesIntoAPlainProgram(t *testing.T) {
+	_, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "fixture_1", PanePID: 20,
+		Server:  core.ServerEvidence{Host: "fixture", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", PlainProgram: new("bash")},
+	}
+	// No pane incarnation: preparation cannot prove presence.
+	app := application{}
+	if app.talkBindingPresent(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, binding) {
+		t.Fatal("preparation proved a presence it cannot observe")
+	}
+	report := talkReport{RequestID: "req_1", Target: string(recipient.Name), Pane: binding.PaneID,
+		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
+	// The root has no approved driver and no channel record: any attempt
+	// to reach the host or the channel fails with another code.
+	outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{root: home.Root{Dir: t.TempDir()}, timeout: time.Second},
+		delivery.PasteTarget{Identity: *recipient, Binding: &binding}, &report, "ls", time.Now().Add(time.Minute))
+	if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "RECIPIENT_NOT_AGENT" ||
+		failure.Message != "Worker is running a plain program (bash), not an AI agent; a message pasted there would run as a command. Nothing was sent." {
+		t.Fatalf("outcome %v, failure %+v", outcome, failure)
+	}
+	// A person's own passthrough text comes through the same sender and is
+	// typed as written: it goes on to the host, which this root refuses for
+	// its own reasons.
+	_, failure = app.sendTalkFrame(t.Context(), talkPlan{root: home.Root{Dir: t.TempDir()}, timeout: time.Second, passthrough: true},
+		delivery.PasteTarget{Identity: *recipient, Binding: &binding}, &report, "ls", time.Now().Add(time.Minute))
+	if failure == nil || failure.Code == "RECIPIENT_NOT_AGENT" {
+		t.Fatalf("passthrough was stopped as a request: %+v", failure)
+	}
+}
