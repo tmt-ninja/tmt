@@ -3118,6 +3118,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     runs the shared fake Claude under `run` and compares the stored
     activity and forms after each hook (the fake's new `payload <name>`
     step sends a payload the test wrote).
+  - [ ] Open (not this row's code): an independent Claude hook's caller
+    observation issues `display-message` and `list-panes` in native and
+    `list-panes` alone in Go, for a start, a prompt and every activity event
+    (run 47897581687, the pair's logged lists); the first start differs in
+    kind too (native `set-option`, Go `if-shell` and a second
+    `show-options`). The pair compares only whether a hook reached tmux.
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
