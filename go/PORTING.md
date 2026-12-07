@@ -21,7 +21,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
-- [ ] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
+- [x] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
   - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
     preserves legacy capture defaults and checks the new constraints, cursor
     changes, terminal indexes, and request cascades. The trial opener remains
@@ -34,8 +34,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     verified idle Digest start a capture after the fresh launch proof for
     the exact paste, limited to one replyable request and five notes.
     `TestManagedAgyIdleDigestCaptureMatchesNative` pairs the typed text,
-    captured final, and next held request. Individual request delivery routes
-    still need to invoke the capture start method.
+    captured final, and next held request. The request delivery routes
+    (talk, dispatch wake, send-now) start the capture and refuse with
+    REPLY_CAPTURE_UNAVAILABLE without the agy Stop hook (ad8153508f through
+    3677771425). Terminal-send leftovers are tracked under CLI-56.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns
@@ -5526,7 +5528,7 @@ both runtimes after receiving sync was added.
   history evidence, and preserves cursor order. `TestConsumptionChangesMatchesNativeCursorAndResumeProjection`
   pairs main Rust on deltas, display values and resets. The admission fixture
   pins the 0–3 window, max bucket and worst-case 32-identity response bounds.
-- [ ] Complete live Digest claim, flush and wake parity, and pass the
+- [x] Complete live Digest claim, flush and wake parity, and pass the
   configured paste-enter delay through CLI composition.
   **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Live flush and wake.step are paired green; the configured paste-enter delay reaches API flush (only flush, as native).
   The shared thread-root frame is measured before sealing, with
@@ -5547,8 +5549,15 @@ both runtimes after receiving sync was added.
   `TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched` and
   `TestClockAdmitsScheduledSlotAndReleasesOnCancellation`. Digest uses the
   scoped companion invocation.
-  Workspace capture stays `not_started` until the binary advertises
-  `workspace.capture`.
+  Evidence (core-opus, 12-07): live flush and wake.step pairs green on both
+  arms (runs 47730705439, 47736578170, 47742486722); live claim is the
+  provider-hook pairs (Claude, Codex and Agy Digest continuation,
+  TestDigestWakePromptExpandsVerifiedChecklistMatchesNative,
+  TestDigestClosingAndQueuedWakeBoundaryMatchesNative, the held built-in
+  check) plus TestAPIChecklistClaimMatchesNativeBytes; every native
+  paste_enter_delay_ms read is matched (uncapped: check, talk, CLI
+  send-now, API flush; 500 ms cap: dispatch wake, API send-now, MCP direct,
+  job send).
 - [x] Port the native finite user timer preview, status, install and remove.
   `TestTickTimerPreviewMatchesNative` compares generated manifests and units
   against the guarded native preview. Private managers pin the exact launchd
