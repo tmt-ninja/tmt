@@ -4252,10 +4252,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     on both arms: each arm's code, text and exit status, and no connection
     opened by either before it refuses (observed on the native arm in run
     47833373260, not only read). A refused install creates no prefix on
-    either arm. A refused upgrade leaves Go's prefix untouched; native has
-    inspected the installation by then and leaves its `install.lock`
-    behind, nothing else. The half with a token needs GitHub and is not
-    paired.
+    either arm. What a refused upgrade leaves behind also differs: native
+    leaves `lib/tmt-ops/install.lock` (empty, mode 0600) in the prefix,
+    because it inspects the installation under that lock before it refuses
+    (`native_install/mod.rs:330`, `file_lock.rs`), and nothing else; Go
+    leaves nothing, because it refuses first. The half with a token needs
+    GitHub and is not paired.
   - Divergence for the final gap review (Ben decides), on an input that
     cannot occur with any released native: a hand-made extension receipt
     with PR provenance. Native reads it (`receipt.rs:275-296`,
