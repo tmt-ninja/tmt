@@ -18,21 +18,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// fakeFormClaude is an independently started Claude that reports one hook
-// event at a time, when the test asks for it: CLAUDE_PID is itself, the
-// payload is the step's file, and the hook's streams and status are kept.
-const fakeFormClaude = `#!/bin/sh
-n=0
-while :; do
-  n=$((n+1))
-  until [ -e "$FAKE_FORM_DIR/go.$n" ] || [ -e "$FAKE_FORM_DIR/stop" ]; do sleep 0.05; done
-  [ -e "$FAKE_FORM_DIR/stop" ] && exit 0
-  CLAUDE_PID=$$ "$FAKE_FORM_TMT" __hook claude < "$FAKE_FORM_DIR/step.$n.json" > "$FAKE_FORM_DIR/out.$n" 2> "$FAKE_FORM_DIR/err.$n"
-  printf '%s\n' "$?" > "$FAKE_FORM_DIR/status.$n.tmp"
-  mv "$FAKE_FORM_DIR/status.$n.tmp" "$FAKE_FORM_DIR/status.$n"
-done
-`
-
 // TestClaudeActivityEventsStoreFormsLikeNative is the pair behind
 // activity-hooks.e2e's 'Claude form hooks record forms that close with
 // waiting' (#6424), for what that row cannot show: after each hook of an
@@ -55,9 +40,11 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	// Every tmux command of a hook goes through the tracing wrapper.
 	trace := tmuxtest.TraceWrapper(t, bin)
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeFormClaude), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// The provider is a compiled process named claude: the caller proof
+	// reads the process name, which for a script is its interpreter's on
+	// macOS (ps comm of a '#!/bin/sh' file is /bin/sh).
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
@@ -65,7 +52,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, trace)
+		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
@@ -105,14 +92,21 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 }
 
-func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, trace string) []string {
+func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string) []string {
 	t.Helper()
+	// The shared fake's own session.
+	const session = "55555555-5555-4555-8555-555555555555"
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
-	const session = "33333333-3333-4333-8333-333333333333"
+	claudeDir := filepath.Join(world, "claude-fixture")
+	if err := os.Mkdir(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Started by hand in a bound pane, with no launch hooks of TMT's.
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+bin+":"+clitest.ToolPath,
-		"FAKE_FORM_DIR="+world, "FAKE_FORM_TMT="+executable)
+		"TMT_EXECUTABLE="+executable, "TMT_FAKE_CLAUDE_WRAPPED=1",
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	if flavor.NativeCompatible {
 		env = append(env, "TMT_HOME="+root.Dir)
 	}
@@ -121,13 +115,12 @@ func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, 
 		t.Fatal(err)
 	}
 	hook := func(event, rest string) string {
-		return `{"hook_event_name":"` + event + `","session_id":"` + session + `","source":"startup"` + rest + `}`
+		return `{"hook_event_name":"` + event + `","session_id":"` + session + `"` + rest + `}`
 	}
 	question := `,"tool_name":"AskUserQuestion","tool_use_id":"toolu_q","tool_input":{"questions":[{"question":"Which file?","header":"File",` +
 		`"multiSelect":false,"options":[{"label":"a.txt","description":"first"},{"label":"b.txt"}]}]}`
-	steps := []string{
-		hook("SessionStart", ""),
-		hook("UserPromptSubmit", `,"prompt":"work"`),
+	// Steps 1 and 2 are the fake's own start and prompt.
+	payloads := []string{
 		hook("PreToolUse", question),
 		hook("PreToolUse", question),
 		hook("PermissionRequest", `,"tool_name":"Bash","tool_input":{"command":"ls <dir> & wait","timeout":1.50}`),
@@ -137,61 +130,70 @@ func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, 
 		hook("PreToolUse", `,"agent_id":"sub"`+question),
 		hook("PreToolUse", `,"tool_name":"Bash","tool_input":{"command":"ls"}`),
 	}
-	for i, step := range steps {
-		if err := os.WriteFile(filepath.Join(world, fmt.Sprintf("step.%d.json", i+1)), []byte(step), 0o600); err != nil {
+	steps := []string{"startup", "context-prompt"}
+	for i, payload := range payloads {
+		name := fmt.Sprintf("s%d", i+3)
+		if err := os.WriteFile(filepath.Join(claudeDir, name+".json"), []byte(payload), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		steps = append(steps, "payload "+name)
 	}
+	marks := filepath.Join(world, "step")
 	host, err := newTmuxClient()
 	if err != nil {
 		t.Fatal(err)
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "forms", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
-PATH="$3"; export PATH
-"$1" name Form -s > "$2/name.out" 2>&1; printf '%s\n' "$?" > "$2/name.status"
-claude
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.name"; exit 97; }
+/bin/stty -echo || exit
+"$1" name Form -s > "$3.name.out" 2>&1; printf '%s\n' "$?" > "$3.name.tmp" && /bin/mv "$3.name.tmp" "$3.name"
+claude 2> "$3.err"
 IFS= read -r keep
-`, "fixture", executable, world, panePath},
+`, "fixture", executable, claudeFake, marks, panePath},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(world, "stop"), nil, 0o600) })
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
 	wait := func(path, what string) string {
 		t.Helper()
-		deadline := time.Now().Add(60 * time.Second)
 		for {
 			if data, err := os.ReadFile(path); err == nil {
 				return strings.TrimSpace(string(data))
 			}
-			if ctx.Err() != nil || time.Now().After(deadline) {
-				t.Fatalf("%s: %s never happened: %q", filepath.Base(executable), what,
-					server.Run("capture-pane", "-p", "-t", pane.PaneID))
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(marks + ".err")
+				t.Fatalf("%s: %s: %v; claude stderr %q", filepath.Base(executable), what, ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
 			}
-			time.Sleep(25 * time.Millisecond)
 		}
 	}
-	if status := wait(filepath.Join(world, "name.status"), "the bind"); status != "0" {
-		out, _ := os.ReadFile(filepath.Join(world, "name.out"))
+	if status := wait(marks+".name", "the bind"); status != "0" {
+		out, _ := os.ReadFile(marks + ".name.out")
 		t.Fatalf("%s: bind status %s: %s", filepath.Base(executable), status, out)
 	}
-	read := func(path string) string {
-		data, _ := os.ReadFile(path)
-		text := strings.ReplaceAll(strings.TrimSpace(string(data)), world, "<world>")
-		text = strings.ReplaceAll(text, filepath.Base(executable)+":", "<tmt>:")
-		return strings.ReplaceAll(text, "\n", "\\n")
-	}
+	wait(filepath.Join(claudeDir, "ready"), "claude ready")
 	var outcomes []string
-	for i := range steps {
+	for i, step := range steps {
 		n := i + 1
 		if err := os.WriteFile(trace, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(world, fmt.Sprintf("go.%d", n)), nil, 0o600); err != nil {
-			t.Fatal(err)
+		server.Run("send-keys", "-t", pane.PaneID, "-l", step)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		reported := wait(filepath.Join(claudeDir, strings.TrimPrefix(step, "payload ")), fmt.Sprintf("hook %d", n))
+		// A start and a prompt print each arm's own context; from the first
+		// activity event on the hook's status and output are compared.
+		if n <= 2 {
+			reported = ""
 		}
-		status := wait(filepath.Join(world, fmt.Sprintf("status.%d", n)), fmt.Sprintf("hook %d", n))
 		// A hook's workspace note is captured after its output: the trace
 		// is read once it has kept its size across 25 polls.
 		size, quiet := int64(-1), 0
@@ -212,13 +214,6 @@ IFS= read -r keep
 			t.Fatal(err)
 		}
 		commands := strings.Join(tmuxtest.TraceCommands(traced), " ")
-		// The hook's own output is compared from the first activity event
-		// on: a start and a prompt print each arm's context.
-		streams := ""
-		if n > 2 {
-			streams = fmt.Sprintf(" stdout=%q stderr=%q", read(filepath.Join(world, fmt.Sprintf("out.%d", n))),
-				read(filepath.Join(world, fmt.Sprintf("err.%d", n))))
-		}
 		var activity string
 		var kinds, forms []string
 		queryStore(t, root, false, func(db *sql.DB) error {
@@ -244,9 +239,11 @@ IFS= read -r keep
 			}
 			return rows.Err()
 		})
-		outcomes = append(outcomes, fmt.Sprintf("step %d status=%s%s activity=%s kinds=[%s] tmux=[%s] forms=[%s]", n, status, streams, activity,
+		outcomes = append(outcomes, fmt.Sprintf("step %d %s activity=%s kinds=[%s] tmux=[%s] forms=[%s]", n, reported, activity,
 			strings.Join(kinds, " "), commands, strings.Join(forms, " | ")))
 	}
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	return outcomes
 }
 
