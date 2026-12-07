@@ -202,7 +202,9 @@ func TestLaunchAdmissionCodexLeaseAndChannelAreAtomic(t *testing.T) {
 		repo := tx.Bindings()
 		ok, err := repo.CreateLaunchIntent(attempt.Intent)
 		requireBindingChange(t, ok, err, true)
-		for _, lease := range []string{"", "arn", "00000000-0000-0000-0000-000000000000"} {
+		// An empty lease is the failed-proof admission native still makes
+		// (TestCodexLeaseProofFailureStillAdmitsWithItsChannel).
+		for _, lease := range []string{"arn", "00000000-0000-0000-0000-000000000000"} {
 			refused := attempt
 			refused.LeaseSession = lease
 			if got, err := repo.AdmitLaunch(refused); err != nil || got != nil {
@@ -564,7 +566,14 @@ func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing
 				for _, modify := range []func(*ports.LaunchAdmission){
 					func(a *ports.LaunchAdmission) { a.LeaseSession = savedResumeSession },
 					func(a *ports.LaunchAdmission) { a.Intent.Resume = &core.ResumeExpectation{} },
-					func(a *ports.LaunchAdmission) { a.Channel = &enrolled },
+					func(a *ports.LaunchAdmission) {
+						// Codex with its enrolled channel and no lease session is
+						// the failed-proof admission native makes
+						// (TestCodexLeaseProofFailureStillAdmitsWithItsChannel).
+						if a.Channel = &enrolled; driver == core.DriverCodex {
+							a.Channel = nil
+						}
+					},
 					func(a *ports.LaunchAdmission) { a.Channel = nil },
 					func(a *ports.LaunchAdmission) { a.Intent.Owner.StartIdentity = "replaced-owner" },
 					func(a *ports.LaunchAdmission) { a.Intent.Expected.PanePID++ },
@@ -772,6 +781,163 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 				}
 				return nil
 			})
+		})
+	}
+}
+
+// A fresh Codex channel launch whose child exited before admission, with
+// the thread its lease proved (run.rs:900-918, admission.rs:168-174):
+// client_exit keys the child on that lease session with the owner and ends
+// it; the learned observation is Admitted (admission.rs:272-293), the
+// earlier run's open capture closes, the enrolled channel is remembered
+// and no preset is associated inside the
+// admission (a metadata fault cannot abort it). A lease with another
+// channel choice, a zero thread or a Claude lease stays refused.
+func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
+	parallelStorageFixture(t)
+	const thread = "60000000-0000-4000-8000-000000000001"
+	for _, tc := range []struct {
+		name   string
+		modify func(*ports.LaunchAdmission)
+	}{
+		{name: "proved thread"},
+		{name: "no channel choice", modify: func(a *ports.LaunchAdmission) { a.Channel = nil }},
+		{name: "channel off", modify: func(a *ports.LaunchAdmission) { a.Channel = new(false) }},
+		{name: "zero thread", modify: func(a *ports.LaunchAdmission) {
+			a.LeaseSession = "00000000-0000-0000-0000-000000000000"
+		}},
+		{name: "claude lease", modify: func(a *ports.LaunchAdmission) { a.Intent.Driver = core.DriverClaude }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverCodex, CreatedAtMs: 2500,
+				ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				_, err = tx.Bindings().RecordLaunchPreset(bindingOwnerID, &ports.LaunchPresetCapture{
+					Executable: "codex", Binding: bindingID1, Owner: intent.Owner}, false)
+				return err
+			})
+			for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+				editResumeFixture(t, store, `CREATE TRIGGER preset_fault_`+strings.ToLower(op)+` BEFORE `+op+
+					` ON identity_metadata BEGIN SELECT RAISE(ABORT, 'preset fault'); END`)
+			}
+			// An open capture batch of the earlier run (bindings.rs:274-288).
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+				SELECT 'prior',identity_id,id,'codex','old-key',120,'codex-child',100 FROM bindings`)
+			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: ports.LaunchExited, LeaseSession: thread, Channel: new(true)}
+			if tc.modify != nil {
+				tc.modify(&attempt)
+			}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			if tc.modify != nil && tc.name != "no channel choice" {
+				if got != nil {
+					t.Fatalf("refused lease exit admitted %+v", got.Session)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("lease exit refused")
+			}
+			s := got.Session
+			if s.RuntimeState != "ended" || s.LastTransition == nil || *s.LastTransition != "ended" ||
+				s.Runtime == nil || *s.Runtime != child || s.ProviderSessionID == nil || *s.ProviderSessionID != thread ||
+				s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner {
+				t.Fatalf("lease exit = %+v", s)
+			}
+			var status, preferred string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT status FROM launch_observations),
+				preferred_harness, channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&status, &preferred, &channel); err != nil || status != "admitted" ||
+				preferred != string(core.DriverCodex) || (channel != nil) != (attempt.Channel != nil) ||
+				channel != nil && !*channel {
+				t.Fatalf("lease exit observation %s, preferred %s, channel %v, %v", status, preferred, channel, err)
+			}
+			var closed *int64
+			if err := store.db.QueryRowContext(t.Context(), `SELECT closed_ms FROM capture_batches WHERE id='prior'`).
+				Scan(&closed); err != nil || closed == nil {
+				t.Fatalf("earlier capture batch closed_ms = %v, %v", closed, err)
+			}
+		})
+	}
+}
+
+// Native run.rs:900-918 with a Codex lease whose foreground proof failed
+// (evidence: run 47768850015's native arm): the launcher reports the
+// unconfirmed enrollment and still admits the owned child without a lease
+// session, remembering the enrolled channel: Running for a live child
+// (admit_launched), Ended for one that already exited (client_exit, the
+// unlearned observation Settled LaunchEnded). A resume proves its lease on
+// the exact resumed thread and a stopped child holds no channel: neither
+// has this leaseless shape.
+func TestCodexLeaseProofFailureStillAdmitsWithItsChannel(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name          string
+		observed      ports.LaunchObserved
+		state, status string
+	}{
+		{"live", ports.LaunchLive, "running", "admitted"},
+		{"exited", ports.LaunchExited, "ended", "settled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverCodex, CreatedAtMs: 2500,
+				ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: tc.observed, Channel: new(true)}
+			// The rule itself: the same admission for a resume, or for a
+			// stopped child, has no leaseless channel shape.
+			resumed, stopped := attempt, attempt
+			resumed.Intent.Resume = &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverCodex,
+				ProviderSession: savedResumeSession}
+			stopped.Observed = ports.LaunchStopped
+			if !validLaunchChannel(attempt) || validLaunchChannel(resumed) || validLaunchChannel(stopped) {
+				t.Fatalf("leaseless channel shapes: fresh %t, resume %t, stopped %t", validLaunchChannel(attempt),
+					validLaunchChannel(resumed), validLaunchChannel(stopped))
+			}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				refused, err := tx.Bindings().AdmitLaunch(stopped)
+				if err != nil || refused != nil {
+					t.Fatalf("stopped leaseless channel admitted %+v, %v", refused, err)
+				}
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			if got == nil {
+				t.Fatal("failed-proof channel admission refused")
+			}
+			s := got.Session
+			if s.RuntimeState != tc.state || s.Runtime == nil || *s.Runtime != child || s.ProviderSessionID != nil ||
+				s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner {
+				t.Fatalf("failed-proof channel admission = %+v", s)
+			}
+			var status, preferred string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT status FROM launch_observations),
+				preferred_harness, channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&status, &preferred, &channel); err != nil || status != tc.status ||
+				preferred != string(core.DriverCodex) || channel == nil || !*channel {
+				t.Fatalf("failed-proof observation %s, preferred %s, channel %v, %v", status, preferred, channel, err)
+			}
 		})
 	}
 }

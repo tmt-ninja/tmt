@@ -2506,6 +2506,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   stopped before admission as Unknown and refuses a duplicate launch'),
   whose LD_PRELOAD sqlite-close-gate never loads in the CGO-free Go binary
   (go-2's test-technique note).
+  The Live arm admits the exact owned child (spawned pid and start
+  identity) for a Claude, Codex or Agy launch without a lease or an npm
+  launcher owner, fresh or resumed (ownedChildIsForeground, run.rs:868-900).
+  The 'codex' / 'claude' process-name check (ProveLaunchChild) was dropped
+  on that route to match native, which never names the owned child; the
+  npm-owner and lease routes keep their own proofs. Evidence: core-opus's
+  probe 47763354659 (18 codex-channel rows and the resumed-Claude rows of
+  claude-channel.e2e.test.ts:1904-1927 never reached running).
+  Exited before admission: fresh plain Claude/Codex/Agy, a fresh Pi
+  (recordPiExit) and a fresh Codex lease that proved its thread
+  (TestCodexChannelExitBeforeAdmissionMatchesNative) are recorded. A Codex
+  lease whose foreground proof fails is still admitted like native
+  (run.rs:900-918; evidence: run 47768850015's native arm): its two notes,
+  no lease session, the enrolled channel remembered, Running or Ended.
+  Open: the npm launcher and an Agy resume.
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
