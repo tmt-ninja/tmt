@@ -54,7 +54,8 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		selected.ProviderSession == *state.ProviderSessionID
 	if event.Mode == core.ResumeRuntimeShared && transition != core.LaunchTransitionCompacted {
 		if transition != core.LaunchTransitionStarted && transition != core.LaunchTransitionCleared &&
-			transition != core.LaunchTransitionResumed || state.LaunchOwner != nil || state.PlainProgram != nil ||
+			transition != core.LaunchTransitionResumed && transition != core.LaunchTransitionForked ||
+			state.LaunchOwner != nil || state.PlainProgram != nil ||
 			state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
 			selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != event.ProviderSession {
 			return false, nil

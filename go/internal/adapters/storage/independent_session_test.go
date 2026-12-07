@@ -233,7 +233,7 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
 	event.Expected, event.Fence = *ended.PriorBinding, ended.Fence
 	commit(event, false)
-	for _, transition := range []core.LaunchTransition{core.LaunchTransitionStarted, core.LaunchTransitionCleared} {
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionStarted, core.LaunchTransitionCleared, core.LaunchTransitionForked} {
 		event.Next.LastTransition = new(string(transition))
 		commit(event, false)
 	}
@@ -243,7 +243,7 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 
 	editResumeFixture(t, store, "UPDATE bindings SET runtime_state='unknown', last_transition='ended' WHERE id=?", binding.ID)
 	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
-	for _, transition := range []core.LaunchTransition{core.LaunchTransitionCleared, core.LaunchTransitionStarted} {
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionCleared, core.LaunchTransitionStarted, core.LaunchTransitionForked} {
 		event.Expected, event.Fence, event.Next = *current.PriorBinding, current.Fence, resumed
 		event.Next.LastTransition = new(string(transition))
 		commit(event, true)
