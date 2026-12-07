@@ -529,16 +529,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			req.PreambleEvery = plan.preambleEvery
 		}
 	}
-	// Native preparation.rs:236-259: after the reply-capture and preamble
-	// reads and before its own request is stored, talk gives the recipient's
-	// backlog one idle flush, for every identified recipient (offline,
-	// unbound and passthrough included). That opportunity belongs to the
-	// recipient's existing checklist: its failure is a warning and never
-	// refuses the sender's new request.
-	if flushErr := app.flushIdleDigest(ctx, plan.root, *recipient, binding, talkFlushPane(binding), plan.pasteDelay); flushErr != nil &&
-		app.requestDiagnostics != nil {
-		_ = warn(app.requestDiagnostics, fmt.Sprintf("Could not flush Digest checklist for %s: %s.", recipient.ID, flushErr))
-	}
+	app.flushTalkRecipient(ctx, plan, *recipient, binding)
 	var prepared core.PreparedRequest
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
@@ -582,15 +573,24 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	return app.waitForTalk(ctx, plan, prepared, report)
 }
 
-// warnTalkOverlap matches the native human warning after preparation and before delivery.
-// talkFlushPane names the binding's pane for the idle flush, as check does.
-func talkFlushPane(binding *core.Binding) ports.PaneRef {
-	if binding == nil {
-		return ports.PaneRef{}
+// flushTalkRecipient is native preparation.rs:236-259: after the gates and
+// the reply-capture and preamble reads, and before its own request is
+// stored, talk gives an identified recipient's backlog one idle flush,
+// whether the recipient is live, offline or unbound and also for a
+// passthrough talk. That opportunity belongs to the recipient's existing
+// checklist: its failure is a warning and never refuses the sender's new
+// request. A raw pane with no identity has nothing to flush.
+func (app application) flushTalkRecipient(ctx context.Context, plan talkPlan, recipient core.Identity, binding *core.Binding) {
+	var pane ports.PaneRef
+	if binding != nil {
+		pane = ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	}
-	return ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	if err := app.flushIdleDigest(ctx, plan.root, recipient, binding, pane, plan.pasteDelay); err != nil && app.requestDiagnostics != nil {
+		_ = warn(app.requestDiagnostics, fmt.Sprintf("Could not flush Digest checklist for %s: %s.", recipient.ID, err))
+	}
 }
 
+// warnTalkOverlap matches the native human warning after preparation and before delivery.
 func (app application) warnTalkOverlap(plan talkPlan, prepared core.PreparedRequest) {
 	if plan.warnOverlap && !plan.detach && prepared.PreviousRequestID != nil && app.requestDiagnostics != nil {
 		_ = warn(app.requestDiagnostics, fmt.Sprintf("Another recent request exists for '%s' (id: %s). Input processing is not serialized; durable results remain associated by request ID",

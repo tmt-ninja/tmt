@@ -6304,6 +6304,16 @@ paired row or a port closes it.
     above zero in the answer and the pasted line is not paired either: an
     urgent request is not held under a plain policy, so it needs a
     receiving-hold world the live pair does not seed.
+  - Talk-side Digest flush (TS gap group 12): native
+    `cli/src/talk_command/preparation.rs:236-259` maps to
+    `cli/talk.go` `flushTalkRecipient`, one owner with check
+    (`cli/check.go` `flushIdleDigest`). Pair
+    `TestTalkWarnsAboutTheRecipientsChecklistAndStillQueuesLikeNative` names
+    its sender; the anonymous shape is covered by the TypeScript row only
+    (`digest-delivery.test.ts` "diagnoses a target checklist error without
+    rejecting a new talk from its sender"). The warning's detail after the
+    id is each runtime's storage error text and is not compared yet. The
+    passthrough call has no pair of its own.
   - [x] Digest API. The first reading ("no pair found") was wrong: the
     accepted path of `digest.policy.set`, `clear`, `show` and
     `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
