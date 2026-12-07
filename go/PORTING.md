@@ -2215,7 +2215,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   admission on a channel launch (lease session), a fresh Pi, an npm
   launcher or an Agy resume. Port: observe once before Wait and dispatch
   the three states, with pairs for a fast-exit channel launch and a
-  Ctrl-Z-at-start managed launch.
+  Ctrl-Z-at-start managed launch. The Ctrl-Z-at-start pair is the Go proof
+  for typescript/test/e2e/run-harness.e2e.test.ts:1138 ('retains a child
+  stopped before admission as Unknown and refuses a duplicate launch'),
+  whose LD_PRELOAD sqlite-close-gate never loads in the CGO-free Go binary
+  (go-2's test-technique note).
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in
