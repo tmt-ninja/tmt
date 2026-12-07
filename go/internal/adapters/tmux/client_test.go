@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -95,6 +96,65 @@ func TestFailedScopedProbeIsUnknownUnlessCleanupFailed(t *testing.T) {
 	for _, err := range []error{nil, &commandFailure{fmt.Errorf("%w: wait", process.ErrChildCleanupUnconfirmed)}} {
 		if ProbeFailureIsUnknown(context.Background(), socket, err) {
 			t.Errorf("%v is treated as unknown", err)
+		}
+	}
+}
+
+// boundRecorder refuses every command at once and records the process bound
+// each tmux command was given.
+type boundRecorder struct {
+	tmux   string
+	bounds *[]time.Duration
+}
+
+func (r boundRecorder) Run(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	if spec.Path == r.tmux {
+		*r.bounds = append(*r.bounds, spec.Timeout)
+	}
+	return ports.Bounded{}, errors.New("refused")
+}
+
+// The required caller budget is the only bound change (native tmux/mod.rs
+// OPERATION_TIMEOUT 1 s, REQUIRED_CALLER_TIMEOUT 5 s): the check of a
+// complete TMUX and TMUX_PANE claim through DiscoverRequiredCaller gets
+// 5 s; the same check through DiscoverCaller, a required check without a
+// complete claim, and every other tmux command keep the 1 s process bound.
+func TestOnlyTheRequiredCallerCheckLeavesTheOneSecondBound(t *testing.T) {
+	const tmux, socket = "/private-test/bin/tmux", "/tmp/private-test/s"
+	bounds := func(run func(Client)) []time.Duration {
+		var seen []time.Duration
+		run(Client{Path: tmux, Process: boundRecorder{tmux, &seen}})
+		return seen
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		run  func(Client)
+		want time.Duration
+	}{
+		{"required check of a complete claim", func(c Client) { _, _ = c.DiscoverRequiredCaller(ctx, socket, 7, "%1", 1) }, 5 * time.Second},
+		{"ordinary check of a complete claim", func(c Client) { _, _ = c.DiscoverCaller(ctx, socket, 7, "%1", 1) }, time.Second},
+		{"scoped binding probe", func(c Client) {
+			_, _ = c.ProbeBindings(ctx, core.ServerEvidence{Host: "tmux", Socket: socket, PID: 7}, []string{"%1"})
+		}, time.Second},
+		{"any command on a socket", func(c Client) { _, _ = c.run(ctx, socket, 64, nil, "display-message", "-p", "x") }, time.Second},
+		{"a default-server pane read", func(c Client) { _, _ = c.runPaneRead(ctx, "", 64, "list-panes", "-a", "-F", "x") }, time.Second},
+	} {
+		got := bounds(tc.run)
+		if len(got) == 0 {
+			t.Errorf("%s: no tmux command ran", tc.name)
+		}
+		for _, bound := range got {
+			if bound != tc.want {
+				t.Errorf("%s: process bound %v, want %v", tc.name, bound, tc.want)
+			}
+		}
+	}
+	// Without a complete claim the required check is the ordinary discovery:
+	// whatever tmux command it reaches keeps one second.
+	for _, bound := range bounds(func(c Client) { _, _ = c.DiscoverRequiredCaller(ctx, socket, 7, "", 1) }) {
+		if bound != time.Second {
+			t.Errorf("required check without a pane claim: process bound %v", bound)
 		}
 	}
 }

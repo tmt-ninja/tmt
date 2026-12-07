@@ -2048,8 +2048,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `ProbeBindings` callers keep their error.
   `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule; the
   `multi-server.e2e` 'fails closed with bounded probing…' cases are the
-  native pair. Open: native reports death on ESRCH alone, while Go's probe
-  also wants the socket gone.
+  native pair.
+  Divergence for the final gap review (Ben decides): native's failed-probe
+  arm is probe_death (tmux/mod.rs:640, :653, :675, :835-843), Dead on ESRCH
+  for the recorded server PID alone and Unknown otherwise. Go's probe
+  (`adapters/tmux/binding.go` probeBindingsOnly) reports Dead only when the
+  socket file is gone as well, so on this path a failed probe whose
+  recorded PID is gone is Dead in native `ls` (the row is reconciled as
+  lost) and Unknown in Go (the row is kept). The Go guard protects a
+  binding whose server is alive but whose PID this process cannot see
+  (another PID namespace, a container) from being detached or retired
+  while its socket is still there.
 - Reservation conflict on the target pane: native `binding/operations.rs`
   reserve (:519-543) reports a reservation of the pane that appeared since
   the observation, or whose publisher is alive, as PaneAlreadyBound
@@ -2058,8 +2067,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   observed before the write and compared inside it.
   `TestReserveRefusesAPaneAnotherBindIsPublishing` pins the three cases;
   the `publication-race.e2e` 'serializes … on the same pane' cases are the
-  native pair. Open: a stale reservation without a marker is still refused
-  (RECONCILIATION_FAILED) where native's target_stale lets the bind proceed.
+  native pair. Open port line, owner go-2 (not a deliberate guard): a
+  reservation of the pane whose publisher is gone but which has not expired,
+  with no marker on the pane, is still refused (RECONCILIATION_FAILED),
+  because storage `Reserve` refuses any reservation of the endpoint; native's
+  target_stale (operations.rs:537-560) releases it and lets the bind proceed.
 - Required caller budget (#4260): native `tmux/mod.rs` REQUIRED_CALLER_TIMEOUT
   and caller_pane_required (:49-66, :401-422) map to
   `tmux.RequiredCallerTimeout`, `Client.DiscoverRequiredCaller` and
@@ -2068,7 +2080,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   1 s of every other tmux command, and running out of it is
   RECONCILIATION_FAILED 'tmux did not answer within 5 s while checking the
   caller pane (ETIMEDOUT).', never PANE_NOT_FOUND.
-  `TestRequiredCallerCheckReportsItsBudget` and
+  `TestRequiredCallerCheckReportsItsBudget`,
+  `TestOnlyTheRequiredCallerCheckLeavesTheOneSecondBound` (every other tmux
+  command keeps the 1 s process bound) and
   `TestRequiredCallerBudgetIsNotAMissingPane` pin the bound and the mapping;
   the unchanged `native/caller-pane-budget.test.ts` cases are the native
   pair. Open: native gives an external host's driver the same budget for

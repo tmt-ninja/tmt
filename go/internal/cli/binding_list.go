@@ -744,7 +744,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			probe, details, err := b.host.ProbeBindingsWithPanes(ctx, server, ids)
 			if tmux.ProbeFailureIsUnknown(ctx, server.Socket, err) {
 				// Native list_presence: an unknown observation preserves
-				// its rows; it never fails the listing.
+				// its rows; it never fails the listing. A cancelled
+				// caller still fails it: observeListedBindings returns
+				// the caller's own context error after the probes.
 				return core.EndpointProbe{}, nil
 			}
 			if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
