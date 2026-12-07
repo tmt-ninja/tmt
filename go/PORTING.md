@@ -2416,7 +2416,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   refused before the store; the two multi-server.e2e "fails closed with
   bounded probing" rows stay unselected until this and check's half
   (go-2) are in. Paused, Ended and Unavailable are still decided at send
-  time. `Prepare` errors still use `talkFailure`'s generic sentence where
+  time. Known differences, both in the safe direction or older than
+  this item: (1) an external binding that records a plain program is
+  refused with RECIPIENT_NOT_AGENT at send time without a presence
+  read, where native's send-time status (delivery.rs :471-484) answers
+  NotAgent only for a present binding and Offline or Unavailable for a
+  gone or unreadable one; nothing is typed either way, the code and the
+  queued outcome can differ. (2) Native reads status for a passthrough
+  talk to a name too (preparation.rs :52-71) and exempts only the
+  NotAgent refusal; Go skips the step for passthrough, so its offline
+  answer and the recovery inside status are not applied there.
+  `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
 - [ ] Channel evidence detail edges (open, low). The details are native's
   texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
