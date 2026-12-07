@@ -280,7 +280,7 @@ func TestSameProcessSharedCodexStartProposal(t *testing.T) {
 					if write.Refusal != nil || next.RuntimeState != "running" || next.LastTransition == nil ||
 						*next.LastTransition != string(transition) || next.Runtime == nil || *next.Runtime != runtime ||
 						next.ProviderSessionID == nil || *next.ProviderSessionID != session || next.LaunchOwner != nil {
-						t.Fatalf("same-process Resume must keep its ownerless key: %+v", write)
+						t.Fatalf("same-process start must keep its ownerless key: %+v", write)
 					}
 				} else if write.Refusal == nil || *write.Refusal != ports.StartRefusalAdmissionRefused ||
 					write.Next != (core.BindingSessionState{}) {
@@ -292,8 +292,8 @@ func TestSameProcessSharedCodexStartProposal(t *testing.T) {
 }
 
 func TestMovedSharedCodexStartedAndClearedRequireGoneIncumbent(t *testing.T) {
-	prior := runtime.Incarnation{PID: 42, Start: "ps-v1:old"}
-	shared := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:app-server"}
+	prior := runtime.Incarnation{PID: 42, Start: "ps-v1:Mon Jan 1 00:00:00 2024"}
+	shared := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:Tue Jan 2 00:00:00 2024"}
 	thread := "thread"
 	expected := core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("ended"), ProviderSessionID: &thread,
 		Runtime: &core.ProcessIncarnation{PID: uint64(prior.PID), StartIdentity: prior.Start}}
