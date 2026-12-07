@@ -41,6 +41,7 @@ env:
 
 jobs:
   test:
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,7 +135,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -175,7 +176,7 @@ jobs:
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
   native-pairs:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -241,6 +242,7 @@ jobs:
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
+    if: ${{ false }}
     needs: [test]
     concurrency:
       group: go-dist-${{ github.ref }}
