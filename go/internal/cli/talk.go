@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"io"
 	"math"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -579,6 +580,16 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 	unknown := core.Originator{Kind: core.OriginatorUnknown}
 	selected := identitySelection{explicit: explicit}
 	if explicit == nil {
+		// Native identity_context.rs select with allow_anonymous: a runtime
+		// refusal stops the talk; another host doubt sends anonymously.
+		if failure := requireIndependentHost(ctx, ""); failure != nil {
+			if failure.Refusal != nil {
+				return nil, unknown, failure
+			}
+			_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
+				"Sender identity not established on a shared runtime host; using an anonymous sender.", "pass --identity <name>")
+			return nil, unknown, nil
+		}
 		claim, probe, failure := app.caller.observe(ctx)
 		if failure != nil {
 			if failure.Code == "IDENTITY_REQUIRED" {
