@@ -305,13 +305,20 @@ func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target Resto
 	return err
 }
 
-// ReleaseWindowSize is native release_window_size (tmux/workspace_restore.rs:983-998),
-// which sends the unset with no condition of its own. Go also requires the
-// window's option to still be `manual`, so it never removes a size someone set
-// meanwhile: Divergence for the final gap review (Ben decides), PORTING CLI-34.
+// ReleaseWindowSize is native release_window_size
+// (tmux/workspace_restore.rs:983-998): one unset of the window's own option,
+// asked at the created pane and fenced on the server alone (`&[]`), so a
+// restore that failed because that pane changed still gives the window back
+// to its clients. Decided (Ben, 2026-12-07, Colab question): per native. It
+// carries no condition on the pane, the window or the option's value.
 func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target RestoredTarget) error {
-	_, err := h.guarded(ctx, &target, []string{formatEqual("window-size", "manual")},
-		"set-option", "-wu", "-t", target.Window, "window-size")
+	if h.owned[target.Pane] != target {
+		return ErrWorkspaceRestoreChanged
+	}
+	_, refused, err := h.serverGuarded(ctx, target.Pane, nil, "set-option", "-wu", "-t", target.Window, "window-size")
+	if err == nil && refused {
+		return ErrWorkspaceRestoreChanged
+	}
 	return err
 }
 

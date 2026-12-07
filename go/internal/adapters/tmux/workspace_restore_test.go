@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -107,11 +108,12 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 }
 
 // Native release_window_size (tmux/workspace_restore.rs:983-998) unsets the
-// window's own `window-size` under the server and pane fence, scoped to the one
-// window this restore created (tests.rs:658 release_command). Go sends the same
-// unset and additionally requires the option to still be `manual`: Divergence
-// for the final gap review (Ben decides), PORTING CLI-34. So a release of an
-// override that is already gone refuses here, where native unsets again.
+// window's own `window-size` with one command asked at the created pane and
+// fenced on the server alone (`&[]`; guarded :411-444; tests.rs:610-619
+// release_command), scoped to the one window this restore created. Decided
+// (Ben, 2026-12-07, Colab question): per native, so Go sends exactly those
+// words. A release of an override that is already gone unsets again and
+// changes nothing; the global option is never touched.
 func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
@@ -143,11 +145,12 @@ func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 	if err := restore.ReleaseWindowSize(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
+	want := []string{"if-shell", "-F", "-t", first.Pane,
+		andFormats(formatEqual("pid", strconv.Itoa(restore.server.PID)), formatEqual("start_time", restore.nativeTime)),
+		restoreCommand([]string{"set-option", "-wu", "-t", first.Window, "window-size"}), "display-message -p " + restoreRefused}
 	release := process.traces[len(process.traces)-1]
-	if len(release) < 3 || release[len(release)-2] != restoreCommand([]string{"set-option", "-wu", "-t", first.Window, "window-size"}) ||
-		!strings.Contains(release[len(release)-3], formatEqual("window-size", "manual")) ||
-		!strings.Contains(release[len(release)-3], formatEqual("window_id", first.Window)) {
-		t.Fatalf("release command = %q", release)
+	if len(release) < len(want) || !slices.Equal(release[len(release)-len(want):], want) {
+		t.Fatalf("release command = %q, want it to end %q", release, want)
 	}
 	if got := size(); got != "" {
 		t.Fatalf("released window-size = %q, want the window to follow its clients again", got)
@@ -156,8 +159,14 @@ func TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize(t *testing.T) {
 		t.Fatalf("global window-size changed from %q to %q", global, got)
 	}
 	writes := len(process.traces)
-	if err := restore.ReleaseWindowSize(t.Context(), first); !errors.Is(err, ErrWorkspaceRestoreChanged) || len(process.traces) != writes+1 {
+	if err := restore.ReleaseWindowSize(t.Context(), first); err != nil || len(process.traces) != writes+1 {
 		t.Fatalf("release of an override that is gone: %v after %d writes", err, len(process.traces)-writes)
+	}
+	if got := size(); got != "" {
+		t.Fatalf("second release left window-size = %q", got)
+	}
+	if got := strings.TrimSpace(socket.Run("show-options", "-gwqv", "window-size")); got != global {
+		t.Fatalf("global window-size changed from %q to %q", global, got)
 	}
 }
 

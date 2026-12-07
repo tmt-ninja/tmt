@@ -174,6 +174,12 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 		if got := lines("display-message", "-p", "-t", window, "#{window_layout}")[0]; got != layoutAfterBreak {
 			t.Fatalf("%s: layout changed from %q to %q", test.session, layoutAfterBreak, got)
 		}
+		// Native's count after a refused detection: the release, and it is
+		// the last call (tests.rs:549).
+		if last := runner.calls[len(runner.calls)-1]; read != len(runner.calls)-2 ||
+			!strings.Contains(last, restoreFenceWord("set-option")+" "+restoreFenceWord("-wu")) {
+			t.Fatalf("%s: calls after the refused detection = %q", test.session, runner.calls[read+1:])
+		}
 		if got := lines("show-options", "-wqv", "-t", window, "window-size")[0]; got != "" {
 			t.Fatalf("%s: window-size after the refused restore = %q, want released as native does", test.session, got)
 		}
