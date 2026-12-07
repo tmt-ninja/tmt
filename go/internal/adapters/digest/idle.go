@@ -6,10 +6,33 @@ import (
 	"reflect"
 	"sync/atomic"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// CanSendKeylessChecklist applies the keyless part of native can_report_idle.
+// A pane with no recorded runtime can take ordinary delivery when there is
+// no driver, or when its tmux driver's hooks cannot report idle for this pane.
+func CanSendKeylessChecklist(binding *core.Binding, preferred *core.DriverName) bool {
+	if binding == nil || binding.PaneIncarnation == nil {
+		return false
+	}
+	state := binding.Session
+	if state.RuntimeState != "unknown" || state.LaunchOwner != nil || state.Runtime != nil ||
+		state.ProviderSessionID != nil || state.PlainProgram != nil {
+		return false
+	}
+	if preferred == nil {
+		return true
+	}
+	if binding.Server.Host != "tmux" {
+		return false
+	}
+	hooks, known := drivers.NativeDriverHooks(string(*preferred))
+	return known && (hooks == drivers.NoHooks || hooks == drivers.PerLaunchHooks)
+}
 
 type idleProof func(context.Context, core.DigestLaunchFence) (bool, error)
 type idleRecheck func(context.Context) (bool, error)
