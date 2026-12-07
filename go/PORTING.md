@@ -4560,7 +4560,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   Build `internal/cli/testdata/pane_cutover_native.rs` with the same
   `rustc` and matching rlibs above, and set
   `TMT_GO_PANE_CUTOVER_ORACLE` for the native comparison.
-- [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
+- [x] `CLI-48i`. Managed global-root cutover from `ConfigPaths` (go-2/cli48i f69a201e68, run 47744117572, core-codex OK).
   A dormant read-only classifier follows native `config/rename.rs`
   for explicit/default selection, legacy precedence and competing database
   refusal. Go retains its own OS error detail inside `Cannot inspect` and
