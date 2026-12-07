@@ -3289,6 +3289,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     registers another Stop observer and the fake's registration check
     refuses to start, so a launched Codex no-consent row needs the fake to
     accept that registration first.
+  - usage-hooks.e2e on Go (12-08): four of its six rows are selected and
+    green on both arms, `records <provider> usage only for the remembered
+    conversation` and `persists <provider> model changes and cache-write
+    separately through the CLI` (seat runs 47930963231, 47936963195). The
+    cache-write pair needed no production change: the per-model deltas, the
+    history baseline and the consumption bucket were already ported and were
+    unreachable only while no hand-run Stop queued its usage. The two rows
+    left, `samples <provider> before Stop`, wait for the item below.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
