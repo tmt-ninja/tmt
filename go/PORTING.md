@@ -1406,6 +1406,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   queue completion before asserting the same finals, phases, refusals,
   continuation confirmation, and reaped runtime. Usage follow-up is
   tracked separately in GO1-43.
+  - [ ] Open, go-1, after the shared Codex route. If SQLite returns BUSY
+    exactly while preparing a queue validation SELECT, native treats the
+    queue as incompatible and tries to capture the Stop directly. Digest
+    ingest treats that queue as a no-op. Go preserves BUSY, leaves the
+    Stop unpublished, and refuses Digest ingest
+    (`storage/hook_queue.rs:383-388`, `provider_hook_command.rs:567-571`,
+    `storage/hook_queue/capture.rs:678-684`, and
+    `hook_queue_bootstrap.go:270-278`). Neither CI result shows this
+    branch. A pair needs a lock injected at prepare time. Before porting,
+    check whether direct capture can duplicate or reorder a Stop that a
+    later flush drains.
 - GO1-43 queued Claude and Codex usage: native
   `provider_hook_command.rs::flush_capture_follow_up` uses the durable
   Stop fence and consent before bounded turn metadata. Native Claude
@@ -2681,6 +2692,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
+- [ ] `CLI-29` Open (go-1): ordinary ownerless Codex app-server lifecycle.
+  Native `provider_hook_command.rs:926-1000` attributes the shared host and
+  resolves the exact thread before pane lookup. A foreign thread stays quiet.
+  An exact thread can resume from a gone embedded runtime and compact its
+  unchanged shared key (`drivers/codex.rs:188-217`). Go's ordinary shared
+  route needs channel locators, so an unscoped app-server start can reach the
+  unbound caller-pane path instead. The Codex e2e row "maps independent Codex
+  then shared exact-thread hooks without using the server pane" is outside
+  Go's selection until this path is paired (run 47791609483, line 216).
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
