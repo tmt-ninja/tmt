@@ -1279,6 +1279,12 @@ jobs:
             (cd "$GITHUB_WORKSPACE" && RUNNER_TEMP="$base/$arm" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" \
               node typescript/scripts/colab-acceptance-report.mjs) || echo "$arm report unavailable"
             if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+            # #7402 memory evidence per arm: this job's cgroup limit and running
+            # peak, host memory, and any kernel OOM kill (no page content).
+            cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+            echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
+            free -m | sed "s/^/#7402 $arm free: /"
+            sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
           done
           printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
