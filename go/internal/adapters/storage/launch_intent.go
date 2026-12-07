@@ -195,7 +195,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	status := "admitted"
 	var step, reason *string
-	if admission.AlreadyExited {
+	if admission.Observed == ports.LaunchExited {
 		// Native record_launched_exit retains the exact incarnation, without
 		// learning a staged session or admitting it for live delivery.
 		if stored.observedAt != nil && *stored.observedAt > now {
@@ -227,7 +227,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		launch_owner_pid = ?, launch_owner_start_identity = ?,
 		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = NULL
 		WHERE id = ? AND identity_id = ?`, runtimeState, transition, runtime.PID, runtime.StartIdentity, session,
-		intent.Owner.PID, intent.Owner.StartIdentity, admission.AlreadyExited, binding.ID, binding.IdentityID))
+		intent.Owner.PID, intent.Owner.StartIdentity, admission.Observed != ports.LaunchLive, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
 	}
@@ -238,7 +238,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 	}
-	if !admission.AlreadyExited {
+	if admission.Observed == ports.LaunchLive {
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			now, binding.ID); err != nil {
 			return nil, err
@@ -252,7 +252,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	// Learning changed these preferences under the original fence. Preserve
 	// the successor fence for subsequent exact Codex lifecycle observations.
-	if !admission.AlreadyExited && stored.status == "pending" && intent.Driver == core.DriverCodex {
+	if admission.Observed == ports.LaunchLive && stored.status == "pending" && intent.Driver == core.DriverCodex {
 		nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID)
 		if err != nil {
 			return nil, err
@@ -303,19 +303,22 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 }
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
+	if admission.Observed >= ports.LaunchStopped {
+		return false
+	}
 	lease := admission.LeaseSession
 	if admission.Intent.Driver == agyDriver {
 		if resume := admission.Intent.Resume; resume != nil {
-			return lease == "" && !admission.AlreadyExited && (resume.Channel == nil || !*resume.Channel) &&
+			return lease == "" && admission.Observed == ports.LaunchLive && (resume.Channel == nil || !*resume.Channel) &&
 				(admission.Channel == nil || !*admission.Channel && resume.Channel != nil)
 		}
 		return lease == "" && admission.Channel != nil && !*admission.Channel
 	}
 	if admission.Intent.Driver == piDriver {
 		// A Pi channel enrolls through its extension; it never holds a lease session.
-		return !admission.AlreadyExited && lease == ""
+		return admission.Observed == ports.LaunchLive && lease == ""
 	}
-	if admission.AlreadyExited {
+	if admission.Observed == ports.LaunchExited {
 		driver := admission.Intent.Driver
 		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&
 			(driver == core.DriverClaude || driver == core.DriverCodex)

@@ -524,7 +524,7 @@ func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing
 				Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "fast-exit-owner"}}
 			attempt := ports.LaunchAdmission{Intent: intent,
 				Runtime:      core.ProcessIncarnation{PID: 602, StartIdentity: "fast-exit-child"},
-				ObservedAtMs: 2700, Channel: &plain, AlreadyExited: true}
+				ObservedAtMs: 2700, Channel: &plain, Observed: ports.LaunchExited}
 			observe := func(repo ports.BindingRepo, expected core.Binding) (bool, error) {
 				if driver == core.DriverClaude {
 					return repo.ObserveLaunchActivity(ports.LaunchActivityObservation{Expected: expected,
@@ -624,7 +624,7 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 		repo := tx.Bindings()
 		ok, err := repo.CreateLaunchIntent(intent)
 		requireBindingChange(t, ok, err, true)
-		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, AlreadyExited: true, Channel: new(false),
+		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Observed: ports.LaunchExited, Channel: new(false),
 			Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, ObservedAtMs: 2600})
 		if err != nil || got == nil || got.Session.RuntimeState != "ended" || got.Session.ProviderSessionID != nil {
 			t.Fatalf("unconfirmed fresh exit = %+v, %v", got, err)

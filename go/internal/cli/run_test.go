@@ -288,7 +288,7 @@ func TestFreshExitPassesOnlyTheReapedDirectIncarnation(t *testing.T) {
 		t.Fatalf("recorded %d exit admissions, want only the exact child", len(store.admissions))
 	}
 	got := store.admissions[0]
-	if !got.AlreadyExited || got.Channel == nil || *got.Channel || got.LeaseSession != "" ||
+	if got.Observed != ports.LaunchExited || got.Channel == nil || *got.Channel || got.LeaseSession != "" ||
 		got.Runtime != owned || !reflect.DeepEqual(got.Intent, intent) {
 		t.Fatalf("unexpected reaped child admission: %+v", got)
 	}

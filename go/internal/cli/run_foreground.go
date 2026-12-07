@@ -480,7 +480,7 @@ func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hook
 		plain := false
 		_, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
 			Intent: intent, Runtime: owned, ObservedAtMs: uint64(wallClock{}.NowMs()),
-			Channel: &plain, AlreadyExited: true,
+			Channel: &plain, Observed: ports.LaunchExited,
 		})
 		return err
 	})
