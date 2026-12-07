@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1037,6 +1039,14 @@ run_context() (
     "$executable" whoami --context "$@" > "$output.out" 2> "$output.err"
     printf '%s\n' "$?" > "$output.status"
 )
+# Diagnostics only (#7400): the private database files as they stand after
+# each command, so a byte difference names the command it followed.
+keep_database() {
+    for suffix in "" -wal -journal; do
+        [ -e "$CONTEXT_DATABASE$suffix" ] && /bin/cp "$CONTEXT_DATABASE$suffix" "$CONTEXT_WORLD/$1.db$suffix"
+    done
+    return 0
+}
 while IFS= read -r scenario; do
     case "$scenario" in
     quit) exit 0 ;;
@@ -1044,9 +1054,13 @@ while IFS= read -r scenario; do
     *) exit 2 ;;
     esac
     run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-json" --json
+    keep_database "$scenario-1-go-json"
     run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-json" --json
+    keep_database "$scenario-2-rust-json"
     run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-human"
+    keep_database "$scenario-3-go-human"
     run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-human"
+    keep_database "$scenario-4-rust-human"
     : > "$CONTEXT_WORLD/$scenario.done"
 done
 `)
@@ -1055,7 +1069,7 @@ done
 		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "isolated-unused"),
 		"PATH="+world+":"+clitest.ToolPath, "NO_COLOR=1",
 		"TMUX=", "TMUX_PANE=", "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
-		"TMT_EXECUTABLE="+bin, "CONTEXT_WORLD="+world, "GO_CONTEXT_BIN="+bin, "RUST_CONTEXT_BIN="+native)
+		"TMT_EXECUTABLE="+bin, "CONTEXT_WORLD="+world, "CONTEXT_DATABASE="+root.Database, "GO_CONTEXT_BIN="+bin, "RUST_CONTEXT_BIN="+native)
 	enable := exec.CommandContext(ctx, bin, "extension", "hooks", "enable", "contextfixture", "--json")
 	enable.Dir, enable.Env = world, env
 	if out, err := clitest.CombinedOutput(enable); err != nil {
@@ -1182,8 +1196,17 @@ done
 			if after := observe(t); !reflect.DeepEqual(after, before) {
 				t.Errorf("PTY evidence changed: before %+v, after %+v", before, after)
 			}
-			if !reflect.DeepEqual(ptyContextDatabaseFiles(t, root.Database), dbBefore) {
+			if dbAfter := ptyContextDatabaseFiles(t, root.Database); !reflect.DeepEqual(dbAfter, dbBefore) {
 				t.Error("context command changed private SQLite bytes or file presence")
+				// The four commands share one database (#7400): say what
+				// differs and after which command it first did.
+				previous, step := dbBefore, "before the commands"
+				for _, name := range []string{"1-go-json", "2-rust-json", "3-go-human", "4-rust-human"} {
+					kept := ptyContextKeptDatabase(filepath.Join(world, scenario+"-"+name+".db"))
+					t.Logf("%s -> after %s: %s", step, name, ptyContextDatabaseDifference(t, previous, kept))
+					previous, step = kept, "after "+name
+				}
+				t.Logf("%s -> at the check: %s", step, ptyContextDatabaseDifference(t, previous, dbAfter))
 			}
 			if after := tmuxEvidence(t); !reflect.DeepEqual(after, tmuxBefore) {
 				t.Errorf("competing tmux evidence changed: before %+v, after %+v", tmuxBefore, after)
@@ -1226,6 +1249,112 @@ func ptyContextDatabaseFiles(t *testing.T, database string) map[string][]byte {
 		}
 	}
 	return files
+}
+
+// ptyContextKeptDatabase reads the copies the member script kept after one
+// command; a missing main file leaves the map empty.
+func ptyContextKeptDatabase(path string) map[string][]byte {
+	files := make(map[string][]byte)
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		if data, err := os.ReadFile(path + suffix); err == nil {
+			files[suffix] = data
+		}
+	}
+	return files
+}
+
+// ptyContextDatabaseDifference names what differs between two snapshots of
+// the database files: a file that appeared, went or changed, and for the
+// main database the tables whose rows changed. Diagnostics only.
+func ptyContextDatabaseDifference(t *testing.T, before, after map[string][]byte) string {
+	t.Helper()
+	var parts []string
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		old, had := before[suffix]
+		current, has := after[suffix]
+		name := "database" + suffix
+		switch {
+		case had && !has:
+			parts = append(parts, name+" gone")
+		case !had && has:
+			parts = append(parts, fmt.Sprintf("%s appeared (%d bytes)", name, len(current)))
+		case had && !bytes.Equal(old, current):
+			parts = append(parts, fmt.Sprintf("%s bytes changed (%d -> %d)", name, len(old), len(current)))
+		}
+	}
+	if len(parts) == 0 {
+		return "no difference"
+	}
+	oldTables, newTables := ptyContextTableDigests(t, before[""]), ptyContextTableDigests(t, after[""])
+	var tables []string
+	for name, digest := range newTables {
+		if oldTables[name] != digest {
+			tables = append(tables, name)
+		}
+	}
+	for name := range oldTables {
+		if _, ok := newTables[name]; !ok {
+			tables = append(tables, name+" (dropped)")
+		}
+	}
+	slices.Sort(tables)
+	return strings.Join(parts, "; ") + fmt.Sprintf("; tables with changed rows: %v", tables)
+}
+
+// ptyContextTableDigests hashes every table's rows in a private copy of the
+// main database bytes. An unreadable copy gives one entry that says so.
+func ptyContextTableDigests(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	digests := make(map[string]string)
+	if len(data) == 0 {
+		return digests
+	}
+	path := filepath.Join(t.TempDir(), "copy.sqlite3")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return map[string]string{"<unreadable>": err.Error()}
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+	if err != nil {
+		return map[string]string{"<unreadable>": err.Error()}
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err == nil {
+			names = append(names, name)
+		}
+	}
+	_ = rows.Close()
+	for _, name := range names {
+		content, err := db.Query(`SELECT * FROM "` + name + `" ORDER BY rowid`)
+		if err != nil {
+			content, err = db.Query(`SELECT * FROM "` + name + `"`)
+		}
+		if err != nil {
+			digests[name] = "unreadable: " + err.Error()
+			continue
+		}
+		columns, _ := content.Columns()
+		hash := sha256.New()
+		for content.Next() {
+			values := make([]any, len(columns))
+			targets := make([]any, len(columns))
+			for i := range values {
+				targets[i] = &values[i]
+			}
+			if err := content.Scan(targets...); err == nil {
+				fmt.Fprintf(hash, "%q\n", values)
+			}
+		}
+		_ = content.Close()
+		digests[name] = fmt.Sprintf("%x", hash.Sum(nil))
+	}
+	return digests
 }
 
 func checkPTYContextOutput(t *testing.T, world, scenario, mode string, tmuxID core.IdentityID) {
