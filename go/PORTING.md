@@ -7094,6 +7094,23 @@ both runtimes after receiving sync was added.
   verifier. The paired probes compare resolved paths on both sides so macOS
   /var and /private/var aliases denote the same directory. The separate
   multi-directory layout fixture checks cwd selection.
+- [ ] Struct-built `--json` reports against native's written member order
+  (go-4). A scripted comparison of the 131 Go JSON structs in the CLI with
+  the native `json!` block sharing the most keys found two differences,
+  both fixed: a retained final in `x` and `x show` (native status,
+  submittedAtMs, bodyBytes, expiresAtMs, response,
+  `exchange_command/presentation.rs` `final_document`; Go had expiresAtMs
+  before bodyBytes), pair `TestExchangeShowRetainedFinalBytesMatchNative`
+  (whole documents as text, open until green); and a partial `ls
+  --detected` (native error, status, identities, detected,
+  `binding_command/presentation.rs` :150-164), unit
+  `TestPartialDetectedListFollowsNativeMemberOrder`, no pair: a host scan
+  would have to fail alike on both arms.
+  Unaudited: 26 structs with no native `json!` block the script could match
+  (native builds them from serde structs or appends members after the
+  literal: the binding mutation documents, `x show` detail, `x ack` all,
+  `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
+  nested order below the top level of the matched ones.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
