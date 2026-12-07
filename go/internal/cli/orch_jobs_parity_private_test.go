@@ -108,6 +108,12 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 		"duplicate.json": `{"id":"duplicate","id":"duplicate"}`,
 	})
 	compareOrchParity(t, reads, results)
+
+	// Give the selector cases their own world: the preview sequence above
+	// intentionally ends with a future schema.
+	selectors := [][]string{{"<publish digest>"}, {"<check plan selectors>"}}
+	results = runOrchParitySteps(t, ctx, runtimes, selectors, false, nil)
+	compareOrchParity(t, selectors, results)
 }
 
 // readPopulatedOrchWhy mirrors native
@@ -208,28 +214,95 @@ func checkOrchPreviewFences(t *testing.T, ctx context.Context, dbPath string, ru
 	}
 	requireUnchanged("valid preview")
 
-	requireRefusal := func(code string, args ...string) string {
-		t.Helper()
-		status, body := run(args...)
-		var fault struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(body), &fault); status != 1 || err != nil || fault.Error.Code != code {
-			t.Fatalf("%v: exit %d, decode %v, want %s, body %s", args, status, err, code, body)
-		}
-		return strings.TrimSpace(body)
-	}
-	duplicate := requireRefusal("ORCH_INPUT_INVALID", "orch", "preview", "--file", "duplicate.json", "--at", at, "--json")
+	duplicate := requireOrchReadRefusal(t, run, 1, "ORCH_INPUT_INVALID", "orch", "preview", "--file", "duplicate.json", "--at", at, "--json")
 	requireUnchanged("duplicate-key refusal")
 	if _, err := db.ExecContext(ctx, `INSERT INTO _migrations(version,name,applied_at)
 		SELECT MAX(version)+1,'future','fixture' FROM _migrations`); err != nil {
 		t.Fatal(err)
 	}
-	future := requireRefusal("ORCH_STORAGE_UNAVAILABLE", "orch", "--json")
+	future := requireOrchReadRefusal(t, run, 1, "ORCH_STORAGE_UNAVAILABLE", "orch", "--json")
 	requireUnchanged("future-schema refusal")
 	return strings.Join([]string{strings.TrimSpace(preview), duplicate, future}, "\n")
+}
+
+// checkOrchPlanSelectors mirrors native
+// plan_filters_keep_competing_effects_and_uuid_selection_never_falls_back_to_names.
+func checkOrchPlanSelectors(t *testing.T, ctx context.Context, dbPath string, run func(...string) (int, string)) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	const quiet = "22222222-2222-4222-8222-222222222222"
+	const shift = "33333333-3333-4333-8333-333333333333"
+	const missing = "55555555-5555-4555-8555-555555555555"
+	for _, plan := range []struct {
+		id, name, fields string
+		priority         int
+	}{
+		{quiet, "Quiet", `{"state":"focus"}`, 1},
+		{shift, "Shift", `{"state":"awake"}`, 2},
+		{"44444444-4444-4444-8444-444444444444", shift, "{}", 3},
+		{"66666666-6666-4666-8666-666666666666", missing, "{}", 4},
+	} {
+		_, err := tx.ExecContext(ctx, `INSERT INTO orchestration_plans(id,name,revision,priority,enabled,schedule,fields)
+			VALUES(?,?,1,?,1,'{"kind":"always"}',?)`, plan.id, plan.name, plan.priority, plan.fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO orchestration_plan_targets VALUES(?,0,'{"kind":"all"}')`, plan.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	before := orchParityChangeCursor(t, ctx, db)
+	status, overview := run("orch", "--plan", "Quiet", "--at", "2023-11-14T22:13:20Z", "--json")
+	var view orchestration.OverviewView
+	if err := json.Unmarshal([]byte(overview), &view); status != 0 || err != nil ||
+		view.SelectedPlanID == nil || *view.SelectedPlanID != quiet || len(view.Members) == 0 ||
+		len(view.Timeline) != 1 || len(view.Timeline[0].PlanIDs) != 1 || view.Timeline[0].PlanIDs[0] != quiet {
+		t.Fatalf("filtered plan overview: exit %d, decode %v, body %s", status, err, overview)
+	}
+	for _, member := range view.Members {
+		state := member.Effective.State
+		if state.Value != "awake" || state.Source.PlanID == nil || *state.Source.PlanID != shift {
+			t.Fatalf("filtered plan displaced Shift's effective state for %s: %s", member.Name, overview)
+		}
+	}
+
+	status, exact := run("orch", "plan", "show", shift, "--json")
+	var plans orchestration.PlansView
+	if err := json.Unmarshal([]byte(exact), &plans); status != 0 || err != nil ||
+		len(plans.Plans) != 1 || plans.Plans[0].ID != shift || plans.Plans[0].Name != "Shift" {
+		t.Fatalf("exact plan ID with a same-spelled name: exit %d, decode %v, body %s", status, err, exact)
+	}
+	notFound := requireOrchReadRefusal(t, run, 3, "ORCH_PLAN_NOT_FOUND", "orch", "plan", "show", missing, "--json")
+	if after := orchParityChangeCursor(t, ctx, db); after != before {
+		t.Fatalf("plan reads advanced the change cursor from %d to %d", before, after)
+	}
+	return strings.Join([]string{strings.TrimSpace(overview), strings.TrimSpace(exact), notFound}, "\n")
+}
+
+func requireOrchReadRefusal(t *testing.T, run func(...string) (int, string), wantStatus int, code string, args ...string) string {
+	t.Helper()
+	status, body := run(args...)
+	var fault struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &fault); status != wantStatus || err != nil || fault.Error.Code != code {
+		t.Fatalf("%v: exit %d (want %d), decode %v, want %s, body %s", args, status, wantStatus, err, code, body)
+	}
+	return strings.TrimSpace(body)
 }
 
 func orchParityChangeCursor(t *testing.T, ctx context.Context, db *sql.DB) uint64 {

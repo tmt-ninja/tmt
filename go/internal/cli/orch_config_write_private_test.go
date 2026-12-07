@@ -231,6 +231,8 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				out = readPopulatedOrchWhy(t, ctx, root.Database, ids["Alice"], run)
 			case "<check preview fences>":
 				out = checkOrchPreviewFences(t, ctx, root.Database, run)
+			case "<check plan selectors>":
+				out = checkOrchPlanSelectors(t, ctx, root.Database, run)
 			default:
 				status, out = run(step...)
 			}

@@ -3192,6 +3192,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `preview_is_in_memory_and_bad_candidate_or_future_schema_preserves_state`:
   a valid preview changes only its projection, duplicate keys and future
   schema refuse, and each operation leaves the change cursor untouched.
+  The paired plan selector rows keep the competing plan's effective state
+  while filtering the timeline. An exact UUID wins over a same-spelled
+  name, and a missing UUID refuses without falling back to that name.
   `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into
