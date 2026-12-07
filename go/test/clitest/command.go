@@ -89,6 +89,11 @@ func guard(cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
+	if len(cmd.Args) > 1 {
+		if err := refuseHostedOnlyRow(cmd.Args[1:]); err != nil {
+			return err
+		}
+	}
 	cmd.Env = env
 	return nil
 }
@@ -102,8 +107,84 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 	if err != nil {
 		return ports.Bounded{}, err
 	}
+	if err := refuseHostedOnlyRow(spec.Args); err != nil {
+		return ports.Bounded{}, err
+	}
 	spec.Env = env
 	return (process.Runner{}).Run(ctx, spec)
+}
+
+// hostedOnlyRow names the kind of command in argv that writes provider or
+// installation state, or "" for any other. Such a row runs only in hosted CI:
+// the private roots above keep it off this account's files, but on a seat's
+// host the rule is that these commands are not run at all, and a rule that a
+// test's helper can break by being run by name does not hold by memory
+// (2026-12-07: a test run by name ended in an uninstall).
+//
+// The kinds are read from the words alone: install, uninstall and setup as
+// the first operand, except a setup that only reads (--status) and any of
+// them asked for its help; `extension install` with --skills; and the three
+// internal workers that install, refresh skills or upgrade extensions.
+//
+// What the words cannot show, and so still rests on the rule:
+//   - an extension install of a release that carries skills, without --skills;
+//   - a row a test drives in process, or types into a pane or a shell script,
+//     which never reaches this function as argv;
+//   - a row whose command follows an option's value: the first operand is the
+//     first word without a leading '-', so that value is taken for it and the
+//     row passes;
+//   - a row launched with an environment from RequireEnvironment or
+//     PaneEnvironment: they check the environment only and hand it to a
+//     runner or a pane that never shows its argv here.
+//
+// GITHUB_ACTIONS is read from the test process. A test binary that a test
+// re-executes with a private environment does not have it, so a hosted-only
+// row launched from inside such a child is refused in Actions too.
+func hostedOnlyRow(argv []string) string {
+	operands := make([]string, 0, 2)
+	skills, status, help := false, false, false
+	for _, word := range argv {
+		switch {
+		case word == "--skills" || strings.HasPrefix(word, "--skills="):
+			skills = true
+		case word == "--status":
+			status = true
+		case word == "--help" || word == "-h":
+			help = true
+		case !strings.HasPrefix(word, "-") && len(operands) < 2:
+			operands = append(operands, word)
+		}
+	}
+	if len(operands) == 0 {
+		return ""
+	}
+	switch first := operands[0]; first {
+	case "__native-install", "__native-refresh-skills", "__native-upgrade-extensions":
+		return first
+	case "install", "uninstall":
+		if !help {
+			return first
+		}
+	case "setup":
+		if !help && !status {
+			return first
+		}
+	case "extension":
+		if len(operands) == 2 && operands[1] == "install" && skills && !help {
+			return "extension install --skills"
+		}
+	}
+	return ""
+}
+
+func refuseHostedOnlyRow(argv []string) error {
+	kind := hostedOnlyRow(argv)
+	if kind == "" || os.Getenv("GITHUB_ACTIONS") == "true" {
+		return nil
+	}
+	return fmt.Errorf("Core test command %q is a hosted-only row (%s): it writes provider or installation state, "+
+		"so it runs only in GitHub Actions and is refused on this host; dispatch the workflow instead of running this test here",
+		strings.Join(argv, " "), kind)
 }
 
 // Environment refuses implicit homes and either flavor's default root. Both

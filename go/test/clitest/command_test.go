@@ -1,6 +1,7 @@
 package clitest
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func TestMain(m *testing.M) { os.Exit(RunGuarded(m, false)) }
@@ -112,4 +115,131 @@ func TestEnvironmentPinsThePrivateTmuxNamespace(t *testing.T) {
 // tmuxtestHostDefault is the host's default socket path (never contacted).
 func tmuxtestHostDefault() string {
 	return filepath.Join("/tmp", "tmux-"+strconv.Itoa(os.Getuid()), "default")
+}
+
+func TestHostedOnlyRowsAreNamedFromArgv(t *testing.T) {
+	for _, row := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"install"}, "install"},
+		{[]string{"install", "claude", "--yes"}, "install"},
+		{[]string{"--json", "install"}, "install"},
+		{[]string{"uninstall", "--yes"}, "uninstall"},
+		{[]string{"setup"}, "setup"},
+		{[]string{"setup", "claude", "--yes"}, "setup"},
+		{[]string{"extension", "install", "ops", "--skills"}, "extension install --skills"},
+		{[]string{"extension", "install", "--skills=all", "ops"}, "extension install --skills"},
+		{[]string{"__native-install", "/prefix"}, "__native-install"},
+		{[]string{"__native-refresh-skills"}, "__native-refresh-skills"},
+		{[]string{"__native-upgrade-extensions"}, "__native-upgrade-extensions"},
+		// Neighbours: they read, or write something else.
+		{nil, ""},
+		{[]string{"setup", "--status"}, ""},
+		{[]string{"setup", "claude", "--status", "--json"}, ""},
+		{[]string{"setup", "--help"}, ""},
+		{[]string{"install", "--help"}, ""},
+		{[]string{"uninstall", "-h"}, ""},
+		{[]string{"extension", "install", "ops"}, ""},
+		{[]string{"extension", "install", "--skills", "--help"}, ""},
+		{[]string{"extension", "rm", "ops", "--skills"}, ""},
+		{[]string{"extension", "upgrade", "--skills"}, ""},
+		{[]string{"driver", "install", "herdr"}, ""},
+		{[]string{"driver", "setup"}, ""},
+		{[]string{"skills", "install"}, ""},
+		{[]string{"upgrade"}, ""},
+		{[]string{"talk", "Ada", "install"}, ""},
+		{[]string{"-c", `printf ran >"$1"`, "fixture", "install"}, ""},
+	} {
+		if got := hostedOnlyRow(row.argv); got != row.want {
+			t.Errorf("hostedOnlyRow(%q) = %q, want %q", row.argv, got, row.want)
+		}
+	}
+}
+
+func TestHostedOnlyRowIsRefusedAtBothDoorsOutsideActions(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "launched")
+	// A stand-in for the CLI: /bin/sh runs the file its first operand names in
+	// this directory, which records the words it was given.
+	for _, name := range []string{"uninstall", "setup"} {
+		body := "printf '%s\\n' \"$0 $*\" >>'" + marker + "'\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"HOME=" + filepath.Join(dir, "home"), "TMT_HOME=" + filepath.Join(dir, "db"),
+		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"), "PATH=/usr/bin:/bin"}
+	doors := map[string]func(args ...string) error{
+		"Run": func(args ...string) error {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", args...)
+			cmd.Env, cmd.Dir = env, dir
+			return Run(cmd)
+		},
+		"Start": func(args ...string) error {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", args...)
+			cmd.Env, cmd.Dir = env, dir
+			if err := Start(cmd); err != nil {
+				return err
+			}
+			return cmd.Wait()
+		},
+		"Output": func(args ...string) error {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", args...)
+			cmd.Env, cmd.Dir = env, dir
+			_, err := Output(cmd)
+			return err
+		},
+		"CombinedOutput": func(args ...string) error {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", args...)
+			cmd.Env, cmd.Dir = env, dir
+			_, err := CombinedOutput(cmd)
+			return err
+		},
+		"RunSpec": func(args ...string) error {
+			out, err := RunSpec(t.Context(), ports.ProcessSpec{Path: "/bin/sh", Args: args, Dir: dir, Env: env,
+				Timeout: 5 * time.Second, MaxOut: 64})
+			if err == nil && out.ExitCode != 0 {
+				return fmt.Errorf("exit %d: %s", out.ExitCode, out.Stderr)
+			}
+			return err
+		},
+	}
+	ran := func() string {
+		body, err := os.ReadFile(marker)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	for name, door := range doors {
+		t.Run(name, func(t *testing.T) {
+			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			t.Setenv("GITHUB_ACTIONS", "")
+			err := door("uninstall", "--yes")
+			if err == nil || !strings.Contains(err.Error(), `"uninstall --yes" is a hosted-only row (uninstall)`) ||
+				!strings.Contains(err.Error(), "runs only in GitHub Actions") {
+				t.Fatalf("local uninstall: %v", err)
+			}
+			if got := ran(); got != "" {
+				t.Fatalf("the refused command ran: %q", got)
+			}
+			// A neighbour is admitted here, and the row itself in Actions.
+			if err := door("setup", "--status"); err != nil {
+				t.Fatalf("setup --status: %v", err)
+			}
+			t.Setenv("GITHUB_ACTIONS", "true")
+			if err := door("uninstall", "--yes"); err != nil {
+				t.Fatalf("hosted uninstall: %v", err)
+			}
+			if got := ran(); got != "setup --status\nuninstall --yes\n" {
+				t.Fatalf("admitted commands = %q", got)
+			}
+		})
+	}
 }
