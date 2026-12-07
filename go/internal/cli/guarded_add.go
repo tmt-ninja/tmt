@@ -170,7 +170,7 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 		result, failure := b.reuseBinding(ctx, existing, selected, target.EndpointKey(), false)
 		return result, true, true, failure
 	}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, created, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, false, true, failure
 	}
@@ -178,6 +178,7 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 		_, failure := b.recheckGuardedTmux(ctx, frozen, expect)
 		return failure
 	})
+	result.created = created && failure == nil
 	return result, false, true, failure
 }
 

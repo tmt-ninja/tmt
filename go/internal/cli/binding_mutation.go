@@ -29,6 +29,9 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
+	// createdSaved is set when --save created the named identity before the
+	// bind (native create_or_resolve in bind_with_origin).
+	createdSaved       bool
 	name               core.ValidatedName
 	id                 core.IdentityID
 	save               bool
@@ -225,9 +228,14 @@ func (b bindingCLI) bindExternalTarget(ctx context.Context, approvals host.Exter
 }
 
 func bindingSuccess(entry bindingEntry) bindingReport {
+	var created *core.Identity
+	if entry.created {
+		created = entry.identity
+	}
 	return bindingReport{
-		server: workspaceBindingServer(entry.binding),
-		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
+		created: created,
+		server:  workspaceBindingServer(entry.binding),
+		badge:   &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true, explicit: true},
 		document: struct {
 			boundIdentityDocument
 			Session bindingCallerSession `json:"session"`
@@ -435,7 +443,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
 		PaneIncarnation: pane.Incarnation,
 	}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, created, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
@@ -451,7 +459,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return b.host.PublishBindingReplacingOrphan(ctx, target, identity, selected.orphan.marker)
 		}
 	}
-	return b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+	entry, failure = b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+	entry.created = created && failure == nil
+	return entry, failure
 }
 
 // readAutomaticBinding is the first branch of native name_auto_identity.
@@ -590,16 +600,16 @@ func (recovery orphanBindingRecovery) recheck(bindings ports.BindingRepo, key co
 
 func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelection, existing bindingEntry,
 	target core.Binding,
-) (*core.Identity, core.BindingReservation, *output.Failure) {
+) (*core.Identity, core.BindingReservation, bool, *output.Failure) {
 	key := core.EndpointKey{Host: target.Server.Host, ServerID: target.Server.ID, PaneID: target.PaneID}
 	publisher, err := b.process(ctx, os.Getpid())
 	if err != nil || publisher.State != runtime.Alive || !publisher.Incarnation.Valid() {
-		return nil, core.BindingReservation{}, bindingUnverified()
+		return nil, core.BindingReservation{}, false, bindingUnverified()
 	}
 	now := b.now()
 	expires, ok := core.CheckedDeadline(now, bindingLeaseMs)
 	if !ok {
-		return nil, core.BindingReservation{}, bindingUnverified()
+		return nil, core.BindingReservation{}, false, bindingUnverified()
 	}
 	reservation := core.BindingReservation{
 		Target:      target,
@@ -613,6 +623,7 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		reservation.ExpectedBindingID = &selected.orphan.marker.BindingID
 	}
 	var identity *core.Identity
+	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
 		if selected.orphan != nil {
 			if err := selected.orphan.recheck(tx.Bindings(), key); err != nil {
@@ -634,6 +645,7 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 			return bindingUnverified()
 		}
 		identity = current.identity
+		created = identity == nil
 		if identity == nil {
 			identity, err = insertBindingIdentity(tx, selected, now)
 			if err != nil {
@@ -670,9 +682,9 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		return nil
 	})
 	if err != nil {
-		return nil, core.BindingReservation{}, bindingRejected(err)
+		return nil, core.BindingReservation{}, false, bindingRejected(err)
 	}
-	return identity, reservation, nil
+	return identity, reservation, created || selected.createdSaved, nil
 }
 
 // reconcilePriorBinding mirrors native reconcile_before_bind. Only
@@ -785,6 +797,7 @@ func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection
 			}
 			var err error
 			now := b.now()
+			selection.createdSaved = current.identity == nil
 			if current.identity == nil {
 				saved, err = insertBindingIdentity(tx, selection, now)
 			} else {

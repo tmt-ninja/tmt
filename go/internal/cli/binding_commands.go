@@ -20,7 +20,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -237,6 +239,9 @@ type bindingReport struct {
 	badge    *paneBadgeUpdate
 	document any
 	render   func(io.Writer) error
+	// created names the identity this bind created, for native's outcome
+	// hint (binding_command.rs reminder).
+	created *core.Identity
 }
 
 func (r bindingReport) JSON() any                  { return r.document }
@@ -321,6 +326,9 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 		}
 	}
 	status := publish(stdout, stderr, report, asJSON)
+	if bound, ok := report.(bindingReport); ok && status == 0 && !asJSON {
+		writeCreatedIdentityHint(stderr, bound.created)
+	}
 	if status != 0 {
 		if listed, ok := report.(bindingListReport); ok && listed.failure != nil && !asJSON {
 			_ = (styledFailure{listed.failure}).Human(stderr)
@@ -516,6 +524,8 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
+	// created is native BindResult.created: this bind created the identity.
+	created bool
 }
 
 func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {
@@ -562,4 +572,21 @@ func (b bindingCLI) clearMarker(ctx context.Context, binding core.Binding, ident
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return b.host.ClearBinding(cleanup, binding, identity)
+}
+
+// writeCreatedIdentityHint is native skill_reminder::present for a bind that
+// created its identity (Outcome::TemporaryIdentityCreated and
+// SavedIdentityCreated): one optional hint, never in JSON or with
+// TMT_HINTS=off, and a failed write is ignored.
+func writeCreatedIdentityHint(stderr io.Writer, created *core.Identity) {
+	if created == nil || strings.EqualFold(os.Getenv("TMT_HINTS"), "off") {
+		return
+	}
+	name := core.CommandWord(string(created.Name))
+	hint := "receive work for this saved identity with " + flavor.Binary + " x listen --identity=" + name
+	if created.Lifetime == core.LifetimeTemporary {
+		hint = "this temporary identity ends with its pane; keep it with " + flavor.Binary + " identity create -- " + name +
+			"; use -s when binding"
+	}
+	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
 }

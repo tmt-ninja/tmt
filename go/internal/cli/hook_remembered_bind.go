@@ -100,7 +100,7 @@ func (b bindingCLI) bindRememberedPane(ctx context.Context, root home.Root, clai
 	existing := bindingEntry{identity: &candidate.Identity}
 	target := core.Binding{ID: core.BindingID(talkUUID()), Server: claim.server, PaneID: claim.pane.PaneID,
 		PanePID: claim.process.PID, PaneIncarnation: &claim.process.StartIdentity}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, _, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return nil
 	}
