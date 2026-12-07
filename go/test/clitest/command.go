@@ -126,12 +126,14 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 //   - install, uninstall, setup and upgrade (or update) as the first operand,
 //     except a setup that only reads (--status);
 //   - `extension rm` (or uninstall), which removes the skill links the
-//     extension owns; `extension upgrade` (or update), which settles them
-//     again; and `extension install` with --skills. Without --skills it
-//     passes: native settles skills with the Skip intent, which lists the
-//     release's skills and returns before it finds any provider root
-//     (tmt-cli extension_install_command/skills.rs settle_publication), and
-//     Go only prints the hint to publish them;
+//     extension owns; `extension upgrade`, which settles them again (and
+//     `extension update`, were it accepted: only the top-level command has
+//     that alias); and `extension install` with --skills. Without --skills it
+//     passes, by the reads cited rather than by proof: native settles skills
+//     with the Skip intent, which lists the release's skills and returns
+//     before it finds any provider root (tmt-cli
+//     extension_install_command/skills.rs settle_publication; what follows
+//     reads TMT's own home only), and Go only prints the hint to publish them;
 //   - the internal workers that install, refresh skills or upgrade extensions;
 //   - the skill writers of the API, `api skills.install` and
 //     `api skills.remove` (`api skills.list` only reads). Neither CLI has a
