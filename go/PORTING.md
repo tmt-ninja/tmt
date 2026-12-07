@@ -6055,3 +6055,53 @@ both runtimes after receiving sync was added.
   - Claimed for this item, by tmt-go-lead's assignment (2026-12-06): `internal/adapters/drivers/codex` (`driver.go` launchCommand, `hooks.go` hook table writer) together with `hook_launch.go`'s call to PrepareManagedLaunch.
   - Fixed: a fresh managed Codex launch put `--add-dir <root>` before `--no-daemon`. launchCommand added `--no-daemon` for a fresh launch, so PrepareManagedLaunch only inserted the root. Now only an exact resume carries `--no-daemon` from the driver (native `CodexRuntime::resume`), and native `prepare_managed_launch` order is kept. The invocation hook table writes Core's entries in native insertion order (`hook_protocol::flat_command_entry`: type, command, timeout; added events after the caller's, in the order Core adds them). `TestFreshManagedCodexArgvMatchesNative` pairs the full fresh managed argv; `TestPlainDriverLaunchArguments` checks the driver and managed steps.
   - A caller's own `-c hooks` tables keep their source event and key order, like native's toml_edit decode with serde_json preserve_order (`digest/settings.rs::launch_settings`): `toml_order.go` reads the key order from the TOML source and orders the decoded values. `TestCallerHookTablesKeepSourceOrder` checks native's override bytes, and the pair's "caller hooks out of sorted order" row compares the whole argv against native.
+
+## Sweep findings (2026-12-07)
+
+From the full-sweep inventory on #6938 (go-5, static read of base `dea4487b03`;
+comments 7475268989, 7475269447 and 7475270071). Each row is open until a
+paired row or a port closes it.
+
+- [ ] Herdr-driver hint cadence (go-2). Native `adapters/src/hint_cadence.rs:20`
+  `due_today` records in `hints.json` when an optional hint was last shown, and
+  its only caller, `cli/src/skill_reminder.rs:174-187`, shows the herdr-driver
+  hint at most once a day for each place. Neither `hints.json` nor
+  `herdr-driver` occurs in `go/`, and `skill-reminder.e2e.test.ts` has no case
+  on Go.
+- [ ] JavaScript number rules for editable JSON (go-5). Native
+  `adapters/src/json_document.rs:6` `parse` normalises every number the way
+  `JSON.parse` and `JSON.stringify` do (whole values become integers,
+  non-finite values become null) for the config document
+  (`config/document.rs:151`, `:321`, `:411`), workspace generations and wire
+  (`workspace/generations.rs:62`, `workspace/wire.rs:99`, `:137`, `:243`,
+  `workspace/capture.rs:67`) and tmux metadata and discovery. Go uses plain
+  `json.Unmarshal` (`adapters/config/files.go:346`). First step: a paired row
+  with large, exponent, overflow and non-finite numbers through a config and a
+  workspace document; the native arm decides whether the bytes differ.
+- [ ] Driver address colour (go-5). Native `cli/src/driver_style.rs:7` `token`
+  maps a driver descriptor's hue to a style role (magenta review, cyan link,
+  amber waiting, green working, neutral dimmed) for human output. No hue to
+  role mapping exists in `go/internal/cli`. Port with a clistyle unit against
+  native's mapping and one paired human row.
+- Thin coverage, found by counting native-paired tests per module (each needs
+  pairs, not a port):
+  - [ ] `tmt answer`: native `cli/src/answer_command.rs:61` `answer_failure`
+    and `core/src/request/inbox.rs:57-58` (`ANSWER_NOT_WAITING`,
+    `ANSWER_AMBIGUOUS`) and the `--request` selection rest on one TypeScript
+    case (`test/native/answer.test.ts`); no paired Go test.
+  - [ ] Digest summary text: no paired test cites
+    `adapters/src/digest/summary.rs:5` `wake_step`.
+  - [ ] Digest API: no pair found for `digest.policy.set`, `digest.policy.clear`
+    (`adapters/src/api/digest.rs:189`), `digest.policy.show`,
+    `digest.stats.show` (`:216`) or `digest.checklist.history` (`:262`).
+  - [ ] Install progress screen: `cli/src/native_progress.rs:182` frames are
+    covered by Go-only tests (`cli/extension_upgrade_parent_test.go`); only the
+    plan is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`).
+  - [ ] `adapters/src/native_install/artifact.rs:36`: only archive validation
+    is paired (`TestLocalExtensionArchiveMatchesNativeValidation`); download
+    and checksum paths rest on the install TypeScript rows.
+- Not ports: `adapters/src/repository_remote.rs` and
+  `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
+  (native dead code, reported to Core by the lead);
+  `tmt-invoke/src/line_channel.rs` serves only the Colab, Ops, Remote and
+  Digest companions and stays out of scope.
