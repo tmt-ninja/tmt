@@ -1980,7 +1980,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   behavior has Go proof instead: :1075 (no database descriptor held by an
   admitted run, before or while suspended) maps to
   `TestRunSuspendedHoldsNoStorageMatchesNative` (Linux, both arms); :1138
-  maps to go-3's structural-observe Ctrl-Z-at-start pair. Test-technique
+  maps to go-3's CLI-27 units `TestStoppedLaunchKeepsExactOwnershipAsUnknown`
+  (storage, record_stopped_launch's row against native's admission tests)
+  and `TestStoppedObservationAdmitsOnlyTheExactStoppedChild` (cli, a Stopped
+  observation through the new dispatch); a Ctrl-Z pair would race native's
+  single observation. Test-technique
   note for the final review (lead 12-07), not a behavior divergence.
 
 ## go-3 (cli, output)
