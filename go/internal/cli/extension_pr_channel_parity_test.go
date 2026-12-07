@@ -3,10 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -133,8 +135,30 @@ func TestExtensionPRChannelRefusalWithoutCredentials(t *testing.T) {
 			if got != arm.upgrade || status != 1 {
 				t.Errorf("upgrade refusal = %+v, exit %d, want %+v, exit 1: %s", got, status, arm.upgrade, raw)
 			}
-			if !reflect.DeepEqual(before, snapshotInstallFixture(t, prefix)) {
-				t.Error("the refused upgrade changed its prefix")
+			// Go refuses before it touches the prefix. Native inspects the
+			// installation first, under its installation lock, and leaves
+			// that lock file behind: nothing else may differ on either arm.
+			after := snapshotInstallFixture(t, prefix)
+			var changed []string
+			for path, entry := range after {
+				if previous, existed := before[path]; !existed {
+					changed = append(changed, fmt.Sprintf("added %s mode %v body %q", strings.TrimPrefix(path, prefix), entry.mode, entry.body))
+				} else if !reflect.DeepEqual(previous, entry) {
+					changed = append(changed, "changed "+strings.TrimPrefix(path, prefix))
+				}
+			}
+			for path := range before {
+				if _, kept := after[path]; !kept {
+					changed = append(changed, "removed "+strings.TrimPrefix(path, prefix))
+				}
+			}
+			slices.Sort(changed)
+			var want []string
+			if arm.native {
+				want = []string{fmt.Sprintf("added /lib/tmt-ops/install.lock mode %v body %q", fs.FileMode(0600), "")}
+			}
+			if !slices.Equal(changed, want) {
+				t.Errorf("the refused upgrade changed its prefix: %q, want %q", changed, want)
 			}
 
 			// Go refuses before any network use. Native's order is recorded,

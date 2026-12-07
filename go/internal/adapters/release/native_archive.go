@@ -270,7 +270,7 @@ func PrefetchExtensionArchives(ctx context.Context, acquire ExtensionArchiveAcqu
 	for worker := range count {
 		workers.Go(func() {
 			for i := worker; i < len(requests); i += count {
-				results[i] = prefetchExtensionArchive(ctx, acquire, requests[i])
+				results[i] = prefetchExtensionArchive(ctx, acquire, requests[i], nil)
 			}
 		})
 	}
@@ -283,7 +283,43 @@ func PrefetchExtensionArchives(ctx context.Context, acquire ExtensionArchiveAcqu
 	return results
 }
 
-func prefetchExtensionArchive(ctx context.Context, acquire ExtensionArchiveAcquirer, request ExtensionArchiveRequest) PrefetchedExtensionArchive {
+// PrefetchExtensionArchivesEach downloads every request at once, one too, with
+// at most four workers, and hands each result to ready on the caller's
+// goroutine as soon as its own download ends (native prefetch_releases_each).
+// observe is called from the download goroutines while the caller may be
+// inside ready, so it must be safe for concurrent use.
+func PrefetchExtensionArchivesEach(ctx context.Context, acquire ExtensionArchiveAcquirer, requests []ExtensionArchiveRequest,
+	observe func(int, NativeProgress), ready func(int, PrefetchedExtensionArchive)) {
+	type result struct {
+		index   int
+		archive PrefetchedExtensionArchive
+	}
+	// Buffered: a finished download never waits for the caller's activation.
+	results := make(chan result, len(requests))
+	var workers sync.WaitGroup
+	count := min(len(requests), 4)
+	for worker := range count {
+		workers.Go(func() {
+			for i := worker; i < len(requests); i += count {
+				var progress func(NativeProgress)
+				if observe != nil {
+					progress = func(event NativeProgress) { observe(i, event) }
+				}
+				results <- result{i, prefetchExtensionArchive(ctx, acquire, requests[i], progress)}
+			}
+		})
+	}
+	go func() {
+		workers.Wait()
+		close(results)
+	}()
+	for done := range results {
+		ready(done.index, done.archive)
+	}
+}
+
+func prefetchExtensionArchive(ctx context.Context, acquire ExtensionArchiveAcquirer, request ExtensionArchiveRequest,
+	observe func(NativeProgress)) PrefetchedExtensionArchive {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -291,7 +327,7 @@ func prefetchExtensionArchive(ctx context.Context, acquire ExtensionArchiveAcqui
 	}
 	var manifest, archive []byte
 	var accepted NativeReleaseEvidence
-	evidence, err := acquire(ctx, request.Product, request.Channel, request.Version, request.Target, nil, ExtensionArchiveChecks{
+	evidence, err := acquire(ctx, request.Product, request.Channel, request.Version, request.Target, observe, ExtensionArchiveChecks{
 		Verify: func(evidence NativeReleaseEvidence, descriptor, payload []byte) error {
 			if accepted.ReleaseID != 0 || evidence.ReleaseID == 0 ||
 				len(descriptor) == 0 || len(descriptor) > nativeManifestLimit ||

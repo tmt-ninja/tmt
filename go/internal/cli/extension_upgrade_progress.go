@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
@@ -44,6 +45,48 @@ type extensionProgressSender struct {
 	disabled     bool
 	lastDownload time.Time
 	pending      *extensionProgressEvent
+	// A block that showed a line and no final one is still open.
+	started, finished bool
+}
+
+// filtered drops the replay of a download that was already shown while it
+// ran ahead of the activation (complete.rs Run::apply, `streamed`).
+func (s *extensionProgressSender) filtered(streamed bool) func(release.NativeProgress) {
+	if s == nil || s.output == nil {
+		return nil
+	}
+	return func(progress release.NativeProgress) {
+		if streamed && (progress.Kind == "selected" || progress.Kind == "download" || progress.Kind == "downloaded") {
+			return
+		}
+		s.observe(progress)
+	}
+}
+
+// closeOpen sends a stopped line for a block left open (complete.rs close).
+func (s *extensionProgressSender) closeOpen() {
+	if s.started && !s.finished {
+		s.settle(true, false)
+	}
+}
+
+// lockedProgressWriter serializes whole progress lines: downloads report
+// from their own goroutines while an activation reports from the caller's.
+type lockedProgressWriter struct {
+	mu     sync.Mutex
+	output io.Writer
+}
+
+func (w *lockedProgressWriter) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.output.Write(data)
+	if err == nil && n == len(data) {
+		if flusher, ok := w.output.(interface{ Flush() error }); ok {
+			err = flusher.Flush()
+		}
+	}
+	return n, err
 }
 
 func (s *extensionProgressSender) observe(progress release.NativeProgress) {
@@ -92,6 +135,8 @@ func (s *extensionProgressSender) flushDownload() {
 }
 
 func (s *extensionProgressSender) send(event extensionProgressEvent) {
+	s.started = true
+	s.finished = s.finished || event.Kind == "settled" || event.Kind == "failed"
 	if s.output == nil || s.disabled {
 		return
 	}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -380,71 +381,303 @@ func equalCompleteScopeFields(a, b map[string]any, fields ...string) bool {
 	return true
 }
 
-// applyCompleteProductOffers settles the missing/skill offer part of
-// complete.rs::apply_with, after whole-plan approval and revalidation.
-// The complete worker will own ordering relative to providers and installed upgrades.
-func (app application) applyCompleteProductOffers(ctx context.Context, root home.Root, userHome, prefix string,
-	plan *completeExtensionUpgradePlan, progress io.Writer) ([]orderedCompleteObject, bool, error) {
-	if flavor.Trial {
-		return nil, false, install.ErrTrialInstallation
-	}
-	offers := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
-		"product", "action", "version", "channel", "status", "selected", "message", "hint")
-	interrupted := false
-	for i, row := range offers {
-		if row.get("status") != "pending" {
-			continue
-		}
-		if row.get("selected") != true {
-			row.requireConsent()
-			continue
-		}
-		product := row.get("product").(string)
-		interrupted = interrupted || ctx.Err() != nil
-		if interrupted {
-			offers[i] = skippedCompleteProduct(product, "Upgrade interrupted; no later item was changed.")
-			continue
-		}
-		if product == "colab" && install.ReadExtensionInstallation(prefix, "remote", Version).Version == nil {
-			offers[i] = skippedCompleteProduct(product, "Remote is not ready; Colab needs Remote.")
-			continue
-		}
-		installed := install.ReadExtensionInstallation(prefix, product, Version)
-		version := row.get("version").(string)
-		fresh := row.get("action") == "install"
-		if fresh && !installed.Missing || !fresh && (installed.Version == nil || *installed.Version != version || installed.Pinned != nil) {
-			row.set("status", "failed")
-			offers[i] = row.set("message", "Installation changed after approval; run tmt upgrade again.")
-			continue
-		}
+// completeApplyItem is complete.rs Item: an installed product to upgrade or
+// an approved missing row.
+type completeApplyItem struct {
+	product string
+	upgrade *extensionUpgradePlanPending
+	offer   orderedCompleteObject
+}
 
-		sender := extensionProgressSender{output: progress, product: product}
-		var observe func(release.NativeProgress)
-		if progress != nil {
-			observe = sender.observe
+// changes: whether applying this item may change its product.
+func (item completeApplyItem) changes() bool {
+	return item.upgrade != nil || item.offer.get("status") == "pending" && item.offer.get("selected") == true
+}
+
+// completeApplyRun is complete.rs Run: every item settles into its own row,
+// an item waits only for a dependency in the same plan (Colab for Remote),
+// and the one deferred Remote restart runs after every item.
+type completeApplyRun struct {
+	app              application
+	ctx              context.Context
+	cancel           context.CancelFunc
+	root             home.Root
+	userHome, prefix string
+	items            []completeApplyItem
+	rows             []orderedCompleteObject
+	settled          []bool
+	held             []int
+	prefetched       map[int]prefetchedExtensionUpgrade
+	senders          []*extensionProgressSender
+	interrupted      bool
+	// The per-item effects, as complete.rs Steps: tests replace the network
+	// and the activation.
+	prefetch func(item completeApplyItem) (release.ExtensionArchiveRequest, *install.ExtensionUpgradePredecessor, bool)
+	download func(requests []release.ExtensionArchiveRequest, observe func(int, release.NativeProgress),
+		ready func(int, release.PrefetchedExtensionArchive))
+	upgrade func(row extensionUpgradePlanPending, cached prefetchedExtensionUpgrade, buffered bool,
+		sender *extensionProgressSender, observe func(release.NativeProgress), deferred *func() string) (extensionUpgradeApplyRow, func(), error)
+	install func(product, version string, fresh bool, installed install.ExtensionInstallation,
+		cached prefetchedExtensionUpgrade, buffered bool, observe func(release.NativeProgress)) (map[string]any, bool, bool, error)
+
+	restart       func() string
+	remote        extensionUpgradeApplyRow
+	remoteRow     int
+	remoteFailure *extensionUpgradePlanError
+	settleRemote  func()
+}
+
+func (app application) newCompleteApplyRun(ctx context.Context, cancel context.CancelFunc, root home.Root, userHome, prefix string,
+	plan *completeExtensionUpgradePlan, progress io.Writer) *completeApplyRun {
+	run := &completeApplyRun{app: app, ctx: ctx, cancel: cancel, root: root, userHome: userHome, prefix: prefix}
+	// The download each item can take ahead of its activation (complete.rs
+	// Item::prefetch): an installed product still at its approved version,
+	// or a selected install of a product that is still missing.
+	run.prefetch = func(item completeApplyItem) (release.ExtensionArchiveRequest, *install.ExtensionUpgradePredecessor, bool) {
+		if item.upgrade != nil {
+			request, predecessor := install.InspectExtensionUpgradePrefetch(prefix, item.product, item.upgrade.Version, item.upgrade.Selected)
+			return request, predecessor, predecessor != nil
 		}
-		details, changed, warning, err := app.applyCompleteProductOffer(ctx, root, userHome, prefix, product, version, fresh, installed, observe)
-		sender.settle(err != nil, warning)
-		if err != nil {
-			interrupted = errors.Is(err, context.Canceled) || ctx.Err() != nil
-			offers[i] = orderedCompleteObject{
-				{"product", product}, {"status", "failed"},
-				{"error", completeProductApplyError(err, fresh)},
-				{"interrupted", interrupted},
-			}
-			continue
+		target, supported := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+		version, _ := item.offer.get("version").(string)
+		if flavor.Trial || !supported || !item.changes() || item.offer.get("action") != "install" ||
+			!install.ReadExtensionInstallation(prefix, item.product, Version).Missing {
+			return release.ExtensionArchiveRequest{}, nil, false
 		}
-		status := "unchanged"
-		if changed {
-			status = "changed"
-		}
-		row.set("status", status)
-		offers[i] = row.set("details", orderedCompleteInstallDetails(details))
+		return release.ExtensionArchiveRequest{Product: item.product, Version: version, Target: target, Channel: release.NativeAlpha}, nil, true
 	}
-	return offers, interrupted || ctx.Err() != nil, nil
+	run.download = func(requests []release.ExtensionArchiveRequest, observe func(int, release.NativeProgress),
+		ready func(int, release.PrefetchedExtensionArchive)) {
+		release.PrefetchExtensionArchivesEach(ctx, app.publishedExtensionAcquirer(), requests, observe, ready)
+	}
+	run.upgrade = func(row extensionUpgradePlanPending, cached prefetchedExtensionUpgrade, buffered bool,
+		sender *extensionProgressSender, observe func(release.NativeProgress), deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
+		return app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, sender, observe, deferred)
+	}
+	run.install = func(product, version string, fresh bool, installed install.ExtensionInstallation,
+		cached prefetchedExtensionUpgrade, buffered bool, observe func(release.NativeProgress)) (map[string]any, bool, bool, error) {
+		acquire := app.publishedExtensionAcquirer()
+		if buffered {
+			if cached.archive.Err != nil {
+				return nil, false, false, cached.archive.Err
+			}
+			acquire = cached.archive.Acquire
+		}
+		return app.applyCompleteProductOffer(ctx, root, userHome, prefix, product, version, fresh, installed, acquire, observe)
+	}
+	for i := range plan.installed.Pending {
+		run.items = append(run.items, completeApplyItem{product: plan.installed.Pending[i].Product, upgrade: &plan.installed.Pending[i]})
+	}
+	for _, offer := range orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
+		"product", "action", "version", "channel", "status", "selected", "message", "hint") {
+		product, _ := offer.get("product").(string)
+		run.items = append(run.items, completeApplyItem{product: product, offer: offer})
+	}
+	run.rows = make([]orderedCompleteObject, len(run.items))
+	run.settled = make([]bool, len(run.items))
+	run.prefetched = make(map[int]prefetchedExtensionUpgrade)
+	var output io.Writer
+	if progress != nil {
+		output = &lockedProgressWriter{output: progress}
+	}
+	for _, item := range run.items {
+		run.senders = append(run.senders, &extensionProgressSender{output: output, product: item.product})
+	}
+	return run
+}
+
+// ready applies an item now, or holds it while a dependency in this plan is
+// unsettled, then applies every held item that no longer waits.
+func (r *completeApplyRun) ready(index int) {
+	if r.waits(index) {
+		r.held = append(r.held, index)
+		return
+	}
+	r.apply(index)
+	for {
+		position := slices.IndexFunc(r.held, func(held int) bool { return !r.waits(held) })
+		if position < 0 {
+			return
+		}
+		held := r.held[position]
+		r.held = slices.Delete(r.held, position, position+1)
+		r.apply(held)
+	}
+}
+
+func (r *completeApplyRun) waits(index int) bool {
+	if r.items[index].product != "colab" {
+		return false
+	}
+	for other, item := range r.items {
+		if item.product == "remote" && item.changes() && !r.settled[other] {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *completeApplyRun) apply(index int) {
+	if item := r.items[index]; item.upgrade != nil {
+		r.rows[index] = r.applyUpgrade(index, *item.upgrade)
+	} else {
+		r.rows[index] = r.applyOffer(index, item.offer)
+	}
+	// A block that showed a download but ended without a final line closes
+	// as stopped, unless its line is held for the restart.
+	if status := r.rows[index].get("status"); status != "changed" && status != "unchanged" &&
+		(r.settleRemote == nil || r.remoteRow != index) {
+		r.senders[index].closeOpen()
+	}
+	r.settled[index] = true
+}
+
+func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPending) orderedCompleteObject {
+	// An interrupt inside an earlier installer stops this item too
+	// (complete.rs Run::apply: `self.interrupted |= checkpoint()`).
+	r.interrupted = r.interrupted || r.ctx.Err() != nil
+	if r.interrupted {
+		return skippedCompleteProduct(row.Product, "Upgrade interrupted; no later item was changed.")
+	}
+	cached, buffered := r.prefetched[index]
+	delete(r.prefetched, index)
+	var deferred func() string
+	// A download shown while it ran is not replayed by the activation
+	// (complete.rs Run::apply, `streamed`): the step gets a filtered observer.
+	sender := r.senders[index]
+	applied, settle, err := r.upgrade(row, cached, buffered, sender, sender.filtered(buffered), &deferred)
+	if deferred != nil {
+		r.restart, r.remote, r.remoteRow, r.settleRemote = deferred, applied, index, settle
+	}
+	if err == nil {
+		return completeInstalledUpgradeOutcome(applied)
+	}
+	r.interrupted = errors.Is(err, context.Canceled)
+	failure := applied.Error
+	var conflict *install.LocalExtensionSlotConflict
+	if errors.As(err, &conflict) && install.FrozenExtensionPredecessorChanged(r.prefix, row.Product, row.Version) {
+		failure = extensionUpgradeApplyError(row.Product, install.ErrExtensionUpgradePlanChanged, "")
+	}
+	if r.interrupted {
+		r.cancel()
+		failure.Message = "Extension update interrupted before activation. Inspect with: tmt extension ls"
+	}
+	if deferred != nil {
+		r.remoteFailure = failure
+	}
+	return orderedCompleteObject{
+		{"product", row.Product}, {"status", applied.Status}, {"error", failure}, {"interrupted", r.interrupted},
+	}
+}
+
+func (r *completeApplyRun) applyOffer(index int, row orderedCompleteObject) orderedCompleteObject {
+	if row.get("status") != "pending" {
+		return row
+	}
+	if row.get("selected") != true {
+		row.requireConsent()
+		return row
+	}
+	product := row.get("product").(string)
+	r.interrupted = r.interrupted || r.ctx.Err() != nil
+	if r.interrupted {
+		return skippedCompleteProduct(product, "Upgrade interrupted; no later item was changed.")
+	}
+	if product == "colab" && install.ReadExtensionInstallation(r.prefix, "remote", Version).Version == nil {
+		return skippedCompleteProduct(product, "Remote is not ready; Colab needs Remote.")
+	}
+	installed := install.ReadExtensionInstallation(r.prefix, product, Version)
+	version := row.get("version").(string)
+	fresh := row.get("action") == "install"
+	if fresh && !installed.Missing || !fresh && (installed.Version == nil || *installed.Version != version || installed.Pinned != nil) {
+		row.set("status", "failed")
+		return row.set("message", "Installation changed after approval; run tmt upgrade again.")
+	}
+
+	sender := r.senders[index]
+	cached, buffered := r.prefetched[index]
+	delete(r.prefetched, index)
+	details, changed, warning, err := r.install(product, version, fresh, installed, cached, buffered, sender.filtered(buffered))
+	sender.settle(err != nil, warning)
+	if err != nil {
+		r.interrupted = errors.Is(err, context.Canceled) || r.ctx.Err() != nil
+		return orderedCompleteObject{
+			{"product", product}, {"status", "failed"},
+			{"error", completeProductApplyError(err, fresh)},
+			{"interrupted", r.interrupted},
+		}
+	}
+	status := "unchanged"
+	if changed {
+		status = "changed"
+	}
+	row.set("status", status)
+	return row.set("details", orderedCompleteInstallDetails(details))
+}
+
+// settle downloads every item it can at once and activates each one, on this
+// goroutine, as soon as its own download is ready, subject to the hold; what
+// has no download follows in plan order; then the deferred restart runs.
+func (r *completeApplyRun) settle() {
+	var requests []release.ExtensionArchiveRequest
+	var requested []int
+	predecessors := make(map[int]*install.ExtensionUpgradePredecessor)
+	if !r.interrupted && r.ctx.Err() == nil {
+		for index, item := range r.items {
+			if request, predecessor, ok := r.prefetch(item); ok {
+				requests, requested = append(requests, request), append(requested, index)
+				predecessors[index] = predecessor
+			}
+		}
+	}
+	if len(requests) != 0 {
+		r.download(requests, func(request int, progress release.NativeProgress) {
+			r.senders[requested[request]].observe(progress)
+		}, func(request int, archive release.PrefetchedExtensionArchive) {
+			index := requested[request]
+			r.prefetched[index] = prefetchedExtensionUpgrade{archive: archive, predecessor: predecessors[index]}
+			r.ready(index)
+		})
+	}
+	for index := range r.items {
+		if !r.settled[index] && !slices.Contains(r.held, index) {
+			r.ready(index)
+		}
+	}
+	for len(r.held) != 0 {
+		held := r.held[len(r.held)-1]
+		r.held = r.held[:len(r.held)-1]
+		r.apply(held)
+	}
+	r.runRestart()
+}
+
+// runRestart runs the one deferred Remote restart, also when a later item
+// failed or was interrupted, and reports its hint on the Remote row; Remote's
+// final progress line follows it.
+func (r *completeApplyRun) runRestart() {
+	if r.restart == nil {
+		return
+	}
+	if hint := r.restart(); hint != "" {
+		if r.remoteFailure != nil {
+			r.remoteFailure.Suggestion = appendRemoteRestartHint(r.remoteFailure.Suggestion, hint)
+		} else if r.remote.Details != nil {
+			r.remote.Details.restartHint = hint
+			r.rows[r.remoteRow] = completeInstalledUpgradeOutcome(r.remote)
+		}
+	}
+	if r.settleRemote != nil {
+		r.settleRemote()
+	}
 }
 
 func completeProductApplyError(err error, fresh bool) extensionUpgradePlanError {
+	// Native failure() names one exact repair command for a release that
+	// fails verification, in a whole plan's rows too.
+	if repair := extensionRepairRequired(err); repair != nil {
+		return extensionUpgradePlanError{Code: repair.Code, Message: repair.Message}
+	}
 	failure := extensionUpgradePlanError{Code: "EXTENSION_INSTALLATION_INVALID"}
 	if fresh {
 		failure.Code = "EXTENSION_INSTALL_FAILED"
@@ -466,11 +699,12 @@ func skippedCompleteProduct(product, message string) orderedCompleteObject {
 }
 
 func (app application) applyCompleteProductOffer(ctx context.Context, root home.Root, userHome, prefix, product, version string,
-	fresh bool, installed install.ExtensionInstallation, observe func(release.NativeProgress)) (map[string]any, bool, bool, error) {
+	fresh bool, installed install.ExtensionInstallation, acquire release.ExtensionArchiveAcquirer,
+	observe func(release.NativeProgress)) (map[string]any, bool, bool, error) {
 	selected := installed.SelectedRelease()
 	if fresh {
 		var err error
-		selected, err = install.InstallApprovedMissingExtension(ctx, product, prefix, version, Version, app.publishedExtensionAcquirer(), observe)
+		selected, err = install.InstallApprovedMissingExtension(ctx, product, prefix, version, Version, acquire, observe)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -596,45 +830,13 @@ func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, ro
 	if interrupted {
 		cancel()
 	}
-	prefetched := app.prefetchExtensionUpgrades(ctx, prefix, plan.installed.Pending)
-	for _, row := range plan.installed.Pending {
-		if ctx.Err() != nil {
-			products = append(products, skippedCompleteProduct(row.Product, "Upgrade interrupted; no later item was changed."))
-			continue
-		}
-		cached, buffered := prefetched[row.Product]
-		delete(prefetched, row.Product)
-		applied, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress)
-		var outcome orderedCompleteObject
-		if err != nil {
-			interrupted = errors.Is(err, context.Canceled)
-			failure := applied.Error
-			var conflict *install.LocalExtensionSlotConflict
-			if errors.As(err, &conflict) && install.FrozenExtensionPredecessorChanged(prefix, row.Product, row.Version) {
-				failure = extensionUpgradeApplyError(row.Product, install.ErrExtensionUpgradePlanChanged, "")
-			}
-			if interrupted {
-				cancel()
-				if errors.Is(err, context.Canceled) {
-					failure.Message = "Extension update interrupted before activation. Inspect with: tmt extension ls"
-				}
-			}
-			outcome = orderedCompleteObject{
-				{"product", row.Product}, {"status", applied.Status}, {"error", failure}, {"interrupted", interrupted},
-			}
-		} else {
-			outcome = completeInstalledUpgradeOutcome(applied)
-		}
-		products = append(products, outcome)
-	}
-	missing, interrupted, err := app.applyCompleteProductOffers(ctx, root, userHome, prefix, plan, progress)
-	if err != nil {
-		return completeExtensionApplyResult{}, err
-	}
-	for _, row := range missing {
+	run := app.newCompleteApplyRun(ctx, cancel, root, userHome, prefix, plan, progress)
+	run.interrupted = interrupted
+	run.settle()
+	for _, row := range run.rows {
 		products = append(products, row)
 	}
-	return completeExtensionApplyResult{Products: products, Providers: providers, Interrupted: interrupted}, nil
+	return completeExtensionApplyResult{Products: products, Providers: providers, Interrupted: run.interrupted || ctx.Err() != nil}, nil
 }
 
 func completeInstalledUpgradeOutcome(applied extensionUpgradeApplyRow) orderedCompleteObject {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -689,9 +690,13 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 		{name: "declined", offers: strings.Replace(ops, `"selected":true`, `"selected":false`, 1), first: "consentRequired"},
 		{name: "occupied before apply", offers: ops, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
 		{name: "concurrent activation", offers: ops, first: "failed", acquisitions: 1},
-		{name: "colab requires remote", offers: colab, first: "failed", message: "Remote is not ready; Colab needs Remote."},
+		// Every selected install downloads ahead (complete.rs Item::prefetch),
+		// so Colab's archive is fetched before its Remote check refuses it.
+		{name: "colab requires remote", offers: colab, first: "failed", message: "Remote is not ready; Colab needs Remote.", acquisitions: 1},
 		{name: "already interrupted", offers: ops + "," + digest, first: "failed", message: "Upgrade interrupted; no later item was changed.", second: "failed"},
-		{name: "interrupted in acquisition", offers: ops + "," + digest, first: "failed", second: "failed", acquisitions: 1},
+		// Both selected installs download at once (complete.rs:596-611); the
+		// fake lets both start before the interrupt, so exactly two are asked.
+		{name: "interrupted in acquisition", offers: ops + "," + digest, first: "failed", second: "failed", acquisitions: 2},
 		{name: "skill only", offers: skillsOps, first: "unchanged"},
 		{name: "skill drift", offers: strings.Replace(skillsOps, previous, selected, 1), first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
 		{name: "pinned skill release", offers: skillsOps, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
@@ -743,11 +748,20 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				}
 			}
 			before := snapshotInstallFixture(t, world)
+			var acquiring sync.Mutex
+			started := newDownloadBarrier(t, 2)
 			app := application{extensionAcquire: func(ctx context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 				observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				if tc.name == "interrupted in acquisition" {
+					// Each download runs on its own goroutine: hold both until
+					// both have started, so the interrupt finds exactly two.
+					started.arrive()
+				}
+				acquiring.Lock()
+				defer acquiring.Unlock()
 				acquisitions++
-				if product != "ops" || channel != release.NativeAlpha || exact != selected || gotTarget != target {
-					t.Fatalf("unexpected selection: %s %s %s %s", product, channel, exact, gotTarget)
+				if !strings.Contains(tc.offers, `"product":"`+product+`"`) || channel != release.NativeAlpha || exact != selected || gotTarget != target {
+					t.Errorf("unexpected selection: %s %s %s %s", product, channel, exact, gotTarget)
 				}
 				if tc.name == "concurrent activation" {
 					seed(previous)
@@ -761,7 +775,13 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}}
 			var progress strings.Builder
-			rows, interrupted, err := app.applyCompleteProductOffers(ctx, root, env["HOME"], prefix, plan, &progress)
+			result, err := app.applyCompleteExtensionUpgradePlan(ctx, root, env["HOME"], prefix, plan, &progress)
+			interrupted := result.Interrupted
+			var rows []orderedCompleteObject
+			for _, row := range result.Products {
+				// The plan has no installed row: every product row is an offer's.
+				rows = append(rows, row.(orderedCompleteObject))
+			}
 			if flavor.Trial {
 				if !errors.Is(err, install.ErrTrialInstallation) || acquisitions != 0 || rows != nil || interrupted ||
 					!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
@@ -774,9 +794,10 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 				interrupted != wantInterrupted || tc.message != "" && rows[0].get("message") != tc.message {
 				t.Fatalf("apply %v, interrupted=%t acquisitions=%d error=%v", rows, interrupted, acquisitions, err)
 			}
-			if tc.name == "interrupted in acquisition" &&
-				(rows[0].get("interrupted") != true ||
-					rows[0].get("error").(extensionUpgradePlanError).Message != "Extension installation interrupted before activation. Inspect with: tmt extension ls") {
+			// An interrupt during the download ahead of the activation stops
+			// the item before its installer runs: complete.rs Run::install
+			// :759-762 (`self.interrupted |= (self.checkpoint)()`, then skipped).
+			if tc.name == "interrupted in acquisition" && rows[0].get("message") != "Upgrade interrupted; no later item was changed." {
 				t.Fatalf("interrupted acquisition row: %v", rows[0])
 			}
 			if tc.second != "" && (len(rows) != 2 || rows[1].get("status") != tc.second ||
@@ -1095,25 +1116,38 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 			}
 			defer input.Close()
 			var acquired []string
+			var acquiring sync.Mutex
+			started := newDownloadBarrier(t, 2)
+			ctx, interrupt := context.WithCancel(t.Context())
+			defer interrupt()
 			app := application{hookFlusherExecutable: launcher, stdin: input,
 				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, target string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					// Native's rule in place of the old "Digest is acquired only
+					// after Ops is activated": every item downloads at once
+					// (complete.rs run :596-611; complete/tests.rs:544-597, every
+					// row Selected before the first Downloaded), so both downloads
+					// have started before either product is activated. The fake
+					// holds both until both started, then checks nothing changed.
+					started.arrive()
+					acquiring.Lock()
+					defer acquiring.Unlock()
 					acquired = append(acquired, product)
+					if current := install.ReadExtensionInstallation(prefix, "ops", Version); current.Version == nil || *current.Version != previous ||
+						!install.ReadExtensionInstallation(prefix, "digest", Version).Missing {
+						t.Errorf("%s was downloaded after an activation: ops %+v", product, current)
+					}
 					record, err := usage.ReadSetupRecord(root)
 					if err != nil || len(record.Hooks) != 1 || record.Hooks[0].Driver != "codex" {
-						t.Fatalf("provider apply did not precede product acquisition: %+v (%v)", record, err)
+						t.Errorf("provider apply did not precede product acquisition: %+v (%v)", record, err)
 					}
 					if exact != selected || channel != release.NativeAlpha {
-						t.Fatalf("wrong acquisition: %s %s %s", product, exact, channel)
+						t.Errorf("wrong acquisition: %s %s %s", product, exact, channel)
 					}
 					if canceled {
+						// A real interrupt while the downloads run.
+						interrupt()
 						return release.NativeReleaseEvidence{}, context.Canceled
-					}
-					if product == "digest" {
-						current := install.ReadExtensionInstallation(prefix, "ops", Version)
-						if current.Version == nil || *current.Version != selected {
-							t.Fatalf("missing product ran before installed activation: %+v", current)
-						}
 					}
 					name := "tmt-" + product + "-" + target + ".tar.gz"
 					manifest, archive := privateExtensionArchive(t, product, name, target, exact, "")
@@ -1122,7 +1156,7 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 					return evidence, checks.Verify(evidence, manifest, archive)
 				}}
 			var stdout, stderr bytes.Buffer
-			status := app.run(t.Context(), []string{"__native-upgrade-extensions", "--complete", "--yes", "--json"}, &stdout, &stderr)
+			status := app.run(ctx, []string{"__native-upgrade-extensions", "--complete", "--yes", "--json"}, &stdout, &stderr)
 			var result struct {
 				Products []struct {
 					Product, Status, Message string
@@ -1138,11 +1172,17 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 			}
 			if canceled {
 				current := install.ReadExtensionInstallation(prefix, "ops", Version)
-				if status != 130 || !reflect.DeepEqual(acquired, []string{"ops"}) || current.Version == nil || *current.Version != previous ||
-					!result.Products[0].Interrupted || result.Products[1].Message != "Upgrade interrupted; no later item was changed." {
+				// Neither item reaches its activation: both are stopped rows
+				// (complete.rs Run::apply :693-695 for the upgrade item,
+				// Run::install :759-762 for the install).
+				const stopped = "Upgrade interrupted; no later item was changed."
+				if slices.Sort(acquired); status != 130 || !reflect.DeepEqual(acquired, []string{"digest", "ops"}) ||
+					current.Version == nil || *current.Version != previous ||
+					result.Products[0].Message != stopped || result.Products[1].Message != stopped ||
+					!install.ReadExtensionInstallation(prefix, "digest", Version).Missing {
 					t.Fatalf("interruption: status=%d acquired=%v result=%s", status, acquired, &stdout)
 				}
-			} else if status != 0 || !reflect.DeepEqual(acquired, []string{"ops", "digest"}) ||
+			} else if slices.Sort(acquired); status != 0 || !reflect.DeepEqual(acquired, []string{"digest", "ops"}) ||
 				result.Products[0].Status != "changed" || result.Products[1].Status != "changed" {
 				t.Fatalf("apply: status=%d acquired=%v result=%s", status, acquired, &stdout)
 			}
@@ -1212,5 +1252,36 @@ func TestCompleteExtensionWorkerPlanReadFallback(t *testing.T) {
 		} else if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), tc.wantCode) {
 			t.Fatalf("apply = %s %s (status %d)", &stdout, &stderr, status)
 		}
+	}
+}
+
+// downloadBarrier holds concurrent fake downloads until all of them have
+// started. A regression that starts fewer fails the test with their number
+// instead of blocking until the package timeout.
+type downloadBarrier struct {
+	t       *testing.T
+	mu      sync.Mutex
+	want    int
+	arrived int
+	all     chan struct{}
+}
+
+func newDownloadBarrier(t *testing.T, want int) *downloadBarrier {
+	return &downloadBarrier{t: t, want: want, all: make(chan struct{})}
+}
+
+func (b *downloadBarrier) arrive() {
+	b.mu.Lock()
+	b.arrived++
+	if b.arrived == b.want {
+		close(b.all)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.all:
+	case <-time.After(30 * time.Second):
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.t.Errorf("only %d of %d downloads started", b.arrived, b.want)
 	}
 }

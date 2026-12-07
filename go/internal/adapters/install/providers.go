@@ -65,7 +65,8 @@ func detectGuidedSetupProviders(providers []guidanceProvider, cwd string, path [
 }
 
 // InstallProviderGuidance uses only the built-in skill destinations. It
-// captures the provider environment before publishing any of them.
+// captures the provider environment before publishing any of them. The name
+// is the operand as typed: native matches it without case and reports it as is.
 func InstallProviderGuidance(ctx context.Context, root home.Root, name string, force bool) (GuidanceReport, error) {
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
@@ -75,11 +76,11 @@ func InstallProviderGuidance(ctx context.Context, root home.Root, name string, f
 	if err != nil {
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
 	}
-	path := filepath.SplitList(os.Getenv("PATH"))
+	path := searchPath()
 	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
 	var targets []guidanceTarget
 	for _, provider := range providers {
-		if name == "all" || name == provider.agent || name == "" && provider.detected(cwd, path) {
+		if strings.EqualFold(name, "all") || strings.EqualFold(name, provider.agent) || name == "" && provider.detected(cwd, path) {
 			targets = append(targets, provider.guidanceTarget)
 		}
 	}

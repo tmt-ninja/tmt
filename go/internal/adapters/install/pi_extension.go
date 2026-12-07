@@ -41,12 +41,17 @@ func PreparePiExtension(ctx context.Context) (PiExtension, error) {
 	if err != nil {
 		return PiExtension{}, err
 	}
-	path := filepath.SplitList(os.Getenv("PATH"))
+	path := searchPath()
 	launcher, err := installLauncher(cwd, path)
 	if err != nil {
 		return PiExtension{}, err
 	}
-	ready := piStartupReady(ctx, cwd, findProviderCommand(cwd, path, "pi"))
+	// Native rendered_bytes: only the user extension refuses its launcher.
+	if !validLauncher(launcher) {
+		return PiExtension{}, errors.New("Invalid hook launcher path for Pi extension.")
+	}
+	// Native check_version spawns pi by name, so PATH skips a file it cannot run.
+	ready := piStartupReady(ctx, cwd, findSpawned(cwd, path, "pi"))
 	source, err := RenderPiExtension(launcher, ready)
 	if err != nil {
 		return PiExtension{}, err
@@ -175,7 +180,8 @@ func piStartupReady(ctx context.Context, cwd, executable string) bool {
 		Path: executable, Dir: cwd, Env: os.Environ(),
 		Args: []string{"--version"}, Timeout: 3 * time.Second, MaxOut: 1024,
 	})
-	if err != nil || result.ExitCode != 0 {
+	// Native runs it with a 1024-byte output limit, and going over fails the check.
+	if err != nil || result.ExitCode != 0 || result.Truncated {
 		return false
 	}
 	for _, token := range strings.Fields(string(result.Stdout)) {

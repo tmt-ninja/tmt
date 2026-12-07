@@ -113,9 +113,12 @@ func isolatedSharedInstallFailure() *output.Failure {
 
 func (app application) runInstallGuidance(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	directory, explicit := inv.options["dir"]
+	// Native keeps the operand as typed: clap admits any case, the registry
+	// and "all" compare without case, and only the exact word herdr selects
+	// the back key (main.rs Invocation::Install).
 	provider := ""
 	if len(inv.operands) != 0 {
-		provider = strings.ToLower(inv.operands[0])
+		provider = inv.operands[0]
 	}
 	if !flavor.NativeCompatible && !explicit {
 		return isolatedSharedInstallFailure()
@@ -138,7 +141,7 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 			report, err = install.InstallPrivateGuidance(root, directory)
 		}
 	} else {
-		if inv.has("extension") && provider != "" && provider != "all" && provider != "pi" {
+		if inv.has("extension") && provider != "" && !strings.EqualFold(provider, "all") && !strings.EqualFold(provider, "pi") {
 			return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
 		}
 		report, err = install.InstallProviderGuidance(ctx, root, provider, inv.has("force"))

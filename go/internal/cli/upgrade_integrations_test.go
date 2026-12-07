@@ -65,7 +65,7 @@ func TestUpgradeIntegrationsValidatesTheBoundedWorker(t *testing.T) {
 			if calls != 1 || result.Integrations == nil || reason != tc.reason {
 				t.Fatalf("calls=%d integration report=%+v error=%+v", calls, result, result.Error)
 			}
-			report := upgradeReport{integrations: &result}
+			report := upgradeReport{launcher: "/prefix/bin/tmt", integrations: &result}
 			doc, err := json.Marshal(report.JSON())
 			if err != nil || report.ExitStatus() != 0 || bytes.Contains(doc, []byte(`"error":{"code":`)) {
 				t.Fatalf("integration worker outcome was not advisory: %s (%v)", doc, err)
