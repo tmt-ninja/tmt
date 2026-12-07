@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,11 @@ func TestCodexHookWorkerNamesItsServerLikeNative(t *testing.T) {
 	}
 	if !strings.Contains(results["go"], "start: status=0 workspace=own-server") {
 		t.Fatalf("Go worker did not name its server for the admitted start: %s", results["go"])
+	}
+	// The mapping itself is pinned by TestDriverTokenFollowsTheDeclaredHueLikeNative;
+	// here the address must be painted at all, and as native paints it.
+	if strings.Contains(results["go"], "ls address: none") {
+		t.Fatalf("Go ls did not paint the codex address: %s", results["go"])
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("Codex hook worker\nGo:     %s\nnative: %s", results["go"], native)
@@ -159,7 +165,22 @@ IFS= read -r keep
 	poll("codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
 	started := observe("start")
 	foreign := observe("turn-start@2")
+	// Native driver_style.rs through binding_command/presentation.rs:418-422:
+	// with colour forced, the ls human row paints a member's address with its
+	// driver's hue (codex is Green, the Working role). Only the escape sequence
+	// in front of the address is compared; the row's other cells name private
+	// paths and panes.
+	listed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"ls"}, Dir: world,
+		Env:     append(append([]string(nil), env...), "CLICOLOR_FORCE=1", "TERM=xterm-256color", "COLORTERM=", "NO_COLOR="),
+		Timeout: 20 * time.Second, MaxOut: 1 << 16})
+	if err != nil || listed.ExitCode != 0 {
+		t.Fatalf("%s ls: %+v, %v", filepath.Base(executable), listed, err)
+	}
+	address := "none"
+	if match := regexp.MustCompile(`((?:\x1b\[[0-9;]*m)+)codex:`).FindSubmatch(listed.Stdout); match != nil {
+		address = fmt.Sprintf("%q", match[1])
+	}
 	send("quit")
 	poll("codex run exit", exists(steps+".run"))
-	return "start: " + started + " | foreign prompt: " + foreign
+	return "start: " + started + " | foreign prompt: " + foreign + " | ls address: " + address
 }
