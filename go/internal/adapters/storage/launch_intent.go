@@ -205,6 +205,12 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if (intent.Resume == nil || intent.Resume.PendingAtMs == nil) && admission.LeaseSession == "" {
 			session = nil
 		}
+		// admission.rs:147-166: a staged session that names another thread
+		// than the admitted key settles the launch as a conflict, unadmitted.
+		if stored.status == "pending" && session != nil && *stored.session != *session {
+			ok, err := r.settleProviderLaunchIntent(binding.ID, intent.Owner, "settled", new("storage"), new("conflict"))
+			return nil, requiredMutation(ok, err, "launch intent changed during stopped admission")
+		}
 		if session == nil {
 			status, step, reason = "settled", new("storage"), new("conflict")
 		}
@@ -264,6 +270,22 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if err != nil {
 			return nil, err
 		}
+	} else if admission.Observed == ports.LaunchStopped && intent.Resume == nil {
+		// Native remember_driver (admission.rs:246-247, :312-323):
+		// SessionPreferences::launched selects the driver, keeping its channel
+		// only while that driver stays selected.
+		var channel *bool
+		if err := r.one(`SELECT channel FROM identity_session_preferences
+			WHERE identity_id = ? AND preferred_harness = ?`, binding.IdentityID, intent.Driver).Scan(&channel); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err := r.selectRememberedDriver(binding.IdentityID, intent.Driver, channel); err != nil {
+			return nil, err
+		}
+		if nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID); err != nil {
+			return nil, err
+		}
 	}
 	// Learning changed these preferences under the original fence. Preserve
 	// the successor fence for subsequent exact Codex lifecycle observations.
@@ -283,8 +305,11 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
-	// run.rs:900-912: the admitted session takes this launch's preset.
-	if session != nil {
+	// run.rs:900-912: the admitted session takes this launch's preset. A
+	// stopped key is associated after admission by the CLI
+	// (AssociateAdmittedLaunchPreset, run.rs:941-953), so a preset failure
+	// cannot roll back its exact ownership.
+	if session != nil && admission.Observed != ports.LaunchStopped {
 		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
 			return nil, err
 		}

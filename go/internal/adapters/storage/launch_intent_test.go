@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -640,23 +641,32 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 
 // Native record_stopped_launch (binding/session.rs:329-358, oracle
 // stopped_launch_retains_exact_ownership_without_live_admission) for a child
-// observed Stopped before admission (admission.rs:172-186): the exact child
+// observed Stopped before admission (admission.rs:147-186): the exact child
 // and owner are kept as Unknown, Started or Resumed, without live delivery.
 // The launch observation is Admitted when the key carries a session (a
-// resume), else Settled as a storage conflict (admission.rs:272-293). A
-// replay of the same child changes nothing.
+// resume), else Settled as a storage conflict (admission.rs:272-293); a
+// staged session naming another thread settles the conflict unadmitted. A
+// fresh launch remembers its driver (remember_driver). The preset is not
+// associated inside the admission, so a failing preset write (a metadata
+// fault) cannot roll the key back. A replay of the same child changes
+// nothing.
 func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 	parallelStorageFixture(t)
 	child := core.ProcessIncarnation{PID: 602, StartIdentity: "stopped-child"}
+	const otherSession = "6f1c2d4e-8a9b-4c3d-9e2f-1a2b3c4d5e6f"
 	for _, tc := range []struct {
 		name       string
 		resume     bool
+		staged     string
 		transition string
 		status     string
 		reason     *string
+		refused    bool
 	}{
 		{name: "fresh", transition: "started", status: "settled", reason: new("conflict")},
 		{name: "resume", resume: true, transition: "resumed", status: "admitted"},
+		{name: "resume staged same", resume: true, staged: savedResumeSession, transition: "resumed", status: "admitted"},
+		{name: "resume staged other", resume: true, staged: otherSession, status: "settled", reason: new("conflict"), refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := bindingFixture(t)
@@ -675,6 +685,26 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 					return nil
 				})
 			}
+			if tc.staged != "" {
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().ObserveLaunchActivity(ports.LaunchActivityObservation{Expected: intent.Expected,
+						Owner: intent.Owner, Runtime: child, ProviderSession: tc.staged,
+						Transition: core.LaunchTransitionResumed, ObservedAtMs: 2550})
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+			}
+			// A preset this owner recorded for the binding, then a metadata
+			// fault: an in-admission association would abort the admission.
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				_, err := tx.Bindings().RecordLaunchPreset(bindingOwnerID, &ports.LaunchPresetCapture{
+					Executable: "claude", Binding: bindingID1, Owner: intent.Owner}, false)
+				return err
+			})
+			for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+				editResumeFixture(t, store, `CREATE TRIGGER preset_fault_`+strings.ToLower(op)+` BEFORE `+op+
+					` ON identity_metadata BEGIN SELECT RAISE(ABORT, 'preset fault'); END`)
+			}
 			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
 				Observed: ports.LaunchStopped}
 			var got *core.Binding
@@ -683,6 +713,19 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 				got, err = tx.Bindings().AdmitLaunch(attempt)
 				return err
 			})
+			var status string
+			var reason *string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT status, reason FROM launch_observations
+				WHERE binding_id=?`, bindingID1).Scan(&status, &reason); err != nil ||
+				status != tc.status || !sameOptionalString(reason, tc.reason) {
+				t.Fatalf("stopped launch observation = %s %v, %v", status, reason, err)
+			}
+			if tc.refused {
+				if got != nil {
+					t.Fatalf("conflicting staged session admitted %+v", got.Session)
+				}
+				return
+			}
 			if got == nil {
 				t.Fatal("stopped launch refused")
 			}
@@ -696,12 +739,12 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 				!sameOptionalString(s.ProviderSessionID, wantSession) || s.PlainProgram != nil {
 				t.Fatalf("stopped launch = %+v", s)
 			}
-			var status string
-			var reason *string
-			if err := store.db.QueryRowContext(t.Context(), `SELECT status, reason FROM launch_observations
-				WHERE binding_id=?`, bindingID1).Scan(&status, &reason); err != nil ||
-				status != tc.status || !sameOptionalString(reason, tc.reason) {
-				t.Fatalf("stopped launch observation = %s %v, %v", status, reason, err)
+			if !tc.resume {
+				var preferred string
+				if err := store.db.QueryRowContext(t.Context(), `SELECT preferred_harness FROM identity_session_preferences
+					WHERE identity_id=?`, bindingOwnerID).Scan(&preferred); err != nil || preferred != string(core.DriverClaude) {
+					t.Fatalf("stopped fresh launch remembered %q, %v", preferred, err)
+				}
 			}
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
 				replay, err := tx.Bindings().AdmitLaunch(attempt)
