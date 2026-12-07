@@ -244,7 +244,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           await s.askerPage.setViewportSize({ width, height: 900 });
           if (surface === 'annotation') {
             await s.askerPage
-              .locator('.tmt-side-panel')
+              .locator('.tmt-side-panel[aria-label="Page panel"]')
               .getByRole('button', { name: 'Close (Esc)', exact: true })
               .click();
             await selectInRenderer(s.askerPage, '#quote');

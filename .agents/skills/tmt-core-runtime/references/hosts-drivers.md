@@ -267,7 +267,10 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   variables beside exactly one external host's (nested, in either order) admit only the
   owner that one pinned ancestry proves (`host/nested.rs`). `process::ancestry::pinned_chain`
   reads the caller's chain once, each entry's parent and start from one native read or one
-  UTC `ps` row, and refuses a parent that started after its child (a reused pid). The
+  UTC `ps` row, and refuses a parent that started after its child (a reused pid). A link
+  whose parent is PID 1 ends it unread: PID 1 is a fixed anchor, never an entry (#7368). The
+  pane's main provider and a recorded runtime's placement are walked on the verified native
+  named chain, never a `ps -A` table, where the runner reads links and names natively. The
   driver's `caller` pane and the tmux pane (one `display-message` on the `TMUX` socket, which
   must report that pane, socket and server pid and a live pane) are located on that chain.
   The nearer located pane owns the caller; a conclusive answer whose pane is off the chain

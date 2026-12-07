@@ -1,15 +1,17 @@
 import { text } from './strings.js';
 
+// Made once: a formatter per call costs more than the label itself, and lists call it per row.
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
 export function relativeTime(issuedAt: number, now: number) {
   if (now === 0) return text.askJustNow;
   const minutes = Math.round((issuedAt - now) / 60000);
   if (Math.abs(minutes) < 1) return text.askJustNow;
-  const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-  if (Math.abs(minutes) < 60) return format.format(minutes, 'minute');
+  if (Math.abs(minutes) < 60) return relative.format(minutes, 'minute');
   const hours = Math.round(minutes / 60);
   return Math.abs(hours) < 24
-    ? format.format(hours, 'hour')
-    : format.format(Math.round(hours / 24), 'day');
+    ? relative.format(hours, 'hour')
+    : relative.format(Math.round(hours / 24), 'day');
 }
 
 /** Compact labels for conversation turns; publisher times remain display-only. */

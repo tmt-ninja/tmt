@@ -204,7 +204,7 @@ export async function mount(draft?: {
       };
     },
   });
-  location.hash = '/';
+  location.hash = '/work/list';
   root.render(<RouterProvider router={router} />);
 }
 export { ID };

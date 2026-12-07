@@ -166,7 +166,7 @@ export function useAnnotations({
       const quote = JSON.stringify(currentSelector.current);
       closeRef.current(false);
       // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
-      // a second press, so annotating block after block needs no toggle each time.
+      // a second press, so picking another HTML element needs no toggle each time.
       // The same quote again shows the hidden annotation whose send failed before it was recorded.
       const held = annotationsRef.current.find((value) => annotationKey(value) === quote);
       const rectangle = { ...currentRectangle.current };

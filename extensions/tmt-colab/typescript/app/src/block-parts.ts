@@ -77,8 +77,8 @@ export function workBundleProps(block: BlockRecord): {
   };
 }
 
-/** How a mockup block opens (#7244): Auto unless its preset names a width, and in its theme. A
- * stored `height` is legacy and never read: the stage takes its content's height. */
+/** How a mockup block opens (#7244): Auto unless its preset names a width, and in its theme. The
+ * stage takes its content's height; a stored `height` only reserves space until it first draws. */
 export function mockupStage(block: BlockRecord): {
   size: 'auto' | number;
   theme?: 'light' | 'dark' | 'both';

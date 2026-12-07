@@ -170,9 +170,14 @@ fn qualified_launch(provider: &'static str, resume: bool) {
     assert_eq!(flush()["state"], "nothing_due");
     assert_eq!(fixture.requests("prompted").len(), 1);
     if provider == "claude" {
+        // A hook never creates storage (#7382): with the hook queue gone, the prompt hook
+        // still hands the checklist over and leaves it gone.
+        let queue = fixture.state().join("hook-writes.db");
+        let _ = fs::remove_file(&queue);
         let turn = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"11111111-1111-4111-8111-111111111111","prompt":text});
         let submitted = peer.hook_command(turn, &[]);
         assert!(submitted.2.is_empty(), "{submitted:?}");
+        assert!(!queue.exists(), "the prompt hook recreated hook-writes.db");
         let context: Value = serde_json::from_str(&submitted.1).unwrap();
         let context = context["hookSpecificOutput"]["additionalContext"]
             .as_str()

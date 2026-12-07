@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
 import { AtSign, Image, Paperclip } from 'lucide-react';
+import '../src/blocks/blocks.css';
+import { CodeTextBlock, TextBlock } from '../src/blocks/index.js';
 import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '../src/chat/index.js';
 import { BrowserChip } from '../src/chips.js';
 import { emptyRichInputValue, RichInput, type RichInputValue } from '../src/rich-input/index.js';
@@ -45,15 +47,21 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
     <section className="docs-chat-example" aria-label="Chat example">
       <div className="docs-chat-example-transcript">
         <BrowserChatBubble side="own" ownLabel="You" time="15:29" dateTime="15:29">
-          <p id={outline}>
-            {mode === 'typing' ? (
-              'Keep the outline markers as short lines.'
-            ) : (
-              <>
-                Keep the <a href={`#${reply}`}>outline markers</a> as short lines.
-              </>
-            )}
-          </p>
+          <TextBlock>
+            <span id={outline}>
+              {mode === 'typing' ? (
+                'Keep the outline markers as short lines.'
+              ) : (
+                <>
+                  Keep the{' '}
+                  <a className="tmt-block-link" href={`#${reply}`}>
+                    outline markers
+                  </a>{' '}
+                  as short lines.
+                </>
+              )}
+            </span>
+          </TextBlock>
         </BrowserChatBubble>
         {mode === 'typing' ? (
           <BrowserChatTyping
@@ -69,22 +77,27 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
             dateTime="15:30"
             references={<a href={`#${outline}`}>↳ Outline</a>}
           >
-            <p id={reply}>Updated the outline. The markers now use short, straight lines.</p>
+            <TextBlock>
+              <span id={reply}>
+                Updated the outline. The markers now use short, straight lines.
+              </span>
+            </TextBlock>
             {mode === 'filled' && (
               <>
-                <p>
+                <TextBlock>
                   The guide shows how to keep heading markers readable on a narrow viewport. Review
                   the proposed spacing in{' '}
-                  <a href="https://example.com/design/colab/outline/heading-markers-and-section-progress">
+                  <a
+                    className="tmt-block-link"
+                    href="https://example.com/design/colab/outline/heading-markers-and-section-progress"
+                  >
                     https://example.com/design/colab/outline/heading-markers-and-section-progress
                   </a>
                   .
-                </p>
-                <pre>
-                  <code>
-                    {'outlineSpacing({ heading: "compact", preserveSectionProgress: true });'}
-                  </code>
-                </pre>
+                </TextBlock>
+                <CodeTextBlock>
+                  {'outlineSpacing({ heading: "compact", preserveSectionProgress: true });'}
+                </CodeTextBlock>
               </>
             )}
           </BrowserChatBubble>
@@ -99,7 +112,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
         label="Chat composer"
         recipientHint={
           <>
-            傳給 <strong>{recipient}</strong> · Enter 送出
+            To <strong>{recipient}</strong> · Enter to send
           </>
         }
         sendLabel="Send message"
@@ -177,7 +190,8 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
 export const chatDoc: ComponentDoc = {
   slug: 'chat',
   name: 'Chat',
-  description: 'Message bubbles, agent activity, and the composer for a page conversation.',
+  description:
+    'A page conversation: the person’s own turns as bubbles, agent turns as page text with no bubble, agent activity and the composer. Message bodies use the page’s block parts.',
   preview: () => <ChatExample mode="conversation" />,
   usage:
     "import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '@tmt/browser-ui/chat';",

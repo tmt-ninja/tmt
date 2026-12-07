@@ -65,16 +65,21 @@ impl StorageError {
     /// SQLite's plain BUSY, which its busy handler returns when it stops
     /// waiting. LOCKED and the extended BUSY codes return without that wait.
     pub(crate) fn is_plain_busy(&self) -> bool {
+        self.sqlite_extended_code() == Some(rusqlite::ffi::SQLITE_BUSY)
+    }
+
+    /// The numeric SQLite result, without its potentially sensitive message.
+    pub fn sqlite_extended_code(&self) -> Option<i32> {
         let mut source = self.source();
         while let Some(error) = source {
             if let Some(rusqlite::Error::SqliteFailure(failure, _)) =
                 error.downcast_ref::<rusqlite::Error>()
             {
-                return failure.extended_code == rusqlite::ffi::SQLITE_BUSY;
+                return Some(failure.extended_code);
             }
             source = error.source();
         }
-        false
+        None
     }
 
     /// The known migration prefix is valid but the next version is unsupported.

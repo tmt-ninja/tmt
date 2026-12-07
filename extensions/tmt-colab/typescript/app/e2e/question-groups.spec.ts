@@ -392,7 +392,7 @@ test('an echo on the folded line is replaced in place by the verified answer, no
   await expectAnswered(rows.first(), 'Keep it');
   expect(await measure()).toEqual(echoed);
   await rows.first().click();
-  await expect(card.locator('.question-answer > p')).toHaveText('Keep it');
+  await expect(card.locator('.question-answer > .markdown-body > p')).toHaveText('Keep it');
   await expect(card.locator('.question-status')).toHaveCount(0);
 });
 

@@ -66,7 +66,7 @@ it.each([
   15_000,
 );
 
-it('the preview root loads the list without rewriting its URL', async () => {
+it('the preview root loads Home without rewriting its URL', async () => {
   const router = await start('/', 'preview');
   try {
     await router.load();
@@ -92,3 +92,42 @@ it('the explicit All pages alias redirects to Work List with its validated searc
     router.history.destroy();
   }
 });
+
+// #7113: `/` is Home; Work keeps its home and list at their own addresses.
+it.each([
+  ['Home', '/', '/'],
+  ['Work home', '/#/work', '/work/'],
+  ['Work list', '/#/work/list', '/work/list'],
+] as const)('the %s route matches its own page', async (_name, href, route) => {
+  const router = await start(href, 'preview');
+  try {
+    expect(router.matchRoutes(router.state.location).at(-1)?.routeId).toBe(route);
+  } finally {
+    router.history.destroy();
+  }
+});
+
+it.each([
+  ['the bare mount opens Home', '/colab/', '/', '/', '/colab/'],
+  ['?work=home opens Work home', '/colab/?work=home', '/work', '/work/', '/colab/?work=home'],
+  [
+    '?work=list opens Work list',
+    '/colab/?work=list',
+    '/work/list',
+    '/work/list',
+    '/colab/?work=list',
+  ],
+] as const)(
+  'public mount: %s, and links back to the same address',
+  async (_name, href, path, route, address) => {
+    const router = await start(href, 'mounted');
+    try {
+      expect(router.history.location.pathname).toBe(path);
+      expect(router.matchRoutes(router.state.location).at(-1)?.routeId).toBe(route);
+      expect(router.history.createHref(path)).toBe(address);
+    } finally {
+      router.history.destroy();
+    }
+  },
+  15_000,
+);

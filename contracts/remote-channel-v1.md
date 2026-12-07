@@ -2093,7 +2093,7 @@ Visibility is the extension's rule, not a remote grant.
 
 ### Owner browser reads
 
-Four owner-session, read-only door GETs give Digest web its limit history, usage, savings and interval simulation data. They reuse the
+Three owner-session, read-only door GETs give Digest web its limit history, usage, and savings with their interval simulation. They reuse the
 public JSON the terminal already reads; they add no grant, scope, pairing rule, write or push
 channel, and dispatch stays unreachable from them. They are siblings of the composed shell's
 `GET <prefix>/x/-/shell` and share its admission:
@@ -2102,11 +2102,10 @@ channel, and dispatch stays unreachable from them. They are siblings of the comp
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `GET <prefix>/x/-/limits`         | `ops limits --json`                                                               |
 | `GET <prefix>/x/-/digest/<range>` | `digest usage report --since <range> --json`, with `<range>` `24h`, `7d` or `30d` |
-| `GET <prefix>/x/-/digest/savings/<range>` | `digest decisions --report --since <range> --json`, the same ranges; never `--recompute` |
 | `GET <prefix>/x/-/digest/savings/<range>/<interval>` | `digest decisions --report --since <range> --recompute <interval> --json`, the same ranges, `<interval>` `2m`, `5m`, `10m` or `15m`; never `--flush-count` |
 
 The range and interval are path segments because the edge target grammar admits no query string beyond its two
-fixed forms; any other path, a bare `/digest` or `/digest/savings`, an unknown range or interval, another method or an upgrade is the
+fixed forms; any other path, a bare `/digest` or `/digest/savings`, a savings range without an interval, an unknown range or interval, another method or an upgrade is the
 generic 404 (a query string is refused by the edge before any session check). Cross-site
 `Sec-Fetch-Site` is 403. A request needs a live owner-device session (the mount-space cookie); the
 same device and grant revision are rechecked after the read and a changed or ended session gets the
@@ -2123,8 +2122,8 @@ Every answer is HTTP 200 with one JSON document:
 `reason` is one of `not_installed` (the extension command is absent: a fixed argv exits with
 `USAGE_ERROR`; an Ops without `limits` is also absent), `core_unavailable` (spawn, interruption or I/O failure), `timeout`, `read_failed`
 (non-zero exit, output that is not one JSON document, an unexpected `version` or, for Digest, a
-report for another range, and for savings and simulation `members` that is not an array or `total` that is not an
-object, and for simulation a `recompute` whose `intervalMs` is not the route's or that is not `estimate: true`), `too_large` and, for limits only, `not_sampled` (the board has kept no samples). An unavailable read is never an empty list and never
+report for another range, and for the simulation `members` that is not an array, `total` that is not an
+object, or a `recompute` whose `intervalMs` is not the route's or that is not `estimate: true`), `too_large` and, for limits only, `not_sampled` (the board has kept no samples). An unavailable read is never an empty list and never
 sample data; each reason is one empty state in the web app, and a client treats an unknown reason as
 a generic unavailable. `observedAtMs` is the owner's clock when the read finished.
 
@@ -2144,21 +2143,18 @@ The short window is not served.
 document's contents (names, UUIDs, token counts and content-free exchange metadata). The web app
 derives a shorter window from the `24h` hourly `series`; there is no 5-minute read and no turn count.
 
-**Savings payload** (`state:"ok"`): `{since, report}` where `report` is the
-[delivery report](../extensions/tmt-digest/contracts/digest-v1.md#delivery-report) unchanged: per
-member and in total, the messages delivered, the deliveries that took them, the measured and
-upper-bound saved wake-ups, the delays and the estimated avoided cost, with each figure's own null
-and reason. It holds member names, UUIDs, counts, times and cost estimates, never message text. The
-report prices from Digest's cached or built-in table and never fetches or writes it, so a read from
-the browser causes no network request and no write.
-
-**Simulation payload** (`state:"ok"`): `{since, interval, report}` where `report` is the same
-delivery report recomputed with `interval` and the configured flush count, unchanged. It is an
-estimate, and the client labels it so: each member's and the total's `recomputed` figures and the
-document's `recompute` (`estimate: true`, with its notes) batch the window's measured arrivals at
-that interval without Core's readiness wait, so a recomputed delay is a lower bound and compares
-intervals rather than predicting them. The measured figures beside it are the savings read's.
-Each member's `commands.set` and `commands.restore` are text the owner copies to a terminal; the door
+**Simulation payload** (`state:"ok"`): `{since, interval, report}` where `report` is the
+[delivery report](../extensions/tmt-digest/contracts/digest-v1.md#delivery-report) recomputed with
+`interval` and the configured flush count, unchanged. Per member and in total it gives what was
+measured: the messages delivered, the deliveries that took them, the measured and upper-bound saved
+wake-ups, Core's wake-up turns, the delays and the estimated avoided cost, with each figure's own null and
+reason. Beside them, each member's and the total's `recomputed` figures and the document's
+`recompute` (`estimate: true`, with its notes) are an estimate, and the client labels them so: they
+batch the window's measured arrivals at that interval without Core's readiness wait, so a recomputed
+delay is a lower bound and compares intervals rather than predicting them. The report holds member
+names, UUIDs, counts, times, settings and cost estimates, never message text. It prices from
+Digest's cached or built-in table and never fetches or writes it, so a read from the browser causes
+no network request and no write. Each member's `commands.set` and `commands.restore` are text the owner copies to a terminal; the door
 runs no setting command and offers no write. The interval set is closed, so no request chooses an
 argument.
 
@@ -2167,8 +2163,8 @@ requests wait for it (at most 12 seconds in total, then `timeout`), and a finish
 unavailable, answers every request for the next 5 seconds, so any number of tabs cost at most one read
 per route per 5 seconds. Nothing runs between requests and nothing is persisted. Each subprocess
 captures at most 2 MiB of stdout; an answer is at most 512 KiB (limits) or 1 MiB (Digest) and a larger
-one is `too_large`; savings and each simulation share the Digest cap, and each range and interval
-pair is its own route. The browser refreshes Digest usage and savings
+one is `too_large`; each simulation shares the Digest cap, and each range and interval
+pair is its own route. The browser refreshes Digest usage and the simulation it shows
 every 60 seconds while the route is visible, backing off after failures. The SDK owns that timer
 and stops it with the route; the door has none.
 

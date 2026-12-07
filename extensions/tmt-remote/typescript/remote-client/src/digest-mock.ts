@@ -8,8 +8,10 @@ import type {
   FlowPair,
   LimitHistory,
   LimitWindow,
+  MemberSetting,
   SavingsDocument,
   SavingsMember,
+  SimulationInterval,
   UsageDocument,
   UsagePoint,
   UsageRange,
@@ -361,15 +363,63 @@ const UNPRICED: Record<SavingsVariant, Record<number, string[]>> = {
   },
 };
 
-export function mockSavings(range: UsageRange, variant: SavingsVariant = 'whole'): SavingsDocument {
+/** Each sample seat's stored setting (#7347): own auto with caps, inherited auto, an own interval,
+ * off, and inherited again. */
+const SETTINGS: MemberSetting[] = [
+  { mode: 'auto', inherited: false, maxWaitMs: 90_000, maxCount: 3 },
+  { mode: 'auto', inherited: true, maxWaitMs: null, maxCount: null },
+  { mode: '2m', inherited: false, maxWaitMs: null, maxCount: null },
+  { mode: 'off', inherited: false, maxWaitMs: null, maxCount: null },
+  { mode: 'auto', inherited: true, maxWaitMs: null, maxCount: null },
+];
+
+/** The commands the report writes for a setting, as Core's `setting.rs` does. */
+function mockCommands(name: string, setting: MemberSetting, interval: SimulationInterval) {
+  const caps = [
+    ...(setting.maxWaitMs !== null ? [`--max-wait ${setting.maxWaitMs / 1000}s`] : []),
+    ...(setting.maxCount !== null ? [`--max-count ${setting.maxCount}`] : []),
+  ];
+  return {
+    set: `tmt digest ${name} ${interval}`,
+    restore: [`tmt digest ${name} ${setting.inherited ? 'default' : setting.mode}`, ...caps].join(
+      ' ',
+    ),
+  };
+}
+
+const INTERVAL_MS: Record<SimulationInterval, number> = {
+  '2m': 120_000,
+  '5m': 300_000,
+  '10m': 600_000,
+  '15m': 900_000,
+};
+
+/**
+ * The sample's wake-ups (#7347): tmt-lead's median cost is a floor, feat-1 has no complete sample,
+ * remote-1 has an unknown arrival, and night-1 was woken only by hand-overs Digest never held, so
+ * it has wake-ups and no message.
+ */
+export function mockSavings(
+  range: UsageRange,
+  variant: SavingsVariant = 'whole',
+  interval: SimulationInterval = '5m',
+): SavingsDocument {
   const days = range === '24h' ? 1 : range === '7d' ? 7 : 30;
   const partial = variant === 'partial';
+  const wait = INTERVAL_MS[interval];
+  const batch = { '2m': 2, '5m': 4, '10m': 6, '15m': 8 }[interval];
   const members: SavingsMember[] = SEATS.slice(0, 5).map((seat, index) => {
     const messages = (seat.scale * 4 + 2) * days;
     const deliveries = Math.ceil(messages / (2 + (index % 3)));
     const unknown = partial && index === 3;
     const measuredSaved = unknown ? null : Math.floor((messages - deliveries) * 0.6);
     const models = UNPRICED[variant][index];
+    const delivered = deliveries + index * 2 + 3;
+    const measured = index === 3 ? 0 : Math.ceil(delivered * 0.7);
+    const idle = unknown ? 0 : measuredSaved! + deliveries;
+    const unknownArrivals = unknown ? messages : index === 4 ? 1 : 0;
+    const working = Math.floor((messages - idle - unknownArrivals) * 0.7);
+    const setting = SETTINGS[index]!;
     return {
       id: seat.id,
       name: seat.name,
@@ -379,6 +429,32 @@ export function mockSavings(range: UsageRange, variant: SavingsVariant = 'whole'
       turnsSaved: messages - deliveries,
       measuredSaved,
       delay: unknown ? null : { median: (40 + index * 25) * 1000, p90: 300_000, max: 900_000 },
+      recomputed: {
+        deliveries: Math.ceil(messages / batch),
+        delay: { median: wait * 0.6, p90: wait, max: wait },
+      },
+      wakeUps: {
+        delivered,
+        measured,
+        partial: index % 2,
+        tokensMedian: measured ? 12_000 + index * 3_500 : null,
+        cost:
+          measured && !models
+            ? { usdMicros: 260_000 + index * 17_000, lowerBound: index === 0, reason: null }
+            : {
+                usdMicros: null,
+                lowerBound: false,
+                reason: measured ? 'no_price' : 'no_measured_turn',
+              },
+      },
+      arrivals: {
+        idle,
+        working,
+        waiting: messages - idle - unknownArrivals - working,
+        unknown: unknownArrivals,
+      },
+      setting,
+      commands: mockCommands(seat.name, setting, interval),
       avoidedCost: {
         usdMicros: measuredSaved === null || models ? null : measuredSaved * 21_500,
         lowerBound: measuredSaved === null || models ? null : false,
@@ -393,17 +469,54 @@ export function mockSavings(range: UsageRange, variant: SavingsVariant = 'whole'
       ? null
       : members.reduce((total, member) => total + pick(member)!, 0);
   const saving = members.filter((member) => (member.measuredSaved ?? 0) !== 0);
+  const handOvers = SEATS[5];
+  const inherited = SETTINGS[1]!;
   const covered = saving.filter((member) => member.avoidedCost.usdMicros !== null);
   const unpriced = saving.filter((member) => member.avoidedCost.usdMicros === null);
   return {
     since: range,
-    members,
+    members: [
+      ...members,
+      // Woken only by hand-overs: a row for its wake-ups, nothing held, the total unchanged.
+      {
+        id: handOvers.id,
+        name: handOvers.name,
+        complete: null,
+        messages: 0,
+        deliveries: 0,
+        turnsSaved: 0,
+        measuredSaved: null,
+        delay: null,
+        recomputed: { deliveries: 0, delay: null },
+        wakeUps: {
+          delivered: 2 * days,
+          measured: 2 * days,
+          partial: 0,
+          tokensMedian: 8_400,
+          cost: { usdMicros: 190_000, lowerBound: false, reason: null },
+        },
+        arrivals: { idle: 0, working: 0, waiting: 0, unknown: 0 },
+        setting: inherited,
+        commands: mockCommands(handOvers.name, inherited, interval),
+        avoidedCost: {
+          usdMicros: null,
+          lowerBound: null,
+          reason: 'no_known_arrivals',
+          covered: null,
+          unpriced: null,
+        },
+      },
+    ],
     total: {
       messages: sum((member) => member.messages),
       deliveries: sum((member) => member.deliveries),
       turnsSaved: sum((member) => member.turnsSaved),
       measuredSaved: sum((member) => member.measuredSaved),
       delay: partial ? null : { median: 65_000, p90: 300_000, max: 900_000 },
+      recomputed: {
+        deliveries: sum((member) => member.recomputed!.deliveries),
+        delay: { median: wait * 0.6, p90: wait, max: wait },
+      },
       avoidedCost: {
         usdMicros:
           covered.length || !unpriced.length
@@ -426,17 +539,22 @@ export function mockSavings(range: UsageRange, variant: SavingsVariant = 'whole'
       },
     },
     pricing: { version: '2026-11-27', asOf: '2026-11-27', origin: 'built-in' },
+    interval,
+    notes: [
+      "Estimated from arrival times only: Core's readiness wait is not modelled, so a recomputed delay is a lower bound.",
+      'Use it to compare intervals, not as a prediction.',
+    ],
   };
 }
 
 export const mockDigestSource: DigestSource = {
-  async report(range) {
+  async report(range, _signal, _refresh, interval = '5m') {
     return {
       range,
       sample: true,
       document: mockDocument(range),
       allowance: mockDocument('7d'),
-      savings: { range, document: mockSavings(range) },
+      savings: { range, interval, document: mockSavings(range, 'whole', interval) },
     };
   },
 };

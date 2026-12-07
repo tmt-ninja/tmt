@@ -125,7 +125,7 @@ test('a visible raster previews from a data URL; any file downloads its exact by
   await expect(png.locator('img')).toHaveAttribute('alt', 'shot.png');
   await expect(png.locator('img')).toHaveJSProperty('complete', true);
   await png.getByRole('button', { name: 'Preview shot.png' }).click();
-  await expect(page.locator('.attachment-viewer').locator('img')).toBeVisible();
+  await expect(page.locator('.tmt-block-image-viewer').locator('img')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(png.getByRole('button')).toBeFocused();
 

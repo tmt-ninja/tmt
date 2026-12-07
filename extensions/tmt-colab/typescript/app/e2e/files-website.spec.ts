@@ -69,7 +69,8 @@ test('preview replaces Files and returns focus without losing staged bytes; remo
   const dialog = page.getByRole('dialog', { name: 'image.png', exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
-  await expect(page.locator('dialog[open]')).toHaveCount(1);
+  // The preview replaces Files: it is the one dialog open (the shared image viewer, #6969).
+  await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.evaluate(async (path) => (await import(path)).advanceDisclosure(), fixture);
   await expect(dialog.locator('img')).toHaveCount(0);
   await expect(dialog.getByRole('alert')).toHaveText(
@@ -176,7 +177,7 @@ test('closing a pending preview retains staged bytes and never displays its late
   await expect(
     panel.getByTestId('file-row').getByRole('button', { name: 'Preview', exact: true }),
   ).not.toHaveAttribute('aria-busy', 'true');
-  await expect(page.getByTestId('file-preview')).toHaveCount(0);
+  await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
   await expect(panel.getByTestId('attachment-chip')).toContainText('kept.txt');
   expect((await proof(page)).filter((a) => a.startsWith('attach:open'))).toEqual([
     'attach:open:slow.png:document',

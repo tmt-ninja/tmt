@@ -871,6 +871,75 @@ html[data-tmt-page='digest'] .digest-sections :is(.digest-section-title, .digest
   font-size: var(--tmt-ui-header-action-size);
   font-weight: 550;
 }
+/* A column of words in a table of figures reads as text: the body font, from the start (#7347). */
+.digest-card .tmt-ui-table[data-numeric] :is(th, td)[data-text] {
+  font-family: var(--tmt-ui-font-body);
+  text-align: left;
+}
+/* #7347: one member's comparison under the wake-up ranking. A card is a grid, so the region gives
+   up its minimum width and its table scrolls on a phone instead of widening the card. */
+.digest-compare {
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  min-width: 0;
+}
+.digest-compare-title {
+  margin: 0;
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 550;
+}
+.digest-compare-command {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}
+/* The ranking's rows can be selected: its first and last cells keep an inset, so a name sits inside
+   the selected row's rounded frame rather than on its edge, and every row stays aligned (#7347). */
+.digest-wakes-scroll .tmt-ui-table :is(th, td):first-child {
+  padding-inline-start: var(--tmt-ui-space-s);
+}
+.digest-wakes-scroll .tmt-ui-table :is(th, td):last-child {
+  padding-inline-end: var(--tmt-ui-space-s);
+}
+/* "Wake-ups" is one word, and a figure ("1m 55s", "≥ $0.26") one value: neither breaks inside. */
+.digest-wakes-scroll thead th:nth-child(2),
+.digest-wakes-scroll td:last-child,
+.digest-compare tbody td {
+  white-space: nowrap;
+}
+/* A phone puts a simulated policy's interval on its own line, without the separator, so the
+   comparison fits the card and no line starts with "·". */
+@media (max-width: 650px) {
+  .digest-compare-sep {
+    display: none;
+  }
+  .digest-compare-interval {
+    display: block;
+  }
+  /* A long member name ends in an ellipsis inside the card: the name column takes what the figures
+     leave, so the ranking never pushes its cost out of view (#7347). */
+  .digest-wakes-scroll tbody th:first-child {
+    width: 100%;
+    max-width: 0;
+  }
+  .digest-wakes-scroll tbody th:first-child .tmt-ui-table-select {
+    max-width: 100%;
+  }
+  .digest-wakes-scroll .digest-seat {
+    min-width: 0;
+    max-width: none;
+  }
+  /* The comparison's four columns fit a phone card in any font: its cells keep a narrow inset,
+     the policy column still starting at the card's edge. */
+  .digest-compare .tmt-ui-table[data-numeric] :is(th, td) {
+    padding-inline: var(--tmt-ui-space-xs);
+  }
+  .digest-compare .tmt-ui-table[data-numeric] :is(th, td):first-child {
+    padding-inline-start: 0;
+  }
+}
+.digest-compare-why {
+  margin: 0;
+}
 .digest-legend .tmt-ui-table tbody tr > :is(th, td) {
   border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
 }

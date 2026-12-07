@@ -7,6 +7,7 @@ import { ShellHostSlot } from './colab-shell.js';
 import { DesignLibrary } from './design-library.js';
 import './design-route.css';
 import { designBase } from './entry.js';
+import { ShellNotices } from './shell-notices.js';
 
 export function DesignRoute() {
   const slot = useContext(ShellHostSlot);
@@ -45,7 +46,7 @@ export function DesignRoute() {
   ) =>
     slot ? (
       <HostedShell slot={slot} menu={menu} select={select}>
-        {content}
+        <ShellNotices>{content}</ShellNotices>
       </HostedShell>
     ) : (
       <BrowserShell
@@ -59,7 +60,7 @@ export function DesignRoute() {
         }}
         select={select}
       >
-        {content}
+        <ShellNotices>{content}</ShellNotices>
       </BrowserShell>
     );
   return (

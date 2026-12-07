@@ -78,7 +78,9 @@ test('verified answers fold independently and remain openable after reload', asy
   await expectAnswered(restored.nth(1), 'Fade them');
   await restored.first().click();
   await expect(panel(page).getByRole('button', { name: 'Change answer' })).toBeVisible();
-  await expect(panel(page).locator('.question-answer > p').first()).toHaveText('Side categories');
+  await expect(panel(page).locator('.question-answer > .markdown-body > p').first()).toHaveText(
+    'Side categories',
+  );
   expect((await run(page, 'proof')).sends).toHaveLength(0);
 });
 

@@ -132,7 +132,10 @@ for (const width of [1440, 390])
             composer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
           ).toBeInViewport();
           await expect(composer.locator('.tmt-ui-field-label')).toHaveCSS('width', '1px');
-          await expect(input).toHaveCSS('border-radius', tokens.browser.metric['radius-field']);
+          await expect(input).toHaveCSS(
+            'border-radius',
+            surface === 'chat' ? '0px' : tokens.browser.metric['radius-field'],
+          );
           await expect(input).toHaveCSS('box-shadow', 'none');
           const current = await appearance(composer);
           if (surface === 'annotate') baseline = current;

@@ -613,6 +613,14 @@ describe('paste (#6742)', () => {
         { type: 'list', text: 'b', marks: [mark(0, 1, 'bold')], props: { style: 'bullet' } },
       ],
     });
+    // A heading over a list keeps its level, in the page's two heading sizes.
+    expect(pasted('paragraph', '', '# Plan\n\n- a\n\n### Notes')).toEqual({
+      blocks: [
+        { type: 'heading', text: 'Plan', marks: [], props: { level: 2 } },
+        { type: 'list', text: 'a', marks: [], props: { style: 'bullet' } },
+        { type: 'heading', text: 'Notes', marks: [], props: { level: 3 } },
+      ],
+    });
     // An escape alone changes the text; code takes it as typed.
     expect(pasted('paragraph', '', String.raw`\*not italic\*`)).toEqual({
       blocks: [{ type: 'paragraph', text: '*not italic*', marks: [] }],

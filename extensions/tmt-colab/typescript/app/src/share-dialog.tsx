@@ -1,4 +1,4 @@
-import { BrowserCheckbox } from '@tmt/browser-ui/react';
+import { BrowserCheckbox, BrowserDialog } from '@tmt/browser-ui/react';
 import { readerUrl } from './reader-link.js';
 import { BearerArtifact } from './bearer-artifact.js';
 import { localTime } from './expiry.js';
@@ -69,8 +69,6 @@ export function ShareDialog({
   close(): void;
   committed(operation: Pending['operation']): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const submitting = useRef(false);
   const lifetime = useRef<AbortController | null>(null);
   const [forever, setForever] = useState(false);
@@ -97,19 +95,10 @@ export function ShareDialog({
     setView(next);
     setForever(next.page.retentionDays === null);
   }
+  // The design system's dialog owns modality and focus; the page still hears that a modal is open.
   useLayoutEffect(() => {
-    const trigger = document.activeElement;
-    const element = dialog.current;
-    element?.showModal();
-    reportModal(element?.open ?? false);
-    heading.current?.focus({ preventScroll: true });
-    return () => {
-      element?.close();
-      reportModal(false);
-      if (trigger instanceof HTMLElement && trigger.isConnected && trigger.getClientRects().length)
-        trigger.focus();
-      else document.querySelector<HTMLButtonElement>('.page-header-actions button')?.focus();
-    };
+    reportModal(true);
+    return () => reportModal(false);
   }, [reportModal]);
   useEffect(() => {
     let active = true;
@@ -211,27 +200,21 @@ export function ShareDialog({
   }
   const canClose = phase !== 'busy' && phase !== 'loading';
   return (
-    <dialog
-      ref={dialog}
+    <BrowserDialog
+      open
+      title={title}
       className="management-dialog"
-      aria-labelledby="management-title"
-      onClose={() => reportModal(false)}
+      // Nothing closes it while sharing settings load or a change applies. Escape and the backdrop
+      // also keep a request the person started; Close forgets it, as the notice says.
+      dismissBusy={!canClose}
+      onDismiss={(reason) => {
+        if (reason === 'close' || !pending) close();
+      }}
+      focusFallback={() => document.querySelector<HTMLButtonElement>('.page-header-actions button')}
       onClickCapture={(e) => {
         if (!e.isTrusted) e.stopPropagation();
       }}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (canClose && !pending) close();
-      }}
     >
-      <div className="dialog-bar">
-        <h2 ref={heading} id="management-title" tabIndex={-1}>
-          {title}
-        </h2>
-        <button disabled={!canClose} onClick={close}>
-          Close
-        </button>
-      </div>
       <div className="management-dialog-body">
         <p>Share and manage page</p>
         {(phase === 'loading' || phase === 'busy') && (
@@ -638,6 +621,6 @@ export function ShareDialog({
           </>
         )}
       </div>
-    </dialog>
+    </BrowserDialog>
   );
 }

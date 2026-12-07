@@ -1,15 +1,11 @@
 import { pairingGuidance } from './remote-state.js';
 import { readDevice, writeDevice } from './browser-store.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
-export { remoteRegistry, RemoteRegistryError } from './remote-registry.js';
+export { remoteRegistry } from './remote-registry.js';
+export { RemoteRegistryError } from './registry-catalog.js';
 export { shellApp } from './shell-app.js';
-export type {
-  RemoteReference,
-  RemoteCatalog,
-  NavigationHint,
-  RegistryHandoff,
-  ImportPlan,
-} from './remote-registry.js';
+export type { NavigationHint, RegistryHandoff, ImportPlan } from './remote-registry.js';
+export type { RemoteReference, RemoteCatalog } from './registry-catalog.js';
 import {
   active,
   boundedAdmission,

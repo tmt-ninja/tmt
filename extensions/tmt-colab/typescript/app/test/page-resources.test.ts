@@ -72,6 +72,16 @@ it('deduplicates the exact destination across Chat and Comment and keeps first a
   expect(remaining[0]!.latest).toEqual(remaining[0]!.first);
 });
 
+it('finds links inside Markdown headings and table cells', async () => {
+  const body = `## [Heading link](${issue})\n\n| What | Where |\n|---|---|\n| Docs | https://example.com/docs |`;
+  const rows = await projectPageResources({ threads: [thread('Ada', true, body, 100)] }, context);
+  expect(rows.map((row) => row.target)).toEqual([
+    { kind: 'url', href: issue },
+    { kind: 'url', href: 'https://example.com/docs' },
+  ]);
+  expect(rows[0]!.title).toBe('Heading link');
+});
+
 it('joins a Colab token and its copied block URL without following unsafe or other-page source records', async () => {
   const href = context.hrefForPage(page, `block-${block}`);
   const chat = thread(
