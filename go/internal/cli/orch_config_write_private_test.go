@@ -226,9 +226,12 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			}
 			var status int
 			var out string
-			if step[0] == "<read populated why>" {
+			switch step[0] {
+			case "<read populated why>":
 				out = readPopulatedOrchWhy(t, ctx, root.Database, ids["Alice"], run)
-			} else {
+			case "<check orchestration pages>":
+				out = checkOrchPaging(t, ctx, root, ids["Alice"], ids["Bob"], run)
+			default:
 				status, out = run(step...)
 			}
 			text := strings.ReplaceAll(strings.TrimSpace(out), filepath.Base(rt.executable)+" ", "<tmt> ")
