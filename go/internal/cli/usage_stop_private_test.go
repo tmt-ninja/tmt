@@ -30,7 +30,10 @@ import (
 // from that transcript. Usage is allowed the way the TypeScript case allows
 // it: the provider's settings hold the owned Stop entry (installTurnEndHook),
 // with no setup record. Every step's streams and the hook queue's state are
-// logged, on the passing path too.
+// logged, on the passing path too. Without that entry nothing of usage is
+// queued or read ("no consent"). Codex sends its turn id here: its Stop
+// without one is native's usage-only event (provider_hook_command.rs
+// :556-560), which Go's queue does not have yet and PORTING records as open.
 func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
 	claudeRecords, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
@@ -45,7 +48,7 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 	providers := []usageStopProvider{
 		{name: "claude", tree: ".claude/projects/-workspace", settings: ".claude/settings.json", line: claudeLine + "\n",
 			want: "driver:claude model:model-a usage:tokens=355113"},
-		{name: "codex", tree: ".codex/sessions/2026/09/29", settings: ".codex/hooks.json", line: string(codexLine),
+		{name: "codex", tree: ".codex/sessions/2026/09/29", settings: ".codex/hooks.json", line: string(codexLine), turn: "66666666-6666-4666-8666-666666666666",
 			want: "driver:codex model:model-a usage:tokens=146577,windowTokens=258400"},
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -60,20 +63,27 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 		}
 		fake := filepath.Join(dir, provider.name)
 		buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
-		t.Run(provider.name, func(t *testing.T) {
-			facts, transcript := usageStopCase(t, ctx, launcher, fake, provider)
-			t.Logf("Go %s: %s\n%s", provider.name, facts, transcript)
-			if facts != provider.want {
-				t.Errorf("Go %s\n got: %s\nwant: %s", provider.name, facts, provider.want)
+		for _, consented := range []bool{true, false} {
+			name, want := provider.name+"/consented", provider.want
+			if !consented {
+				// Without the owned Stop entry nothing of usage is queued or read.
+				name, want = provider.name+"/no consent", "driver:"+provider.name+" model:model-a usage:none"
 			}
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				nativeFacts, nativeTranscript := usageStopCase(t, ctx, native, fake, provider)
-				t.Logf("native %s: %s\n%s", provider.name, nativeFacts, nativeTranscript)
-				if nativeFacts != provider.want || nativeFacts != facts {
-					t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", provider.name, nativeFacts, provider.want, facts)
+			t.Run(name, func(t *testing.T) {
+				facts, transcript := usageStopCase(t, ctx, launcher, fake, provider, consented)
+				t.Logf("Go %s: %s\n%s", name, facts, transcript)
+				if facts != want {
+					t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
 				}
-			}
-		})
+				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+					nativeFacts, nativeTranscript := usageStopCase(t, ctx, native, fake, provider, consented)
+					t.Logf("native %s: %s\n%s", name, nativeFacts, nativeTranscript)
+					if nativeFacts != want || nativeFacts != facts {
+						t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -81,10 +91,12 @@ const usageStopSession = "55555555-5555-4555-8555-555555555555"
 
 type usageStopProvider struct {
 	name, tree, settings, line, want string
+	// turn is the turn id of a provider whose turn end needs one.
+	turn string
 }
 
 // usageStopCase runs one arm and returns its facts and what it observed.
-func usageStopCase(t *testing.T, ctx context.Context, launcher, fake string, provider usageStopProvider) (string, string) {
+func usageStopCase(t *testing.T, ctx context.Context, launcher, fake string, provider usageStopProvider, consented bool) (string, string) {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -103,8 +115,10 @@ func usageStopCase(t *testing.T, ctx context.Context, launcher, fake string, pro
 	if err := os.MkdirAll(filepath.Dir(settings), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(hooks), 0600); err != nil {
-		t.Fatal(err)
+	if consented {
+		if err := os.WriteFile(settings, []byte(hooks), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	steps := filepath.Join(world, "steps")
 	if err := os.Mkdir(steps, 0700); err != nil {
@@ -219,8 +233,15 @@ IFS= read -r keep
 	}
 	step(false, "", "name", "Usage Reader", "-s", "--json")
 	step(false, hook(map[string]string{"hook_event_name": "SessionStart", "source": "startup", "model": "model-a"}))
+	stop := map[string]string{"hook_event_name": "Stop", "transcript_path": source}
+	if provider.turn != "" {
+		// A Codex turn end is an activity event only with its turn id, so
+		// this provider's turn starts first.
+		step(false, hook(map[string]string{"hook_event_name": "UserPromptSubmit", "turn_id": provider.turn, "prompt": "go"}))
+		stop["turn_id"] = provider.turn
+	}
 	fmt.Fprintf(&observed, "  hook queue before the Stop: %d\n", queued())
-	step(false, hook(map[string]string{"hook_event_name": "Stop", "transcript_path": source}))
+	step(false, hook(stop))
 	fmt.Fprintf(&observed, "  hook queue right after the Stop: %d\n", queued())
 	// The Stop is flushed in the background; the TypeScript case waits for
 	// the queue to empty. Here the list is read until usage shows, for at
@@ -230,7 +251,10 @@ IFS= read -r keep
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		last = step(true, "", "ls", "--json")
-		if resume = listed(last); resume != nil && resume.Usage != nil || time.Now().After(deadline) {
+		resume = listed(last)
+		// With consent the list is read until usage shows; without it, until
+		// the queue is empty, which is when a usage would have been written.
+		if consented && resume != nil && resume.Usage != nil || !consented && queued() <= 0 || time.Now().After(deadline) {
 			break
 		}
 		select {

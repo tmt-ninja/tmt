@@ -82,6 +82,9 @@ type ActivityHook struct {
 	Interrupted bool
 	Final       *core.HookFinalText
 	Prompt      *string
+	// Transcript is a Stop's transcript_path, read only by the consented
+	// usage follow-up.
+	Transcript *string
 }
 
 // DecodeIndependentPrompt follows native decode_prompt independently of
@@ -114,6 +117,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		Model        jsontext.Value `json:"model"`
 		Answer       jsontext.Value `json:"last_assistant_message"`
 		Prompt       jsontext.Value `json:"prompt"`
+		Source       jsontext.Value `json:"transcript_path"`
 	}
 	if !decodeHookPayload(input, &wire) || !validHookSession(wire.Session) || !validHookSession(wire.Turn) {
 		return ActivityHook{}, false
@@ -143,6 +147,10 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 				end--
 			}
 			event.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+		}
+		var source string
+		if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+			event.Transcript = &source
 		}
 	case "Interrupt":
 		if subagent {

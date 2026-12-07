@@ -934,3 +934,47 @@ func TestCommitCaptureWithinRestoresWaitAfterBusy(t *testing.T) {
 		t.Fatalf("capture after lock release = %+v, %v", receipt, err)
 	}
 }
+
+// An independent Claude turn end carries the consented usage follow-up and
+// its transcript path into the queued event, as native observe_turn's
+// CaptureFollowUp does (provider_hook_command.rs:537-541); a learning
+// follow-up has no launch to belong to and is still refused.
+func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	var fingerprint string
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := "/private/claude/projects/p/session.jsonl"
+	p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverClaude,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint,
+		ObservedAtMs: uint64(time.Now().UnixMilli()), FollowUp: core.HookCaptureFollowUp{Usage: true, Transcript: &source}}
+	event, err := store.PrepareHookCapture(ctx, p)
+	if err != nil || event == nil || !event.FollowUp.Usage || event.FollowUp.Transcript == nil || *event.FollowUp.Transcript != source {
+		t.Fatalf("usage follow-up event = %+v (%v)", event, err)
+	}
+	plain := p
+	plain.FollowUp = core.HookCaptureFollowUp{}
+	if event, err := store.PrepareHookCapture(ctx, plain); err != nil || event == nil || event.FollowUp.Usage || event.FollowUp.Transcript != nil {
+		t.Fatalf("event without consent = %+v (%v), want no follow-up", event, err)
+	}
+	learning := p
+	learning.FollowUp.Learning = &core.HookCaptureLearning{}
+	if event, err := store.PrepareHookCapture(ctx, learning); err != nil || event != nil {
+		t.Fatalf("learning follow-up on an independent capture = %+v (%v), want refused", event, err)
+	}
+}
