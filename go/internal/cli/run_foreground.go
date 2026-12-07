@@ -89,7 +89,15 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
 	app.refreshForegroundPane(ctx, root, entry, stderr)
-	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	command, intent, hooksInstalled, unavailable, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	if err == nil && unavailable != nil {
+		// Native run.rs:643-655: the one diagnostic, then the original command.
+		reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(unavailable.Error())
+		if plan.fileSettings {
+			reason = "provider launch preparation failed"
+		}
+		_ = warn(stderr, flavor.Binary+": session-only Digest hooks unavailable for this launch: "+reason+"; continuing with the original command.")
+	}
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
 		if errors.As(err, &typed) && typed != nil {
