@@ -3666,6 +3666,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - The rename, compaction and integration workers run whenever the upgrade
     has not failed, also when an interrupt arrives during them
     (`native_upgrade_command.rs::finish`); the extension phase reports it.
+  - [ ] Port native's upgrade account (`summary.rs` and
+    `native_upgrade_command.rs::publish_products_with_hints`): Go's
+    `upgrade_report.go` is an earlier layout. JSON: the `guidance` key, the
+    pin-kept sentence and suggestion on a failure, `cause` only for
+    NATIVE_UPGRADE_FAILED, the `releaseUrl` rules per product. Human: one
+    table of every component that is not current, a failed extension as an
+    error line, "Up to date" listing every current component, the summary
+    line and its mark, and the required and optional `Next:` lines (go-4).
   - [ ] Line-by-line read of `preview.rs`, `summary.rs`, `complete.rs`,
     `integrations.rs`, `rename.rs`, `compaction.rs` and `database.rs` against
     the Go files, one report per module (go-4).

@@ -779,8 +779,11 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 // warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 	const warning = "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up.\n"
-	run := func(t *testing.T, executable, want, wantStderr string) {
+	run := func(t *testing.T, executable, want, wantStderr string, selection ...string) {
 		t.Helper()
+		if len(selection) == 0 {
+			selection = []string{"--channel", "pr42", "--allow-schema-ahead"}
+		}
 		app := application{
 			hookFlusherExecutable: executable,
 			upgradeSource: fixtureCoreUpgradeSource{
@@ -792,7 +795,7 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 			}),
 		}
 		var stdout, stderr bytes.Buffer
-		status := app.run(t.Context(), []string{"upgrade", "--channel", "pr42", "--allow-schema-ahead", "--yes", "--json"}, &stdout, &stderr)
+		status := app.run(t.Context(), slices.Concat([]string{"upgrade"}, selection, []string{"--yes", "--json"}), &stdout, &stderr)
 		if flavor.Trial {
 			want, wantStderr = "NATIVE_UPGRADE_TRIAL_REFUSED", ""
 		}
@@ -810,6 +813,9 @@ func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
 	}
 	launcher := writeExtensionPlanRelease(t, filepath.Join(prefix, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
 	run(t, launcher, "Native PR upgrade admission is unavailable.", warning)
+	// Each half of the guard stops a managed installation on its own.
+	run(t, launcher, "Native PR upgrade admission is unavailable.", "", "--channel", "pr42")
+	run(t, launcher, "Native PR upgrade admission is unavailable.", warning, "--allow-schema-ahead")
 }
 
 func TestNativeSchemaExport(t *testing.T) {
