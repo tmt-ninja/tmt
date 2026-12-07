@@ -7352,6 +7352,25 @@ both runtimes after receiving sync was added.
   interrupted, where native's are not cancellable and say false; Go
   refuses the path in the trial build and confirms the active
   installation before every child.
+- [ ] Extension repair's kept-release line (go-4; sweep of
+  `extension_install_command/repair.rs`). Native prints "Kept damaged
+  release at <path>" through `value::home_path` (:47-51), so a release
+  below HOME reads from `~`; Go printed the absolute path. Now
+  `clistyle.HomePath`, as the same report already does for skill targets.
+  The JSON `retainedRelease` keeps the absolute path on both sides. Unit
+  `TestRepairNamesTheKeptReleaseFromHome` (below HOME and elsewhere). Open
+  until a run is green.
+  Labels from the same sweep, no port: `retention.rs` says "Release
+  inventory is not readable." where Go returns the bare permission error;
+  Go does not prune in the trial build and stops on a release entry that
+  changed between its check and its removal. `skill_installation/
+  registry.rs`: the order of `targets` in `skill-installations.json`
+  differs for some paths (native orders paths by component, Go sorts
+  strings bytewise), so on a machine that runs both builds the shared
+  file's bytes can flip with the last writer, which matters only for the
+  trial period; both read it as a set. Go also requires that file to be
+  owned by the user, and refuses only "/" where native also refuses a
+  target ending in "..".
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
