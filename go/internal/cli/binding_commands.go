@@ -568,12 +568,13 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
-	// created reports that this bind created the identity (native
-	// bound.created), as opposed to resolving an existing one.
-	created bool
-	// identityCreated is native BindResult.created for the outcome hint:
-	// this bind inserted the identity row (reserveBinding), not only got
-	// past the preflight.
+	// ownsCreation: this bind passed the preflight, so a failure after it
+	// must settle what native's creation left (settleCreation), and a failed
+	// automatic launch retires it. It is true for a repeated bind too, so it
+	// is NOT native BindResult.created; that is identityCreated.
+	ownsCreation bool
+	// identityCreated is native BindResult.created: this bind inserted the
+	// identity row (reserveBinding). Only the outcome hint reads it.
 	identityCreated bool
 }
 

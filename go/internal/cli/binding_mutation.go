@@ -313,7 +313,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		if failure != nil && created {
 			failure = b.settleCreation(ctx, original, failure)
 		}
-		entry.created = failure == nil && created
+		entry.ownsCreation = failure == nil && created
 	}()
 	if selected.rememberedStart != nil && (selected.id != selected.rememberedStart.Identity.ID || selected.id == "" ||
 		selected.save || selected.autoNamed || selected.renameAuto || selected.explicitLegacy || selected.orphan != nil ||

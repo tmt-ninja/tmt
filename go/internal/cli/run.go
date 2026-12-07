@@ -536,7 +536,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	if plan.binding.autoNamed && entry.created {
+	if plan.binding.autoNamed && entry.ownsCreation {
 		created := entry
 		plan.retireFailedAuto = func(ctx context.Context) error { return bindings.retireFailedAutoLaunch(ctx, created) }
 	}
