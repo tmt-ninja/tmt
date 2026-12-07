@@ -251,6 +251,8 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: tmux
+        # No zsh yet: the zsh half of the completion pair hangs in its driver
+        # (PORTING, shell completion) and is listed in pair-skip-allow.txt.
         run: sudo apt-get install -y tmux >/dev/null
       - name: native oracle
         working-directory: rust
@@ -262,20 +264,38 @@ jobs:
           ls -l target/debug/tmt
           ./target/debug/tmt --version
           echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: native pair oracles
+        # Some pairs compare Go with a native function that no tmt command
+        # reaches, through a small Rust peer under the package's testdata
+        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
+        # built here against the crates the step above compiled: the same
+        # cargo call, now fresh, names the archives and link directories, and
+        # pair-oracles.py refuses a crate with none or with more than one.
+        working-directory: rust
+        run: |
+          start=$(date +%s)
+          set -o pipefail
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json \
+            | python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles"
+          cat "$RUNNER_TEMP/pair-oracles/env.sh"
+          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - *parity-workspace-version
       - name: nativecompat pairs
         run: |
           start=$(date +%s)
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # The TMT_GO_*_ORACLE peers from the step above.
+          . "$RUNNER_TEMP/pair-oracles/env.sh"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           # pair-skips.py prints what a plain run prints and then lists every
           # paired test that ended as SKIP: a skipped arm is silent otherwise.
-          # It only reports; the step's status is go test's.
+          # A paired skip that test/parity/pair-skip-allow.txt does not list
+          # fails the step (the script exits 3); otherwise the status is go test's.
           set -o pipefail
           status=0
           env -u TMUX -u TMUX_PANE go test -json -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./... \
-            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" || status=$?
+            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" test/parity/pair-skip-allow.txt || status=$?
           cat "$RUNNER_TEMP/pair-skips.txt" >> "$GITHUB_STEP_SUMMARY" || :
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
@@ -290,6 +310,7 @@ jobs:
           start=$(date +%s)
           trap 'echo "pair evidence: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          . "$RUNNER_TEMP/pair-oracles/env.sh"
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           sh scripts/pair-evidence.sh test/parity/pair-evidence.txt
       - name: trial build tests
