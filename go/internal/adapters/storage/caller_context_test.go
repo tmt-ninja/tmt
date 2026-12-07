@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // Native context.rs contracts: exact endpoint, per-item and bulk attention,
@@ -100,6 +101,50 @@ func TestReadCallerContextUsesExactEndpointAndNativeAttentionCounts(t *testing.T
 	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=? WHERE id=?", cutoff, bindingOwnerID)
 	if snapshot, err := ReadCallerContext(ctx, root, caller.EndpointKey(), cutoff); err != nil || snapshot != nil {
 		t.Fatalf("retired endpoint = %+v, %v", snapshot, err)
+	}
+}
+
+func TestReadAgyPromptContextSkipsSampledAccount(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedResumeFixture(t, store)
+
+	const state = `{"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,
+		"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":6000,"complete":true,"gap":false,
+		"rateLimits":{"provider":"agy","observedAtMs":5500,"windows":[{"windowMinutes":10080,"usedPercent":40,"resetsAtMs":9000000}]}}}}`
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness='agy', remembered_harness='agy',
+		runtime_mode='default',driver_state_version=4,driver_state=json(?) WHERE identity_id=?`, state, bindingOwnerID)
+	editResumeFixture(t, store, `INSERT INTO role_profiles(identity_id,content,updated_at)
+		VALUES(?,'Reviewer','2000-01-01T00:00:00Z')`, bindingOwnerID)
+	readDisplay := func() (*core.RuntimeDisplay, error) {
+		var display *core.RuntimeDisplay
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			display, err = tx.Bindings().ReadRuntimeDisplay(bindingOwnerID)
+			return err
+		})
+		return display, err
+	}
+	if got, err := readDisplay(); err != nil || got == nil || got.Consumption == nil || got.Consumption.RateLimits == nil {
+		t.Fatalf("fixture did not load sampled usage limits: %+v, %v", got, err)
+	}
+	editResumeFixture(t, store, "ALTER TABLE consumption_sources RENAME COLUMN latest TO hidden_latest")
+	if got, err := readDisplay(); got != nil || err == nil || !strings.Contains(err.Error(), "no such column: latest") {
+		t.Fatalf("fixture did not block the sampled account query: %+v, %v", got, err)
+	}
+
+	before := roomFixtureCursor(t, store)
+	snapshot, remembered, err := ReadAgyPromptContext(ctx, root, binding.EndpointKey(), 10000)
+	if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID || snapshot.Role == nil || *snapshot.Role != "Reviewer" ||
+		remembered == nil || remembered.Driver != core.DriverAgy || remembered.Mode != core.ResumeRuntimeDefault ||
+		remembered.ProviderSession != savedResumeSession {
+		t.Fatalf("Agy caller context = %+v, remembered %+v, error %v", snapshot, remembered, err)
+	}
+	if after := roomFixtureCursor(t, store); after != before {
+		t.Fatalf("caller context advanced the cursor: %v -> %v", before, after)
 	}
 }
 

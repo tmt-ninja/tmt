@@ -393,6 +393,7 @@ func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriver
 }
 
 type agyActivityState struct {
+	mode     string
 	raw      *string
 	version  *uint16
 	document map[string]json.RawMessage
@@ -428,14 +429,17 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 		return nil, err
 	}
 	var state agyActivityState
-	err = r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
-		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
-		expected.IdentityID, providerSession).Scan(&state.raw, &state.version)
+	err = r.one(`SELECT runtime_mode,driver_state,driver_state_version FROM identity_session_preferences
+		WHERE identity_id=? AND remembered_harness='agy' AND provider_session_id=?`,
+		expected.IdentityID, providerSession).Scan(&state.mode, &state.raw, &state.version)
 	if isNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !validResumeToken(state.mode) {
+		return nil, nil
 	}
 	readable := state.raw
 	if state.raw != nil && (state.version == nil || readDriverState(&core.ResumeDriverState{Version: *state.version, JSON: *state.raw}) == nil) {
@@ -466,8 +470,8 @@ func (r bindingRows) writeAgyActivity(identity core.IdentityID, state *agyActivi
 		return false, nil
 	}
 	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
-		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
-		encoded, version, identity, next.Session))
+		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode=? AND provider_session_id=?`,
+		encoded, version, identity, state.mode, next.Session))
 	return changed, requiredMutation(changed, err, "Antigravity preferences changed during activity")
 }
 
@@ -476,6 +480,8 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 		len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
 		return false, nil
 	}
+	// Native commits the new activity against the observed preferences and
+	// preserves the remembered mode on an already-running session.
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil {
 		return false, err

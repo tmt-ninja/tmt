@@ -54,6 +54,10 @@ func TestManagedAgyUnobservedPreInvocationMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"preinvocation unobserved"})
 }
 
+func TestManagedAgyPreInvocationCallerReadFailureMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"preinvocation caller read failure"})
+}
+
 func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
@@ -2154,6 +2158,15 @@ func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql
 		row("SELECT count(*) FROM capture_batches") != "2" {
 		t.Fatalf("already-admitted prompt returned %q or failed to replace the current batch", out)
 	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	before := row(`SELECT json_array(runtime_mode,driver_state,(SELECT count(*) FROM capture_batches),
+		(SELECT count(*) FROM request_turns)) FROM identity_session_preferences`)
+	if later, _ := callback("adopt-later"); later != wantContext ||
+		row(`SELECT json_array(runtime_mode,driver_state,(SELECT count(*) FROM capture_batches),
+			(SELECT count(*) FROM request_turns)) FROM identity_session_preferences`) != before {
+		t.Fatalf("unscoped later prompt returned %q or changed mode, activity or turns", later)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
 	write("UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision")
 	run := func(stage string) string {
 		t.Helper()
@@ -2815,6 +2828,9 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("named promptless output or capture = %q %s", promptless, captures())
 	}
 	working := rawState(true)
+	assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, func() string {
+		return rawState(false) + captures()
+	})
 	if out := normalize(callback("later-context")); out != promptless || rawState(true) != working {
 		t.Fatalf("later Working prompt returned %q or changed rows: %s", out, rawState(true))
 	}
@@ -2826,7 +2842,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		refused("managed-forged-later")
 	}
 	foreignPrompt("managed-foreign-later")
-	if out := normalize(callback("later-waiting")); out != promptless ||
+	if out := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write)); out != promptless ||
 		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" ||
 		row("SELECT count(*) FROM capture_batches") != "2" {
 		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState(true))
@@ -3151,6 +3167,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
 		" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status) +
 		"; IFS= read -r ignored"
+	if scenario == "preinvocation caller read failure" {
+		// PaneEnvironment admits only Core root and safety variables.
+		script = "export TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1; " + script
+	}
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
 	t.Cleanup(func() {
@@ -3280,7 +3300,12 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	callback := func(stage string) string {
 		t.Helper()
 		send(stage)
-		return read(stage)
+		out := read(stage)
+		// Repeated stages must wait for their own atomically published output.
+		if err := os.Remove(filepath.Join(fixture, stage)); err != nil {
+			t.Fatal(err)
+		}
+		return out
 	}
 	assertRefusal := func(stage string) {
 		t.Helper()
@@ -3402,6 +3427,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
+	if scenario == "preinvocation caller read failure" {
+		evidence += "\n" + assertAgyPromptCallerReadFailure(t, ctx, db, root, pane, native, callback, read, snapshot, write)
+	}
 	if scenario == "startup" {
 		const want = `{"executable":"agy","model":"gemini-2.5-pro-high","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
 		got := preset()
@@ -3438,7 +3466,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if got := foreignPromptDiagnostic(); got != wantForeignPrompt {
 			t.Fatalf("foreign-session diagnostic = %s, want %s", got, wantForeignPrompt)
 		}
+		write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
 		next := normalize(callback("managed-repeat"))
+		var rememberedMode string
+		if err := db.QueryRowContext(ctx, "SELECT runtime_mode FROM identity_session_preferences").Scan(&rememberedMode); err != nil ||
+			rememberedMode != "fixture-mode" {
+			t.Fatalf("first managed prompt changed remembered mode to %q: %v", rememberedMode, err)
+		}
+		write("UPDATE identity_session_preferences SET runtime_mode='default'")
 		if !strings.Contains(next, "ephemeralMessage") || !strings.Contains(next, "member-uuid") {
 			t.Fatalf("named first prompt context = %q", next)
 		}
@@ -3452,26 +3487,36 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		evidence += "\n" + next + "\n" + running
 		if scenario == "prompt" {
-			rawState := func() string {
+			rawState := func() sql.NullString {
 				t.Helper()
-				var raw string
+				var raw sql.NullString
 				if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&raw); err != nil {
 					t.Fatal(err)
 				}
 				return raw
 			}
 			working := rawState()
-			if got := callback("later-noop"); got != "{}" || rawState() != working || snapshot() != running {
-				t.Fatalf("later Working callback without attention = %q %s", got, snapshot())
+			// Native provider_hook_command.rs:2664-2671 renders each current
+			// prompt, including the still-unacknowledged request
+			// (context_command/presentation.rs:124-141).
+			binary := flavor.Binary
+			if native {
+				binary = "tmt"
+			}
+			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, binary)
+			if got := normalize(callback("later-noop")); got != wantAttention || rawState() != working || snapshot() != running {
+				t.Fatalf("later Working callback = %q %s, want %q with unchanged state", got, snapshot(), wantAttention)
 			}
 			write(`UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
 			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
+			assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, snapshot)
 			noOp := normalize(callback("later-context"))
 			if noOp != next || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
 			}
+			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, next, working.String, normalize, callback, snapshot, write)
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
@@ -3494,7 +3539,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 					t.Fatalf("later forged callback changed Waiting: %q %s", got, snapshot())
 				}
 			}
-			later := normalize(callback("later-waiting"))
+			later := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write))
 			running = snapshot()
 			if later != next || !strings.Contains(running, `"state":"working"`) ||
 				!strings.Contains(running, `"model":"gemini-2.5-pro-high"`) ||
@@ -3879,6 +3924,197 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	return evidence + "\n" + ended
 }
 
+func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, pane string, native bool,
+	callback, read func(string) string, snapshot func() string, write func(string, ...any),
+) string {
+	t.Helper()
+	row := func(query string) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	state := func() string {
+		return snapshot() + row(`SELECT json_array(driver_state,
+			(SELECT count(*) FROM capture_entries),(SELECT count(*) FROM request_turns),
+			(SELECT count(*) FROM provider_forms),(SELECT count(*) FROM hook_capture_receipts),
+			(SELECT count(*) FROM recent_responses))
+			FROM identity_session_preferences`)
+	}
+	const diagnostic = "SELECT json_array(status,step,reason,detail) FROM launch_observations"
+	before := state()
+	// Both existing hook openers validate _migrations. Hide a table used by
+	// the equivalent caller reads, leaving the launch-note table available.
+	write("ALTER TABLE identity_resume_records RENAME TO hidden_resume_records")
+	defer write("ALTER TABLE hidden_resume_records RENAME TO identity_resume_records")
+	if !native {
+		serverID := row("SELECT server_id FROM bindings")
+		reader, err := storage.OpenExistingCapture(ctx, root, 0)
+		if err != nil || reader == nil {
+			t.Fatalf("fixture failed before the caller read: %v", err)
+		}
+		target, _, readErr := readAgyHookTarget(ctx, reader, core.EndpointKey{Host: "tmux", ServerID: serverID, PaneID: pane})
+		if closeErr := reader.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if target != nil || readErr == nil || !strings.Contains(readErr.Error(), "no such table: identity_resume_records") {
+			t.Fatalf("fixture did not fail the retained-session read: %+v, %v", target, readErr)
+		}
+		prior := row(diagnostic)
+		if got := callback("managed-forged-later"); got != "{}" || row(diagnostic) != prior || state() != before {
+			t.Fatalf("forged scoped caller output = %q, diagnostic/state changed or unexpected output", got)
+		}
+	}
+	if got := callback("later-context"); got != "{}" || state() != before {
+		t.Fatalf("failed caller read output = %q, binding/activity/capture state changed or unexpected output", got)
+	}
+	binary := flavor.Binary
+	if native {
+		binary = "tmt"
+	}
+	const warning = ": lifecycle context unavailable; continuing without context.\n"
+	if got := read("later-context-stderr"); got != binary+warning {
+		t.Fatalf("failed caller read stderr = %q, want %q", got, binary+warning)
+	}
+	// Native note_caller_failure records a DigestStop at
+	// provider_hook_command.rs:1388-1413. session_learning.rs:375-378,
+	// 405-409 and 430-433 keeps the input/not_admitted diagnostic on the
+	// admitted launch when execute subsequently records its failure.
+	const want = `["admitted","input","not_admitted","digest_stop:launch:caller:storage"]`
+	got := row(diagnostic)
+	if got != want {
+		t.Fatalf("failed caller read diagnostic = %s, want %s", got, want)
+	}
+	return got
+}
+
+// Only the optional display account lookup loses its column. The
+// verified prompt still renders and leaves the Working launch intact.
+func assertManagedAgyPromptWithoutAccountRead(t *testing.T, ctx context.Context, db *sql.DB, want, working string,
+	normalize, callback func(string) string, snapshot func() string, write func(string, ...any),
+) {
+	t.Helper()
+	var version uint16
+	if err := db.QueryRowContext(ctx, "SELECT driver_state_version FROM identity_session_preferences").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	const consumption = `{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,
+		"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":6000,"complete":true,"gap":false,
+		"rateLimits":{"provider":"agy","observedAtMs":5500,"windows":[{"windowMinutes":10080,"usedPercent":40,"resetsAtMs":9000000}]}}}`
+	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.consumption',json(?)),
+		driver_state_version=max(driver_state_version,4)`, consumption)
+	defer write("UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?", working, version)
+	write("ALTER TABLE consumption_sources RENAME COLUMN latest TO hidden_latest")
+	defer write("ALTER TABLE consumption_sources RENAME COLUMN hidden_latest TO latest")
+	before := snapshot()
+	if got := normalize(callback("later-context")); got != want || snapshot() != before {
+		t.Fatalf("Agy prompt with sampled account unavailable = %q, want %q and unchanged rows: %s -> %s",
+			got, want, before, snapshot())
+	}
+}
+
+func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB,
+	callback func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	readRows := func() string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			(SELECT json_group_array(json_array(id,runtime_state,runtime_pid,runtime_start_identity,observed_provider_session_id,
+				launch_owner_pid,launch_owner_start_identity)) FROM bindings),
+			(SELECT runtime_mode FROM identity_session_preferences),
+			(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_entries),(SELECT COUNT(*) FROM request_turns),
+			(SELECT COUNT(*) FROM provider_forms),(SELECT COUNT(*) FROM hook_capture_receipts),(SELECT COUNT(*) FROM recent_responses))`).
+			Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	before := readRows()
+	out := callback("later-waiting")
+	if after := readRows(); after != before {
+		t.Fatalf("later PreInvocation changed mode, binding, or capture rows: %s -> %s", before, after)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
+	return out
+}
+
+func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB,
+	callback func(string) string, state func() string,
+) {
+	t.Helper()
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var driverState *string
+	var version, stale, pending *int64
+	if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version,stale_at_ms,resume_pending_at_ms
+		FROM identity_session_preferences`).Scan(&driverState, &version, &stale, &pending); err != nil {
+		t.Fatal(err)
+	}
+	readRows := func() string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			(SELECT json_array(id,runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings),
+			(SELECT json_array(remembered_harness,runtime_mode,provider_session_id,driver_state,driver_state_version,
+				stale_at_ms,resume_pending_at_ms) FROM identity_session_preferences),
+			(SELECT COUNT(*) FROM provider_forms),(SELECT COUNT(*) FROM hook_capture_receipts),
+			(SELECT COUNT(*) FROM recent_responses))`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return state() + rows
+	}
+	var priorStep, priorReason, priorDetail *string
+	if err := db.QueryRowContext(ctx, "SELECT step,reason,detail FROM launch_observations").Scan(&priorStep, &priorReason, &priorDetail); err != nil {
+		t.Fatal(err)
+	}
+	readDiagnostic := func() string {
+		t.Helper()
+		var diagnostic string
+		if err := db.QueryRowContext(ctx, "SELECT json_array(status,step,reason,detail) FROM launch_observations").Scan(&diagnostic); err != nil {
+			t.Fatal(err)
+		}
+		return diagnostic
+	}
+	for _, test := range []struct {
+		name       string
+		preference string
+	}{
+		{"different session", "provider_session_id='other-session'"},
+		{"missing session", "remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL," +
+			"driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL"},
+		{"different harness", "remembered_harness='claude'"},
+	} {
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+		if got := readDiagnostic(); got != `["admitted",null,null,null]` {
+			t.Fatalf("%s: expected clean admitted launch before PreInvocation, got %s", test.name, got)
+		}
+		write("UPDATE identity_session_preferences SET " + test.preference)
+		before := readRows()
+		if got := callback("later-context"); got != "{}" || readRows() != before {
+			t.Fatalf("%s: later PreInvocation returned %q or changed the binding, preferences or capture rows", test.name, got)
+		}
+		// Native Learning::note defaults to input/not_admitted when the
+		// admitted observation did not already have a diagnostic.
+		const want = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		if got := readDiagnostic(); got != want {
+			t.Errorf("%s: later PreInvocation diagnostic = %s, want %s", test.name, got, want)
+		}
+		write(`UPDATE identity_session_preferences SET remembered_harness='agy',runtime_mode='default',
+			provider_session_id='agy-fixture-session',driver_state=?,driver_state_version=?,stale_at_ms=?,resume_pending_at_ms=?`,
+			driverState, version, stale, pending)
+	}
+	write("UPDATE launch_observations SET step=?,reason=?,detail=?", priorStep, priorReason, priorDetail)
+}
+
 // Native commits the activity before best-effort form storage. Compare form
 // documents across the two runtimes and pin replay identity and timestamps
 // independently for each private run.
@@ -4098,7 +4334,43 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 	if working.phase != "working" || working.rows != "[]" {
 		t.Fatalf("tool fixture must start in Working: %+v", working)
 	}
-	if got := run("tool-foreign"); got != working {
+	var evidence strings.Builder
+	if scoped {
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+		diagnostic := func() string {
+			t.Helper()
+			var row string
+			if err := db.QueryRowContext(ctx, `SELECT json_array(status,step,reason,detail) FROM launch_observations`).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		captureRows := func() string {
+			t.Helper()
+			var row string
+			if err := db.QueryRowContext(ctx, `SELECT json_array(
+				json((SELECT json_group_array(json_array(id,session_id,closed_ms)) FROM
+					(SELECT id,session_id,closed_ms FROM capture_batches ORDER BY id))),
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM recent_responses))`).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		baseline := captureRows()
+		const empty = `["admitted",null,null,null]`
+		const notCurrent = `["admitted","input","not_admitted","stopped:unknown:not_current"]`
+		for _, tc := range []struct{ stage, want string }{
+			{"managed-forged-tool-foreign", empty},
+			{"tool-foreign", notCurrent},
+		} {
+			if got := run(tc.stage); got != working || captureRows() != baseline || diagnostic() != tc.want {
+				t.Fatalf("%s changed the tool/capture state or diagnostic = %s, want %s", tc.stage, diagnostic(), tc.want)
+			}
+			evidence.WriteString(tc.want + "\n")
+		}
+		write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
+	} else if got := run("tool-foreign"); got != working {
 		t.Fatalf("foreign tool event changed managed state: %+v", got)
 	}
 	if !native && scoped {
@@ -4106,6 +4378,19 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 			t.Fatalf("forged tool owner changed managed state: %+v", got)
 		}
 	}
+	readToolBinding := func() string {
+		t.Helper()
+		var snapshot string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(runtime_mode,
+			(SELECT json_array(id,runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings),
+			(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM request_turns))
+			FROM identity_session_preferences`).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	beforeTools := readToolBinding()
 	waiting := run("tool-pre")
 	if waiting.phase != "waiting" || !strings.Contains(waiting.rows, `First question?`) ||
 		!strings.Contains(waiting.rows, `"agy-fixture-session",null,0]]`) {
@@ -4121,6 +4406,10 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 	if finished.phase != "working" || finished.rows != sent.rows || finished.coordinates != sent.coordinates {
 		t.Fatalf("tool completion changed the wrong state: %+v", finished)
 	}
+	if after := readToolBinding(); after != beforeTools {
+		t.Fatalf("tool approval or completion changed mode, binding or turns: %s -> %s", beforeTools, after)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
 	write(`CREATE TRIGGER fail_managed_form BEFORE INSERT ON provider_forms
 		BEGIN SELECT RAISE(ABORT,'fixture: form write failed'); END`)
 	failed := run("tool-form-failure")
@@ -4133,7 +4422,6 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 		!strings.Contains(recovered.rows, "Next question?") || strings.Contains(recovered.rows, "First question?") {
 		t.Fatalf("form recovery changed the waiting period or kept stale form rows: %+v", recovered)
 	}
-	var evidence strings.Builder
 	for _, state := range []toolState{waiting, sent, finished, failed, recovered} {
 		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
 	}
@@ -5071,9 +5359,23 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 		{"managed-stop-restart", stopState{"working", finals, 1, 5}},
 		{"managed-stop-bounded", stopState{"idle", "[" + ordinary + "," + continued + `,[16383,16390,1,"xxxxxxxxxxxxxxxxxx"]]`, 1, 6}},
 	} {
+		if tc.stage == "stop-final" {
+			if _, err := db.ExecContext(ctx, "UPDATE identity_session_preferences SET runtime_mode='fixture-mode'"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		got := run(tc.stage)
 		if got != tc.want {
 			t.Fatalf("%s managed Stop = %+v, want %+v", tc.stage, got, tc.want)
+		}
+		if tc.stage == "stop-final" {
+			var mode string
+			if err := db.QueryRowContext(ctx, "SELECT runtime_mode FROM identity_session_preferences").Scan(&mode); err != nil || mode != "fixture-mode" {
+				t.Fatalf("Agy Stop changed remembered mode to %q: %v", mode, err)
+			}
+			if _, err := db.ExecContext(ctx, "UPDATE identity_session_preferences SET runtime_mode='default'"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		fmt.Fprintf(&evidence, "%s %s %d %d\n", got.phase, got.finals, got.open, got.receipts)
 	}
