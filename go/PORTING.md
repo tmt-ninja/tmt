@@ -6430,6 +6430,14 @@ paired row or a port closes it.
     the plain output of a local `extension install`, which draws no
     progress on either arm, by
     `TestLocalExtensionInstallPlainOutputMatchesNative`.
+    Not pairable: native's release source is a constant with no test
+    seam. No TypeScript row asserts a progress frame either: the real
+    upgrades in `test/native/extension-install.test.ts` and
+    `native-installation.test.ts` run with `--json`, and the one
+    non-terminal text upgrade
+    (`keeps independent official product pins and leaves retired Office
+    bytes untouched`, selected in go.yml) asserts only the retired Squad
+    hint and exit 0.
   - [x] `adapters/src/native_install/artifact.rs:36`: archive validation is
     paired (`TestLocalExtensionArchiveMatchesNativeValidation`, 24 rows): the
     first 11; missing, empty and non-executable required files, set-user-ID,
