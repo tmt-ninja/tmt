@@ -3,6 +3,7 @@ package exthooks
 import (
 	"context"
 	json "encoding/json/v2"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,14 +34,31 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 	if _, nested := invoke.LookupEnv(deliveryMarker); nested || !core.IsCanonicalIdentityID(string(identity)) {
 		return contributions
 	}
-	ctx, cancel := context.WithTimeout(ctx, contextDeadline)
-	defer cancel()
+	// Native extension_hooks.rs context_contributions :578-588: the consents
+	// are read and the core executable resolved first; the shared cap starts
+	// only then, bounded by the caller's own deadline.
 	consents, err := List(root)
+	if err != nil || !slices.ContainsFunc(consents, func(consent Consent) bool {
+		return slices.Contains(consent.Capabilities, ContextCapability)
+	}) {
+		return contributions
+	}
+	// Native core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return contributions
 	}
-	var executable string
-	var input []byte
+	// The bytes an extension reads are native's, member order included
+	// (:589, serde_json with preserve_order): version, then identityId.
+	input, err := json.Marshal(struct {
+		Version  int             `json:"version"`
+		Identity core.IdentityID `json:"identityId"`
+	}{Version: 1, Identity: identity})
+	if err != nil {
+		return contributions
+	}
+	ctx, cancel := context.WithTimeout(ctx, contextDeadline)
+	defer cancel()
 	deadline, _ := ctx.Deadline()
 	for _, consent := range consents {
 		if ctx.Err() != nil {
@@ -48,20 +66,6 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 		}
 		if !consent.Verified(ContextCapability) {
 			continue
-		}
-		if executable == "" {
-			// Native extension_hooks.rs context_contributions: core_executable::selected.
-			executable, err = invoke.CoreExecutable()
-			if err != nil {
-				break
-			}
-			input, err = json.Marshal(struct {
-				Identity core.IdentityID `json:"identityId"`
-				Version  int             `json:"version"`
-			}{Identity: identity, Version: 1})
-			if err != nil {
-				break
-			}
 		}
 		spec, err := hookProcess(root, executable, consent.Path, "context")
 		if err != nil {
@@ -73,9 +77,12 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 		if spec.Timeout <= 0 {
 			break
 		}
+		// An answer the runner returned without error is kept (native
+		// :594-610): the deadline bounds the child through the runner, and
+		// is not looked at again once the child has answered.
 		result, err := runner.Run(ctx, spec)
 		if err != nil || result.ExitCode != 0 || result.Truncated ||
-			len(result.Stdout) > contextOutput || len(result.Stderr) > contextOutput || ctx.Err() != nil || !time.Now().Before(deadline) {
+			len(result.Stdout) > contextOutput || len(result.Stderr) > contextOutput {
 			continue
 		}
 		if summary := decodeSummary(result.Stdout); summary != "" {

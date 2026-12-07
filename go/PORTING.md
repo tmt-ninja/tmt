@@ -2546,6 +2546,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
   Native `extension_hooks.rs::context_contributions` runs fingerprint-verified consented extensions after caller proof. The collector shares a 300 ms deadline, caps each stream at 1024 bytes and accepts only strict 240-scalar summaries. `TestCallerContextPublishesOnlyConsentedBoundedContribution` pairs Go and native Rust for consent, input minimization, quoted output, late omission, recursion and unbound bypass.
+  The collector keeps native's order (`:578-610`, go-2 12-08): the consents are read and the core executable resolved before the shared 300 ms starts, and an answer the runner returned without error is kept with no second look at the clock; the caller's render deadline stays the outer bound, so no budget grows (`TestContextContributionKeepsAnAnswerTheRunnerReturned`). Before, Go started the clock first and dropped an answer that arrived as the cap passed, which native keeps: two Go-arm sightings of a hook answer without the extension's line (runs 47872225428, 47921616100). Open, not changed: Go's runner returns only after its pipes are drained and cleanup is confirmed, and any runner error is no contribution; native's runner tail is not read. Both context pairs now print, on failure, how often the fixture extension had run after each hook, so a next sighting shows whether the extension ran. The request an extension reads on stdin has native's member order, `{"version":1,"identityId":…}` (`:589`); Go wrote `identityId` first and its unit pinned that. The delivery request to observer extensions has native's order too (`:511`, events `:484-486`): `version`, `events`; an identity event `kind`, `identityId`, `lifetime`, `retired`; a room event `kind`, `roomId`, `revision`, `retired`. Go sorted every member name (`TestDeliveryRequestHasNativeMemberOrder`).
   Verified tmux command parity is complete for exact endpoint evidence:
   linked windows retain their shared pane identity, and a server without
   registered metadata yields unavailable without asking extensions. The
@@ -3206,6 +3207,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
+  - [ ] Open proof: an independent Claude on a pure approved external host
+    has its approval prompts and finished tools observed (`ObserveClaudeActivity`
+    takes `independentHookHost`), proven by the storage unit
+    `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
+    drives a Claude form on an external host.
   - [ ] Open: a repeated envelope member outside the eight the typed
     decoder knows is accepted by both arms; not paired.
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
@@ -3282,6 +3288,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
     Stop` rows and the two claude-channel `resumed channel` rows need.
+- [ ] `CLI-29` Open, no code (go-3 reading of integration run 47930377158,
+  12-08): an independent Claude prompt can admit the session and then answer
+  nothing, silently, in three shapes native does not have. Native admits and
+  observes the prompt in one writer (`provider_hook_command.rs`
+  `commit_main_event_turn_with` :2804-2960); Go admits in one commit
+  (`admitIndependentHookKey`, `cli/hook_context.go`) and renders and commits
+  the prompt after it, so these return an empty answer with exit 0 and an
+  empty stderr although the session is already recorded: the re-read after
+  `AdoptInitialSession` gives no snapshot or another binding; the first read
+  of `commitManagedPrompt` gives no snapshot (binding not equal, selection,
+  mode, binding not active on the probe); `ObserveDigestPrompt` returns
+  false. All three are deterministic on the pair's fixture and none is known
+  to have fired; the pair's failure message now tells them from a dropped
+  extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
