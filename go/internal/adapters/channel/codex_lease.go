@@ -172,7 +172,7 @@ func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.Proc
 	if err != nil || thread != "" {
 		return thread, err
 	}
-	thread, err = l.discoverThread(ctx)
+	thread, err = l.discoverThread(ctx, child, exited)
 	if err != nil {
 		return "", err
 	}
@@ -193,7 +193,11 @@ func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.Proc
 	return thread, nil
 }
 
-func (l *codexLease) discoverThread(ctx context.Context) (string, error) {
+// discoverThread waits for the fresh thread of a running foreground. A
+// foreground that has exited can create none later: one observed exited
+// reads the loaded threads once, and a wait ends when the foreground is no
+// longer alive, instead of spending the budget.
+func (l *codexLease) discoverThread(ctx context.Context, foreground processRecord, exited bool) (string, error) {
 	client, err := l.connect(ctx)
 	if err != nil {
 		return "", err
@@ -201,7 +205,7 @@ func (l *codexLease) discoverThread(ctx context.Context) (string, error) {
 	defer client.close()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	for ctx.Err() == nil {
+	for attempt := 1; ctx.Err() == nil; attempt++ {
 		thread, err := codexLoadedThread(ctx, client)
 		if err != nil {
 			return "", err
@@ -212,6 +216,9 @@ func (l *codexLease) discoverThread(ctx context.Context) (string, error) {
 				return "", ErrEnrollment
 			}
 			return thread, nil
+		}
+		if exited || attempt%10 == 0 && processState(ctx, l.observer, foreground) != runtime.Alive {
+			return "", ErrEnrollment
 		}
 		select {
 		case <-ctx.Done():
