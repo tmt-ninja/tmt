@@ -5489,12 +5489,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   former lock. The private pair checks retirement when unreferenced,
   retention on a fake provider settings reference, and refusal of a
   malformed former pointer before publication.
-- [ ] `CLI-48e`. Guided setup without a provider operand. Ported from native
+- [x] `CLI-48e`. Guided setup without a provider operand. Ported from native
   `setup_command/guided.rs`: provider and official extension selection and
   the single consented application. Explicit setup and `--status` are shipped.
-  Run 47699948402 passes 6 of the 8 `setup-guided.test.ts` cases on both
-  executables. Go still differs on the bare-root `Start here:` guidance and
-  on the symlinked agy hooks preview exit status (go-1).
+  All 8 `setup-guided.test.ts` cases are selected (`go.yml`) and pass on
+  both arms in run 47883895107, on 1de6038097, the bare-root `Start here:`
+  guidance and the symlinked agy hooks case included (run 47699948402 had
+  6 of 8).
   Filesystem-only provider detection shares the built-in guidance locations
   and first regular PATH entry with native `Registry::detect`. The guarded
   `TestGuidedSetupProviderDetectionMatchesNative` pair pins the four states
@@ -5568,7 +5569,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   produce no progress; JSON remains quiet. Standalone extension install
   retains its silent acquisition path. `TestGuidedSetupProgressSettlesBeforeProductRows`
   pins event order, warning and failure settlement, dependency skips,
-  interruption, and quiet JSON. Handoff: go-1/cli41b-wip, hosted gate pending.
+  interruption, and quiet JSON. The handoff branch go-1/cli41b-wip
+  (3a277d634e) is an ancestor of poc/go 1de6038097: nothing of it is
+  unmerged.
+  - [ ] For the final gap review, stricter than native: the preview's
+    non-creating product lock shows a verified installation without an
+    existing lock as needing attention instead of creating one.
+  - [ ] For the final gap review: Core publication keeps Go's existing
+    regular-file refusal and rechecks the resolved target.
 - [x] `CLI-48e late occupancy`. Matches native (12-07): nothing to port.
   Native guided setup passes
   `selected=None` in `extension_install_command/setup.rs::apply_at`.
