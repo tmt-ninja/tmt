@@ -46,18 +46,18 @@ for (const width of [1440, 390])
           );
         }, value);
       await paste(`colab://block/${id(1)}/${id(101)}`);
-      const remove = input.getByRole('button', {
+      const jumpName = { name: `Jump to ${longCitation}`, exact: true };
+      const chip = input
+        .locator('.tmt-ui-chip')
+        .filter({ has: page.getByRole('button', jumpName) });
+      await expect(chip).toHaveCount(1);
+      const jump = chip.getByRole('button', jumpName);
+      await expect(jump).toBeVisible();
+      await paste(`\n${longDraft}`);
+      const remove = chip.getByRole('button', {
         name: `Remove block reference: ${longCitation}`,
         exact: true,
       });
-      const jump = input.getByRole('button', { name: `Jump to ${longCitation}`, exact: true });
-      await expect(jump).toBeVisible();
-      await paste(`\n${longDraft}`);
-      const chip = input.locator('.tmt-ui-chip').filter({ has: remove });
-      await expect(chip).toHaveCount(1);
-      await expect(
-        chip.getByRole('button', { name: `Jump to ${longCitation}`, exact: true }),
-      ).toHaveCount(1);
       await expect(chip).toHaveCSS('border-top-right-radius', '999px');
       const label = jump.locator('.reply-reference-label');
       await expect(label).toHaveAttribute('title', longCitation);
