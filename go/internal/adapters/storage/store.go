@@ -33,6 +33,7 @@ type Storage struct {
 	db             *sql.DB
 	path           string
 	skipCheckpoint bool
+	hookAllowance  time.Time
 	trial          *trialBackupGate
 	lifecycleSink  func([]core.LifecycleObservation)
 	closeOnce      sync.Once

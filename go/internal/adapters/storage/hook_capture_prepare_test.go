@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,12 +12,55 @@ import (
 	"testing"
 	"time"
 
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+func TestHookWriteDiagnosticKeepsTransactionPhase(t *testing.T) {
+	store := bindingFixture(t)
+	ctx := t.Context()
+	if _, err := store.db.ExecContext(ctx, `CREATE TABLE phase_probe(id TEXT,
+		FOREIGN KEY(id) REFERENCES identities(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+		t.Fatal(err)
+	}
+	tagged := WithHookWritePhase(ctx)
+	cause := errors.New("private statement error")
+	begin := func(context.Context, *sql.TxOptions) (*sql.Tx, error) { return nil, cause }
+	check := func(err error, wantPhase string, wantCode int) {
+		t.Helper()
+		var failure *HookWriteFailure
+		if !errors.As(err, &failure) {
+			t.Fatalf("missing diagnostic phase: %v", err)
+		}
+		phase, class, code, spent := failure.Diagnostic()
+		if phase != wantPhase || class != "unknown" || code != wantCode || spent {
+			t.Fatalf("phase=%s class=%s code=%d spent=%t", phase, class, code, spent)
+		}
+	}
+	check(transactOn(tagged, begin, false, nil), "begin", 0)
+	check(transactOn(tagged, store.db.BeginTx, false, func(records) error { return cause }), "-", 0)
+	check(transactOn(tagged, store.db.BeginTx, false, func(r records) error {
+		_, err := r.exec("INSERT INTO phase_probe(id) VALUES ('missing-identity')")
+		return err
+	}), "commit", sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY)
+	if err := transactOn(ctx, begin, false, nil); err != cause {
+		t.Fatalf("ordinary transaction changed the error: %v", err)
+	}
+	for code, want := range map[int]string{
+		sqlite3.SQLITE_BUSY: "busy", sqlite3.SQLITE_BUSY_SNAPSHOT: "busy",
+		sqlite3.SQLITE_LOCKED: "locked", sqlite3.SQLITE_IOERR: "io",
+		sqlite3.SQLITE_CONSTRAINT_TRIGGER: "unknown", sqlite3.SQLITE_READONLY: "not-writable",
+	} {
+		if got := hookWriteClass(code, cause); got != want {
+			t.Errorf("SQLite code %d: got %q, want %q", code, got, want)
+		}
+	}
+}
 
 func TestIndependentClaudeDirectCaptureFencesAbsentBatch(t *testing.T) {
 	parallelStorageFixture(t)

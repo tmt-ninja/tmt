@@ -22,6 +22,9 @@ type StartupCapture struct {
 	Owner        core.ProcessIncarnation
 	StartupInput bool
 	ObservedAtMs uint64
+	// AdmittedWriteContext can mark the ordinary transaction for diagnostics.
+	// Early startup staging keeps its existing context and failure handling.
+	AdmittedWriteContext func(context.Context) context.Context
 }
 
 // AdmitStartup verifies a Claude callback and sends one observation to the
@@ -59,6 +62,12 @@ func admitStartup(ctx context.Context, payload []byte, capture StartupCapture, o
 		ProviderSession: event.session, Transition: event.transition,
 		InitialIdle: capture.StartupInput && event.idle, ObservedAtMs: capture.ObservedAtMs, Model: event.model,
 		ContextTokens: event.contextTokens,
+	}
+	state := binding.Session
+	if capture.AdmittedWriteContext != nil && state.RuntimeState == "running" &&
+		state.Runtime != nil && *state.Runtime == observation.Runtime &&
+		state.LaunchOwner != nil && *state.LaunchOwner == observation.Owner {
+		ctx = capture.AdmittedWriteContext(ctx)
 	}
 	var recordedOK bool
 	err = store.Write(ctx, func(tx ports.StoreTx) error {

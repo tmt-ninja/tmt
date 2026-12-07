@@ -23,6 +23,7 @@ import (
 // open_hook_with_wait it follows a database link and disables SQLite's
 // last-close checkpoint. An absent database returns a nil store.
 func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration) (*Storage, error) {
+	allowance := time.Now().Add(wait)
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid capture database path")
 	}
@@ -40,7 +41,11 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	if err != nil {
 		return nil, err
 	}
-	return openCaptureStore(ctx, root, name, true)
+	store, err := openCaptureStore(ctx, root, name, true)
+	if store != nil {
+		store.hookAllowance = allowance
+	}
+	return store, err
 }
 
 // OpenHookFlusher opens an existing, current-schema database for the finite

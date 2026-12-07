@@ -127,11 +127,12 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 // Observation evidence: the admitted server, a silent turn-end Err, and the
 // parent's publication deadline for its advisory capture.
 type hookRun struct {
-	report      output.Report
-	workspace   *core.ServerEvidence
-	failed      bool
-	turnEnd     bool
-	publication time.Time
+	report       output.Report
+	workspace    *core.ServerEvidence
+	failed       bool
+	turnEnd      bool
+	publication  time.Time
+	writeFailure *storage.HookWriteFailure
 }
 
 // observeHook is native execute up to its result. A worker (native
@@ -190,7 +191,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	}
 	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
-		turnEnd: hookTurnEnd(provider, body), publication: publication}
+		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	spent := !time.Now().Before(deadline)
@@ -419,9 +420,17 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			app.refreshHookPaneBadge(ctx, root, capture.Binding)
 			noteHookWorkspace(ctx, capture.Binding.Server)
 		}
-	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err != nil {
+		return hookReport{}
+	}
+	if debug, _ := app.caller.lookup("TMT_HOOK_DEBUG"); debug == "1" {
+		capture.AdmittedWriteContext = storage.WithHookWritePhase
+	}
+	committed, err := claude.AdmitStartup(ctx, body, capture, observer, store)
+	if err != nil {
+		noteHookWriteFailure(ctx, err)
 		return app.hookFailed("claude", body, false)
-	} else if committed {
+	}
+	if committed {
 		noteHookWorkspace(ctx, capture.Binding.Server)
 		context, available := claudeStartContext(ctx, root, store, capture, lifecycle.Transition == core.LaunchTransitionCompacted)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)

@@ -5,7 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -34,7 +38,64 @@ func (s *Storage) Read(ctx context.Context, fn func(ports.StoreTx) error) error 
 }
 
 func (s *Storage) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
-	return s.transact(ctx, false, func(r records) error { return fn(r) })
+	err := s.transact(ctx, false, func(r records) error { return fn(r) })
+	if fault, ok := err.(*HookWriteFailure); ok {
+		fault.allowanceSpent = !s.hookAllowance.IsZero() && !time.Now().Before(s.hookAllowance)
+	}
+	return err
+}
+
+type hookWritePhaseKey struct{}
+
+// WithHookWritePhase marks a hook write for transaction diagnostics without
+// changing the errors returned by ordinary storage callers.
+func WithHookWritePhase(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hookWritePhaseKey{}, true)
+}
+
+type HookWriteFailure struct {
+	phase          string
+	cause          error
+	allowanceSpent bool
+}
+
+func (e *HookWriteFailure) Error() string { return e.cause.Error() }
+func (e *HookWriteFailure) Unwrap() error { return e.cause }
+
+// Diagnostic exposes only the closed vocabulary and SQLite result number.
+// Native storage/errors.rs classifies the cause, and session_learning.rs
+// distinguishes a plain BUSY that outlasted the hook allowance.
+func (e *HookWriteFailure) Diagnostic() (phase, class string, code int, spent bool) {
+	var raw *sqlite.Error
+	if errors.As(e.cause, &raw) {
+		code = raw.Code()
+	}
+	return e.phase, hookWriteClass(code, e.cause), code, code == sqlite3.SQLITE_BUSY && e.allowanceSpent
+}
+
+func hookWriteClass(code int, cause error) string {
+	var path *os.PathError
+	var link *os.LinkError
+	var syscall *os.SyscallError
+	switch code & 0xff {
+	case sqlite3.SQLITE_BUSY:
+		return "busy"
+	case sqlite3.SQLITE_LOCKED:
+		return "locked"
+	case sqlite3.SQLITE_IOERR:
+		return "io"
+	case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+		return "corrupt"
+	case sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM:
+		return "not-writable"
+	case sqlite3.SQLITE_CANTOPEN:
+		return "permission"
+	default:
+		if errors.As(cause, &path) || errors.As(cause, &link) || errors.As(cause, &syscall) {
+			return "io"
+		}
+		return "unknown"
+	}
 }
 
 func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, err error) {
@@ -81,15 +142,21 @@ func (s *Storage) beginOn(conn *sql.Conn) func(context.Context, *sql.TxOptions) 
 
 func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly bool, fn func(records) error) error {
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
+	failed := func(phase string, err error) error {
+		if err != nil && !readOnly && ctx.Value(hookWritePhaseKey{}) == true {
+			return &HookWriteFailure{phase: phase, cause: err}
+		}
+		return err
+	}
 	tx, err := begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {
-		return err
+		return failed("begin", err)
 	}
 	defer tx.Rollback()
 	if err := fn(records{ctx: ctx, tx: tx, readOnly: readOnly}); err != nil {
-		return err
+		return failed("-", err)
 	}
-	return tx.Commit()
+	return failed("commit", tx.Commit())
 }
 
 func (r records) exec(query string, args ...any) (sql.Result, error) {
