@@ -36,9 +36,9 @@ func (app application) runIdentityStatus(ctx context.Context, root home.Root, in
 	return withIdentityStoreError(ctx, root, app.store, func(err error) *output.Failure {
 		return storageAccessFailure(root, err, "No identity was changed.", identityOperationFailure())
 	}, func(store ports.Store) output.Report {
-		transact := store.Read
+		transact := reconciled(store, selected).Read
 		if action != "show" {
-			transact = store.Write
+			transact = reconciled(store, selected).Write
 		}
 		report := statusReport{clear: action == "rm"}
 		err := transact(ctx, func(tx ports.StoreTx) error {

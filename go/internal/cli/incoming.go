@@ -180,7 +180,7 @@ func (app application) incoming(ctx context.Context, root home.Root, inv invocat
 }
 
 func (app application) requestIdentities(ctx context.Context, selected identitySelection, sender *string) (me, from *core.Identity, failure *output.Failure) {
-	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(app.store, selected).Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if selected.explicit != nil {
 			me, err = core.ResolveIdentity(tx.Identities(), *selected.explicit)

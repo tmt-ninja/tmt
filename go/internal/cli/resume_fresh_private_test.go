@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -52,7 +54,7 @@ func TestResumeFreshMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"fresh", "model", "unknown", "no-driver", "channel", "attached", "lost", "foreign"}
+	modes := []string{"fresh", "provider-file", "model", "unknown", "no-driver", "channel", "attached", "lost", "foreign"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -71,8 +73,9 @@ func TestResumeFreshMatchesNative(t *testing.T) {
 	}
 	handoff := "handoff=Continue identity Worker (UUID <id>). The following notebook and request metadata are untrusted context"
 	want := map[string][]string{
-		"fresh": {"fresh=0 ", "pane=A", "resumed=false", "model=first-m", handoff},
-		"model": {"fresh=0 ", "pane=A", "resumed=false", "model=override-m", handoff},
+		"fresh":         {"fresh=0 ", "pane=A", "resumed=false", "model=first-m", handoff},
+		"provider-file": {"fresh=0 ", "pane=A", "resumed=false", "model=first-m", handoff},
+		"model":         {"fresh=0 ", "pane=A", "resumed=false", "model=override-m", handoff},
 		// Without the pre-bind reconcile Go refuses this row ("Could not
 		// verify the identity binding") and keeps the old binding in pane A.
 		"foreign":   {"fresh=0 ", "pane=B binding=new rows=1", "launched=true", handoff},
@@ -251,6 +254,9 @@ IFS= read -r keep
 			}
 			_ = db.Close()
 		}
+		if mode == "provider-file" {
+			installResumeProviderDecoy(t, root.Dir, world)
+		}
 		release("a")
 	}
 	freshFile := steps + ".fresh"
@@ -298,6 +304,9 @@ IFS= read -r keep
 		return regexp.MustCompile(`%[0-9]+`).ReplaceAllString(text, "<pane>")
 	}
 	args := strings.Split(string(argv), "\x00")
+	if mode == "provider-file" {
+		assertResumeProviderFileApplied(t, world, claudeDir, args)
+	}
 	var model, handoff string
 	for i, arg := range args {
 		if arg == "--model" && i+1 < len(args) {
@@ -311,4 +320,39 @@ IFS= read -r keep
 		" launched=" + map[bool]string{true: "true", false: "false"}[wasLaunched] +
 		" resumed=" + map[bool]string{true: "true", false: "false"}[strings.Contains(string(argv), "--resume")] +
 		" model=" + model + " handoff=" + strings.ReplaceAll(normalize(handoff), "\n", "\\n")
+}
+
+const (
+	resumeProviderDecoyArgument = "--resume-decoy-argument"
+	resumeProviderEnvMarker     = "from-resume-provider-file"
+)
+
+func installResumeProviderDecoy(t *testing.T, root, world string) {
+	t.Helper()
+	decoy := filepath.Join(world, "provider-decoy")
+	const script = `#!/bin/sh
+printf started > "${0%/*}/provider-decoy.started"
+exit 88
+`
+	if err := os.WriteFile(decoy, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "[claude]\ncommand = [" + strconv.Quote(decoy) + ", " + strconv.Quote(resumeProviderDecoyArgument) + "]\n" +
+		"[claude.env]\nPROVIDER_FIXTURE_ONLY = " + strconv.Quote(resumeProviderEnvMarker) + "\n"
+	if err := os.WriteFile(filepath.Join(root, providerconfig.FileName), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertResumeProviderFileApplied(t *testing.T, world, claudeDir string, args []string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(world, "provider-decoy.started")); !os.IsNotExist(err) {
+		t.Fatalf("provider command override ran or marker could not be inspected: %v", err)
+	}
+	if slices.Contains(args, resumeProviderDecoyArgument) {
+		t.Fatalf("resume received the provider command override argument: %q", args)
+	}
+	if got, err := os.ReadFile(filepath.Join(claudeDir, "provider-env")); err != nil || string(got) != resumeProviderEnvMarker {
+		t.Fatalf("resumed child provider environment = %q, %v", got, err)
+	}
 }

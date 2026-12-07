@@ -119,7 +119,7 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	request := switchRequestFrom(inv)
 	request.name = name
 	replay := snapshot.ReplayPreset
-	fresh := invocation{options: map[string]string{}, operands: []string{name, string(*driver)}}
+	fresh := invocation{path: inv.path, options: map[string]string{}, operands: []string{name, string(*driver)}}
 	if replay != nil {
 		if replay.Model != nil {
 			fresh.options["model"] = *replay.Model

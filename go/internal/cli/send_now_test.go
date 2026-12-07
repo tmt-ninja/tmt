@@ -54,16 +54,16 @@ func TestSendNowUncertainPasteIsNeverRepeated(t *testing.T) {
 		capture: func(_ context.Context, target ports.PaneRef, _ ports.CaptureOpts) (ports.Screen, error) {
 			return ports.Screen{Pane: target, Text: "› Ask Codex to do anything\n← for agents · ? for shortcuts"}, nil
 		},
-		deliver: func(_ context.Context, found home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+		deliver: func(_ context.Context, found home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
 			if found.Dir != root.Dir || target.Pane != (ports.PaneRef{Server: server.Socket, PaneID: pane}) || target.Binding == nil ||
 				target.Binding.IdentityID != target.Identity.ID || target.Identity.Name != "Worker" {
 				t.Fatalf("send-now attempted the wrong endpoint: %+v", target)
 			}
 			pasted = append(pasted, input)
 			if len(pasted) == 1 {
-				return ports.DeliveryNotStarted, context.Canceled
+				return talkPaste{Outcome: ports.DeliveryNotStarted}, context.Canceled
 			}
-			return ports.DeliveryUncertain, context.Canceled
+			return talkPaste{Outcome: ports.DeliveryUncertain}, context.Canceled
 		},
 	}
 	run := func(status int, args ...string) []byte {

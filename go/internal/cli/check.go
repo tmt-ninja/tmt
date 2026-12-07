@@ -260,7 +260,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 		deliver := func(ctx context.Context, text string) (ports.DeliveryOutcome, error) {
 			switch binding.Server.Host {
 			case "tmux":
-				return app.live.deliver(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
+				return app.live.deliverOutcome(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
 					ports.DeliveryInput{Text: text, BeforeSubmit: delay})
 			case "pty":
 				return pty.DeliverMember(ctx, root, identity, binding, text, delay)

@@ -146,7 +146,7 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
 	choice *core.ResumeSnapshot, request switchRequest, name string, _ io.Writer,
 ) (runPlan, *output.Failure) {
-	fresh := invocation{options: map[string]string{}, operands: []string{string(choice.Identity.Name), name}}
+	fresh := invocation{path: inv.path, options: map[string]string{}, operands: []string{string(choice.Identity.Name), name}}
 	// A fresh launch keeps the requested channel mode (resume_mode with
 	// resuming false): --channel preflights through prepareRun, whose failure
 	// is native channel_preflight_failure unchanged.

@@ -155,7 +155,7 @@ func (app application) showIdentity(ctx context.Context, selected identitySelect
 	var member *core.Identity
 	var display *core.RuntimeDisplay
 	var learning *core.SessionLearningDisplay
-	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(app.store, selected).Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if selected.explicit != nil {
 			member, err = targets.ResolveIdentity(tx.Identities(), *selected.explicit)
