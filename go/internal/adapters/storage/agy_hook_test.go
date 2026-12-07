@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"reflect"
 
 	"strings"
@@ -366,8 +367,16 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 							Session: capture.ProviderSession, Kind: ports.AgyApprovalPrompt, ObservedAtMs: capture.ObservedAtMs,
 						})
 						period := outcome.WaitingSinceMs
-						if err != nil || (period != nil) != tc.want || period != nil && *period != capture.ObservedAtMs {
-							t.Fatalf("tool waiting period = %v: %v, want accepted %t", period, err, tc.want)
+						if tc.drift {
+							// Preferences changed after the target was read: native's failed CAS.
+							if !errors.Is(err, errAgyActivityFence) || outcome.Admitted || period != nil {
+								t.Fatalf("drifted tool activity = %+v: %v, want the fence error", outcome, err)
+							}
+							return nil
+						}
+						if err != nil || outcome.Admitted != tc.want || (period != nil) != tc.want ||
+							period != nil && *period != capture.ObservedAtMs {
+							t.Fatalf("tool activity = %+v: %v, want admitted %t", outcome, err, tc.want)
 						}
 						return err
 					})
@@ -688,47 +697,62 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 		Target: read(), Runtime: capture.Runtime, Session: capture.ProviderSession,
 		Kind: ports.AgyApprovalPrompt, ObservedAtMs: 13_000,
 	}
-	observe := func(event ports.AgyToolActivityObservation, want uint64) {
+	// admitted: the event is for the current session and runtime (native names
+	// the server), with the waiting period only a current approval prompt has.
+	// notCurrent: another session or runtime, no error (native Stop::NotCurrent).
+	// moved: the fence changed after the target was read, native's failed CAS.
+	const admitted, notCurrent, moved = "admitted", "not current", "fence moved"
+	observe := func(event ports.AgyToolActivityObservation, class string, want uint64) {
 		t.Helper()
-		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
 			outcome, err := tx.Bindings().ObserveAgyToolActivity(event)
 			got := outcome.WaitingSinceMs
-			if err != nil || want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
-				t.Fatalf("waiting period = %v, want %d: %v", got, want, err)
+			if class == moved {
+				if !errors.Is(err, errAgyActivityFence) || outcome.Admitted || got != nil {
+					t.Fatalf("outcome = %+v, %v, want the fence error", outcome, err)
+				}
+				return nil
+			}
+			if err != nil || outcome.Admitted != (class == admitted) ||
+				want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
+				t.Fatalf("outcome = %+v (waiting %v), want %s with period %d: %v", outcome, got, class, want, err)
 			}
 			return nil
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := noticeChanges(t, store)
 	foreign := event
 	foreign.Session = "other"
-	observe(foreign, 0)
+	observe(foreign, notCurrent, 0)
 	foreign = event
 	foreign.Runtime.StartIdentity = "other"
-	observe(foreign, 0)
+	observe(foreign, notCurrent, 0)
 	foreign = event
 	foreign.ObservedAtMs = 11_999
-	observe(foreign, 0)
+	observe(foreign, admitted, 0) // Clock rollback: admitted, nothing written.
 	requireNoNoticeWrites(t, store, before)
-	observe(event, 13_000)
+	observe(event, admitted, 13_000)
 	before = noticeChanges(t, store)
-	observe(event, 0) // The first committed Waiting preference changed the snapshot.
+	observe(event, moved, 0) // The first committed Waiting preference changed the snapshot.
 	event.Target = read()
 	event.ObservedAtMs++
-	observe(event, 13_000)
+	observe(event, admitted, 13_000)
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyToolFinished
-	observe(event, 0)
+	observe(event, admitted, 0)
 	event.Target = read()
 	before = noticeChanges(t, store)
-	observe(event, 0)
+	observe(event, admitted, 0) // Already working: admitted, nothing written.
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyApprovalPrompt
 	event.ObservedAtMs++
 	editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
 		VALUES (?,'codex','embedded','changed')`, capture.Expected.IdentityID)
 	before = noticeChanges(t, store)
-	observe(event, 0)
+	observe(event, moved, 0)
 	requireNoNoticeWrites(t, store, before)
 }
 

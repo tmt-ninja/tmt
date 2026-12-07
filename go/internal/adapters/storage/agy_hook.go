@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -402,8 +403,16 @@ type agyActivityState struct {
 	previous *launchActivity
 }
 
+// errAgyActivityFence says the binding or its preferences changed after the
+// hook read its target. Native meets this as its commit's compare-and-set
+// failing (provider_hook_command.rs:2934-2936), an error; it is not the
+// not-current answer of an event for another session or runtime.
+var errAgyActivityFence = errors.New("Antigravity binding or preferences changed during activity")
+
 // readAgyActivity fences the exact already-admitted session and
-// both preference sets inside the caller's write transaction.
+// both preference sets inside the caller's write transaction. A nil state is
+// an event that is not for the current session and runtime; a fence that moved
+// since the target was read is errAgyActivityFence.
 func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
 	providerSession string, model *string, now uint64,
 ) (*agyActivityState, error) {
@@ -423,12 +432,18 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 		return nil, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
-	if err != nil || !matchBinding(current, expected, false) {
+	if err != nil {
 		return nil, err
 	}
+	if !matchBinding(current, expected, false) {
+		return nil, errAgyActivityFence
+	}
 	fingerprint, err := launchPreferencesFingerprint(r.records, expected.ID)
-	if err != nil || fingerprint != target.PreferencesFingerprint {
+	if err != nil {
 		return nil, err
+	}
+	if fingerprint != target.PreferencesFingerprint {
+		return nil, errAgyActivityFence
 	}
 	var state agyActivityState
 	err = r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
@@ -480,6 +495,10 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 		return false, nil
 	}
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	if errors.Is(err, errAgyActivityFence) {
+		// Unchanged here: a moved fence stays a silent refusal for this event.
+		return false, nil
+	}
 	if err != nil || state == nil {
 		return false, err
 	}
@@ -507,6 +526,16 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	return err == nil, err
 }
 
+// ObserveAgyToolActivity is native observe_bound_main_event_with and
+// commit_main_event_turn_with for an Agy tool event
+// (provider_hook_command.rs:2606-2663, 2778-2958). An event that is not for
+// the current session and runtime is not admitted and not an error (native
+// Stop::NotCurrent). An admitted event is reported as such whether it commits
+// a transition or changes nothing (native writes nothing and returns Ok,
+// :2910). A write that loses its fence is an error, as native's uncommitted
+// compare-and-set. Go checks the fence when it reads, before it knows whether
+// the event is a no-op, so a no-op with a moved fence is an error here where
+// native returns Ok: PORTING CLI-34.
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (ports.AgyToolActivityOutcome, error) {
 	binding := event.Target.Binding
 	paneActivity := event.Owner == nil && (binding.Server.Host == "pty" || externalAgyBinding(&binding))
@@ -515,8 +544,12 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 		return ports.AgyToolActivityOutcome{}, nil
 	}
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
-	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
+	if err != nil || state == nil {
 		return ports.AgyToolActivityOutcome{}, err
+	}
+	admitted := ports.AgyToolActivityOutcome{Admitted: true}
+	if state.previous == nil || state.previous.Turn != nil {
+		return admitted, nil
 	}
 	now, previous := event.ObservedAtMs, state.previous
 	phase := "working"
@@ -524,24 +557,28 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 		if previous.State == "waiting" {
 			// A repeated approval signal may still record a form for the
 			// existing period, without renewing its activity timestamp.
-			return ports.AgyToolActivityOutcome{WaitingSinceMs: &previous.SinceMs}, nil
+			admitted.WaitingSinceMs = &previous.SinceMs
+			return admitted, nil
 		}
 		if previous.State != "working" {
-			return ports.AgyToolActivityOutcome{}, nil
+			return admitted, nil
 		}
 		phase = "waiting"
 	} else if previous.State != "waiting" {
-		return ports.AgyToolActivityOutcome{}, nil
+		return admitted, nil
 	}
 	if now < previous.LastActivityMs {
-		return ports.AgyToolActivityOutcome{}, nil
+		return admitted, nil
 	}
 	changed, err := r.writeAgyActivity(event.Target.Binding.IdentityID, state, launchActivity{
 		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
 		State: phase, SinceMs: now, LastActivityMs: now,
 	}, event.Model)
-	if err == nil && changed && phase == "waiting" {
-		return ports.AgyToolActivityOutcome{WaitingSinceMs: &now}, nil
+	if err != nil {
+		return ports.AgyToolActivityOutcome{}, err
 	}
-	return ports.AgyToolActivityOutcome{}, err
+	if changed && phase == "waiting" {
+		admitted.WaitingSinceMs = &now
+	}
+	return admitted, nil
 }

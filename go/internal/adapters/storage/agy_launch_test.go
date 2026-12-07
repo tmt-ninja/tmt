@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -539,8 +540,17 @@ func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports
 				Kind: ports.AgyApprovalPrompt, ObservedAtMs: event.ObservedAtMs,
 			})
 			got := outcome.WaitingSinceMs
-			if err != nil || (got != nil) != allowed || got != nil && *got != event.ObservedAtMs {
-				t.Fatalf("tool waiting period = %v, %v, allowed %t", got, err, allowed)
+			// A target whose binding or preferences no longer match what is stored
+			// is native's failed CAS, an error; every other refusal is not-current.
+			if event.Target.PreferencesFingerprint != valid.Target.PreferencesFingerprint ||
+				event.Target.Binding.PanePID != valid.Target.Binding.PanePID {
+				if !errors.Is(err, errAgyActivityFence) || outcome.Admitted || got != nil {
+					t.Fatalf("tool activity on a moved fence = %+v, %v", outcome, err)
+				}
+				return nil
+			}
+			if err != nil || outcome.Admitted != allowed || (got != nil) != allowed || got != nil && *got != event.ObservedAtMs {
+				t.Fatalf("tool activity = %+v, %v, allowed %t", outcome, err, allowed)
 			}
 			return nil
 		})
