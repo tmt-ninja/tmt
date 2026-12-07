@@ -219,3 +219,39 @@ func TestCommitCodexHookPinsTypedObservationAndPropagatesStorageFailure(t *testi
 		}
 	}
 }
+
+func TestSharedCodexResumeRequiresGoneIncarnation(t *testing.T) {
+	prior := runtime.Incarnation{PID: 42, Start: "ps-v1:Mon Jan 1 00:00:00 2024"}
+	shared := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:Tue Jan 2 00:00:00 2024"}
+	for _, tc := range []struct {
+		name        string
+		observation runtime.Observation
+		wantResume  bool
+	}{
+		{name: "live", observation: runtime.Observation{State: runtime.Alive, Incarnation: prior}},
+		{name: "stopped", observation: runtime.Observation{State: runtime.Suspended, Incarnation: prior}},
+		{name: "unknown", observation: runtime.Observation{State: runtime.Unknown}},
+		{name: "gone", observation: runtime.Observation{State: runtime.Gone}, wantResume: true},
+		{name: "reused PID", observation: runtime.Observation{State: runtime.Alive,
+			Incarnation: runtime.Incarnation{PID: prior.PID, Start: "ps-v1:Tue Jan 2 00:00:00 2024"}}, wantResume: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := "thread"
+			expected := core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("ended"), ProviderSessionID: &session,
+				Runtime: &core.ProcessIncarnation{PID: uint64(prior.PID), StartIdentity: prior.Start}}
+			write := ports.IndependentSessionCommit{Expected: core.Binding{Session: expected}, ProviderSession: session}
+			if got := proposeSharedCodexResume(&write, shared, prior, tc.observation); got != tc.wantResume {
+				t.Fatalf("resume proposal = %t, want %t", got, tc.wantResume)
+			}
+			if tc.wantResume {
+				if write.Refusal != nil || write.Next.Runtime == nil || *write.Next.Runtime != shared ||
+					write.Next.LastTransition == nil || *write.Next.LastTransition != string(core.LaunchTransitionResumed) {
+					t.Fatalf("shared Resume result = %+v", write)
+				}
+			} else if write.Refusal == nil || *write.Refusal != ports.StartRefusalSharedRuntime ||
+				write.Next != (core.BindingSessionState{}) {
+				t.Fatalf("refusal did not preserve the prior key: %+v", write)
+			}
+		})
+	}
+}
