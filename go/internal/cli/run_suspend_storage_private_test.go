@@ -99,7 +99,7 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
-	poll := func(what string, within time.Duration, ready func() bool) bool {
+	poll := func(within time.Duration, ready func() bool) bool {
 		t.Helper()
 		deadline := time.Now().Add(within)
 		for !ready() {
@@ -116,7 +116,7 @@ IFS= read -r keep
 		t.Fatalf("%s: %s; stderr %q; pane %q", filepath.Base(executable), what, stderr,
 			server.Run("capture-pane", "-p", "-t", pane.PaneID))
 	}
-	if !poll("program ready", 30*time.Second, func() bool { return exists(program+".ready") && exists(program+".run") }) {
+	if !poll(30*time.Second, func() bool { return exists(program+".ready") && exists(program+".run") }) {
 		fatal("program never started")
 	}
 	raw, err := os.ReadFile(program + ".run")
@@ -128,22 +128,22 @@ IFS= read -r keep
 		t.Fatalf("run PID %q: %v", raw, err)
 	}
 	admitted := "none"
-	if poll("admission", 10*time.Second, func() bool { return strings.HasPrefix(plainSessionRow(t, ctx, root), "running/") }) {
+	if poll(10*time.Second, func() bool { return strings.HasPrefix(plainSessionRow(t, ctx, root), "running/") }) {
 		admitted = "running"
 	}
 	// Running is committed before the store's final close; wait for that
 	// close as TypeScript does, then suspend from the terminal.
 	released := func() bool { return !processTreeHoldsFile(owner, root) }
-	if !poll("launch storage close", 5*time.Second, released) {
+	if !poll(5*time.Second, released) {
 		fatal("the admitted run still holds its store: " + processTreeStoreHolders(owner, root))
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-z")
 	// The proof needs a run that is really stopped when its descriptors are
 	// read: wait for the terminal's stop to reach the run process itself.
-	if !poll("suspension", 10*time.Second, func() bool { return procState(owner) == "T" }) {
+	if !poll(10*time.Second, func() bool { return procState(owner) == "T" }) {
 		fatal("Ctrl-Z never stopped the run process (state " + procState(owner) + ")")
 	}
-	if !poll("shell continuation", 10*time.Second, func() bool { return exists(steps + ".stop") }) {
+	if !poll(10*time.Second, func() bool { return exists(steps + ".stop") }) {
 		fatal("the job-control shell never resumed after the stop")
 	}
 	if !released() {
@@ -160,7 +160,7 @@ IFS= read -r keep
 	if err := os.WriteFile(steps+".cont", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !poll("run exit", 30*time.Second, func() bool { return exists(steps + ".out") }) {
+	if !poll(30*time.Second, func() bool { return exists(steps + ".out") }) {
 		fatal("run never exited after continue")
 	}
 	exit, _ := os.ReadFile(steps + ".out")
@@ -169,7 +169,9 @@ IFS= read -r keep
 }
 
 // processTreeHoldsFile reports whether pid or any descendant holds an open
-// descriptor on root's database file (TypeScript processTreeHasOpenFile).
+// descriptor on root's database file. Like TypeScript's
+// processTreeHasOpenFile, which is given tmt.db alone, it matches that one
+// path and not its -wal and -shm siblings.
 func processTreeHoldsFile(pid int, root home.Root) bool {
 	pending := []int{pid}
 	for len(pending) > 0 {
