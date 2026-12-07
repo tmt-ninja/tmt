@@ -7358,7 +7358,9 @@ both runtimes after receiving sync was added.
   inspected without following a link first, as native does). Unit
   `TestReadOwnersKeepsASystemErrorAsNative`. Go-only residue: an entry
   swapped for a link between the inspection and the open is a system error
-  on Go and is followed by native. Open until a run is green.
+  on Go and is followed by native. The system error is formatted into
+  the sentence, so its kind is lost to `errors.Is`, where native keeps the
+  io kind; no caller asks today. Open until a run is green.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
