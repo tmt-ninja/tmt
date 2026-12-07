@@ -10,7 +10,10 @@ import (
 )
 
 // digestPairWorld is the call recorder the digest pairs share: every answer
-// with its exit status, the created ids and the *Ms clock values masked.
+// with its exit status. Created ids are masked. A time the test chose is
+// named by the names replacer before the clock mask runs, so it is compared
+// exactly on both runtimes; only what is left, values read from the wall
+// clock (observedAtMs, ages, remainingMs, a due item's "now"), is masked.
 type digestPairWorld struct {
 	w     *apiWorld
 	names *strings.Replacer
@@ -70,11 +73,16 @@ func compareDigestPair(t *testing.T, what string, answers map[string][]string) {
 func TestAPIDigestPolicyRefusalsMatchNativeBytes(t *testing.T) {
 	answers := map[string][]string{}
 	unknown := randomUUID(t)
+	// One clock reading for both runtimes: the chosen times are the same
+	// numbers on each and are compared exactly.
+	now := time.Now().UnixMilli()
+	until, expired, hold := now+3_600_000, int64(1234567), int64(61234)
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		ada, bob, gone := w.identity("Ada"), w.identity("Bob"), w.identity("Gone")
 		w.requireOK(w.runCli(nil, "rm", "Gone", "--force", "--json"), "rm Gone")
-		d := &digestPairWorld{w: w, names: strings.NewReplacer(ada, "<ada>", bob, "<bob>", gone, "<gone>", unknown, "<unknown>")}
-		now := time.Now().UnixMilli()
+		d := &digestPairWorld{w: w, names: strings.NewReplacer(ada, "<ada>", bob, "<bob>", gone, "<gone>", unknown, "<unknown>",
+			fmt.Sprintf(`Ms":%d`, until), `Ms":"<until>"`, fmt.Sprintf(`Ms":%d`, expired), `Ms":"<expired>"`,
+			fmt.Sprintf(`Ms":%d`, hold), `Ms":"<hold>"`)}
 		write := func(identity, owner, setter string, revision int, more map[string]any) map[string]any {
 			input := map[string]any{"identityId": identity, "ownerIdentityId": owner, "setterIdentityId": setter, "expectedRevision": revision}
 			for key, value := range more {
@@ -82,7 +90,7 @@ func TestAPIDigestPolicyRefusalsMatchNativeBytes(t *testing.T) {
 			}
 			return input
 		}
-		future := map[string]any{"untilMs": now + 3_600_000}
+		future := map[string]any{"untilMs": until, "maxHoldMs": hold}
 		policy := func() string {
 			return fmt.Sprint(w.everyTable()["focus_policies"])
 		}
@@ -100,19 +108,21 @@ func TestAPIDigestPolicyRefusalsMatchNativeBytes(t *testing.T) {
 		refused("retired owner", "digest.policy.set", write(ada, gone, bob, 0, future))
 		refused("retired setter", "digest.policy.set", write(ada, bob, gone, 0, future))
 		refused("untilMs in the past", "digest.policy.set", write(ada, bob, bob, 0, map[string]any{"untilMs": now - 1}))
-		refused("maxHoldMs zero", "digest.policy.set", write(ada, bob, bob, 0, map[string]any{"untilMs": now + 3_600_000, "maxHoldMs": 0}))
+		refused("maxHoldMs zero", "digest.policy.set", write(ada, bob, bob, 0, map[string]any{"untilMs": until, "maxHoldMs": 0}))
 		refused("maxHoldMs on clear", "digest.policy.clear", write(ada, bob, bob, 0, map[string]any{"maxHoldMs": 1}))
-		if first := d.call("set", "digest.policy.set", write(ada, bob, bob, 0, future)); first.status != 0 {
-			t.Fatalf("set = %s", first.stdout)
+		if first := d.call("set", "digest.policy.set", write(ada, bob, bob, 0, future)); first.status != 0 ||
+			!strings.Contains(d.got[len(d.got)-1], `"digestUntilMs":"<until>"`) || !strings.Contains(d.got[len(d.got)-1], `"maxHoldMs":"<hold>"`) {
+			t.Fatalf("set = %s", d.got[len(d.got)-1])
 		}
 		refused("stale set", "digest.policy.set", write(ada, bob, bob, 0, future))
 		refused("stale clear", "digest.policy.clear", write(ada, bob, bob, 0, nil))
 		refused("show with a retired identity", "digest.policy.show", map[string]any{"identities": []string{ada, gone}})
 		refused("show with an unknown identity", "digest.policy.show", map[string]any{"identities": []string{ada, unknown}})
 		// The same stored policy, read after its untilMs passed.
-		w.exec("UPDATE focus_policies SET until_ms=1 WHERE identity_id=?", ada)
-		if expired := d.call("show after expiry", "digest.policy.show", map[string]any{"identities": []string{ada}}); expired.status != 0 {
-			t.Fatalf("show after expiry = %s", expired.stdout)
+		w.exec("UPDATE focus_policies SET until_ms=? WHERE identity_id=?", expired, ada)
+		if shown := d.call("show after expiry", "digest.policy.show", map[string]any{"identities": []string{ada}}); shown.status != 0 ||
+			!strings.Contains(d.got[len(d.got)-1], `"active":false`) {
+			t.Fatalf("show after expiry = %s", d.got[len(d.got)-1])
 		}
 		answers[w.rt.name] = d.got
 	})
@@ -129,10 +139,14 @@ func TestAPIDigestPolicyRefusalsMatchNativeBytes(t *testing.T) {
 func TestAPIDigestStatsMomentsMatchNativeBytes(t *testing.T) {
 	answers := map[string][]string{}
 	token := regexp.MustCompile(`"attemptToken":"[^"]*"`)
+	// The policy end is one number for both runtimes, compared exactly:
+	// while the policy holds it is the member's nextEligibleAtMs.
+	until := time.Now().UnixMilli() + 3_600_000
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		worker, sender, lead, gone := w.identity("Worker"), w.identity("Sender"), w.identity("Lead"), w.identity("Gone")
 		w.requireOK(w.runCli(nil, "rm", "Gone", "--force", "--json"), "rm Gone")
-		d := &digestPairWorld{w: w, names: strings.NewReplacer(worker, "<worker>", sender, "<sender>", lead, "<lead>", gone, "<gone>")}
+		d := &digestPairWorld{w: w, names: strings.NewReplacer(worker, "<worker>", sender, "<sender>", lead, "<lead>", gone, "<gone>",
+			fmt.Sprintf(`Ms":%d`, until), `Ms":"<until>"`)}
 		stats := func(label string) {
 			t.Helper()
 			if result := d.call(label, "digest.stats.show", map[string]any{"identities": []string{worker, lead}}); result.status != 0 {
@@ -149,10 +163,13 @@ func TestAPIDigestStatsMomentsMatchNativeBytes(t *testing.T) {
 			return result
 		}
 		must("policy", "digest.policy.set", map[string]any{"identityId": worker, "ownerIdentityId": lead,
-			"setterIdentityId": lead, "expectedRevision": 0, "untilMs": time.Now().UnixMilli() + 3_600_000})
+			"setterIdentityId": lead, "expectedRevision": 0, "untilMs": until})
 		must("dispatch", "dispatch.create", map[string]any{"operationId": "77777777-7777-4777-8777-777777777777",
 			"recipientIds": []string{worker}, "message": "held for the stats"}, sender)
 		stats("held under the policy")
+		if held := d.got[len(d.got)-1]; !strings.Contains(held, `"heldCount":1`) || !strings.Contains(held, `"nextEligibleAtMs":"<until>"`) {
+			t.Fatalf("a held member is next eligible when its policy ends: %s", held)
+		}
 		must("due", "digest.checklist.dueNow", map[string]any{"identityId": worker})
 		stats("due now")
 		claim := must("claim", "digest.checklist.claim", map[string]any{"identityId": worker, "opportunity": "turn_boundary"})
@@ -199,8 +216,9 @@ func TestAPIWakeStepScanCursorMatchesNative(t *testing.T) {
 					t.Fatalf("%s %d = %s", label, i, result.stdout)
 				}
 			}
-			// A released wake for the member, seeded as the live wake pair
-			// seeds it (api_reply_parity_test.go, verbatim SQL).
+			// Fixture, the same on both runtimes: a plain policy hold writes no
+			// pending wake, so one released wake per member is seeded with the
+			// SQL the live wake pair uses (api_reply_parity_test.go, verbatim).
 			w.exec(`INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?1,1,?2)
 			ON CONFLICT(identity_id) DO UPDATE SET released_classes=1,released_at_ms=excluded.released_at_ms
 			WHERE checklist_id IS NULL`, member, time.Now().UnixMilli())
@@ -218,8 +236,9 @@ func TestAPIWakeStepScanCursorMatchesNative(t *testing.T) {
 		d := &digestPairWorld{w: w, names: strings.NewReplacer()}
 		step := func(label string, limit int) {
 			t.Helper()
-			// A step is admitted once per spacing; reopen admission so each
-			// call scans, and keep the cursor it resumes from.
+			// Fixture, the same on both runtimes: a step is admitted once per
+			// spacing, so admission is reopened by SQL before each call. The
+			// cursor the call resumes from is left as the last call stored it.
 			w.exec("UPDATE orchestration_wake_clock SET next_admission_ms=0")
 			d.call(label, "digest.wake.step", map[string]any{"budgetMs": 2000, "limit": limit})
 			d.got[len(d.got)-1] += " | cursor: " + cursor()
