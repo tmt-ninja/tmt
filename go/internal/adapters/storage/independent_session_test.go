@@ -226,9 +226,8 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	stale.Next = resumed
 	commit(stale, false)
 	event.Expected, event.Fence, event.Next = *after.PriorBinding, after.Fence, resumed
-	wrong = event
-	wrong.Next.Runtime = &core.ProcessIncarnation{PID: 44, StartIdentity: "ps-v1:other"}
-	commit(wrong, false)
+	// The CLI proves Gone for moves even when the old mode says shared.
+	// The private pair checks live and stopped incumbents for that route.
 	wrong = event
 	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
 	commit(wrong, false)
