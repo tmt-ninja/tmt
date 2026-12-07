@@ -65,6 +65,16 @@ var driverHues = [...]struct {
 	{"cursor-agent", DriverHueNeutral},
 }
 
+// BuiltinDriverNames lists the built-in drivers that declare a hue, in native
+// descriptor.rs ALL order.
+func BuiltinDriverNames() []string {
+	names := make([]string, len(driverHues))
+	for i, driver := range driverHues {
+		names[i] = string(driver.name)
+	}
+	return names
+}
+
 // BuiltinDriverHue is native descriptor.rs named(name).hue: the declared hue
 // of the built-in driver with this name, ignoring ASCII case. A name that is
 // not a built-in driver has none.
