@@ -19,7 +19,10 @@ import (
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
-	return c.ensureServerID(ctx, socket, nil, false)
+	// Native ensure_server_id_on (tmux/mod.rs:454-506): two first commands
+	// on a server can both read no ID; the set-only-if-unset that loses
+	// adopts the winner's ID after one valid readback.
+	return c.ensureServerID(ctx, socket, nil, true)
 }
 
 // EnsureServerIDForPane initializes identity only inside the observed server
