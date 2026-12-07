@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -55,7 +57,17 @@ func decodeHookCoordinates(value string) (hookCoordinates, bool) {
 	}
 	launch := hookCoordinates{IdentityID: core.IdentityID(wire.IdentityID), BindingID: core.BindingID(wire.BindingID),
 		Owner: core.ProcessIncarnation{PID: wire.OwnerPID, StartIdentity: wire.OwnerStart}, StartupInput: wire.StartupInput}
-	return launch, canonicalHookID(wire.IdentityID) && canonicalHookID(wire.BindingID) && validHookIncarnation(launch.Owner)
+	return launch, canonicalHookID(wire.IdentityID) && canonicalHookID(wire.BindingID) && validScopeOwner(launch.Owner)
+}
+
+// validScopeOwner is native HookLaunch::valid's owner (endpoint.rs
+// ProcessIncarnation::new): a JS-safe positive pid and an opaque start token
+// of 1 to 256 bytes, not blank, without control characters. The token's
+// format is proved later against the live owner, never here.
+func validScopeOwner(owner core.ProcessIncarnation) bool {
+	start := owner.StartIdentity
+	return owner.PID > 0 && owner.PID <= 1<<53-1 && len(start) >= 1 && len(start) <= 256 &&
+		strings.TrimSpace(start) != "" && !strings.ContainsFunc(start, unicode.IsControl)
 }
 
 // canonicalHookID is native dispatch.rs canonical_id: a lowercase hyphenated

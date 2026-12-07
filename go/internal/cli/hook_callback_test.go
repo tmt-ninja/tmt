@@ -31,11 +31,22 @@ func TestHookCoordinatesRejectUnknownAndDuplicateFields(t *testing.T) {
 		string(raw) + "{}",
 		strings.TrimSuffix(string(raw), "}") + `,"binding_id":"duplicate"}`,
 		strings.TrimSuffix(string(raw), "}") + `,"provider":"codex"}`,
-		strings.Replace(string(raw), hookStart, "unknown", 1),
+		// Native ProcessIncarnation::new: a blank, control-character or
+		// over-long start token, or a zero pid, is not an owner.
+		strings.Replace(string(raw), hookStart, " ", 1),
+		strings.Replace(string(raw), hookStart, `a\u0007b`, 1),
+		strings.Replace(string(raw), hookStart, strings.Repeat("s", 257), 1),
+		strings.Replace(string(raw), `"owner_pid":42`, `"owner_pid":0`, 1),
 	} {
 		if _, ok := decodeHookCoordinates(value); ok {
 			t.Errorf("accepted invalid coordinates %q", value)
 		}
+	}
+	// The start token is opaque to the scope (endpoint.rs:
+	// ProcessIncarnation::new); a forged one is refused later, when the live
+	// owner is proved.
+	if _, ok := decodeHookCoordinates(strings.Replace(string(raw), hookStart, "not-the-owner", 1)); !ok {
+		t.Error("refused an opaque owner start token native accepts")
 	}
 }
 
