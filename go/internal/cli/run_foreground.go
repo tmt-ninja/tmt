@@ -89,10 +89,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
 	app.refreshForegroundPane(ctx, root, entry, stderr)
-	command, intent, hooksInstalled, unavailable, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
-	if err == nil && unavailable != nil {
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
+	if err == nil && prepared.HooksUnavailable != nil {
 		// Native run.rs:643-655: the one diagnostic, then the original command.
-		reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(unavailable.Error())
+		reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(prepared.HooksUnavailable.Error())
 		if plan.fileSettings {
 			reason = "provider launch preparation failed"
 		}
