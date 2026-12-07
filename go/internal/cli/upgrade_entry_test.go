@@ -76,17 +76,29 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 	}
 	// The whole pinned account is compared too: a pinned upgrade asks no
 	// server, so it is the one completed upgrade both arms can run (CLI-38).
-	var nativeHint, nativeHuman, nativeAccount string
+	var nativeHint, nativeHuman, nativeAccount, nativeRaw string
 	var nativeDocument any
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, binary := range []struct {
 		name  string
 		bytes []byte
 	}{{"Rust", oracle}, {"Go", buildExtensionPlanCore(t)}} {
 		t.Run(binary.name, func(t *testing.T) {
-			world, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
+			// Both arms run, one after the other, in the same path: the
+			// document carries absolute paths and a digest of settings that
+			// name the launcher, so only equal paths make it comparable whole.
+			world := filepath.Join(shared, "world")
+			if err := os.Mkdir(world, 0700); err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() {
+				if err := os.RemoveAll(world); err != nil {
+					t.Errorf("remove the arm's world: %v", err)
+				}
+			})
 			prefix := filepath.Join(world, "prefix")
 			launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", binary.bytes)
 			privateBin, probeLog := filepath.Dir(launcher), filepath.Join(world, "picker-calls")
@@ -159,13 +171,13 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			if binary.name == "Rust" {
-				nativeHint, nativeHuman, nativeAccount, nativeDocument = hint, line, account, document
+				nativeHint, nativeHuman, nativeAccount, nativeDocument, nativeRaw = hint, line, account, document, raw
 			} else if hint != nativeHint || line != nativeHuman {
 				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
 			} else if account != nativeAccount {
 				t.Fatalf("pinned account differs\nGo:\n%s\nnative:\n%s", account, nativeAccount)
 			} else if !reflect.DeepEqual(document, nativeDocument) {
-				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%v", raw, nativeDocument)
+				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%s", raw, nativeRaw)
 			}
 		})
 	}
@@ -1060,7 +1072,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 
 			var calls []string
 			var v2Input []byte
-			var discoveryLock sync.Mutex
+			var discoveryLock, callsLock sync.Mutex
 			discovered := make(map[string]bool)
 			child := application{
 				extensionLatest: func(context.Context, string, release.NativeChannel) (string, error) {
@@ -1069,7 +1081,11 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				},
 				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					// A whole plan downloads every item at once, each on its
+					// own goroutine (complete.rs run :596-611).
+					callsLock.Lock()
 					calls = append(calls, "acquire "+product)
+					callsLock.Unlock()
 					if (product != "ops" && product != "digest") || tc.legacy && product != "ops" ||
 						channel != release.NativeAlpha || exact != selected || gotTarget != target {
 						t.Fatalf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
@@ -1223,7 +1239,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			status := app.run(t.Context(), args, &stdout, &stderr)
 			if tc.interaction != "" {
-				wantCalls := []string{"Core metadata", "Core acquire", "revalidate", "apply", "acquire ops", "acquire digest"}
+				wantCalls := []string{"Core metadata", "Core acquire", "revalidate", "apply", "acquire digest", "acquire ops"}
 				wantQuestionCount, wantRaw := 1, 1
 				wantExecutable := selected
 				switch tc.interaction {
@@ -1244,7 +1260,7 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 				}
 				active, inspectErr := install.InspectNativeInstallation(launcher)
 				if status != 0 || inspectErr != nil || active.State().Version != wantExecutable ||
-					!slices.Equal(calls, wantCalls) || raw != wantRaw || restored != wantRaw ||
+					!slices.Equal(concurrentAcquisitionsSorted(calls), wantCalls) || raw != wantRaw || restored != wantRaw ||
 					strings.Count(stderr.String(), "Upgrade? [Y/n] ") != wantQuestionCount {
 					t.Fatalf("interactive upgrade status=%d active=%s (%v), calls=%v, raw=%d/%d, stdout=%q, stderr=%q",
 						status, active.State().Version, inspectErr, calls, raw, restored, stdout.String(), stderr.String())
@@ -1292,14 +1308,14 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 					}
 					wantCalls = append(wantCalls, "apply")
 					if !tc.uncertain && !tc.interrupted {
-						wantCalls = append(wantCalls, "acquire ops")
 						if !tc.legacy {
 							wantCalls = append(wantCalls, "acquire digest")
 						}
+						wantCalls = append(wantCalls, "acquire ops")
 					}
 				}
 			}
-			if !slices.Equal(calls, wantCalls) {
+			if !slices.Equal(concurrentAcquisitionsSorted(calls), wantCalls) {
 				t.Fatalf("upgrade order %v, want %v, report %s", calls, wantCalls, &stdout)
 			}
 			body, readErr := os.ReadFile(providerSettings)
@@ -1519,4 +1535,17 @@ func TestAnIntelMacIsRefusedPlainlyAndSupportedPlatformsAreNot(t *testing.T) {
 	if platformRefusalFor("windows", "amd64", "X") == nil {
 		t.Fatal("a platform with no native artifact was not refused")
 	}
+}
+
+// concurrentAcquisitionsSorted orders the trailing run of extension
+// acquisitions: a whole plan starts them at once, so their order is not
+// defined, while everything before them and their exact set are.
+func concurrentAcquisitionsSorted(calls []string) []string {
+	sorted := slices.Clone(calls)
+	first := len(sorted)
+	for first > 0 && strings.HasPrefix(sorted[first-1], "acquire ") {
+		first--
+	}
+	slices.Sort(sorted[first:])
+	return sorted
 }
