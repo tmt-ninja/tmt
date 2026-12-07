@@ -7371,6 +7371,21 @@ both runtimes after receiving sync was added.
   trial period; both read it as a set. Go also requires that file to be
   owned by the user, and refuses only "/" where native also refuses a
   target ending in "..".
+- [ ] Order of the hook ownership checks (go-4; sweep of
+  `setup/shipped_hooks.rs`). Native reads every handler of an entry
+  before it counts the candidates (`setup/document.rs` owned :171-190) and
+  every entry of an event before it counts the owned ones (:147-153), so
+  an unparsable later handler or entry answers InvalidSettings before two
+  owned ones answer EditedHook. Go stopped at the second owned one. Both
+  refuse; the row's reason on refresh (`invalid_settings` against
+  `edited_hook`) and the message follow. Now counted after the loop on
+  both levels. Unit `TestShippedHookNearMissesFollowNative`: 28 entry rows
+  with native's verdict derived per row, and three event rows. Native's
+  verdicts are derived from the lines, not run. Open until a run is green.
+  Open against `upgrade_all::complete` (`Plan::parse`), to close with that
+  file: a selected missing item whose approved version is not a string
+  would pass native's JSON comparison of the apply result and fail Go's
+  string comparison (`parseCompleteExtensionChildResult`).
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

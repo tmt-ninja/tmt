@@ -44,6 +44,10 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 		{"a repeated outer member", "claude", "", `{"hooks":[],"hooks":[` + c + `]}`, invalid},
 		{"grouped entry without hooks", "claude", "", `{"command":"'/p/tmt' __hook claude"}`, invalid},
 		{"command null", "claude", "", handler(`"type":"command","command":null,"timeout":3`), invalid},
+		// Every handler is read before the candidates are counted
+		// (document.rs :171-190): the unparsable one decides.
+		{"two owned handlers, then an unparsable one", "claude", "", `{"hooks":[` + c + `,` + c + `,{"command":5}]}`, invalid},
+		{"two owned handlers, then a foreign one", "claude", "", `{"hooks":[` + c + `,` + c + `,{"command":"echo"}]}`, edited},
 		{"only a foreign handler", "claude", "", handler(`"type":"command","command":"echo hi"`), absent},
 		// agy without a matcher is not grouped: the outer entry has no command.
 		{"agy in the grouped form", "agy", "", `{"hooks":[` + a + `]}`, absent},
@@ -62,6 +66,22 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 		}
 		if got != row.want {
 			t.Errorf("%s: %s, want %s as native", row.name, got, row.want)
+		}
+	}
+	// The same order one level up (document.rs :147-153): every entry of the
+	// event is read before two owned entries are an edited hook.
+	entry := `{"hooks":[` + c + `]}`
+	for _, row := range []struct {
+		name, body string
+		want error
+	}{
+		{"two owned entries", `[` + entry + `,` + entry + `]`, editedSetupHook},
+		{"two owned entries, then an unparsable one", `[` + entry + `,` + entry + `,{"hooks":5}]`, invalidSetupSettings},
+		{"one owned entry and a foreign one", `[` + entry + `,{"hooks":[{"type":"command","command":"echo"}]}]`, nil},
+	} {
+		launcher, err := setupEventLauncher([]byte(row.body), "claude", "")
+		if !errors.Is(err, row.want) || row.want == nil && (err != nil || launcher != "/p/tmt") {
+			t.Errorf("event with %s: %q, %v, want %v as native", row.name, launcher, err, row.want)
 		}
 	}
 }
