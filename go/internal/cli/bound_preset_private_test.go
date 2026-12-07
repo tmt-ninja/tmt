@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
@@ -162,6 +164,9 @@ IFS= read -r keep
 	// The start hook goes out as soon as Claude runs, as a real one does,
 	// so it can race the foreground admission.
 	poll("claude ready", exists(ready))
+	// Which side won the race, and what the start hook answered, explain a
+	// failed association.
+	pre := presetSeatState(t, ctx, root)
 	send("startup")
 	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
 	send("exit")
@@ -185,6 +190,8 @@ IFS= read -r keep
 	_ = db.QueryRowContext(ctx, `SELECT p.remembered_harness, p.provider_session_id FROM identity_session_preferences p
 		JOIN identities i ON i.id = p.identity_id WHERE i.canonical_name = 'preset'`).Scan(&harness, &remembered)
 	_ = db.Close()
+	hook, _ := os.ReadFile(filepath.Join(claudeDir, "startup"))
+	t.Logf("%s: before startup %s; start hook stdout %d bytes", filepath.Base(executable), pre, len(hook))
 	outcome.State = "state=" + state.String + " last=" + transition.String + " observed=" + observed.String +
 		" owner=" + map[bool]string{true: "set", false: "none"}[owned] + " remembered=" + harness.String + "/" + remembered.String
 	outcome.Preset = document.String
@@ -218,4 +225,22 @@ IFS= read -r keep
 		outcome.ResumeArgs = "calls=" + strings.Join(lines, " / ")
 	}
 	return outcome
+}
+
+// presetSeatState is the Preset binding's state, runtime and owner presence.
+func presetSeatState(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state, plain sql.NullString
+	var runtime, owner bool
+	if err := db.QueryRowContext(ctx, `SELECT b.runtime_state, b.runtime_pid IS NOT NULL, b.launch_owner_pid IS NOT NULL,
+		b.plain_program FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = 'preset'`).
+		Scan(&state, &runtime, &owner, &plain); err != nil {
+		return "none"
+	}
+	return fmt.Sprintf("state=%s runtime=%t owner=%t plain=%s", state.String, runtime, owner, plain.String)
 }
