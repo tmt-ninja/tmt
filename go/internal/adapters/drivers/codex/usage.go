@@ -79,6 +79,13 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	}, nil
 }
 
+// UsageConsented is native setup::usage_consented for Codex
+// (setup/mod.rs:179-200), on the same files the queued collector reads.
+func UsageConsented(root home.Root) bool {
+	paths, err := currentProviderPaths()
+	return err == nil && codexUsageConsented(root, paths)
+}
+
 func codexUsageConsented(root home.Root, paths providerPaths) bool {
 	hooks, err := readSettings(paths.home, "hooks.json")
 	if err != nil || hooks == nil {

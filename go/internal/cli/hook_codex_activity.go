@@ -22,9 +22,7 @@ func independentCodexLocatorsAbsent(lookup func(string) (string, bool)) bool {
 }
 
 func (app application) withIndependentCodex(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
-	tmuxSocket, _ := app.caller.lookup("TMUX")
-	pane, _ := app.caller.lookup("TMUX_PANE")
-	if tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	observed, err := (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())
@@ -183,6 +181,11 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: stop.Session,
 			Turn: &stop.Turn, Model: model, Continuation: stop.Kind == codex.HookContinuationEnded,
 			Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
+		}
+		// Native observe_turn queues the consented usage follow-up with the
+		// turn end (provider_hook_command.rs:504-507, :537-541).
+		if !stop.Interrupted && codex.UsageConsented(root) {
+			preparation.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
 		}
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {

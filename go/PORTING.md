@@ -1406,40 +1406,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   queue completion before asserting the same finals, phases, refusals,
   continuation confirmation, and reaped runtime. Usage follow-up is
   tracked separately in GO1-43.
-  - [ ] Open, go-1, after the shared Codex route. If SQLite returns BUSY
-    exactly while preparing a queue validation SELECT, native treats the
-    queue as incompatible and tries to capture the Stop directly. Digest
-    ingest treats that queue as a no-op. Go preserves BUSY, leaves the
-    Stop unpublished, and refuses Digest ingest
-    (`storage/hook_queue.rs:383-388`, `provider_hook_command.rs:567-571`,
-    `storage/hook_queue/capture.rs:678-684`, and
-    `hook_queue_bootstrap.go:270-278`). Neither CI result shows this
-    branch. Outside this classification difference, both builds leave an
-    open-BUSY Stop unpublished and fail open silently at turn end
-    (`hook_capture_publish.go:75-95`, `hook_digest.go:307-320`,
-    `provider_hook_command.rs:205-216,612-616`). A busy drain leaves its
-    queued row for a later flush and refuses Digest ingest
-    (`hook_flush_publish.go:64-96`, `hook_digest.go:200-202`,
-    `storage/hook_queue/capture.rs:678-703`, `digest_hook_command.rs:103-107`).
-
-    Thin, unit-only. A native pair requires a lock injected at the
-    validation prepare. Scope these three pins before coding.
-
-    - Inject BUSY at validation prepare. Native fails before enqueue,
-      so the same Stop has no queue row. The direct writer records the
-      final and one disposition receipt by event ID in an IMMEDIATE
-      transaction. Replaying that ID reuses the receipt without a second
-      final. The direct-capture assertion must fail on current Go
-      (`hook_flush_command.rs:27-35`, `responses/capture.rs:89-122,372-374`,
-      `storage/hook_queue/capture.rs:741-756`).
-    - Drain a distinct older queued final after a newer direct Stop.
-      Commit order can differ, but the older final keeps its recorded
-      input batch and cannot settle the newer turn
-      (`storage/hook_queue/capture.rs:926-943,1033-1076`).
-    - Inject an uncertain append outcome. The test must fail if this
-      invokes direct capture. Native reserves that fallback for
-      definitely unpublished work at queue admission
-      (`provider_hook_command.rs:567-575,612-616`).
+  - [x] Initial queue validation SELECT preparation follows
+    `storage/hook_queue.rs:383-388`. A prepare error, including BUSY,
+    marks the queue unavailable before enqueue. Stop uses the existing
+    direct capture and Digest ingest treats the queue as unavailable.
+    Thin: no native pair possible without injecting the lock during
+    SQLite prepare. `TestHookQueuePrepareBusyAllowsOneDirectCapture`
+    injects BUSY at that boundary and checks one main receipt and final,
+    idempotent replay, and no queue row. Write-time validation retains
+    the original error. `TestLateClaudeFinalLeavesNewerBoundPassthroughOpen`
+    drains the older queued final into its original batch without idling
+    or settling the newer prompt (`hook_queue/capture.rs:926-943,1033-1076`).
+    `TestHookPublicationPreservesRecordedAndUnknownWithoutSpawning` checks
+    that an attempted append with unobservable publication never reaches
+    the direct writer (`provider_hook_command.rs:567-575,612-616`).
 - GO1-43 queued Claude and Codex usage: native
   `provider_hook_command.rs::flush_capture_follow_up` uses the durable
   Stop fence and consent before bounded turn metadata. Native Claude
@@ -2699,34 +2679,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk recipient reads differ from native by one (core-opus,
-  open; with core-codex; code waits for the pair-evidence step). From
-  the trace of run 47811977815 split by server, for a member bound with
-  `add`. It is the trace of an older head (before the order port and the
-  whoami warm-up) and is unverified on the current one; the first
-  evidence run confirms or refutes it.
-
-  | Row | Recipient's server, native | Recipient's server, Go |
-  | --- | --- | --- |
-  | ready | 3 filtered list-panes | 2 filtered list-panes |
-  | pane gone | 1 filtered list-panes, 1 display-message | 2 filtered list-panes, 1 display-message |
-  | unreachable | 2 filtered list-panes | 2 filtered list-panes |
-
-  The display-message is the probe's own server identity read when the
-  filtered listing comes back empty (native tmux/mod.rs :657-662, Go
-  binding.go `ProbeBindings`), not a separate step. On the caller's
-  server both arms issued the same reads, and both end every row with
-  one unfiltered `list-panes -a` carrying window and layout fields: the
-  workspace capture of the server the command runs in (native
-  tmux/workspace.rs), which is why per-talk totals looked one higher
-  than the source count. In the unreachable row native never read the
-  caller (it refused first) and Go did; the order port removes that, so
-  that row is expected to equal native's three commands. Left to do:
-  one more recipient listing when ready (native: status, status after
-  recover, resolve's snapshot), one fewer when the pane is gone (native
-  stops at the first probe that proves the loss). core-codex: the first
-  verified observation may be passed into recovery; it is never the
-  final offline decision after a CAS miss or an inconclusive sample.
+- [x] Named talk reads the recipient's server as native does (core-opus;
+  recovery functions with core-codex). Observed on both arms in the
+  evidence step of run 47856044190, by server: ready, native three
+  filtered list-panes where Go made two; pane gone, native one and the
+  probe's own server identity read where Go listed twice; unreachable two
+  on both. Every row ends with one unfiltered `list-panes -a` on the
+  caller's server, the workspace capture, on both arms.
+  `talkRecipientAvailability` is now native delivery::status (:339-392):
+  one status read; Gone is Offline and nothing else is read; anything but
+  Present decides nothing; for a present pane recovery runs from that
+  observation without listing again, and a second status read after it,
+  with a fresh sample of the recorded runtime also when recovery wrote
+  the loss, alone decides Offline and NotAgent (the first sample is never the final
+  answer; a pane lost between the two is undecided, as native's
+  Unavailable). `resolveTalkRecipient` makes its own read, as target.rs
+  does. The window between the status observation and recovery's
+  compare-and-set write is native's: recover lists nothing (:274-334).
+  `TestNamedTalkPreparationMatchesNative` holds both arms to native's
+  reads per row and server, including a member with a recorded live
+  runtime; `TestNamedTalkReadsTheRecipientAsNativeDoes` counts them per
+  case. The dead server's row keeps its own lists (absent recorded
+  server, open). Not changed: recipients on other hosts make the reads
+  they made (one presence read for a plain program).
 - [ ] check.go direct-pane tmux error text through
   `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
   commit of its own. Goes into the next core-opus commit that touches
@@ -3129,26 +3104,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
-- [ ] `CLI-29` Open (12-08, table first by go-3, then code split with go-1): independent provider hooks
-  on a pure external host (lifecycle, turn capture, activity). A provider
-  running on an approved external host with no tmux around it gets no
-  independent hook at all on Go: every entry starts with a gate that returns
-  "not handled" without `TMUX` and `TMUX_PANE` (`cli/hook_context.go`
-  `withIndependentHostHook`, `cli/hook_codex_activity.go`
-  `withIndependentCodex`; the approved-host branch there is the nested case
-  of 6fd13e9ada only). Native `observe_bound_lifecycle_event_with` serves any
-  verified bound caller. Past the gate the tmux-only condition repeats, each
-  site still to be read against native before it is lifted or kept: storage
-  `claude_lifecycle.go` `ObserveIndependentClaudeStart`, `codex_hook.go` (two
-  writers), `hook_capture.go` and `hook_capture_prepare.go` (the turn
-  capture's definition of an independent binding), `digest_idle.go`
-  `ownerMatches`, `independent_session.go` (compaction); cli
-  `hook_context.go` (the direct branch), `hook_callback.go` (two),
-  `hook_codex.go`, `hook_codex_digest.go`. Seen as: the two
-  `external/<provider>: refuses a live replacement, then adopts an ended
-  session and records its next turn` rows of hand-resume.e2e fail at :170 on
-  the Go arm (seat run 47888976914), where the tmux rows pass; they stay
-  unselected until this lands.
 - [ ] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
   The unscoped Resume and Compact route attributes the shared host and resolves
   the exact thread before pane lookup (`provider_hook_command.rs:926-1000`).
@@ -3163,6 +3118,108 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Independent keyless Started with a different remembered thread of the same
   harness still needs native's unreported-model carry
   (`binding/session.rs:150-178`).
+- [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
+  provider hooks on a pure external host. The entry of every independent
+  Claude and Codex hook now serves a caller with no tmux locator when its
+  variables name exactly one approved external host unambiguously
+  (`cli/hook_context.go` `independentCallerHasHost`; the proof is the existing
+  `observeVerifiedHookCaller`), and six storage writers take a tmux pane or an
+  external host's pane (`storage/agy_hook.go` `independentHookHost`); half a
+  tmux locator, an unapproved host and an ambiguous one stay not handled, and
+  the built-in PTY host keeps its launched paths. Native's writers have no
+  host condition (`provider_hook_command.rs` `commit_session` :2384-2470,
+  `commit_main_event_turn_with` :2804-2960, `storage/responses/capture.rs`
+  `capture_turn_end` :60-260). No pane badge on an external host needed no
+  change: native `refresh_pane_badge` returns for `HostKind::External`
+  (`provider_hook_command.rs:2228`), and Go's hook refresh already returns
+  for any host but tmux (`refreshRuntimePaneBadge` called with external
+  false, `cli/binding_commands.go:425-430`). Not lifted, unread on native:
+  compaction (`independent_session.go`, `hook_callback.go`
+  `runIndependentCompaction`) and the remembered-bind refusal proof. Owed:
+  the two reselected `external/<provider>: refuses a live replacement, then
+  adopts an ended session and records its next turn` rows green on both
+  arms, with the twelve `completes its own session before any hook` external
+  rows and the nested-host rows unchanged.
+- [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
+  session's approval prompt (a `Notification` of a permission prompt, a
+  `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`
+  for any other tool) and finished tool (`PostToolUse`, `PostToolUseFailure`)
+  were silent in Go. Native `runtime/hook_protocol.rs:152-175` names them,
+  `runtime/provider_form.rs` decode_claude builds the form,
+  `provider_hook_command.rs` observe_activity_event `:2473-2512` observes
+  them for a verified caller whose session is admitted, and `:2917-2980`
+  keeps the form for the waiting period it shows in. Go:
+  `drivers/claude/activity.go` (`DecodeActivity`, `DecodeForm`),
+  `storage/claude_activity.go` (`ObserveClaudeActivity`: Working to Waiting
+  and back, per tmt-core `activity.rs` Activity::observe; the returned
+  period is attribution by phase, not admission) and
+  `cli/hook_claude_activity.go` for a launched and an independent caller,
+  then the existing `RecordProviderForm`. Units from native's tests;
+  `TestClaudeActivityEventsStoreFormsLikeNative` pairs the stored activity
+  and `provider_forms` rows after each hook; the TypeScript case "Claude
+  form hooks record forms that close with waiting and refuse every answer"
+  is selected.
+  - [x] Native's read-only shortcut for a finished tool (`:2484-2507`):
+    unless the stored activity of the session is Waiting, nothing is
+    verified, read from the host or written. Go
+    `storage.HasWaitingClaudeToolSession` (the read the Agy shortcut uses)
+    before the caller observation; the pair traces each hook's tmux
+    commands and requires none for a `PostToolUse` while Working.
+  - [x] After the observation native returns the binding's server with
+    every observed main event, changed or not (`:2757-2783`): the hook's
+    workspace note, now `noteHookWorkspace` in Go. Native refreshes no pane
+    badge there (`refresh_pane_badge` is called at `:1994` and `:2052`,
+    the lifecycle paths), so there is nothing to port for the badge. The
+    traced pair compares the tmux commands the note costs on both arms.
+  - [x] The permission summary writes an object as serde_json's Value under
+    `preserve_order`: a repeated member once, at its first position with
+    its last value (`readSerdeValue`, unit at two depths).
+  - [x] A launched caller: `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`
+    runs the shared fake Claude under `run` and compares the stored
+    activity and forms after each hook (the fake's new `payload <name>`
+    step sends a payload the test wrote).
+  - [ ] Open (not this row's code): an independent Claude hook's caller
+    observation issues `display-message` and `list-panes` in native and
+    `list-panes` alone in Go, for a start, a prompt and every activity event
+    (run 47897581687, the pair's logged lists); the first start differs in
+    kind too (native `set-option`, Go `if-shell` and a second
+    `show-options`). The pair compares only whether a hook reached tmux.
+  - [ ] Open: a repeated envelope member outside the eight the typed
+    decoder knows is accepted by both arms; not paired.
+- [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
+  usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
+  recorded usage, because Go never queued native's usage follow-up for them
+  (`provider_hook_command.rs` `observe_turn`: `usage_on` :504-507,
+  `CaptureFollowUp` :537-541, flushed by `flush_capture_follow_up` :648-710);
+  only Agy and Pi set it, and storage refused it for an independent capture.
+  Written, proof owed in hosted CI: the independent Claude and Codex turn
+  ends set the follow-up when `setup::usage_consented` holds
+  (`claude.UsageConsented`, `codex.UsageConsented`, the same files the queued
+  collectors read) with the payload's transcript path, which is only read;
+  `storage/hook_capture_prepare.go` admits it for an independent capture.
+  Pair `TestHandRunStopRecordsUsageMatchesNative` (both arms; a no-consent
+  row queues and records nothing). Still open:
+  - [ ] A Codex Stop with no turn id: native has no activity event for it and
+    still queues the follow-up as a usage-only event (:513-521, :556-560).
+    Go's `DecodeActivityHook` refuses a Stop without `turn_id` and its queue
+    has no usage-only event, so the usage-hooks `records codex usage only for
+    the remembered conversation` row stays unselected. Needs the queue's
+    owner (go-1) for the event shape.
+    Shape (go-1): mirror native `usage_only` (`hook_queue/capture.rs:235-246`),
+    which keeps the capture's coordinates and any real batch and clears the
+    response, the admission and a provisional batch; no capture-less record
+    and no invented turn id; keep the receipt and current-key fences.
+  - [ ] The independent Stop's queue-unavailable branch closes its direct
+    writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
+    follows a successful direct capture with the usage follow-up
+    (`provider_hook_command.rs:603-624`).
+  - [ ] The launched Claude and Codex turn ends (`prepareClaudeStopCapture`,
+    `prepareCodexTerminalCapture`) do not set the follow-up yet; next commit
+    once the pair shows the independent path green.
+  - [ ] The first consumption sample inside the prompt hook
+    (`commit_main_event_turn_with` :2836-2884, source remembered
+    :2936-2960; go-2's reading), which the two `samples <provider> before
+    Stop` rows and the two claude-channel `resumed channel` rows need.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
@@ -6839,6 +6896,16 @@ both runtimes after receiving sync was added.
       pinning. `TestExchangeListenerLifecycleMatchesNative` checks late queue
       wake, interrupt without mutation and exact identity retirement on both
       arms using the owned listener's open private database as readiness.
+      That readiness comes before the listener resolves its name, and the
+      window cannot be closed from outside: between its open and its
+      answer the listener only reads on both arms (it writes no row,
+      prints nothing and has no trace switch), so a retirement written in
+      the window binds it to the same-named replacement. The retire case
+      detects it instead: a listener silent for 2 s is sent one request
+      for the replacement, and only a page that names the replacement is
+      the race, logged as `readiness race, attempt n of 3` and run again
+      in a fresh world; three in a row fail with the pages printed, as a
+      listener that follows the name would on every attempt.
       The sender-interrupt row (:545) has the same test-technique limit:
       :568-574 also requires the process leader to sleep in poll after the
       durable attempt is queued. Native talk_command/observation.rs:77
@@ -6846,21 +6913,22 @@ both runtimes after receiving sync was added.
       context cancellation. The row passed on native and timed out before
       SIGINT on Go in 47784903310 and 47786165675. It remains unselected;
       the other three exchange-attention selections passed on both arms.
-    - [ ] Scope startup SIGINT parity for Go `talk` and `send-now`.
-      Native foreground Talk latches SIGINT, lets storage open finish,
-      and keeps any preparation error. If preparation succeeds, it
-      returns exit 1 `INTERRUPTED`, “Interrupted before sending; no message
-      was sent.” (`talk_command.rs`:665–676,797–814 and
-      `talk_command/preparation.rs`:189–208). Native `talk --detach` installs
-      no latch. Go cancels Open and can return exit 1 `REQUEST_STATE_ERROR`,
-      “Could not complete the request operation.”
-      Native Send Now installs no handler. SIGINT during Open takes the
-      default process termination path with no JSON
-      (`main.rs`:685–689 and `send_now_command.rs`:80–104). Go installs a
-      cancelling handler and can return exit 1 `SEND_NOW_ERROR`
-      (`request_dispatch.go`:33–48,103–109,167–173 at 1207j).
-      Owner: core-codex. Scope foreground Talk after the CI candidate
-      lands, then review Send Now's effect boundaries before scoping it.
+    - [x] Startup SIGINT for Go `talk` and `send-now`.
+      Foreground Talk lets Open and preparation finish before honoring a
+      pending interrupt at the existing pre-send wait. Detached Talk leaves
+      SIGINT at its default disposition (`talk_command.rs`:665–676,797–814
+      and `talk_command/preparation.rs`:189–208). Send Now leaves SIGINT
+      at its default disposition through Open (`main.rs`:685–689 and
+      `send_now_command.rs`:80–104). The private SQLite barrier pairs
+      exercise startup on both arms.
+    - [ ] Send Now SIGINT after Open differs deliberately in this slice.
+      Native still uses default termination through release, claim, capture,
+      delivery, settlement and close (`send_now_command.rs`:105–121,
+      adapter `send_now.rs`:29–49, `delivery.rs`:206–260). Go retains
+      cancellable delivery and independent, bounded wake settlement
+      (`request_dispatch.go`, `send_now.go`:52–103,149–226).
+      Owner: core-codex. Review post-Open effect boundaries before changing
+      that policy.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a

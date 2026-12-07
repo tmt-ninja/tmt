@@ -40,6 +40,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	var talk talkPlan
 	talkWait := ctx
 	var sendDelay time.Duration
+	var stopSendNow context.CancelFunc
 	var listenStarted time.Time
 	var listenWait context.Context
 	switch command {
@@ -58,9 +59,6 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 		}
 
 	case "send-now":
-		var stop context.CancelFunc
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
-		defer stop()
 		selected, failure = app.caller.selectIdentity(ctx, inv)
 		if failure != nil {
 			return failure
@@ -73,6 +71,12 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 			return talkConfigFailure()
 		}
 		sendDelay = timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
+		// Unregister after the store's deferred cleanup if the handler was armed.
+		defer func() {
+			if stopSendNow != nil {
+				stopSendNow()
+			}
+		}()
 
 	case "inbox", "answer", "x":
 		if flow {
@@ -146,7 +150,11 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	case "talk":
 		return app.talkWithInterrupt(ctx, talkWait, talk)
 	case "send-now":
-		return app.sendNow(ctx, root, selected, inv.operands[0], sendDelay)
+		// Native uses default SIGINT during startup (send_now_command.rs:80–104).
+		// Retain cancellation for Go's release, delivery and settlement path.
+		var deliveryCtx context.Context
+		deliveryCtx, stopSendNow = notifyInterrupt(ctx)
+		return app.sendNow(deliveryCtx, root, selected, inv.operands[0], sendDelay)
 	case "reply":
 		return app.reply(ctx, root, inv, body)
 	case "result":

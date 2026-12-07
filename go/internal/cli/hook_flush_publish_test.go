@@ -69,9 +69,20 @@ func TestHookPublicationPreservesRecordedAndUnknownWithoutSpawning(t *testing.T)
 	if err := os.Rename(root.Database, root.Database+".fixture-backup"); err != nil {
 		t.Fatal(err)
 	}
-	unknown, err := app.publishHookCapture(ctx, root, hookFlushTestEvent())
-	if err == nil || errors.Is(err, storage.ErrHookQueueUnavailable) || unknown.Status != core.HookPublicationUnknown {
-		t.Fatalf("unknown publication = %+v, %v", unknown, err)
+	accepted, err := settlePreparedProviderCapture(ctx, hookFlushTestEvent(),
+		func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+			unknown, err := app.publishHookCapture(ctx, root, event)
+			if err == nil || errors.Is(err, storage.ErrHookQueueUnavailable) || unknown.Status != core.HookPublicationUnknown {
+				t.Fatalf("unknown publication = %+v, %v", unknown, err)
+			}
+			return unknown, err
+		},
+		func(context.Context, core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+			t.Fatal("an uncertain append selected direct capture")
+			return core.HookCaptureReceipt{}, nil
+		}, nil)
+	if accepted || err == nil {
+		t.Fatalf("uncertain append accepted = %t, %v", accepted, err)
 	}
 	if entry, err := queue.Next(ctx); err != nil || entry != nil {
 		t.Fatalf("unexpected queued event = %+v, %v", entry, err)

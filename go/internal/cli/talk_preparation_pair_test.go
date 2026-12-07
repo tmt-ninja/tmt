@@ -54,6 +54,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	}
 	identifier := regexp.MustCompile(`req_[0-9a-f-]{36}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	documents := map[string]map[string]string{}
+	lists := map[string]map[string]string{}
 	for _, implementation := range []struct{ name, path string }{
 		{"Go", launcher.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
 	} {
@@ -119,6 +120,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			// members whose documents are compared with each other.
 			bind(remote, "Able")
 			gone := bind(remote, "Quill")
+			recorded := bind(remote, "Vale")
 			newPane(dead)
 			if stale := bind(dead, "Rook"); stale != gone {
 				t.Fatalf("fixture needs the same pane ID for Quill and Rook: %q, %q", gone, stale)
@@ -138,6 +140,27 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					t.Fatal(err)
 				}
 				return value
+			}
+			// Vale's binding records a running runtime: its pane's own shell,
+			// which stays alive. No provider is launched for it. This is a
+			// forged state no real bind produces: it gives recovery and the
+			// second status read something to check, not a real provider.
+			// The start identity is the one Go's observer computes, written
+			// for both arms.
+			var shell int
+			if _, err := fmt.Sscanf(strings.TrimSpace(remote.Run("display-message", "-p", "-t", recorded, "#{pane_pid}")), "%d", &shell); err != nil {
+				t.Fatal(err)
+			}
+			alive, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), shell)
+			if err != nil || alive.State != runtime.Alive {
+				t.Fatalf("recorded runtime %d: %+v, %v", shell, alive, err)
+			}
+			if result, err := db.ExecContext(t.Context(), `UPDATE bindings SET runtime_state='running', last_transition='started',
+				runtime_pid=?, runtime_start_identity=? WHERE identity_id=(SELECT id FROM identities WHERE canonical_name='vale')`,
+				shell, alive.Incarnation.Start); err != nil {
+				t.Fatal(err)
+			} else if changed, _ := result.RowsAffected(); changed != 1 {
+				t.Fatalf("recorded runtime written to %d bindings", changed)
 			}
 			attempts := func() string { return scalar("SELECT COUNT(*) FROM request_attempts") }
 			verified := func(name string) string {
@@ -165,6 +188,41 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 				}
 				issued := tmuxtest.TraceCommands(data)
 				t.Logf("%s %s tmux commands (%d): %s\n%s", implementation.name, row, len(issued), strings.Join(issued, " "), data)
+				// Each command with the server it went to. A filtered
+				// list-panes reads one pane; an unfiltered one is the
+				// workspace capture of the server the command runs in.
+				var reads []string
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				if len(data) == 0 {
+					lines = nil
+				}
+				if len(lines) != len(issued) {
+					t.Fatalf("%s: %d traced lines name %d commands", row, len(lines), len(issued))
+				}
+				roles := map[string]string{home.Socket: "caller", remote.Socket: "recipient", dead.Socket: "dead"}
+				for i, line := range lines {
+					words := strings.Fields(line)
+					// The wrapper lets a call without -S through only for
+					// the server TMUX names, which is the caller's.
+					server := "caller"
+					for j, word := range words[:len(words)-1] {
+						if word == "-S" {
+							if server = roles[words[j+1]]; server == "" {
+								server = "another server"
+							}
+							break
+						}
+					}
+					kind := issued[i]
+					if kind == "list-panes" {
+						kind = "capture"
+						if slices.Contains(words, "-f") {
+							kind = "pane"
+						}
+					}
+					reads = append(reads, server+":"+kind)
+				}
+				lists[implementation.name][row] = strings.Join(reads, " ")
 				for _, command := range issued {
 					if !slices.Contains([]string{"list-panes", "display-message", "show-options"}, command) {
 						t.Errorf("%s: tmux %s is not a read of the recipient or the caller", row, command)
@@ -180,63 +238,71 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			}
 			rows := map[string]string{}
 			documents[implementation.name] = rows
+			lists[implementation.name] = map[string]string{}
 
 			// Ready. Resolution touches the active binding before the delay;
 			// that write is the row's signal that preparation is done.
-			if _, err := db.ExecContext(t.Context(), "UPDATE bindings SET last_verified_at='2100'"); err != nil {
-				t.Fatal(err)
-			}
-			begin()
-			var stdout, stderr bytes.Buffer
-			// A process the test signals cannot use clitest.RunSpec;
-			// clitest.Start is the guarded form for one (tick_entry_test.go).
-			waiting := exec.CommandContext(t.Context(), implementation.path, "talk", "Able", "ready row", "--delay", "30s", "--json")
-			waiting.Dir, waiting.Env, waiting.Stdout, waiting.Stderr = world, environment(home, caller), &stdout, &stderr
-			waiting.WaitDelay = 5 * time.Second
-			if err := clitest.Start(waiting); err != nil {
-				t.Fatal(err)
-			}
-			exited := false
-			defer func() {
-				if !exited {
-					_ = waiting.Process.Kill()
-					_ = waiting.Wait()
+			ready := func(row, name string) {
+				t.Helper()
+				if _, err := db.ExecContext(t.Context(), "UPDATE bindings SET last_verified_at='2100'"); err != nil {
+					t.Fatal(err)
 				}
-			}()
-			// The touch proves resolution ran, not that the process waits in
-			// its delay. No event marks the delay, so the signal is sent once
-			// the process has also issued no tmux command for a while: the
-			// trace has kept its size across 25 polls after the touch.
-			size, quiet := int64(-1), 0
-			waitForPrivateFake(t, t.Context(), func() (bool, error) {
-				if verified("able") == "2100" {
-					return false, nil
+				begin()
+				var stdout, stderr bytes.Buffer
+				// A process the test signals cannot use clitest.RunSpec;
+				// clitest.Start is the guarded form for one (tick_entry_test.go).
+				waiting := exec.CommandContext(t.Context(), implementation.path, "talk", name, "ready row", "--delay", "30s", "--json")
+				waiting.Dir, waiting.Env, waiting.Stdout, waiting.Stderr = world, environment(home, caller), &stdout, &stderr
+				waiting.WaitDelay = 5 * time.Second
+				if err := clitest.Start(waiting); err != nil {
+					t.Fatal(err)
 				}
-				info, err := os.Stat(trace)
-				if err != nil {
-					return false, err
+				exited := false
+				defer func() {
+					if !exited {
+						_ = waiting.Process.Kill()
+						_ = waiting.Wait()
+					}
+				}()
+				// The touch proves resolution ran, not that the process waits in
+				// its delay. No event marks the delay, so the signal is sent once
+				// the process has also issued no tmux command for a while: the
+				// trace has kept its size across 25 polls after the touch.
+				size, quiet := int64(-1), 0
+				waitForPrivateFake(t, t.Context(), func() (bool, error) {
+					if verified(strings.ToLower(name)) == "2100" {
+						return false, nil
+					}
+					info, err := os.Stat(trace)
+					if err != nil {
+						return false, err
+					}
+					if info.Size() != size {
+						size, quiet = info.Size(), 0
+						return false, nil
+					}
+					quiet++
+					return quiet >= 25, nil
+				})
+				if err := waiting.Process.Signal(os.Interrupt); err != nil {
+					t.Fatal(err)
 				}
-				if info.Size() != size {
-					size, quiet = info.Size(), 0
-					return false, nil
+				err := waiting.Wait()
+				exited = true
+				status := waiting.ProcessState.ExitCode()
+				if err != nil && status < 0 {
+					t.Fatalf("interrupted talk: %v stdout=%q stderr=%q", err, stdout.Bytes(), stderr.Bytes())
 				}
-				quiet++
-				return quiet >= 25, nil
-			})
-			if err := waiting.Process.Signal(os.Interrupt); err != nil {
-				t.Fatal(err)
+				commands(row)
+				rows[row] = document(status, stdout.Bytes(), stderr.Bytes())
+				if stored := attempts(); stored != "0" {
+					t.Errorf("%s: a talk interrupted in its delay stored %s attempts", row, stored)
+				}
 			}
-			err = waiting.Wait()
-			exited = true
-			status := waiting.ProcessState.ExitCode()
-			if err != nil && status < 0 {
-				t.Fatalf("interrupted talk: %v stdout=%q stderr=%q", err, stdout.Bytes(), stderr.Bytes())
-			}
-			commands("ready")
-			rows["ready"] = document(status, stdout.Bytes(), stderr.Bytes())
-			if stored := attempts(); stored != "0" {
-				t.Errorf("ready: a talk interrupted in its delay stored %s attempts", stored)
-			}
+			ready("ready", "Able")
+			// The same with a recorded runtime that is alive: the path where
+			// recovery and the second status read have something to check.
+			ready("ready, recorded runtime", "Vale")
 
 			// Pane gone: only this member's pane, on this test's own server.
 			remote.Run("kill-pane", "-t", gone)
@@ -330,17 +396,44 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					t.Errorf("Go dead server (stored %t):\n%s\nwant\n%s", stored, rows["dead server, stale socket"], want)
 				}
 			}
-			for _, row := range []string{"ready", "pane gone", "server unreachable", "unknown sender, server unreachable",
+			for _, row := range []string{"ready", "ready, recorded runtime", "pane gone", "server unreachable", "unknown sender, server unreachable",
 				"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
-				t.Logf("%s %s: %s", implementation.name, row, rows[row])
+				t.Logf("%s %s: %s\nreads: %s", implementation.name, row, rows[row], lists[implementation.name][row])
 			}
 		})
+	}
+	// The reads of each row, by server. Native's are the oracle and both
+	// arms are held to them, except the dead server's row, whose answers
+	// differ (PORTING, absent recorded server).
+	const callerReads = " caller:display-message caller:show-options caller:pane caller:capture"
+	wantReads := map[string]string{
+		"ready":                                 "recipient:pane recipient:pane recipient:pane" + callerReads,
+		"ready, recorded runtime":               "recipient:pane recipient:pane recipient:pane" + callerReads,
+		"pane gone":                             "recipient:pane recipient:display-message" + callerReads,
+		"server unreachable":                    "recipient:pane recipient:pane caller:capture",
+		"unknown sender, server unreachable":    "recipient:pane recipient:pane caller:capture",
+		"not a room member, server unreachable": "recipient:pane recipient:pane caller:capture",
+		"unknown sender, healthy recipient":     "recipient:pane recipient:pane recipient:pane caller:capture",
+	}
+	deadReads := map[string]string{
+		"Rust": "dead:pane" + callerReads,
+		"Go":   "dead:pane dead:pane caller:capture",
+	}
+	for arm, rows := range lists {
+		for row, want := range wantReads {
+			if rows[row] != want {
+				t.Errorf("%s %s read\n%s\nwant\n%s", arm, row, rows[row], want)
+			}
+		}
+		if row := "dead server, stale socket"; rows[row] != deadReads[arm] {
+			t.Errorf("%s %s read\n%s\nwant\n%s", arm, row, rows[row], deadReads[arm])
+		}
 	}
 	oracle, ok := documents["Rust"]
 	if !ok {
 		return
 	}
-	for _, row := range []string{"ready", "pane gone", "server unreachable", "unknown sender, server unreachable",
+	for _, row := range []string{"ready", "ready, recorded runtime", "pane gone", "server unreachable", "unknown sender, server unreachable",
 		"not a room member, server unreachable", "unknown sender, healthy recipient"} {
 		if documents["Go"][row] != oracle[row] {
 			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])
