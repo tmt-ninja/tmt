@@ -303,37 +303,51 @@ func AddLaunchHooks(command ports.ProcessSpec, launcher string) (ports.ProcessSp
 // RegisterEmbeddedObservers adds invocation-only embedded observers.
 // Unsafe or unreadable hook sources leave the selected command intact.
 func RegisterEmbeddedObservers(command ports.ProcessSpec, launcher string) ports.ProcessSpec {
+	composed, _ := ComposeEmbeddedObservers(command, launcher)
+	return composed
+}
+
+// ComposeEmbeddedObservers is RegisterEmbeddedObservers that reports native
+// codex/digest.rs prepare's refusal ("Codex hook sources cannot be composed
+// safely.", e.g. --disable hooks, allow_managed_hooks_only, a duplicated
+// hooks override or config.toml hooks): the command is returned unchanged
+// with the error, for run's hooks-unavailable diagnostic.
+func ComposeEmbeddedObservers(command ports.ProcessSpec, launcher string) (ports.ProcessSpec, error) {
 	if !embeddedLifecycleLaunch(command.Args) {
-		return command
+		return command, nil
 	}
-	override := ObserverOverride(command, launcher)
-	if override == "" {
-		return command
+	override, err := observerOverride(command, launcher)
+	if err != nil || override == "" {
+		return command, err
 	}
-	return insertHookOverride(command, override)
+	return insertHookOverride(command, override), nil
 }
 
 // ObserverOverride is the native per-invocation settings override for an
 // embedded process or the app-server of an already selected channel plan.
 func ObserverOverride(command ports.ProcessSpec, launcher string) string {
+	override, _ := observerOverride(command, launcher)
+	return override
+}
+
+func observerOverride(command ports.ProcessSpec, launcher string) (string, error) {
 	if filepath.Base(command.Path) != "codex" {
-		return ""
+		return "", nil
 	}
 	cwd := command.Dir
 	if cwd == "" {
 		var err error
 		cwd, err = os.Getwd()
 		if err != nil {
-			return ""
+			return "", nil
 		}
 	}
 	command.Dir = cwd
 	home := codexLaunchHome(command)
 	if home == "" || !filepath.IsAbs(cwd) {
-		return ""
+		return "", nil
 	}
-	override, _ := launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
-	return override
+	return launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
 }
 
 func embeddedLifecycleLaunch(args []string) bool {
