@@ -10,12 +10,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestHookStorageDiagnosticPrintsOnlyTheFirstFailure(t *testing.T) {
+	ctx, state := withHookBudget(t.Context())
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	cause := &os.PathError{Op: "write", Path: "/private/path\nprivate-message", Err: errors.New("denial")}
+	fail := func(ctx context.Context, err error) {
+		noteHookWriteFailure(ctx, store.Write(ctx, func(ports.StoreTx) error { return err }))
+	}
+	fail(ctx, cause)
+	if state.writeFailure != nil {
+		t.Fatal("a write without diagnostic opt-in captured a packet")
+	}
+	ctx = storage.WithHookWritePhase(ctx)
+	fail(ctx, cause)
+	fail(ctx, errors.New("second failure"))
+	var stderr bytes.Buffer
+	writeHookStorageDiagnostic(&stderr, state.writeFailure)
+	const want = "tmt: hook storage failure session-start-transaction - io - unspent\n"
+	if stderr.String() != want {
+		t.Fatalf("diagnostic = %q, want %q", stderr.String(), want)
+	}
+}
 
 // Native provider_hook_command.rs::execute: BUDGET (2000 ms, or the Codex
 // channel's 1500 ms work duration) from the callback start, less the 200 ms
