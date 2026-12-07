@@ -3446,9 +3446,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     appends the native Full report suffix only after the failed report is
     written. The private Go/Rust cases in
     `TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale` pin the
-    permission and datagram JSON, human text, saved failure and unchanged
-    socket inode. The regular-file case still takes Go's pre-tmux type refusal
-    and compares status, code and inode.
+    permission, datagram and regular-file JSON, human text, saved failure and
+    unchanged socket inode. A regular file at the socket path is still
+    refused with nothing restored and the file untouched; the type check
+    moved from Go's own pre-check to tmux's failure to connect (go-5, 12-07),
+    as in native `workspace_restore_layout`
+    (`tmux/workspace_restore.rs:208-239`), so the text and saved report are
+    native's ordinary tmux exit. Only a socket inode can be taken as stale
+    (`staleRestoreSocket`), so tmt never starts a server over the file. The
+    file row compares the inode before and after on both runtimes and fails
+    if either ever unlinks or replaces the file.
   - [x] `tmux/command_directory.go` reads the raw cwd from native
     `tmux/evidence.rs::endpoint_format` and retains the exact binding and
     incarnation checks. `TestCommandDirectoryWireMatchesNative` pairs
