@@ -367,12 +367,19 @@ func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 	activated := false
 	defer func() {
 		if !activated {
+			// Both are attempted; the pointer's failure is reported first
+			// (publication.rs :455-474).
+			var pointerCleanup, stageCleanup error
 			if sameNativeStageEntry(root, pointer, pointerInfo) {
-				err = errors.Join(err, root.Remove(pointer))
+				pointerCleanup = root.Remove(pointer)
 			}
 			if sameNativeStageEntry(releases, id, stageInfo) {
-				err = errors.Join(err, releases.RemoveAll(id))
+				stageCleanup = releases.RemoveAll(id)
 			}
+			if pointerCleanup == nil {
+				pointerCleanup = stageCleanup
+			}
+			err = nativePublishCleanup(err, pointerCleanup)
 		}
 	}()
 	stage, err := releases.OpenRoot(id)
@@ -555,6 +562,18 @@ func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
 		return nil, err
 	}
 	return lock, nil
+}
+
+// nativePublishCleanup is native's report of a failed publish whose own
+// staging could not be removed.
+func nativePublishCleanup(outcome, cleanup error) error {
+	switch {
+	case cleanup == nil:
+		return outcome
+	case outcome == nil:
+		return fmt.Errorf("Native installation failed; owned staging cleanup failed: %w", cleanup)
+	}
+	return fmt.Errorf("%w; owned staging cleanup failed: %w", outcome, cleanup)
 }
 
 // nativeActivatedError is native publication.rs ActivatedError: any failure

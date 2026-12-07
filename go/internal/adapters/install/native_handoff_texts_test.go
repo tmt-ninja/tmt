@@ -145,6 +145,19 @@ func TestHandoffStagingTextsAndModes(t *testing.T) {
 	if err := nativeStagingCleanup(refused, nil); err != refused {
 		t.Errorf("no cleanup failure changed the outcome: %v", err)
 	}
+	// A failed publish that cannot remove its own staging (publication.rs
+	// :455-474); the outcome's class survives.
+	if err := nativePublishCleanup(refused, cleanup); err == nil ||
+		err.Error() != "refused; owned staging cleanup failed: directory not empty" || !errors.Is(err, refused) || !errors.Is(err, cleanup) {
+		t.Errorf("publish cleanup after failure = %v", err)
+	}
+	if err := nativePublishCleanup(nil, cleanup); err == nil ||
+		err.Error() != "Native installation failed; owned staging cleanup failed: directory not empty" {
+		t.Errorf("publish cleanup without an outcome = %v", err)
+	}
+	if err := nativePublishCleanup(errNativeReleaseChanged, nil); err != errNativeReleaseChanged {
+		t.Errorf("no cleanup failure changed the outcome: %v", err)
+	}
 	dir := t.TempDir()
 	files := map[string][]byte{"tmt": []byte("a"), "tmt-driver-herdr": []byte("b"), "tool": []byte("c"), "LICENSE": []byte("d")}
 	executable := map[string]bool{"tmt": true, "tool": true}

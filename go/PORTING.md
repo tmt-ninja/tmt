@@ -7293,7 +7293,10 @@ both runtimes after receiving sync was added.
   installer omitted its installation report."; a staging directory that
   cannot be removed says "Native installation completed, but owned
   staging cleanup failed: <cause>" or "<error>; owned staging cleanup
-  failed: <cause>"; candidate files are staged 0700 exactly when the
+  failed: <cause>" (and a failed publish that cannot remove its own
+  release directory or pointer says "<error>; owned staging cleanup
+  failed: <cause>", `publication.rs` :455-474, where Go joined the
+  errors); candidate files are staged 0700 exactly when the
   archive marks them executable (`release.NativeCandidate.ExecutableFiles`,
   native `executable_files`), 0600 otherwise. A superseded expected release
   says "The installed release or pin changed while downloading. Retry from
