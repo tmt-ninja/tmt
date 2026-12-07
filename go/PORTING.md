@@ -3678,6 +3678,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     an error line, one "Up to date" line, the summary line and its mark, one
     `Next:` list (required, then optional, each said once), and the PATH
     warning and the failure on stderr after the account whatever the status.
+    Behaviour change: the PATH warning is now printed on a non-zero status
+    too, as native (`native_upgrade_command.rs:677-682`); Go printed it only
+    on status 0.
     Proof and its limit: native's release source has no test seam
     (`release_http.rs`), so a native arm never completes an activation under
     test. `TestUpgradeAccountMatchesNativeSummaryText` gives Go the product
