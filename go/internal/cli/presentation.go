@@ -57,6 +57,12 @@ func (f styledFailure) Human(w io.Writer) error {
 			}
 		}
 	}
+	// Native Failure::publish writes a runtime refusal's fix before any hint.
+	if f.Refusal != nil {
+		if err := clistyle.WriteFix(w, term, f.Refusal.Instruction); err != nil {
+			return err
+		}
+	}
 	if f.Suggestion != "" {
 		hint := strings.TrimPrefix(strings.TrimPrefix(f.Suggestion, "Hint: "), "hint: ")
 		return clistyle.WriteHint(w, term, hint)

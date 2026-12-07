@@ -68,12 +68,18 @@ func TestRequireIndependentHostMatchesNativeAllowHost(t *testing.T) {
 			if got := strings.TrimSuffix(stdout.String(), "\n"); got != tc.document {
 				t.Fatalf("JSON = %s\nwant  %s", got, tc.document)
 			}
-			var human strings.Builder
+			// Both human renderers: the plain one and the CLI's styled one.
+			var human, styledOut, styled strings.Builder
 			if err := failure.Human(&human); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasSuffix(human.String(), "\n"+tc.human) || strings.Contains(human.String(), "hint:") {
-				t.Fatalf("human = %q", human.String())
+			if status := publish(&styledOut, &styled, failure, false); status != 1 || styledOut.Len() != 0 {
+				t.Fatalf("styled publish status %d, stdout %q", status, styledOut.String())
+			}
+			for _, rendered := range []string{human.String(), styled.String()} {
+				if !strings.HasSuffix(rendered, "\n"+tc.human) || strings.Contains(rendered, "hint:") {
+					t.Fatalf("human = %q", rendered)
+				}
 			}
 		})
 	}
