@@ -994,6 +994,21 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 			t.Fatalf("%s refusal = %+v", tc.code, got)
 		}
 	}
+	// Native Delivery::Transport (talk_command.rs :536-551) for a named
+	// recipient whose host input failed mid-way: the stage, the live
+	// inspection, the pane, and no delivery state.
+	for _, stage := range []string{delivery.StagePaste, delivery.StageSubmit} {
+		got := paneRouteFailure(&named, ports.DeliveryUncertain, &delivery.StageError{Stage: stage, Err: errors.New("fixture")})
+		raw, err := json.Marshal(got.JSON())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"error":{"code":"DELIVERY_UNCERTAIN","message":"Message delivery is uncertain during ` + stage + `.","suggestion":"` + liveText +
+			`","stage":"` + stage + `"},"requestId":"req_fixture","target":"worker","pane":"%1"}`
+		if string(raw) != want {
+			t.Fatalf("staged %s failure = %s\nwant %s", stage, raw, want)
+		}
+	}
 	// A failed wait release is state_error(error, true), never CLEANUP_ERROR.
 	if released := live.requestFailure(root, errors.New("fixture"), true); released.Code != "REQUEST_STATE_ERROR" ||
 		released.Message != "Request state failed after transport; delivery may have occurred." {
