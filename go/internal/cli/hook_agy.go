@@ -1221,7 +1221,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		}
 		return hookReport{}
 	}
-	if displayed.Mode != "default" {
+	if displayed.Mode != "default" && (launch == nil || event.Invocation <= 1) {
 		return hookReport{}
 	}
 	snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), hookNowMs())

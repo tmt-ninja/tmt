@@ -2828,7 +2828,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		refused("managed-forged-later")
 	}
 	foreignPrompt("managed-foreign-later")
-	if out := normalize(callback("later-waiting")); out != promptless ||
+	if out := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write)); out != promptless ||
 		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" ||
 		row("SELECT count(*) FROM capture_batches") != "2" {
 		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState(true))
@@ -3487,7 +3487,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 					t.Fatalf("later forged callback changed Waiting: %q %s", got, snapshot())
 				}
 			}
-			later := normalize(callback("later-waiting"))
+			later := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write))
 			running = snapshot()
 			if later != next || !strings.Contains(running, `"state":"working"`) ||
 				!strings.Contains(running, `"model":"gemini-2.5-pro-high"`) ||
@@ -3870,6 +3870,34 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		t.Fatalf("Antigravity exit changed the wrong rows: %s", ended)
 	}
 	return evidence + "\n" + ended
+}
+
+func managedAgyLaterPromptWithMode(t *testing.T, ctx context.Context, db *sql.DB,
+	callback func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	readRows := func() string {
+		t.Helper()
+		var rows string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(
+			(SELECT json_group_array(json_array(id,runtime_state,runtime_pid,runtime_start_identity,observed_provider_session_id,
+				launch_owner_pid,launch_owner_start_identity)) FROM bindings),
+			(SELECT runtime_mode FROM identity_session_preferences),
+			(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_entries),(SELECT COUNT(*) FROM request_turns),
+			(SELECT COUNT(*) FROM provider_forms),(SELECT COUNT(*) FROM hook_capture_receipts),(SELECT COUNT(*) FROM recent_responses))`).
+			Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	before := readRows()
+	out := callback("later-waiting")
+	if after := readRows(); after != before {
+		t.Fatalf("later PreInvocation changed mode, binding, or capture rows: %s -> %s", before, after)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
+	return out
 }
 
 func assertManagedAgyRememberedPromptRefusals(t *testing.T, ctx context.Context, db *sql.DB,

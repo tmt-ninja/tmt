@@ -2843,12 +2843,23 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     before context rendering (`provider_hook_command.rs:2605-2640,2661-2665`).
     Private tmux and PTY pairs pin all three diagnostic rows, empty output,
     unchanged binding and capture state, and the matching-session control.
-  - [ ] Mode-only PreInvocation drift: native does not compare the mode in
-    that guard and proceeds to render and commit
-    (`provider_hook_command.rs:2610-2616,2664-2674,2730-2742`).
-    Go still requires the default mode. A context read error reaches native's
-    caller-failure diagnostic before the guard, with storage, busy, or
-    deadline detail (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).
+  - [x] Later launch-owned Agy PreInvocation accepts a valid remembered mode
+    and preserves it through the exact binding and preference CAS, as native
+    (`provider_hook_command.rs:2605-2620,2982-2987`,
+    `storage/consumption_history.rs:403-418`). Private tmux and PTY pairs
+    exercise Waiting-to-Working with a non-default remembered mode.
+  - [ ] Mode parity for other Agy callbacks. Already-running initial and
+    unscoped prompts and tool events use the same native harness/session
+    gate without comparing mode (`provider_hook_command.rs:2449-2493,2506-2549,2564-2620`).
+    First-session adoption and awaiting continuation take the driver's mode
+    (`provider_hook_command.rs:282-287,313-328,2589-2601`, `drivers/agy.rs:995-1000`).
+    Native Stop checks the running key and remembered harness/session without
+    comparing mode (`provider_hook_command.rs:461-489,528-541`). Go retains
+    its default-mode checks on these unported paths, including fenced Stop
+    preparation (`hook_capture_prepare.go:244-256`).
+  - [ ] Context read errors reach native's caller-failure diagnostic before
+    remembered-session admission, with storage, busy, or deadline detail
+    (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).
     A Go display-read error remains quiet. Broader supervision remains open.
 - [x] `CLI-29f`. Agy stale pane-start fences (go-3, closed 12-07).
   Independent Stop adoption has a separate recorded divergence pinned by

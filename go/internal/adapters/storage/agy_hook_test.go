@@ -179,6 +179,63 @@ func checkAgyPreInvocationFences(t *testing.T, host string) {
 	countBatches(1)
 }
 
+func TestAgyLaterManagedPromptPreservesRememberedMode(t *testing.T) {
+	store, key, capture := agyActiveCaptureFixture(t)
+	owner := core.ProcessIncarnation{PID: 121, StartIdentity: "fixture-owner"}
+	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=?,launch_owner_start_identity=?", owner.PID, owner.StartIdentity)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET runtime_mode='fixture-mode',
+		driver_state=json_set(driver_state,'$.activity.state','waiting')`)
+	readTarget := func() ports.AgyHookTarget {
+		t.Helper()
+		var target *ports.AgyHookTarget
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			target, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		})
+		if err != nil || target == nil {
+			t.Fatalf("target = %+v, %v", target, err)
+		}
+		return *target
+	}
+	event := ports.AgyPreInvocationObservation{Target: readTarget(), Owner: &owner,
+		Runtime: capture.Runtime, Session: capture.ProviderSession, Invocation: 2, ObservedAtMs: capture.ObservedAtMs}
+	refuse := func(event ports.AgyPreInvocationObservation) {
+		t.Helper()
+		before := agyStartupRows(t, store)
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyPreInvocation(event)
+			requireBindingChange(t, got, err, false)
+			return nil
+		})
+		if agyStartupRows(t, store) != before {
+			t.Fatal("refused prompt changed stored rows")
+		}
+	}
+	unscoped := event
+	unscoped.Owner = nil
+	refuse(unscoped)
+	initial := event
+	initial.Invocation = 1
+	refuse(initial)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='other-mode'")
+	refuse(event)
+
+	event.Target = readTarget()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(event)
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	var mode, activity string
+	var batches int
+	if err := store.db.QueryRowContext(t.Context(), `SELECT runtime_mode,json_extract(driver_state,'$.activity.state'),
+		(SELECT COUNT(*) FROM capture_batches) FROM identity_session_preferences`).Scan(&mode, &activity, &batches); err != nil ||
+		mode != "other-mode" || activity != "working" || batches != 1 {
+		t.Fatalf("later prompt stored mode=%q, activity=%q, batches=%d: %v", mode, activity, batches, err)
+	}
+}
+
 func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.HookCapturePreparation) {
 	t.Helper()
 	store, key := piHookFixture(t)
