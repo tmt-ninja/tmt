@@ -18,7 +18,18 @@ type wallClock struct{}
 
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
-func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) (report output.Report) {
+func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) output.Report {
+	return app.runRequestWithOpen(ctx, source, inv, stderr, storage.Open, requestInterruptContext)
+}
+
+func requestInterruptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt)
+}
+
+func (app application) runRequestWithOpen(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer,
+	open func(context.Context, home.Root) (*storage.Storage, error),
+	notifyInterrupt func(context.Context) (context.Context, context.CancelFunc),
+) (report output.Report) {
 	app.requestDiagnostics = stderr
 	var root home.Root
 	var selected identitySelection
@@ -27,19 +38,22 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 	command := inv.path[0]
 	flow := command == "x" && len(inv.path) == 2 && inv.path[1] == "flow"
 	var talk talkPlan
+	talkWait := ctx
 	var sendDelay time.Duration
 	var listenStarted time.Time
 	switch command {
 	case "talk":
-		var stop context.CancelFunc
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
-		defer stop()
 		if root, failure = source.discover(); failure != nil {
 			return failure
 		}
 		talk, failure = prepareTalk(root, inv)
 		if failure != nil {
 			return failure
+		}
+		if !talk.detach {
+			var stop context.CancelFunc
+			talkWait, stop = notifyInterrupt(ctx)
+			defer stop()
 		}
 
 	case "send-now":
@@ -101,7 +115,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 	}
 
 	if app.requests == nil {
-		store, err := storage.Open(ctx, root)
+		store, err := open(ctx, root)
 		if err != nil {
 			if flow {
 				return exchangeFlowFailure(err)
@@ -128,7 +142,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 
 	switch command {
 	case "talk":
-		return app.talk(ctx, talk)
+		return app.talkWithInterrupt(ctx, talkWait, talk)
 	case "send-now":
 		return app.sendNow(ctx, root, selected, inv.operands[0], sendDelay)
 	case "reply":
