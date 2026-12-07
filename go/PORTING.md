@@ -2107,7 +2107,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   confirmed socket denial (`binding_error.rs` socket_failure). The
   denial's confirmation is a stat and a dial, no tmux command. Units:
   `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`, two rows with
-  the socket file present. Open, owner go-2 (go-1 reviews): a probe that
+  the socket file present and one with no socket while the recorded server
+  process lives (native's text on every platform: `current_snapshot` fails
+  the command, `tmux/binding.rs` :279-285, with no look at that process;
+  the row names its server process, since a fixed PID is a live process on
+  a macOS runner and none on Linux). Open, owner go-2 (go-1 reviews): a probe that
   answers Dead or Unknown WITHOUT an error keeps Go's fixed sentence and
   no suggestion (a missing socket with a gone server process; rows that
   cannot be read), where native has no death probe on this path and would

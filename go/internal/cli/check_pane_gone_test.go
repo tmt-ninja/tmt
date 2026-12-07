@@ -87,7 +87,23 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		{name: "unreadable rows, server process gone", lifetime: core.LifetimeTemporary, list: "not a binding row\n",
 			serverPID: 2147483000,
 			code:      "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
-		{name: "server unreachable", lifetime: core.LifetimeTemporary, listErr: errors.New("no server running"),
+		// A listing that fails with no socket at the recorded path. Native
+		// current_identity_presence :308-311 takes current_snapshot
+		// (tmux/binding.rs :279-285, tmux/mod.rs observe_snapshot :548-570),
+		// whose failed command is an endpoint error on every platform, with
+		// no look at the recorded server process: recipient_failure
+		// (target.rs :167-196). Go matches it while that process lives. The
+		// fixture names the server process, because a fixed PID is a live
+		// process on one runner and none on another.
+		{name: "server unreachable, server process alive", lifetime: core.LifetimeTemporary,
+			listErr: errors.New("no server running"), serverPID: uint64(os.Getpid()),
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation.", status: 1, restore: true,
+			present: true, bound: true},
+		// Go only, an open PORTING line: once the recorded server process is
+		// gone too, Go's probe answers Dead without the command's error and
+		// check keeps its own sentence, where native answers as above.
+		{name: "server unreachable, server process gone", lifetime: core.LifetimeTemporary,
+			listErr: errors.New("no server running"), serverPID: 2147483000,
 			code: "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
 		// A listing that fails while the socket is still there is an endpoint
 		// error: native recipient_failure (target.rs :167-196) keeps the
