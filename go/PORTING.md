@@ -4574,11 +4574,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `clitest.NewDefaultRootWorld` (archtest-limited) runs
   `TestDefaultRootCutoverMatchesNative` over five default-root worlds and
   one refused world per family.
-  - [ ] Open: `tmt api` and `api --session` (api_entry.go) resolve the plain
-    root before decoding. Native api_command.rs:59-89 leaves invalid input
-    and the constant capabilities untouched, then discovers (rename
-    included) at the first nonconstant request and answers
-    Fault::unavailable when it refuses.
+  - `tmt api` and `api --session` follow native api_command.rs:59-89 on a
+    refused discovery (`Server.RootRefused`): an invalid envelope keeps its
+    fault, the constant capabilities answer, and every other request is
+    API_UNAVAILABLE; the pair has the three rows. Go discovers once when the
+    process starts, so a managed move happens then rather than at the first
+    nonconstant request; nothing else differs.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the

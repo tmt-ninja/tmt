@@ -84,6 +84,11 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		{"mcp", "--identity", "Keeper"},
 		{"__allowance", "claude"},
 		{"__consumption-sample"},
+		// api_command.rs:59-89: the constant capabilities answer, any
+		// other request is unavailable, an invalid envelope keeps its fault.
+		{"api", "capabilities"},
+		{"api", "storage.root"},
+		{"api", "invalid"},
 	}
 	for _, args := range families {
 		rows = append(rows, row{"family " + strings.Join(args, " "), rows[1].setup})
@@ -110,6 +115,13 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 			r.setup(t, home)
 			w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
 			var stdin []byte
+			if args[0] == "api" {
+				stdin = []byte(`{"version":1,"operation":"` + args[1] + `","input":{}}`)
+				if args[1] == "invalid" {
+					stdin = []byte(`{"version":1}`)
+				}
+				args = []string{"api"}
+			}
 			if args[0] == "__consumption-sample" {
 				// A valid request, so the worker reaches its discovery
 				// (consumption_sample_command.rs:112-122) instead of

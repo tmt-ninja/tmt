@@ -121,9 +121,14 @@ type Server struct {
 	DispatchDelivery DispatchDelivery
 	SendNow          SendNowExecution
 	IdentityAction   IdentityActionExecution
+	// RootRefused is a refused managed root discovery (native
+	// ConfigPaths::discover in api_command.rs call): no request may select
+	// paths.
+	RootRefused bool
 }
 
 type requestSession struct {
+	rootRefused      bool
 	root             home.Root
 	store            *storage.Storage
 	executeJob       JobExecution
@@ -137,7 +142,7 @@ type requestSession struct {
 }
 
 func (s Server) newRequestSession() requestSession {
-	return requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
+	return requestSession{rootRefused: s.RootRefused, root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
 		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, sendNow: s.SendNow, identityAction: s.IdentityAction, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
 }
 
@@ -227,7 +232,18 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		ctx = s.lifecycle.Context(ctx)
 	}
 	now := uint64(time.Now().UnixMilli())
-	if fault := s.checkSchema(ctx); fault != nil {
+	if s.rootRefused {
+		// Native api_command.rs:59-89: an invalid envelope keeps its own
+		// fault, the constant capabilities answer without paths, and any
+		// other request whose discovery refuses is unavailable.
+		if decodeFault != nil {
+			return encodeFault(decodeFault)
+		}
+		if request.Operation != "capabilities" {
+			response, err := encodeFault(unavailable())
+			return withOpsKeepReply(response, err, keepTag)
+		}
+	} else if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
 		return withOpsKeepReply(response, err, keepTag)
 	}
