@@ -5114,7 +5114,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   replacement and recovery case passed on both main-derived Rust and
   nativecompat Go in private fixtures and is in the parity manifest.
 
-- [ ] `CLI-54` #7316 global provider launch overrides (go-2, Phase 2). Native
+- [x] `CLI-54` #7316 global provider launch overrides (go-2, Phase 2). Native
   `runtime/provider_config.rs` and `provider_config_command.rs` (main
   8d5217e5ff).
   - Done: `adapters/runtime/providerconfig` reads `providers.toml` (64 KiB,
@@ -5152,7 +5152,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `TestLaunchRefusalOrderMatchesNative`. The built-in host refuses an
     invalid file before its supervisor or storage exists (native
     `tests/pty_host.rs:1794`), a row of
-    `TestInvalidProviderFileRefusesLaunchMatchesNative`. The resume session probe reads the provider trees the child
+    `TestInvalidProviderFileRefusesLaunchMatchesNative`. Both pass on run
+    47721112069. The resume session probe reads the provider trees the child
     would see (native `with_child_overrides`: HOME when nonempty, PATH, the
     provider directory variables; `providerProbeLookup`,
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
@@ -5189,7 +5190,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   - [ ] Divergence for the final gap review (Ben decides): an Unavailable
     text from a Go network error may differ from Rust's io::Error text.
 
-- [ ] `CLI-56` #7302 an agent asks to type a line into another member's
+- [x] `CLI-56` #7302 an agent asks to type a line into another member's
   extra terminal (go-2, Phase 2; native cc5c6ef01b; storage is go-1's
   `ports.TerminalSendStore`).
   - Done: `tmt terminal send` checks the reference and native's line rule
@@ -5215,7 +5216,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   - Rate and queue limits: the live pair also sends at once after a stored
     line (`TERMINAL_SEND_RATE`) and a fourth waiting line
     (`TERMINAL_SEND_QUEUE_FULL`), each stored line retried outside the window
-    as native `tests/pty_host/terminal_send.rs` does.
+    as native `tests/pty_host/terminal_send.rs` does. Passes on run
+    47721112069. Closed.
 
 ### Native test mappings from merged main
 
