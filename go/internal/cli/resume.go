@@ -468,7 +468,7 @@ func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, se
 
 func readResumeSnapshot(ctx context.Context, store ports.Store, selection identitySelection, allowTextMiss bool) (*core.ResumeSnapshot, *output.Failure) {
 	var snapshot *core.ResumeSnapshot
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(store, selection).Read(ctx, func(tx ports.StoreTx) error {
 		identity, err := resolveResumeIdentity(tx, selection)
 		if err != nil {
 			if failure, ok := err.(*output.Failure); allowTextMiss && selection.explicit != nil &&

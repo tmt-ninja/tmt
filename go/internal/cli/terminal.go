@@ -253,7 +253,7 @@ func (app application) terminalSender(ctx context.Context, root home.Root) (core
 		store = opened
 	}
 	var identity *core.Identity
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
+	err := reconciled(store, identitySelection{claim: claim, probe: probe}).Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		identity, err = resolveSelectedIdentity(tx, identitySelection{claim: claim, probe: probe})
 		return err

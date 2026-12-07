@@ -1103,6 +1103,7 @@ jobs:
                   ("test/e2e/run-harness.e2e.test.ts", "preserves stop/fg job control, refuses a second stopped runtime and records interrupt and forwarded termination"),
                   ("test/e2e/run-harness.e2e.test.ts", "preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell"),
                   ("test/e2e/runtime-caller.e2e.test.ts", "launches and resumes the managed provider embedded without changing provider configuration"),
+                  ("test/e2e/profile-binding.e2e.test.ts", "does not mutate profiles when caller metadata no longer verifies"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),

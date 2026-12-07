@@ -157,9 +157,9 @@ func (app application) runProfile(ctx context.Context, source commandRoot, inv i
 	return open(func(store ports.Store) output.Report {
 		var report profileReport
 		report.kind = kind
-		transact := store.Read
+		transact := reconciled(store, selected).Read
 		if action != "show" {
-			transact = store.Write
+			transact = reconciled(store, selected).Write
 		}
 		err := transact(ctx, func(tx ports.StoreTx) error {
 			member, err := resolveSelectedIdentity(tx, selected)
