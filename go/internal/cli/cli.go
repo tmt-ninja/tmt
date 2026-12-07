@@ -257,14 +257,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
-			if identityBeforeDiscovery(invocation.path) {
-				// Native identity_context::required runs before
-				// ConfigPaths::discover for these families.
-				if _, required := app.caller.selectIdentity(ctx, invocation); required != nil {
-					return publish(stdout, stderr, required, invocation.json)
-				}
+			refused := rootDiscoveryFailure(invocation.path, failure)
+			if report, deferred := app.runRefusedRoot(ctx, invocation, refused, stderr); deferred {
+				return publish(stdout, stderr, report, invocation.json)
 			}
-			return publish(stdout, stderr, rootDiscoveryFailure(invocation.path, failure), invocation.json)
+			return publish(stdout, stderr, refused, invocation.json)
 		}
 	} else {
 		root, err = home.Resolve(invoke.LookupEnv, userHome)
@@ -373,11 +370,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "identity":
 		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":
-		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runNotes(ctx, resolvedRoot(root), invocation), invocation.json)
 	case "role", "preamble":
-		return publish(stdout, stderr, app.runProfile(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runProfile(ctx, resolvedRoot(root), invocation), invocation.json)
 	case "reply", "result", "inbox", "answer", "x", "talk", "send-now":
-		return publish(stdout, stderr, app.runRequest(ctx, root, invocation, stderr), invocation.json)
+		return publish(stdout, stderr, app.runRequest(ctx, resolvedRoot(root), invocation, stderr), invocation.json)
 	case "check":
 		return publish(stdout, stderr, app.check(ctx, root, invocation), invocation.json)
 	case "channel":

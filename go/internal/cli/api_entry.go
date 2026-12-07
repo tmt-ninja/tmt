@@ -47,26 +47,29 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 	if failure != nil {
 		return publish(stdout, stderr, failure, true)
 	}
-	// Native api_command.rs:84-89 discovers the root (rename included) for
-	// requests that need paths; a refusal answers each of them unavailable.
-	discovered, refused := app.callbackRoot(root)
-	if refused == nil {
-		root = discovered
-	}
-	if app.processEntry && refused == nil {
-		// Native Invocation::Api reaches main.rs:173 register_approved too:
-		// a session registers once, before it serves any request.
-		core.RegisterExternalHosts(host.ReadExternalApprovals(root).Targets())
-	}
-	server := api.Server{
-		Root: root, ExecuteJob: app.jobAPIExecution(root),
-		CaptureWorkspace: app.workspaceCapture(root),
-		ResolveUserName:  configuredUserNameResolver(root),
-		DispatchDelivery: app.apiDispatchDelivery(root),
-		SendNow:          app.apiSendNow(root),
-		IdentityAction:   app.apiIdentityAction(root),
-		RootRefused:      refused != nil,
-	}
+	// Native api_command.rs:59-89 discovers the root (rename included) only
+	// at the first request that needs paths, and again after a refusal.
+	registered := false
+	server := api.Server{Discover: func() (api.Server, bool) {
+		discovered, refused := app.callbackRoot(root)
+		if refused != nil {
+			return api.Server{}, false
+		}
+		if app.processEntry && !registered {
+			// Native Invocation::Api reaches main.rs:173 register_approved
+			// too: approved hosts' targets are registered once.
+			core.RegisterExternalHosts(host.ReadExternalApprovals(discovered).Targets())
+			registered = true
+		}
+		return api.Server{
+			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
+			CaptureWorkspace: app.workspaceCapture(discovered),
+			ResolveUserName:  configuredUserNameResolver(discovered),
+			DispatchDelivery: app.apiDispatchDelivery(discovered),
+			SendNow:          app.apiSendNow(discovered),
+			IdentityAction:   app.apiIdentityAction(discovered),
+		}, true
+	}}
 	if app.stdin == nil {
 		fmt.Fprintln(stderr, "error: api requires stdin")
 		return 1

@@ -185,7 +185,7 @@ func TestDirectPaneTalkRefusesReplacementBeforePaste(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	report, ok := app.runRequest(t.Context(), root, inv, nil).(*output.Failure)
+	report, ok := app.runRequest(t.Context(), resolvedRoot(root), inv, nil).(*output.Failure)
 	// Native talk_command.rs Pane route (:556-595): DeliveryError Display in
 	// the prepare stage, and no delivery state (correlated, :181-188).
 	if !ok || calls != 1 || report.Code != "DELIVERY_PREPARATION_FAILED" ||

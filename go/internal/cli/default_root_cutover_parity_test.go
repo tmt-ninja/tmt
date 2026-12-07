@@ -81,6 +81,9 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		{"inbox", "--identity", "Someone", "--json"},
 		{"notes", "path", "--identity", "Someone", "--json"},
 		{"role", "show", "--identity", "Someone", "--json"},
+		// profile_command.rs:114,137: set reads its input, then requires the
+		// identity, before discovery.
+		{"role", "set", "Lead", "--json"},
 		{"preamble", "show", "--json"},
 		{"tick", "status", "--json"},
 		{"orch", "--json"},

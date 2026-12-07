@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"io"
 
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -64,24 +67,38 @@ func rootDiscoveryFailure(path []string, failure *output.Failure) *output.Failur
 	return failure
 }
 
-// identityBeforeDiscovery names the families whose native command requires an
-// identity (identity_context::required: --identity or a verified caller pane)
-// before it discovers the root: exchange_command.rs run and listen.rs:149,
-// answer_command.rs:120 (inbox, answer), notes_command.rs:36 and
-// profile_command.rs:137 (role show and clear; role set reads its input
-// first, so it keeps the discovery failure).
-func identityBeforeDiscovery(path []string) bool {
-	sub := ""
-	if len(path) > 1 {
-		sub = path[1]
+// commandRoot is a command family's data root, or the refusal of its
+// discovery. A family that takes one reads no path before discover, its own
+// discovery point, so a refused root is never read.
+type commandRoot struct {
+	root    *home.Root
+	refused *output.Failure
+}
+
+func resolvedRoot(root home.Root) commandRoot { return commandRoot{root: &root} }
+
+// discover is the family's discovery point: the root, or the family's own
+// rendering of the refused discovery.
+func (c commandRoot) discover() (home.Root, *output.Failure) {
+	if c.root == nil {
+		return home.Root{}, c.refused
 	}
-	switch path[0] {
-	case "x":
-		return sub != "flow"
-	case "inbox", "answer", "notes":
-		return true
-	case "role":
-		return sub != "set"
+	return *c.root, nil
+}
+
+// runRefusedRoot runs the families whose native command does its own checks
+// before ConfigPaths::discover (identity_context::required, input and body
+// reads), so a refused discovery is reported at their discovery point. Every
+// other family refuses in execute.
+func (app application) runRefusedRoot(ctx context.Context, inv invocation, refused *output.Failure, stderr io.Writer) (output.Report, bool) {
+	source := commandRoot{refused: refused}
+	switch inv.path[0] {
+	case "x", "inbox", "answer", "reply", "result":
+		return app.runRequest(ctx, source, inv, stderr), true
+	case "notes":
+		return app.runNotes(ctx, source, inv), true
+	case "role", "preamble":
+		return app.runProfile(ctx, source, inv), true
 	}
-	return false
+	return nil, false
 }

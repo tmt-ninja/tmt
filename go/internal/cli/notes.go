@@ -31,9 +31,14 @@ func (r notesPathReport) Human(w io.Writer) error {
 	return err
 }
 
-func (app application) runNotes(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runNotes(ctx context.Context, source commandRoot, inv invocation) output.Report {
 	// The parser refuses a missing subcommand (clap MissingSubcommand).
+	// Native notes_command.rs:34-36 requires the identity, then discovers.
 	selected, failure := app.caller.selectIdentity(ctx, inv)
+	if failure != nil {
+		return failure
+	}
+	root, failure := source.discover()
 	if failure != nil {
 		return failure
 	}

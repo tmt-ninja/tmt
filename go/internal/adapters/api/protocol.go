@@ -121,14 +121,17 @@ type Server struct {
 	DispatchDelivery DispatchDelivery
 	SendNow          SendNowExecution
 	IdentityAction   IdentityActionExecution
-	// RootRefused is a refused managed root discovery (native
-	// ConfigPaths::discover in api_command.rs call): no request may select
-	// paths.
-	RootRefused bool
+	// Discover, when set, resolves the root lazily like native
+	// api_command.rs:59-89: the server's own Root and executions are unused,
+	// and the first request that needs paths calls Discover, which returns
+	// the bound server, or false on a refused discovery. A refusal answers
+	// that request unavailable and the next one discovers again.
+	Discover func() (Server, bool)
 }
 
 type requestSession struct {
-	rootRefused      bool
+	// discover is set while the session has no root yet (Server.Discover).
+	discover         func() (Server, bool)
 	root             home.Root
 	store            *storage.Storage
 	executeJob       JobExecution
@@ -142,8 +145,28 @@ type requestSession struct {
 }
 
 func (s Server) newRequestSession() requestSession {
-	return requestSession{rootRefused: s.RootRefused, root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
-		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, sendNow: s.SendNow, identityAction: s.IdentityAction, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
+	if s.Discover != nil {
+		return requestSession{discover: s.Discover}
+	}
+	var session requestSession
+	session.bind(s)
+	return session
+}
+
+// bind gives the session the server's root and its root-bound executions.
+func (s *requestSession) bind(server Server) {
+	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
+	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
+		server.SendNow, server.IdentityAction
+	s.lifecycle = exthooks.NewCollector(server.Root, process.Runner{})
+}
+
+// flushLifecycle delivers captured lifecycle events; a session that never
+// discovered its root has none.
+func (s *requestSession) flushLifecycle() {
+	if s.lifecycle != nil {
+		s.lifecycle.Flush(context.Background())
+	}
 }
 
 func (s *requestSession) close() error {
@@ -198,7 +221,7 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	session.lifecycle.Flush(context.Background())
+	session.flushLifecycle()
 	return result.Status, nil
 }
 
@@ -207,9 +230,7 @@ func (s Server) ServeSession(input, output *os.File) (int, error) {
 	session := s.newRequestSession()
 	session.commandRun = opsCommandSession{input: input, output: output}
 	// Native api_command::serve_session delivers only after publishing a frame.
-	status, err := ServeSession(input, output, session.respond, func() {
-		session.lifecycle.Flush(context.Background())
-	})
+	status, err := ServeSession(input, output, session.respond, session.flushLifecycle)
 	if closeErr := session.close(); closeErr != nil {
 		return 1, errors.Join(err, closeErr)
 	}
@@ -232,17 +253,26 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		ctx = s.lifecycle.Context(ctx)
 	}
 	now := uint64(time.Now().UnixMilli())
-	if s.rootRefused {
+	if s.discover != nil {
 		// Native api_command.rs:59-89: an invalid envelope keeps its own
-		// fault, the constant capabilities answer without paths, and any
-		// other request whose discovery refuses is unavailable.
+		// fault and the constant capabilities answer without paths. Any
+		// other request discovers the root first; a refusal is unavailable,
+		// and the session stays unbound so a later request retries.
 		if decodeFault != nil {
 			return encodeFault(decodeFault)
 		}
 		if request.Operation != "capabilities" {
-			response, err := encodeFault(unavailable())
-			return withOpsKeepReply(response, err, keepTag)
+			server, ok := s.discover()
+			if !ok {
+				response, err := encodeFault(unavailable())
+				return withOpsKeepReply(response, err, keepTag)
+			}
+			s.bind(server)
+			ctx = s.lifecycle.Context(context.Background())
 		}
+	}
+	if s.discover != nil {
+		// The constant capabilities: no schema check without a root.
 	} else if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
 		return withOpsKeepReply(response, err, keepTag)

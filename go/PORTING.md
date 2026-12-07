@@ -2508,7 +2508,7 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   their preservation on refresh. The binding/preference and rollback
   tests cover both tmux and PTY. Keep Digest in CLI-49f and consented
   transcript/usage in CLI-29c.
-- [ ] `CLI-29b1`. External remembered rebind with legacy drivers.
+- [x] `CLI-29b1`. External remembered rebind with legacy drivers (runs 47730450002, 47732821698).
   Native `host/external/session.rs::publish_if` publishes unconditionally
   for drivers without `conditionalPublish`. Ported (12-07): every external
   adoption (`openExternalAdoption`) admits a driver without it; publish
@@ -2568,11 +2568,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `TestResumeUsesExactSnapshotThroughPrivateBinding` pins binding and
   preference drift. `TestPTYServeReentryConfirmsCommittedRuntime/resume_detached`
   requires the exact prior binding to be detached before reservation.
-- [ ] `CLI-29b2` follow-up: `resume --driver` and `--move` (`--new` landed
+- [x] `CLI-29b2` follow-up: `resume --driver` and `--move` (run 47732821698; `--new` landed
   with 5c) only where
   native falls through to `bind_existing_identity` after selection and any
   stop. A completed native move uses its own operation. Kept PTY relaunch
   also retains its separate binding path. Coordinate with GO1-15.
+  Both fall-through cases share the reconciling bind:
+  `TestResumeMoveMatchesNative` modes `move-unbound` (no binding,
+  move_session.rs:114-115) and `move-driver-same` (same-pane --driver
+  switch, :127-140) equal native.
 - [x] `CLI-29b2` follow-up: explicitly named fresh `run` of an existing
   saved identity on tmux and PTY (`run_bound` →
   `bind_runtime_identity_with_creation`). After command and destination
@@ -2619,7 +2623,8 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   leaving the replacement unbound and a free pane binding the replacement.
   Go's exact vacancy fence refuses a concurrent reuse of the name where
   native `create_or_resolve` can resolve the intervening identity.
-- [ ] `CLI-29b2` final gap review: after a lost temporary name without
+- [x] `CLI-29b2` final gap review (superseded by GO1-03 `settleCreation`,
+  82b8680c10, paired with equality): after a lost temporary name without
   `--save`, an occupied pane refuses with the same status in both runtimes.
   Native commits and retires a second temporary UUID
   (`binding/operations.rs:217-256,1022-1058`); Go never creates it before
@@ -4588,12 +4593,19 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   `clitest.NewDefaultRootWorld` (archtest-limited) runs
   `TestDefaultRootCutoverMatchesNative` over five default-root worlds and
   one refused world per family.
-  - `tmt api` and `api --session` follow native api_command.rs:59-89 on a
-    refused discovery (`Server.RootRefused`): an invalid envelope keeps its
-    fault, the constant capabilities answer, and every other request is
-    API_UNAVAILABLE; the pair has the three rows. Go discovers once when the
-    process starts, so a managed move happens then rather than at the first
-    nonconstant request; nothing else differs.
+  - `tmt api` and `api --session` discover lazily like native
+    api_command.rs:59-89 (`Server.Discover`): an invalid envelope keeps its
+    fault and the constant capabilities answer without discovery; the first
+    request that needs paths discovers (a managed move happens there), a
+    refusal answers API_UNAVAILABLE and the next such request discovers
+    again. `TestLazyDiscoveryFollowsNativeOrder` pins the resolver calls;
+    the pair has the three refused-world rows.
+  - Families that check before discovery receive a `commandRoot` that holds
+    only the refusal (`runRefusedRoot`): x, inbox, answer, reply and result
+    (identity, receipt and body first), notes (identity first), role and
+    preamble (set's input, then a role's identity). Every other family is
+    refused in execute. `TestRefusedRootReachesEachFamilysDiscoveryPoint`
+    pins each order; the pair adds the --identity and role set rows.
 - [x] `CLI-48j`. Former-prefix retirement. Ben authorized on 12-02
   (Colab 4a0ea428 questions), in the merged build only. Native
   `native_install/mod.rs::activate` and `former_prefix.rs::retire` map to the
