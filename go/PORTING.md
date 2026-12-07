@@ -2491,10 +2491,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   list-panes, display-message and show-options; the commit after its
   first run asserts each arm's exact list, every excess and shortfall
   labelled.
-- [ ] One tmux trace wrapper (core-opus, open, after 1207i). The
-  workspace package's tmuxWrapper and traceCommands
-  (restore_e2e_parity_test.go) are replaced by test/tmuxtest
-  TraceWrapper and TraceCommands, no behaviour change; go-3 reviews.
+- [x] One tmux trace wrapper: not folded, by decision (tmt-go-lead,
+  12-07). The workspace wrapper (restore_e2e_parity_test.go tmuxWrapper)
+  must pass server-less calls inside the private namespace that clitest
+  pins through TMUX_TMPDIR (its `tmux -V` warm-up, runs outside tmux),
+  and test/tmuxtest TraceWrapper refuses every call that names no
+  server; the two have different contracts. TraceWrapper stays that
+  simple because it guards the host tmux rule.
 - [ ] Channel evidence detail edges (open, low). The details are native's
   texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
   native uses {:?}: they agree for ordinary paths and IDs, not for
