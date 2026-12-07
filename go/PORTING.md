@@ -2848,15 +2848,15 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     (`provider_hook_command.rs:2605-2620,2982-2987`,
     `storage/consumption_history.rs:403-418`). Private tmux and PTY pairs
     exercise Waiting-to-Working with a non-default remembered mode.
-  - [ ] Mode parity for other Agy callbacks. Already-running initial and
-    unscoped prompts and tool events use the same native harness/session
-    gate without comparing mode (`provider_hook_command.rs:2449-2493,2506-2549,2564-2620`).
+  - [x] Already-running initial and unscoped prompts and tool events accept
+    a valid remembered mode and preserve it through the activity write.
+    Native uses the same harness/session gate without comparing mode
+    (`provider_hook_command.rs:2449-2493,2506-2549,2564-2620,2982-2987`).
     First-session adoption and awaiting continuation take the driver's mode
     (`provider_hook_command.rs:282-287,313-328,2589-2601`, `drivers/agy.rs:995-1000`).
-    Native Stop checks the running key and remembered harness/session without
+  - [ ] Native Stop checks the running key and remembered harness/session without
     comparing mode (`provider_hook_command.rs:461-489,528-541`). Go retains
-    its default-mode checks on these unported paths, including fenced Stop
-    preparation (`hook_capture_prepare.go:244-256`).
+    its default-mode check in fenced Stop preparation (`hook_capture_prepare.go:244-256`).
   - [ ] Context read errors reach native's caller-failure diagnostic before
     remembered-session admission, with storage, busy, or deadline detail
     (`provider_hook_command.rs:1184-1192,1388-1413,2520-2538`).

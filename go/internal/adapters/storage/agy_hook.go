@@ -401,7 +401,7 @@ type agyActivityState struct {
 // readAgyActivity fences the exact already-admitted session and
 // both preference sets inside the caller's write transaction.
 func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
-	providerSession string, model *string, now uint64, allowRememberedMode bool,
+	providerSession string, model *string, now uint64,
 ) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
@@ -437,7 +437,7 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 	if err != nil {
 		return nil, err
 	}
-	if state.mode != "default" && (!allowRememberedMode || !validResumeToken(state.mode)) {
+	if !validResumeToken(state.mode) {
 		return nil, nil
 	}
 	readable := state.raw
@@ -481,8 +481,7 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	}
 	// Native commits the new activity against the observed preferences and
 	// preserves the remembered mode on an already-running session.
-	allowRememberedMode := event.Owner != nil && event.Invocation > 1
-	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs, allowRememberedMode)
+	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil {
 		return false, err
 	}
@@ -517,7 +516,7 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}
-	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs, false)
+	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
 	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
 		return nil, err
 	}

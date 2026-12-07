@@ -2153,6 +2153,15 @@ func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql
 		row("SELECT count(*) FROM capture_batches") != "2" {
 		t.Fatalf("already-admitted prompt returned %q or failed to replace the current batch", out)
 	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	before := row(`SELECT json_array(runtime_mode,driver_state,(SELECT count(*) FROM capture_batches),
+		(SELECT count(*) FROM request_turns)) FROM identity_session_preferences`)
+	if later, _ := callback("adopt-later"); later != wantContext ||
+		row(`SELECT json_array(runtime_mode,driver_state,(SELECT count(*) FROM capture_batches),
+			(SELECT count(*) FROM request_turns)) FROM identity_session_preferences`) != before {
+		t.Fatalf("unscoped later prompt returned %q or changed mode, activity or turns", later)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
 	write("UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision")
 	run := func(stage string) string {
 		t.Helper()
@@ -3428,7 +3437,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if got := foreignPromptDiagnostic(); got != wantForeignPrompt {
 			t.Fatalf("foreign-session diagnostic = %s, want %s", got, wantForeignPrompt)
 		}
+		write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
 		next := normalize(callback("managed-repeat"))
+		var rememberedMode string
+		if err := db.QueryRowContext(ctx, "SELECT runtime_mode FROM identity_session_preferences").Scan(&rememberedMode); err != nil ||
+			rememberedMode != "fixture-mode" {
+			t.Fatalf("first managed prompt changed remembered mode to %q: %v", rememberedMode, err)
+		}
+		write("UPDATE identity_session_preferences SET runtime_mode='default'")
 		if !strings.Contains(next, "ephemeralMessage") || !strings.Contains(next, "member-uuid") {
 			t.Fatalf("named first prompt context = %q", next)
 		}
@@ -4226,6 +4242,19 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 			t.Fatalf("forged tool owner changed managed state: %+v", got)
 		}
 	}
+	readToolBinding := func() string {
+		t.Helper()
+		var snapshot string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(runtime_mode,
+			(SELECT json_array(id,runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings),
+			(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM request_turns))
+			FROM identity_session_preferences`).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='fixture-mode'")
+	beforeTools := readToolBinding()
 	waiting := run("tool-pre")
 	if waiting.phase != "waiting" || !strings.Contains(waiting.rows, `First question?`) ||
 		!strings.Contains(waiting.rows, `"agy-fixture-session",null,0]]`) {
@@ -4241,6 +4270,10 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 	if finished.phase != "working" || finished.rows != sent.rows || finished.coordinates != sent.coordinates {
 		t.Fatalf("tool completion changed the wrong state: %+v", finished)
 	}
+	if after := readToolBinding(); after != beforeTools {
+		t.Fatalf("tool approval or completion changed mode, binding or turns: %s -> %s", beforeTools, after)
+	}
+	write("UPDATE identity_session_preferences SET runtime_mode='default'")
 	write(`CREATE TRIGGER fail_managed_form BEFORE INSERT ON provider_forms
 		BEGIN SELECT RAISE(ABORT,'fixture: form write failed'); END`)
 	failed := run("tool-form-failure")

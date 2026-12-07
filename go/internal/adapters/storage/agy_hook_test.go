@@ -212,15 +212,13 @@ func TestAgyLaterManagedPromptPreservesRememberedMode(t *testing.T) {
 			t.Fatal("refused prompt changed stored rows")
 		}
 	}
-	unscoped := event
-	unscoped.Owner = nil
-	refuse(unscoped)
-	initial := event
-	initial.Invocation = 1
-	refuse(initial)
-	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='other-mode'")
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='Invalid'")
 	refuse(event)
+	invalidMode := event
+	invalidMode.Target = readTarget()
+	refuse(invalidMode)
 
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='other-mode'")
 	event.Target = readTarget()
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		got, err := tx.Bindings().ObserveAgyPreInvocation(event)
