@@ -299,7 +299,7 @@ export const browserDocs: BrowserDoc[] = [
     description:
       'Chips with an add popup and remove controls, and state chips with a mark and word.',
     Demo: ChipsSection,
-    css: ['chips'],
+    css: ['chips', 'chips-action'],
   },
   {
     slug: 'count-chip',

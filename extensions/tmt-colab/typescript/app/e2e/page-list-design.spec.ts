@@ -83,7 +83,7 @@ async function mount(
   width: number,
   theme: 'light' | 'dark',
   size: 'work' | 'work-pinned' | 'none' | 'unmanaged' | 'titles' = 'work-pinned',
-  hash = '/',
+  hash = '/work/list',
 ) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.emulateMedia({ colorScheme: theme });
@@ -114,20 +114,22 @@ for (const width of [390, 1440])
       await expect(root.getByRole('tablist', { name: 'Page views' })).toBeVisible();
       const mixed = root.getByRole('row').filter({ hasText: '夜のレビュー' });
       const long = root.getByRole('row').filter({ hasText: 'A deliberately long page title' });
+      // Access is a fact in the row menu at every width (#7113).
+      await mixed.getByRole('button', { name: /^More for/ }).click();
+      await expect(page.getByText('Access: Shared')).toBeVisible();
       if (width === 390) {
-        await mixed.getByRole('button', { name: /^More for/ }).click();
-        await expect(page.getByText('Access: Shared')).toBeVisible();
         await page.getByRole('menuitem', { name: 'Projects…', exact: true }).click();
         await expect(page.getByRole('menuitemcheckbox').first()).toBeVisible();
         await page.keyboard.press('Escape');
         await root.locator('[data-page-list]').evaluate((node) => (node.scrollTop = 0));
-      } else await expect(mixed).toContainText('Shared');
+      } else await page.keyboard.press('Escape');
       await expect(mixed.locator('.tmt-data-table-sub')).toHaveText('');
       await expect(
         root
           .getByRole('row')
-          .filter({ has: page.getByRole('checkbox', { name: 'Select Review 2', exact: true }) }),
-      ).toContainText('Needs you · 3');
+          .filter({ has: page.getByRole('checkbox', { name: 'Select Review 2', exact: true }) })
+          .locator('.tmt-page-list-waiting'),
+      ).toHaveText('3');
       await expect(long.locator('.tmt-page-list-project-overflow')).toHaveText('+2');
       await expect(long.locator('.tmt-page-list-project-overflow')).toHaveCSS(
         'border-top-width',
@@ -216,8 +218,45 @@ for (const width of [390, 1440])
         .evaluate((node) => getComputedStyle(node).fontFamily);
       expect(pinFont).toBe(rowFont);
       await page.screenshot({ path: await capturePath(`5972-filled-${width}-${theme}.png`) });
+      const bare = root
+        .locator('[data-page-id]')
+        .filter({ has: page.locator('.tmt-page-list-project-picker[data-empty]') })
+        .first();
+      if (width === 1440) {
+        // At rest (no pointer or focus in the row), an empty Project cell shows the column's
+        // dash; the row's hover brings its "+".
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await expect(bare.locator('.tmt-page-list-project-none')).toBeVisible();
+        await expect(bare.locator('.tmt-page-list-project-picker svg')).toBeHidden();
+        await bare.hover();
+        await expect(bare.locator('.tmt-page-list-project-picker svg')).toBeVisible();
+        await expect(bare.locator('.tmt-page-list-project-none')).toBeHidden();
+        await page.mouse.move(0, 0);
+      } else {
+        // A card whose meta line is text alone has a text line, shorter than a chip line.
+        const chipped = root
+          .locator('[data-page-id]')
+          .filter({ has: page.locator('.tmt-page-list-project') })
+          .first();
+        const height = (row: typeof bare) =>
+          row.locator('[data-role=time]').evaluate((node) => node.getBoundingClientRect().height);
+        expect(await height(bare)).toBeLessThan(await height(chipped));
+      }
       await root.getByRole('checkbox', { name: 'Select Review 2', exact: true }).check();
       await expect(root.getByRole('region', { name: 'Bulk actions' })).toBeVisible();
+      // Clear stays on the count's line, at every width.
+      const bulk = root.getByRole('toolbar', { name: 'Selected rows' });
+      const middle = async (part: ReturnType<typeof bulk.getByRole>) => {
+        const box = (await part.boundingBox())!;
+        return box.y + box.height / 2;
+      };
+      expect(
+        Math.abs(
+          (await middle(bulk.getByRole('status'))) -
+            (await middle(bulk.getByRole('button', { name: 'Clear selection' }))),
+        ),
+      ).toBeLessThanOrEqual(2);
       await page.screenshot({ path: await capturePath(`5972-selected-${width}-${theme}.png`) });
       if (width === 1440) {
         // The other columns take only what their content needs, the title the rest (#6665). In
@@ -225,9 +264,9 @@ for (const width of [390, 1440])
         // fitted column is no wider than its widest cell content or its header, and the title
         // track is everything else.
         await mount(page, width, theme, 'titles');
-        const author = root.getByRole('columnheader', { name: 'Author' });
+        const waiting = root.getByRole('columnheader', { name: 'Needs you' });
         expect(
-          await author.evaluate((node) => {
+          await waiting.evaluate((node) => {
             const label = node.querySelector('.tmt-data-table-text')!;
             return label.scrollWidth <= label.clientWidth;
           }),
@@ -237,10 +276,9 @@ for (const width of [390, 1440])
           const layout = await titleLayout(root);
           expect(layout.fitted.map((column) => column.name)).toEqual([
             'Project',
-            'Stage',
+            'Progress',
+            'Needs you',
             'Updated',
-            'Author',
-            'Access',
           ]);
           for (const column of layout.fitted)
             expect(column.width, `${column.name} at ${at}`).toBeLessThanOrEqual(column.needs + 2);
@@ -252,8 +290,13 @@ for (const width of [390, 1440])
       }
       await mount(page, width, theme, 'none');
       await expect(root.getByText('No pages yet', { exact: true })).toBeVisible();
+      // The empty card's New page keeps its label at every width: the card has the room.
+      const create = root.locator('.page-list-empty').getByRole('button', { name: 'New page' });
+      expect(
+        (await create.getByText('New page', { exact: true }).boundingBox())!.width,
+      ).toBeGreaterThan(20);
       await page.screenshot({ path: await capturePath(`5972-empty-${width}-${theme}.png`) });
-      await mount(page, width, theme, 'work', '/?q=no-such-page');
+      await mount(page, width, theme, 'work', '/work/list?q=no-such-page');
       await expect(root.getByText('No pages match', { exact: true })).toBeVisible();
       await page.screenshot({
         path: await capturePath(`5972-filtered-empty-${width}-${theme}.png`),
@@ -261,18 +304,14 @@ for (const width of [390, 1440])
       await mount(page, width, theme, 'unmanaged');
       const readOnly = root.getByRole('row').filter({ hasText: 'Alpha plan' });
       await expect(readOnly.getByRole('checkbox', { name: 'Select Alpha plan' })).toBeDisabled();
-      await expect(readOnly).toContainText('Read-only');
-      if (width === 1440) {
-        // #6015: the Access cell shows the whole label, not "Read-o…".
-        const label = readOnly.locator('.tmt-data-table-text').filter({ hasText: 'Read-only' });
-        expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      }
       const searchBox = root.locator('.page-list-search-box > .tmt-rich-input');
       await expect(searchBox).toHaveCSS('border-top-width', '1px');
       expect((await searchBox.boundingBox())!.height).toBeGreaterThanOrEqual(32);
 
       await page.screenshot({ path: await capturePath(`5972-read-only-${width}-${theme}.png`) });
       await readOnly.getByRole('button', { name: /^More for/ }).click();
+      // Access is a whole fact in the row menu (#6015, #7113).
+      await expect(page.getByRole('menu').getByText('Access: Read-only')).toBeVisible();
       await expect(page.getByRole('menuitem', { name: 'Copy page ID' })).toBeEnabled();
       await expect(page.getByRole('menu').locator('.retention-hint')).toBeVisible();
       await page.keyboard.press('Escape');
@@ -290,7 +329,7 @@ for (const width of [390, 1440])
         const path = '/test/page-list-browser.tsx';
         const fixture = await import(path);
         fixture.holdHome();
-        await fixture.mountPageList('few', '/', undefined, true, 'network');
+        await fixture.mountPageList('few', '/work/list', undefined, true, 'network');
       }, theme);
       const app = page.locator('#list-fixture');
       const tabs = app.getByRole('tablist', { name: 'Page views' });
@@ -383,7 +422,7 @@ for (const failure of ['admission', 'session'] as const) {
     await page.goto('/');
     await page.evaluate(async (kind) => {
       const path = '/test/page-list-browser.tsx';
-      await (await import(path)).mountPageList('few', '/', undefined, true, kind);
+      await (await import(path)).mountPageList('few', '/work/list', undefined, true, kind);
     }, failure);
     const app = page.locator('#list-fixture');
     await expect(app.getByText('Could not load pages')).toHaveCount(0);

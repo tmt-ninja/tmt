@@ -339,6 +339,129 @@ pub fn parse_procargs2(bytes: &[u8]) -> Result<Vec<String>, ArgsError> {
     Ok(argv)
 }
 
+/// One process's kernel record as `ps` reads it for pid, ppid, stat and lstart
+/// (`sysctl KERN_PROC_PID` into a `struct kinfo_proc`). Unlike `proc_pidinfo`, the kernel
+/// answers it for every user's process, root's and PID 1 included (#7372).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessRecord {
+    pub pid: i32,
+    pub parent: i32,
+    /// `p_stat`: SIDL 1, SRUN 2, SSLEEP 3, SSTOP 4, SZOMB 5.
+    pub status: u8,
+    pub start_seconds: i64,
+    pub start_micros: i32,
+}
+
+/// Why there is no [`ProcessRecord`].
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordError {
+    /// The kernel answered zero bytes: no such process.
+    Gone,
+    /// A failed call, a record of any size but `KINFO_PROC_SIZE`, a record naming another
+    /// pid, or a platform without the 64-bit layout. It fails closed and is never `Gone`.
+    Unreadable,
+}
+
+/// The layout of xnu's `struct kinfo_proc` (`bsd/sys/sysctl.h`), which holds
+/// `struct extern_proc kp_proc` (`bsd/sys/proc.h`) then `struct eproc kp_eproc`
+/// (`bsd/sys/sysctl.h`), for 64-bit macOS (arm64 and x86_64): its size, and the offsets of
+/// `kp_proc.p_un.__p_starttime` (a `timeval`: `tv_sec` then `tv_usec`), `kp_proc.p_stat`,
+/// `kp_proc.p_pid` and `kp_eproc.e_ppid`. libc defines no `kinfo_proc` for Apple targets;
+/// these were checked against `ps` for every process on a host, and a live parity test pins
+/// them for this process's chain, a root-owned process and PID 1.
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const KINFO_PROC_SIZE: usize = 648;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const START_SECONDS: usize = 0;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const START_MICROS: usize = 8;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const STATUS: usize = 36;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const PID: usize = 40;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const PARENT: usize = 560;
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+const _: () = assert!(PARENT + 4 <= KINFO_PROC_SIZE && START_MICROS + 4 <= STATUS);
+
+/// See [`ProcessRecord`] and [`RecordError`].
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+#[allow(unsafe_code)]
+pub fn process_record(pid: i32) -> Result<ProcessRecord, RecordError> {
+    if pid <= 0 {
+        return Err(RecordError::Unreadable);
+    }
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+    let mut buffer = [0u8; KINFO_PROC_SIZE];
+    let mut size: libc::size_t = buffer.len();
+    // SAFETY: bounds relied on: `mib` is a live array of exactly 4 `c_int`s and the call is
+    // told 4. `buffer` is a live, writable array of exactly `KINFO_PROC_SIZE` bytes and
+    // `size` starts at exactly `buffer.len()`, so the kernel writes at most that many bytes
+    // and stores the count back in `size`. The new-value pointer is null with length 0, so
+    // nothing is set. The call is synchronous and keeps no pointer. Below, `size` must equal
+    // `KINFO_PROC_SIZE` before any field is read (zero bytes means the process is gone),
+    // and every read is a fixed in-bounds slice of `buffer`.
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            4,
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return Err(RecordError::Unreadable);
+    }
+    record_from(pid, &buffer, size)
+}
+
+/// A record's size decides before any field is read: zero bytes is `Gone`, any size but
+/// `KINFO_PROC_SIZE` is `Unreadable`.
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+fn record_from(
+    pid: i32,
+    buffer: &[u8; KINFO_PROC_SIZE],
+    size: usize,
+) -> Result<ProcessRecord, RecordError> {
+    match size {
+        0 => return Err(RecordError::Gone),
+        KINFO_PROC_SIZE => {}
+        _ => return Err(RecordError::Unreadable),
+    }
+    let record = parse_kinfo_proc(buffer);
+    if record.pid == pid {
+        Ok(record)
+    } else {
+        Err(RecordError::Unreadable)
+    }
+}
+
+/// Without the 64-bit layout there is no record: links fail closed.
+#[cfg(all(target_os = "macos", not(target_pointer_width = "64")))]
+pub fn process_record(_pid: i32) -> Result<ProcessRecord, RecordError> {
+    Err(RecordError::Unreadable)
+}
+
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+fn parse_kinfo_proc(bytes: &[u8; KINFO_PROC_SIZE]) -> ProcessRecord {
+    let i32_at = |at: usize| i32::from_ne_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+    ProcessRecord {
+        pid: i32_at(PID),
+        parent: i32_at(PARENT),
+        status: bytes[STATUS],
+        start_seconds: i64::from_ne_bytes(
+            bytes[START_SECONDS..START_SECONDS + 8]
+                .try_into()
+                .expect("8 bytes"),
+        ),
+        start_micros: i32_at(START_MICROS),
+    }
+}
+
 /// The absolute path of one process's own executable (macOS `proc_pidpath`, Linux
 /// `/proc/<pid>/exe`). A process that is gone or unreadable, a path that is not UTF-8 and
 /// a replaced executable (`… (deleted)`) are `None`. Callers own incarnation checks.
@@ -673,5 +796,106 @@ mod argv_tests {
             .trim()
             .parse()
             .unwrap()
+    }
+}
+
+#[cfg(all(test, target_os = "macos", target_pointer_width = "64"))]
+mod record_tests {
+    use super::{KINFO_PROC_SIZE, RecordError, process_record, record_from};
+
+    fn ps(pid: i32) -> (i32, i64) {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "ppid=,lstart=", "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let (parent, start) = text.trim().split_once(char::is_whitespace).unwrap();
+        let date = std::process::Command::new("date")
+            .args(["-j", "-u", "-f", "%a %b %e %T %Y", start.trim(), "+%s"])
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap();
+        (
+            parent.parse().unwrap(),
+            String::from_utf8(date.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap(),
+        )
+    }
+
+    /// Parity with `ps` for this chain, a root-owned process and PID 1: the kernel record
+    /// is readable for all of them without privilege, unlike `proc_pidinfo` (#7372).
+    #[test]
+    fn the_kernel_record_matches_ps_for_the_chain_a_root_process_and_pid_one() {
+        let root = String::from_utf8(
+            std::process::Command::new("ps")
+                .args(["-A", "-o", "pid=,uid="])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((fields.next()?.parse::<i32>().ok()?, fields.next()?))
+        })
+        .find(|(pid, uid)| *pid > 1 && *uid == "0")
+        .map(|(pid, _)| pid)
+        .expect("a root process");
+        let mut pids = vec![1, root];
+        let mut pid = std::process::id() as i32;
+        while pid > 1 {
+            pids.push(pid);
+            pid = process_record(pid).expect("chain record").parent;
+        }
+        for pid in pids {
+            let record = process_record(pid).unwrap_or_else(|error| panic!("{pid}: {error:?}"));
+            let (parent, start) = ps(pid);
+            assert_eq!(record.pid, pid);
+            assert_eq!(record.parent, parent, "{pid}");
+            assert_eq!(record.start_seconds, start, "{pid}");
+            assert!((0..1_000_000).contains(&record.start_micros), "{pid}");
+            assert!((1..=5).contains(&record.status), "{pid}");
+        }
+    }
+
+    #[test]
+    fn a_reaped_pid_is_gone_and_an_invalid_one_unreadable() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        assert!(process_record(pid).is_ok());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(process_record(pid), Err(RecordError::Gone), "reaped");
+        for pid in [0, -1] {
+            assert_eq!(process_record(pid), Err(RecordError::Unreadable), "{pid}");
+        }
+    }
+
+    /// A record of any size but the layout's fails closed as unreadable, never gone, and
+    /// one naming another pid is unreadable too.
+    #[test]
+    fn a_record_of_another_size_or_pid_is_unreadable_not_gone() {
+        let buffer = [0u8; KINFO_PROC_SIZE];
+        assert_eq!(record_from(7, &buffer, 0), Err(RecordError::Gone));
+        for size in [1, 600, KINFO_PROC_SIZE - 1, KINFO_PROC_SIZE + 1] {
+            assert_eq!(
+                record_from(7, &buffer, size),
+                Err(RecordError::Unreadable),
+                "{size}"
+            );
+        }
+        assert_eq!(
+            record_from(7, &buffer, KINFO_PROC_SIZE),
+            Err(RecordError::Unreadable)
+        );
     }
 }

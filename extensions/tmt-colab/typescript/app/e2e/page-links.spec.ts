@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { expectOutsideLinkPlacement, longOutsidePath } from './outside-link.js';
 
 const fixture = '/test/page-link-browser.tsx';
 const first = '20000000-0000-4000-8000-000000000001';
@@ -318,20 +319,21 @@ for (const width of [1440, 390])
   for (const theme of ['light', 'dark']) {
     test(`external confirmation look ${width} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await mount(page, `<a href="${outside.replaceAll('&', '&amp;')}">Outside</a>`);
+      const longUrl = `https://outside.example/${longOutsidePath}`;
+      await mount(page, `<a href="${longUrl}">Outside</a>`);
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
       await frame(page).getByRole('link').click();
-      await expect(bar(page).locator('.page-link-url')).toHaveText(outside);
+      await expect(bar(page).locator('.page-link-url')).toHaveText(longUrl);
+      await expectOutsideLinkPlacement(bar(page), page.locator('#page-link-fixture .canvas'));
       expect(await bar(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       const directory = process.env.TMT_LINK_CAPTURE_DIR;
       if (directory) {
         await mkdir(directory, { recursive: true });
         await page.screenshot({ path: `${directory}/link-${width}-${theme}.png` });
       }
-      // The confirmation covers the title row. An empty corner passes the press to the
-      // parent shell, outside the dialog and the sandboxed frame.
+      // Press the title bar outside the content confirmation to exercise light dismiss.
       const corner = await page
         .locator('#page-link-fixture .tmt-ui-topbar:visible')
         .evaluate((header) => {

@@ -130,10 +130,6 @@
   visibility: hidden;
   pointer-events: none;
 }
-/* When an update row shares the shell bar, the refusal follows it in the same flow. */
-.tmt-ui-shell-bar > .page-pin-notice {
-  order: 2;
-}
 .page-pin-notice-content {
   display: flex;
   align-items: flex-start;

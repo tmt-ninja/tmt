@@ -438,6 +438,13 @@ impl Tab {
         (!text.trim().is_empty()).then_some(text)
     }
 
+    /// Moves the open screen's view through its history.
+    pub(in crate::board) fn scroll(&self, by: tmt_tui::components::terminal::Scroll) {
+        if let Some(open) = &self.open {
+            open.stream.scroll(by);
+        }
+    }
+
     /// Bytes for the program; dropped by the stream while it is not attached.
     pub(in crate::board) fn send(&self, bytes: &[u8]) {
         if let Some(open) = &self.open {
@@ -641,6 +648,7 @@ pub(in crate::board) mod tests {
                     attempts: 1,
                     ..Timing::default()
                 },
+                0,
                 |_| {},
             )
         }));
@@ -648,7 +656,7 @@ pub(in crate::board) mod tests {
     }
 
     fn screen(text: &str) -> Arc<Screenful> {
-        let mut screen = tmt_tui::components::terminal::Screen::new(10, 2);
+        let mut screen = tmt_tui::components::terminal::Screen::new(10, 2, 0);
         screen.feed(text.as_bytes());
         Arc::new(screen.frame())
     }

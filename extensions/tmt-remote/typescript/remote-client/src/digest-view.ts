@@ -6,9 +6,11 @@
 import type { Layer, SeriesChartOptions } from '@tmt/browser-ui/chart';
 import { isLimitAccount, modelQuotes, providerRecords, seatQuote } from './digest-source.js';
 import type {
+  Arrivals,
   LimitHistory,
   LimitWindow,
   SavingsDocument,
+  SavingsMember,
   UsageCost,
   UsageDocument,
   UsagePoint,
@@ -919,6 +921,9 @@ const COST_REASONS: Record<string, string> = {
 };
 
 const figure = (value: number | null) => (value === null ? UNKNOWN : value.toLocaleString('en-US'));
+/** A figure that may be below zero, with a true minus sign. */
+const signed = (value: number | null) =>
+  value !== null && value < 0 ? `−${(-value).toLocaleString('en-US')}` : figure(value);
 
 export interface SavingsView {
   tiles: { label: string; value: string }[];
@@ -930,6 +935,8 @@ export interface SavingsView {
   coverageNote: string | null;
   /** The price table the estimate used. */
   pricing: string | null;
+  /** Why the measured saving is below zero, when it is. */
+  addedNote: string | null;
 }
 
 const reasonWords = (reason: string | null) =>
@@ -976,8 +983,11 @@ function avoidedCost(doc: SavingsDocument): { value: string; note: string | null
 /** #6751 D: what the delivered digests saved, measured first; a null is Unknown, never 0. */
 export function savingsView(doc: SavingsDocument): SavingsView {
   const total = doc.total;
-  const partial = doc.members.filter((member) => member.complete === false).length;
-  const none = doc.members.filter((member) => member.complete === null).length;
+  // A member woken only by hand-overs Digest never held has a row for its wake-ups (#7347) and
+  // nothing Digest saved.
+  const held = doc.members.filter((member) => member.messages !== 0);
+  const partial = held.filter((member) => member.complete === false).length;
+  const none = held.filter((member) => member.complete === null).length;
   const parts: string[] = [];
   if (partial)
     parts.push(
@@ -993,19 +1003,19 @@ export function savingsView(doc: SavingsDocument): SavingsView {
     (b.messages ?? -1) - (a.messages ?? -1) || (a.name ?? a.id).localeCompare(b.name ?? b.id);
   return {
     tiles: [
-      { label: 'Wake-ups saved (measured)', value: figure(total.measuredSaved) },
+      { label: 'Wake-ups saved (measured)', value: signed(total.measuredSaved) },
       { label: 'Upper bound', value: figure(total.turnsSaved) },
       { label: 'Messages delivered', value: messages },
       { label: 'Avoided cost (list price estimate)', value: cost.value },
     ],
     costNote: cost.note,
-    rows: [...doc.members]
+    rows: [...held]
       .sort(byMessages)
       .map((member) => [
         member.name ?? member.id.slice(0, 8),
         figure(member.messages),
         figure(member.deliveries),
-        figure(member.measuredSaved),
+        signed(member.measuredSaved),
         figure(member.turnsSaved),
         member.delay ? durationText(member.delay.median) : UNKNOWN,
         member.complete === null ? 'No record' : member.complete ? 'Whole range' : 'Partial',
@@ -1014,5 +1024,161 @@ export function savingsView(doc: SavingsDocument): SavingsView {
     pricing: doc.pricing
       ? `Estimate at list price, price table ${doc.pricing.version} (${doc.pricing.origin}).`
       : null,
+    addedNote:
+      (total.measuredSaved ?? 0) < 0
+        ? 'Below zero, Digest added wake-ups: it delivered more digests than there were idle arrivals to merge.'
+        : null,
+  };
+}
+
+/** #7347: who Digest wakes most. A figure the report does not give is blank, never zero. */
+export interface WakeRow {
+  id: string;
+  name: string;
+  wakeUps: string;
+  /** Complete and partial samples, or that there is no complete one. */
+  samples: string;
+  /** Idle arrivals over the arrivals whose state is known, as a percent. */
+  idle: string;
+  /** Approval or question waits and unknown states, never folded into the share. */
+  waitingUnknown: string;
+  tokens: string;
+  cost: string;
+  /** Why the cost is blank, in words. */
+  costWhy: string | null;
+}
+
+const blank = (value: number | null | undefined) =>
+  value === null || value === undefined ? '' : value.toLocaleString('en-US');
+
+/** The idle-arrival share as `digest-v1.md` defines it: no share without a denominator. */
+export function idleShare(arrivals: Arrivals | null): number | null {
+  if (!arrivals) return null;
+  const { idle, working, waiting } = arrivals;
+  if (idle === null || working === null || waiting === null) return null;
+  const known = idle + working + waiting;
+  return known ? idle / known : null;
+}
+
+/** Why a wake-up has no priced median, in plain words; an unknown reason as is. */
+const WAKE_COST_REASONS: Record<string, string> = {
+  no_price: 'A model has no list price.',
+  class_price_missing: 'A token type has no list price.',
+  unattributed: 'Some tokens name no model.',
+  no_measured_turn: 'No complete sample.',
+};
+
+function samplesText(member: SavingsMember): string {
+  const wake = member.wakeUps;
+  if (!wake || wake.measured === null) return '';
+  const parts = [wake.measured ? `${blank(wake.measured)} complete` : 'No complete sample'];
+  if (wake.partial) parts.push(`${blank(wake.partial)} partial`);
+  return parts.join(' · ');
+}
+
+/** Ranked by wake-ups, most first; a member whose count is unknown comes last. */
+export function wakeRows(doc: SavingsDocument): WakeRow[] {
+  const name = (member: SavingsMember) => member.name ?? member.id.slice(0, 8);
+  return [...doc.members]
+    .sort(
+      (a, b) =>
+        (b.wakeUps?.delivered ?? -1) - (a.wakeUps?.delivered ?? -1) ||
+        name(a).localeCompare(name(b)),
+    )
+    .map((member) => {
+      const wake = member.wakeUps;
+      const share = idleShare(member.arrivals);
+      const arrivals = member.arrivals;
+      const cost = wake?.cost;
+      const priced = cost && cost.usdMicros !== null ? usdText(cost.usdMicros) : '';
+      return {
+        id: member.id,
+        name: name(member),
+        wakeUps: blank(wake?.delivered),
+        samples: samplesText(member),
+        idle: share === null ? '' : `${Math.round(share * 100)}%`,
+        waitingUnknown:
+          arrivals && arrivals.waiting !== null && arrivals.unknown !== null
+            ? `${blank(arrivals.waiting)} · ${blank(arrivals.unknown)}`
+            : '',
+        tokens: blank(wake?.tokensMedian),
+        cost: priced && cost!.lowerBound ? `≥ ${priced}` : priced,
+        costWhy: priced || !cost?.reason ? null : (WAKE_COST_REASONS[cost.reason] ?? cost.reason),
+      };
+    });
+}
+
+/** #7347: one member's actual deliveries beside the same arrivals batched at the read's interval. */
+export interface CompareView {
+  name: string;
+  /** The member's setting when the report was read. */
+  setting: string;
+  /** Policy, deliveries, median delay and delay p90: the actual row, then the simulated one. */
+  rows: string[][];
+  /** Why there is nothing to simulate, when there is not. */
+  empty: string | null;
+  /** What auto does and that its caps cannot be simulated, for a member on auto. */
+  auto: string | null;
+  /** The commands to copy, or why none is offered. */
+  commands: { set: string; restore: string } | string;
+}
+
+function settingText(setting: SavingsMember['setting']): string {
+  if (!setting) return UNKNOWN;
+  const mode = setting.mode === 'auto' ? 'Auto' : setting.mode === 'off' ? 'Off' : setting.mode;
+  return setting.inherited ? `${mode}, the global default` : `${mode}, its own`;
+}
+
+function autoText(member: SavingsMember, name: string): string | null {
+  const setting = member.setting;
+  if (setting?.mode !== 'auto') return null;
+  const caps = [
+    ...(setting.maxWaitMs !== null ? [durationText(setting.maxWaitMs)] : []),
+    ...(setting.maxCount !== null
+      ? [`${setting.maxCount} ${setting.maxCount === 1 ? 'message' : 'messages'}`]
+      : []),
+  ];
+  const limit = caps.length ? `up to ${caps.join(' or ')}` : 'within the global caps';
+  return `Auto delivers at once while ${name} is idle and holds messages while it is busy, ${limit}. Its caps cannot be simulated from history; only a fixed interval can.`;
+}
+
+const delayWords = (ms: number | undefined, floor = false) =>
+  ms === undefined ? '' : `${floor ? '≥ ' : ''}${durationText(ms)}`;
+
+export function compareView(doc: SavingsDocument, member: SavingsMember): CompareView {
+  const name = member.name ?? member.id.slice(0, 8);
+  const simulated = member.recomputed;
+  const commands = member.commands;
+  return {
+    name,
+    setting: settingText(member.setting),
+    rows: [
+      [
+        'Actual',
+        blank(member.deliveries),
+        delayWords(member.delay?.median),
+        delayWords(member.delay?.p90),
+      ],
+      [
+        `Simulated · ${doc.interval}`,
+        blank(simulated?.deliveries),
+        // The simulation leaves out Core's readiness wait, so its delays are lower bounds.
+        delayWords(simulated?.delay?.median, true),
+        delayWords(simulated?.delay?.p90, true),
+      ],
+    ],
+    // An unknown count is not zero: only a member Digest held nothing for has nothing to simulate.
+    empty:
+      member.messages === 0
+        ? `Digest held no message for ${name} in this range, so there is nothing to simulate.`
+        : null,
+    auto: autoText(member, name),
+    // Its own setting or the global default it inherits: either way it has nothing to try.
+    commands:
+      member.setting?.mode === doc.interval
+        ? `${name} already uses ${doc.interval}.`
+        : !commands
+          ? `Digest on your machine gave no setting command for ${name}, so none is offered.`
+          : { set: commands.set, restore: commands.restore },
   };
 }

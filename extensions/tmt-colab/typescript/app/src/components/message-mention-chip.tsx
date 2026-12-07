@@ -36,19 +36,12 @@ function MessageBlockCitation({ chip }: { chip: RichInputChipViewProps }) {
   const reference = scope && blockReference(chip.text, scope);
   if (!scope || !reference) return <span>{chip.text}</span>;
   return (
-    <span className="message-block-citation" data-variant="chip">
-      <BlockReferenceChip reference={reference} scope={scope} />
-      <BrowserIconAction
-        type="button"
-        variant="text"
-        label={`Remove block reference: ${reference.label}`}
-        icon={<X />}
-        disabled={disabled}
-        onActivate={(event) => {
-          if (event.isTrusted) chip.remove();
-        }}
-      />
-    </span>
+    <BlockReferenceChip
+      reference={reference}
+      scope={scope}
+      remove={chip.remove}
+      removeDisabled={disabled}
+    />
   );
 }
 

@@ -130,6 +130,9 @@ importers:
       '@tmt/colab-client':
         specifier: workspace:*
         version: link:../colab-client
+      '@tmt/remote-client':
+        specifier: workspace:*
+        version: link:../../../tmt-remote/typescript/remote-client
       dompurify:
         specifier: 3.4.17
         version: 3.4.17

@@ -168,14 +168,15 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   not observe (one macOS `ps` costs about 110 ms).
 - `ProcessIncarnation` (PID plus core's start token, `ps-v1` UTC seconds; on Linux boot seconds
   plus clock ticks) compares runtimes, launch owners, notification waiters and external host
-  servers. Native reads (`tmt-sys::bsd_info`, `/proc/<pid>/stat`) fall back to bounded `ps` for
-  the whole batch when any one fails. Vanished, zombie, exiting (`ps` flag `E`), reaped (`X`) or
-  changed start is ended; stopped, traced or inconclusive is unknown and never permits legacy
-  unobserved delivery. For a wrapper-launched runtime a surviving child also needs a live matching
-  launch owner, else the runtime is unknown (child death is still ended). Owner fields take part
-  in the same full-observation compare-and-set.
-- `tmt-sys` is the single audited `unsafe` boundary: a leaf over `libc` with no build script
-  and one macOS function wrapping `proc_pidinfo`; only `tmt-adapters` may depend on it.
+  servers. Native reads (macOS `tmt-sys::process_record`, the `sysctl KERN_PROC_PID` record ps
+  reads, which also covers root's processes and PID 1 (#7372); Linux `/proc/<pid>/stat`) fall back
+  to bounded `ps` for the whole batch when any one fails. Vanished, zombie, exiting (`ps` flag
+  `E`), reaped (`X`) or changed start is ended; stopped, traced or inconclusive is unknown and
+  never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
+  needs a live matching launch owner, else the runtime is unknown (child death is still ended).
+  Owner fields take part in the same full-observation compare-and-set.
+- `tmt-sys` is the single audited `unsafe` boundary: a leaf over `libc` with no build script;
+  only `tmt-adapters` may depend on it.
 - `whoami --context` reads SQLite read-only in one transaction and still needs fresh driver
   evidence. It never creates, migrates, refreshes timestamps, acknowledges or cleans up, bounds
   output to 4 KiB (keeping counts and inspect commands), and carries no request IDs, bodies,

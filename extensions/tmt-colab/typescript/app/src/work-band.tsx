@@ -209,7 +209,7 @@ export interface PageMeta {
   author?: string;
   updatedAtMs?: number | null;
   nowMs: number;
-  status?: ReactNode;
+  summary?(attribution: ReactNode): ReactNode;
 }
 
 const separator = (
@@ -218,7 +218,7 @@ const separator = (
   </span>
 );
 
-function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
+function PageMetaLine({ author, updatedAtMs, nowMs, summary }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -227,11 +227,9 @@ function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
             ? text.pageMeta.justNow
             : relativeTime(updatedAtMs, nowMs),
         );
-  // The line keeps its row while the author and the time load, so the page below never moves (a
-  // restored scroll position stays where it was).
-  return (
-    <div className="page-meta-line">
-      {/* Every item carries the dot before it; the line clips the dot that starts a line (#7305). */}
+  // Every item carries its preceding dot; the line clips the dot that starts a row (#7305).
+  const attribution = (
+    <>
       {author && (
         <span className="page-meta-item">
           {separator}
@@ -247,9 +245,9 @@ function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
           <span>{updated}</span>
         </span>
       )}
-      {status}
-    </div>
+    </>
   );
+  return <div className="page-meta-line">{summary ? summary(attribution) : attribution}</div>;
 }
 
 /** The page title and work controls scroll together as one content block. */
@@ -281,7 +279,8 @@ export function MobileWorkTitle({
   children?: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // Before the first paint: the page below opens at its place, not after the band measures.
+  useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
     const measure = () => onSize(node.getBoundingClientRect().height);

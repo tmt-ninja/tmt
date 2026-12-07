@@ -43,8 +43,13 @@
 .tmt-data-table-row {
   align-items: start;
 }
-.tmt-data-table-body > .tmt-data-table-row + .tmt-data-table-row {
+.tmt-data-table-body > .tmt-data-table-row + .tmt-data-table-row,
+.tmt-data-table-body > .tmt-data-table-space + .tmt-data-table-row {
   border-top: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-border);
+}
+/* A windowed table's undrawn rows: their height, across every column. */
+.tmt-data-table-space {
+  grid-column: 1 / -1;
 }
 .tmt-data-table-body > .tmt-data-table-row:hover,
 .tmt-data-table-body > .tmt-data-table-row:focus-within {
@@ -56,6 +61,14 @@
 .tmt-data-table-body > .tmt-data-table-row:focus-visible {
   outline: var(--tmt-foundation-focus-width) solid var(--tmt-foundation-ring);
   outline-offset: calc(var(--tmt-foundation-focus-width) * -1);
+}
+/* The last row rounds with the card, so its hover, selection and focus ring stay inside the
+   card's corners. */
+.tmt-data-table-body > .tmt-data-table-row:last-child {
+  border-end-start-radius: calc(
+    var(--tmt-foundation-radius-card) - var(--tmt-foundation-rule-width)
+  );
+  border-end-end-radius: calc(var(--tmt-foundation-radius-card) - var(--tmt-foundation-rule-width));
 }
 
 /* Every cell is one first line high; only the primary cell grows, for its sub-line. */
@@ -370,8 +383,32 @@
     min-height: var(--tmt-data-table-row);
     padding-block: var(--tmt-foundation-spacing-unit);
   }
+  /* The count and Clear share the first line; the actions start the next one, under the count. */
   .tmt-data-table-bulk-bar {
     flex-wrap: wrap;
+    row-gap: var(--tmt-foundation-spacing-unit);
+  }
+  .tmt-data-table-bulk-bar > .tmt-data-table-bulk-clear {
+    order: 1;
+  }
+  .tmt-data-table-bulk-bar::after {
+    content: '';
+    order: 2;
+    flex-basis: 100%;
+  }
+  .tmt-data-table-bulk-bar > :not(.tmt-data-table-bulk-count, .tmt-data-table-bulk-clear) {
+    order: 3;
+  }
+  /* With no header row on a phone card list, the first row rounds with the card's top corners. */
+  .tmt-data-table-head:not(:has(> [data-bulk]))
+    + .tmt-data-table-body
+    > .tmt-data-table-row:first-child {
+    border-start-start-radius: calc(
+      var(--tmt-foundation-radius-card) - var(--tmt-foundation-rule-width)
+    );
+    border-start-end-radius: calc(
+      var(--tmt-foundation-radius-card) - var(--tmt-foundation-rule-width)
+    );
   }
   .tmt-data-table-sub {
     padding-bottom: 0;

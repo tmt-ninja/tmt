@@ -310,6 +310,28 @@ for (const vector of answerVectors.cases)
     await expect(page.locator('.needs-you-header-trigger')).toHaveCount(0);
   });
 
+test('the question registry renders a verified answer as Markdown', async ({ page }) => {
+  await ready(page);
+  const vector = structuredClone(
+    answerVectors.cases.find(
+      (entry) => entry.name === 'an unassigned on-page answer is answered without Ask',
+    )!,
+  );
+  vector.threads[0].comments[0].body =
+    'Answer to “Original title”: **Keep** `name`.\nPage: Old page';
+  await command(page, 'registryVector', vector);
+  const dialog = await open(page, 'Questions…');
+  const row = dialog.locator('.metadata-questions > li').filter({
+    has: page.getByText('Renamed first question', { exact: true }),
+  });
+  await expect(row).toHaveCount(1);
+  const body = row.locator('.markdown-body');
+  await expect(body).toHaveCount(1);
+  await expect(body.locator('p > strong')).toHaveText('Keep');
+  await expect(body.locator('p > code')).toHaveText('name');
+  await expect(row.locator('.metadata-question-state')).toHaveText('Answered');
+});
+
 test('an ID collision cannot supply a reading or registered question with a false target', async ({
   page,
 }) => {

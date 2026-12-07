@@ -412,7 +412,8 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             ),
             PropSpec::opt("width", Prop::Int(1, 4000)),
             PropSpec::opt("theme", Prop::Enum(&["light", "dark", "both"])),
-            // Legacy (#7244): accepted so stored blocks stay valid; the page fits the content.
+            // The space a stage reserves until it first draws (gui-smooth); a drawn stage is as
+            // tall as its content (#7244).
             PropSpec::opt("height", Prop::Int(0, 100_000)),
             PropSpec::opt("toolbarLabels", Prop::Text(512)),
             PropSpec::req("markup", Prop::Custom(markup, "string (<=64KiB markup)")),

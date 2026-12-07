@@ -247,3 +247,32 @@ it('a watcher follows each list remembered for its transport and space until it 
   rememberPages(t, SPACE, [page(1, 'One'), page(2, 'Two')]);
   expect(seen).toEqual([1]);
 });
+
+it('keeps a page summary while the owner refolds it, and only then (#7314)', () => {
+  const source = {} as PageTransport;
+  const summary = {
+    comments: 0,
+    waiting: false,
+    needsYou: 0,
+    fields: { team: 'tmt-gui' },
+  } as unknown as NonNullable<PageSummary['summary']>;
+  const lead = { ...page(1, 'GUI squad'), summary };
+  rememberPages(source, SPACE, [lead]);
+  // After a write the owner lists the page without a summary until its refold finishes.
+  const refolding = {
+    ...page(1, 'GUI squad'),
+    state: null,
+    stateError: 'page-unavailable' as const,
+  };
+  rememberPages(source, SPACE, [refolding]);
+  expect(rememberedPages(source, SPACE)).toEqual([{ ...refolding, summary }]);
+  // A fresh summary replaces the kept one.
+  const fresh = { ...summary, fields: { team: 'gui-4' } };
+  rememberPages(source, SPACE, [{ ...lead, summary: fresh }]);
+  expect(rememberedPages(source, SPACE)?.[0].summary).toBe(fresh);
+  // A page never summarised, and one that is simply listed without one, keep nothing.
+  rememberPages(source, OTHER, [refolding]);
+  expect(rememberedPages(source, OTHER)?.[0].summary).toBeUndefined();
+  rememberPages(source, SPACE, [page(1, 'GUI squad')]);
+  expect(rememberedPages(source, SPACE)?.[0].summary).toBeUndefined();
+});

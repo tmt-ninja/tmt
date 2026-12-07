@@ -24,20 +24,21 @@ it('reads no sample data in the product: the default Digest source asks the owne
     );
     expect(report.savings).toEqual({
       range,
+      interval: '5m',
       unavailable:
         'This browser has no owner session for your machine. Pair it from Remote to see what Digest saved.',
     });
   }
   // One fixed weekly snapshot per mount; range switches never repeat its read. What Digest saved
-  // follows the range.
+  // follows the range, recomputed at the first interval.
   expect(asked).toEqual([
     'digest/24h',
-    'digest/savings/24h',
+    'digest/savings/24h/5m',
     'digest/7d',
     'limits',
-    'digest/savings/7d',
+    'digest/savings/7d/5m',
     'digest/30d',
-    'digest/savings/30d',
+    'digest/savings/30d/5m',
   ]);
 });
 

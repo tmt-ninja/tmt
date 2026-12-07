@@ -25,7 +25,7 @@ use std::{
 use tmt_pty_protocol::{
     ClientMessage, Decoder, Eviction, Exit, Frame, MAX_INPUT, Refusal, ServerMessage, Size, VERSION,
 };
-use tmt_tui::components::terminal::{Frame as Screenful, Screen};
+use tmt_tui::components::terminal::{Frame as Screenful, Screen, Scroll};
 
 /// What the board hears from the thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +58,8 @@ enum Command {
         bytes: Vec<u8>,
     },
     Resize(Size),
+    /// The reader moved through the screen's history.
+    Scroll(Scroll),
 }
 
 /// How long the thread waits, polls and backs off.
@@ -97,6 +99,8 @@ struct Inbox {
     commands: Receiver<Command>,
     wake: UnixStream,
     stop: Arc<AtomicBool>,
+    /// How many lines scrolled off the top each screen keeps.
+    history: usize,
 }
 
 impl Inbox {
@@ -114,13 +118,19 @@ impl Inbox {
 }
 
 impl Stream {
-    pub fn open(address: Address, sink: impl Fn(StreamEvent) + Send + 'static) -> Self {
-        Self::open_with(address, Timing::default(), sink)
+    /// `history` is how many lines scrolled off the top the screen keeps for the reader.
+    pub fn open(
+        address: Address,
+        history: usize,
+        sink: impl Fn(StreamEvent) + Send + 'static,
+    ) -> Self {
+        Self::open_with(address, Timing::default(), history, sink)
     }
 
     pub fn open_with(
         address: Address,
         timing: Timing,
+        history: usize,
         sink: impl Fn(StreamEvent) + Send + 'static,
     ) -> Self {
         let (commands, received) = channel();
@@ -147,6 +157,7 @@ impl Stream {
             commands: received,
             wake: worker_wake,
             stop: Arc::clone(&stop),
+            history,
         };
         thread::Builder::new()
             .name("tmt-ops-terminal".into())
@@ -182,6 +193,11 @@ impl Stream {
     /// sends it again.
     pub fn resize(&self, size: Size) {
         self.enqueue(Command::Resize(size));
+    }
+
+    /// Moves the view through the screen's history; typed input returns it to the live screen.
+    pub fn scroll(&self, by: Scroll) {
+        self.enqueue(Command::Scroll(by));
     }
 
     fn enqueue(&self, command: Command) -> bool {
@@ -336,6 +352,8 @@ const COMMANDS_PER_TURN: usize = 64;
 struct Pumped {
     more: bool,
     live_input: bool,
+    /// The view moved through the history, so the screen is published at once.
+    scrolled: bool,
 }
 
 /// Takes what the board has told the thread so far. Input goes out only once connected, and
@@ -346,9 +364,10 @@ fn pump(
     window: &mut Option<Size>,
     connected: bool,
     discard_input: bool,
-    ready_attempt: Option<u32>,
+    mut live: Option<(u32, &mut Screen)>,
     sink: &impl Fn(StreamEvent),
 ) -> Result<Pumped, String> {
+    let ready_attempt = live.as_ref().map(|(attempt, _)| *attempt);
     let mut pumped = Pumped::default();
     let mut rejected = false;
     for _ in 0..COMMANDS_PER_TURN {
@@ -365,6 +384,10 @@ fn pump(
                 } else if !connected || discard_input {
                     continue;
                 }
+                // Typing or a paste goes to the live screen, so the view returns there first.
+                if let Some((_, screen)) = live.as_mut() {
+                    pumped.scrolled |= screen.scroll(Scroll::Bottom);
+                }
                 for chunk in input_chunks(&bytes) {
                     if let Err(error) = send(socket, &ClientMessage::Input(chunk.to_vec())) {
                         if attempt.is_some() {
@@ -379,6 +402,11 @@ fn pump(
                 *window = Some(size);
                 if connected {
                     send(socket, &ClientMessage::Resize(size))?;
+                }
+            }
+            Ok(Command::Scroll(by)) => {
+                if let Some((_, screen)) = live.as_mut() {
+                    pumped.scrolled |= screen.scroll(by);
                 }
             }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(pumped),
@@ -434,14 +462,17 @@ fn session(
             deadline = Some(handshake);
         }
         let connected = !matches!(phase, Phase::Handshake(_));
-        let ready_attempt = (matches!(phase, Phase::Live(_))).then_some(attempt);
+        let live = match &mut phase {
+            Phase::Live(screen) => Some((attempt, &mut **screen)),
+            _ => None,
+        };
         let pumped = match pump(
             &inbox.commands,
             &mut socket,
             window,
             connected,
             false,
-            ready_attempt,
+            live,
             sink,
         ) {
             Ok(pumped) => pumped,
@@ -453,6 +484,11 @@ fn session(
             }
         };
 
+        if pumped.scrolled {
+            publish(&phase, sink);
+            publication.dirty = false;
+            publication.last = Some(Instant::now());
+        }
         if pumped.live_input {
             publication.input(Instant::now(), timing.publish);
         }
@@ -514,7 +550,7 @@ fn session(
                         }
                     };
                     let handshaking = matches!(phase, Phase::Handshake(_));
-                    match apply(message, &mut phase, &mut socket, *window) {
+                    match apply(message, &mut phase, &mut socket, *window, inbox.history) {
                         Step::Continue => {
                             if handshaking && !matches!(phase, Phase::Handshake(_)) {
                                 // `Welcome` was just applied: whatever was typed before it
@@ -637,6 +673,7 @@ fn apply(
     phase: &mut Phase,
     socket: &mut UnixStream,
     window: Option<Size>,
+    history: usize,
 ) -> Step {
     let ended = |reason: &str| {
         Step::End(End::Lost {
@@ -693,7 +730,7 @@ fn apply(
         }
         ServerMessage::SnapshotEnd(size) => {
             if let Phase::Receiving(held) = phase {
-                let screen = Screen::from_snapshot(size.cols, size.rows, held);
+                let screen = Screen::from_snapshot(size.cols, size.rows, history, held);
                 *phase = Phase::Live(Box::new(screen));
                 Step::Changed { immediate: true }
             } else {

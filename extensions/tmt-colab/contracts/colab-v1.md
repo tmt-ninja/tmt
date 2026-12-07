@@ -2812,8 +2812,10 @@ Modified/middle intent opens a new app tab without consuming that guard; plain i
 existing router owner. Opening a tab leaves the current page's links available.
 This is the only exception to renderer requests being unable to select a page or navigate.
 
-Every outside URL requires confirmation, regardless of activation. A trusted bar below the header
-shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel. One
+Every outside URL requires confirmation, regardless of activation. A trusted bar within the opening
+surface shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel.
+Page links use the content area below the header. Links in a side panel use its body below the tabs.
+The bar leaves the rail and tabs clear and closes when its opening surface is removed. One
 pending request is retained; later frame requests cannot replace its destination. Escape or an
 outside press cancels. Replacing/stopping/leaving the render clears the request. Only a trusted
 parent Open activation opens the admitted frozen URL, using
@@ -2974,9 +2976,9 @@ An HTML page refuses creating block anchors but reads existing ones as orphaned 
 after a structured page is reverted. A block reference is cosmetic placement, never authority. The decoder admits only
 these exact fields; an explicit null quote is invalid. `vectors/discussion-v1.json`
 (`blockAnchorCases`) pins browser/native admission.
-The structured editor opens the same whole-block composer from the grip menu or, when
-there is room outside the block, the desktop Comment button. These actions require the
-same discussion admission as Selection mode.
+The structured editor opens the whole-block composer from the grip menu or the Comment
+button. Selecting text offers Annotate. Block pages have no Selection mode or C shortcut.
+These comment actions require an admitted discussion binding.
 
 Quote anchors use the W3C Web Annotation TextQuoteSelector fields
 [`exact`, `prefix`, `suffix`](https://www.w3.org/TR/annotation-model/#text-quote-selector).
@@ -2999,8 +3001,8 @@ The bootstrap hides the affordance while a pointer drag or keyboard selection is
 progress and captures after release (coalescing other selection changes at the next
 animation frame). Its rectangle follows the selection's focus end, including backward
 selections; layout updates refresh only completed selections. Legacy text-only messages
-supply no anchor. Unmodified, non-repeating C annotates an existing completed selection while mode is
-off; otherwise it toggles parent-owned selection mode. It stays outside
+supply no anchor. In a rendered HTML page, unmodified, non-repeating C annotates an existing
+completed selection while mode is off; otherwise it toggles parent-owned selection mode. It stays outside
 input/textarea/select/contenteditable/textbox targets, with all modifiers, handled-event,
 IME and keyCode 229 guards. The frame requests only `type:"colab.render.toggle-selection",renderId`;
 the parent enables it only for the admitted comment surface. Its bound port projection is
@@ -3019,7 +3021,7 @@ same text on one page would quote alike, so Design writes each example's `<compo
 visible label line inside its root. Textless clicks
 show a temporary polite hint and create nothing. Starting a comment keeps selection mode as it
 was (#6725): Escape closes the comment's window first and leaves the mode only on a later press,
-so annotating block after block needs no toggle each time. Each mode projection clears the
+so picking another HTML element needs no toggle each time. Each mode projection clears the
 renderer's completed-selection gesture marker; the parent remains the sole mode owner.
 Source replacement reprojects mode; page changes reset it. Readers have no toggle. Toggling never prepares or sends an Ask.
 Escape consumes one level: a nested menu or mention list, then the active window or drawer (Chat closes even during a send, keeping its draft and the send, and a failure before recording after closing is named in the page alert row whose Open action reopens Chat with its failed row, draft and files; Discussion closes without losing its draft, while an in-flight send or status change holds the panel), then the anchored window (draft retained; a pending send keeps running; a failure before recording after closing, whether a first comment or reply, is named in a page alert row whose Open action restores that same window with its failed row, draft and files), then selection mode. A failed first comment also reopens on the same quote. Editing a failed row, deliberately clearing its text and closing releases the retained failure and alert; Send's automatically cleared field never discards it. The frame sends only `type:"colab.render.key",renderId,key` with the closed key set `Escape|@`, a current-render cosmetic notification to the same parent ladder; it grants no write authority. A separate seven-key `K` branch carries only `type`, `renderId`, `key`, and boolean `ctrlKey`, `metaKey`, `altKey`, `shiftKey`; the parent requires the current ready frame, exact keys and platform modifier with Alt/Shift false, and may only open its inert quick switcher. This key request cannot choose a page, navigate, close another overlay or send; selection requires a trusted parent action. Page-link requests have only the bounded activation/confirmation exception above. Outside the composer, the C editing/IME/repeat/modifier guards apply to Escape too. The bottom-right toggle stays at its content inset; horizontally overlapping anchored windows fit above its reserved strip instead of moving it into the header.
@@ -3116,7 +3118,8 @@ Structured documents reserve one 28 px comment lane at their inline end from fir
 leave every row's text measure unchanged. A structured marker follows the first rendered line
 of its exact quote within the anchored block. Whole-block comments and missing or ambiguous quote
 matches use the block start. Targets that would overlap are spaced down the lane, and the desktop
-Comment action uses the first available target position.
+Comment action uses the first available target position. On phones, readers with comment
+permission and no edit permission can use the block Comment action directly in the lane.
 
 ### Structured pages (#6004)
 
@@ -3189,7 +3192,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                 |
 | `code`        | plain | `language`, `filename`                                                                                                                                         |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`           |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (legacy), `toolbarLabels`    |
+| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`   |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                              |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`   |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                |
@@ -3213,7 +3216,9 @@ root, or one that measures nothing wide, takes the whole width instead of collap
 narrowest width (its min-content width) is wider than the column is laid out at that width and scaled
 down to fit, its aspect kept: Auto never clips. `390`, `1440` and
 `custom` (with `width`) draw a stage of that width, scaled down to the column. Every stage is as tall as
-its content: a stored `height` is legacy, accepted and never read. `theme` paints the stage `light` or
+its content. A stored `height` only reserves that much space until the stage first draws, so a page
+whose stored heights match its mockups does not move as they draw; it never sizes a drawn stage, and
+viewing a page never writes it. `theme` paints the stage `light` or
 `dark`, or draws one of each (`both`), side by side when each keeps 11/14 of its size (an Auto stage
 320 px) and Light above Dark otherwise; absent follows the viewer. Built-in `tmt-gui` markup that
 reads no `--tmt-ui-*` token and uses no `tmt-ui-` tag or class paints its own colours: it draws once,
@@ -3718,9 +3723,18 @@ The owner-device `page.set` action changes only the named fields in one expected
 null clears a field. The CLI resolves owner names through the existing identity lookup. Invalid
 values or a stale revision refuse the write. Native and browser decoders validate these fields,
 and epoch baselines retain them. A shell cannot carry them.
-`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, and `--blocked`; the
-`--clear-owner`, `--clear-next`, and `--clear-blocked` flags remove those optional fields. The
-owner's `ls --json` and `show --json` include the available fields and `workNumber`.
+`meta.team` (#7314) names the squad whose Work page this is: 1 to 64 lowercase letters, digits
+and hyphens, starting and ending with a letter or digit (`vectors/team-name-v1.json`). The owner
+admits one page per team: naming a team that another readable page holds refuses the write with
+`COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearing a team needs no admission.
+It is display and grouping data, not authority.
+On a team Work page made of blocks, the header's Needs you menu lists live registered
+question blocks with a verified open state. Choosing an item goes to that question block.
+The menu uses the existing per-reader acknowledgement, versioned against the admitted
+question form and state.
+`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked` and `--team`; the
+`--clear-owner`, `--clear-next`, `--clear-blocked` and `--clear-team` flags remove those optional
+fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.
 
 An ordinary page has an independent manual state: `todo`, `in-progress`, or `done`. It is the optional `meta.pageState` string in the encrypted content document; an absent value reads as `todo`. Invalid values are refused by native and browser decoders. A dashboard shell is not a ticket: it cannot carry this field and its state and progress read as `null`. Only an explicit owner-device structured `page.state` action `{state}` changes the field; its revision and operation follow the existing structured publication path. The owner's CLI, agents and paired browser use that admission; a share or non-owner writer gains no authority. Other devices and admitted readers observe the encrypted page state through normal sync. Source edits and epoch baselines retain it.
 
@@ -3729,6 +3743,10 @@ Page progress is derived at read time and never stored in the page or used to ch
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
 
 ### Page resources (#7322)
+
+The page rail opens Resources directly in its own panel. Its count is the admitted,
+non-removed resource inventory shown by the default list. Search narrows the view.
+The owner's Show removed filter reveals retained tombstones.
 
 An HTML page or a page of blocks may carry `meta.resources` in its encrypted content document.
 It is a closed value `{version:1,entries}`. An entry key is `url:`, `colab:` or `attachment:`
@@ -4809,16 +4827,14 @@ authority.
 
 ### Page Chat (#1645)
 
-The Chat action in the page's dock opens the retained non-modal Chat window without resizing or
-reflowing the page. The dock holds selection-mode, Chat and Comments actions in that order,
-with the Comments count and unread attention retained. Comments and Chat actions hide while an
-annotation window is open; in selection mode they stay beside the pressed mode, and opening either
-leaves the mode (#6725). The dock remains visible while either window is open; the
-window clips to the dock during its motion, with no animation under reduced motion. Chat and Discussion share the same position and size; the page remains
-clickable, selectable and scrollable. Close or Escape retains the draft and returns focus to
-the opener when appropriate; a Discussion opened by a marker returns to that marker when available.
-No close action sends a message. Chat keeps its audience caption.
-Messages scroll inside it; one shared plaintext message input remains at the bottom.
+Chat and Comments open in the page rail's non-modal conversation panel. The rail also offers
+To-dos when available and a separate Resources panel. HTML pages retain Selection mode
+for picking rendered elements. Block pages use text selection or a block's Comment action.
+A panel pushes the page at desktop width when there is room and otherwise lies over it.
+Switching panels preserves Chat and Comments drafts and the mounted To-dos view. Close or
+Escape retains the draft and returns focus to the opener when appropriate. A Discussion
+opened by a marker returns to that marker when available. No close action sends a message.
+Chat keeps its audience caption, scrollable history and shared message input.
 Chat uses the same shared history owner and scroll policy as inline annotation
 conversations: it opens at the bottom and follows new record identities within
 24px of the bottom. Above that threshold, arrivals preserve the reading position
@@ -4846,12 +4862,28 @@ Each asking device uses one designated null-anchor discussion thread in the exis
 page/epoch own stream: `threadId` equals its writer device UUID. Creation batches the
 thread and opening comment atomically under the existing writer lock; a duplicate
 creation refuses. Subsequent turns reply to that thread through the existing writer.
-There is no new store, record kind or field. Ordinary Comments excludes designated
+There is no new store or record kind. Ordinary Comments excludes designated
 Chat threads; Chat shows every device's page-visible Chat history, while each input
 continues only its asking device's thread. Chat offers deletion of individual messages,
 not its designated thread, so deleting a message does not prevent further turns.
 Existing unthreaded Ask records remain
 readable in Chat. The same captured-context validation and byte limits apply.
+
+A team's Work page (#7314) keeps one Chat for the pages under it. On a page whose
+`summary.parent` chain reaches a Work page, Chat writes to the nearest such Work page's designated
+thread, in that page's own stream under its writer lock, and its audience caption names that page.
+Each such comment carries `fromPage: {pageId, blockId?}`: the page it was said on (never the
+record's own page) and, when there is one, a block of it (`vectors/discussion-v1.json`
+`fromPageCases`). The field is optional and bounded to two generated IDs; comments without it,
+including every earlier one, stay valid. The owner validates the hint's syntax and authenticates
+the signed writer stream. The browser re-checks the named page against the live team subtree
+when it renders the link. A writer can label a comment in its own stream with another real page
+in the same team. The label alone cannot establish where the writer composed the comment or
+grant access to a page. Owner-authored provenance is deferred to #7405. The Work page's Chat
+shows "said on ‹page›" for a turn whose named page is still under it, and the Ask text names
+that page for the agent. When the viewer
+cannot open or write that Work page, Chat stays on the page's own thread and says so. A page under
+no Work page keeps its own thread; stored turns never move.
 
 Verified agent replies join only to their originating comment IDs. Chat and annotation
 threads share one turn component and attribution: each reply has one agent-name,
@@ -6403,7 +6435,10 @@ Work has Home (`/colab/work`) and List (`/colab/work/list`). The sidebar All pag
 opens List. The page-header Work link returns to the last Work tab opened on this device,
 including direct visits, and defaults to Home without a usable preference. The project link
 keeps its project when returning. Only an active Work route updates the preference.
-The bare `/colab/` route also renders List at that address. The explicit
+The bare `/colab/` route renders Home (n3, #7113): a greeting with how many pages need the
+reader, the pages that need the reader (waiting ones first) with an Open action, and the three most
+recently updated active pages. It reads only the page list, and draws no crumb or band of its own
+above the content. On the public mount `?work=home` opens Work Home and `?work=list` opens List. The explicit
 `/colab/all` alias redirects to List with its validated search intact. The Colab submenu
 is available on List, including saved shortcuts and Manage shortcuts. The shell Work
 home records its view in the query string. `project`
@@ -6430,7 +6465,7 @@ an open Ask awaiting the owner, with those awaiting the owner first. Each links 
 in the parent page. The browser remembers the Home view on that origin. The project order editor
 opens separately and includes all open numbered to-dos in its project, so unassigned to-dos can
 still be ranked and assigned there (#6688). When Remote's describe request names the `home` feature,
-Colab's description claims Home with `homePage: "/work"`.
+Colab's description claims Home with `homePage: "/"`, its Home page; Work keeps `/work`.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
 for that page is open. The reply is `{pageId,known,pulls,state,ownState?,activity,asOfMs,sections}`: `pulls` holds
@@ -6647,7 +6682,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
   written by an agent.
 - `author` is the effective creator's bounded display label ([question metadata](#question-metadata-5052)), falling back to `originalAuthor` for legacy display only. That label alone is never a creator, routing reference, identity proof or the last editor.
-- `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?}` using the
+- `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?, team?}` using the
   admitted work-field bounds. It is display-only and may be omitted when it does not fit the
   discovery response budget. Its text is never interpreted as HTML or authority.
 - `work` is the page's direct sub-pages as the list shows them (see [Work](#work-4050)), omitted

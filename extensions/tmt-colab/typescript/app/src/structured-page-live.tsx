@@ -79,7 +79,6 @@ export function LiveStructuredPage({
   mentionPages,
   blockPageHref,
   onCopyBlockLink,
-  annotationMode,
   sections,
   onAnnotateBlock,
   annotations,
@@ -121,7 +120,6 @@ export function LiveStructuredPage({
   /** Where a block on another page is, for its chip. */
   blockPageHref?(page: string, block: string): string;
   onCopyBlockLink?(id: string): void;
-  annotationMode?: boolean;
   sections?: StructuredPageProps['sections'];
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   annotations?: import('./structured-page.js').StructuredPageProps['annotations'];
@@ -509,7 +507,6 @@ export function LiveStructuredPage({
       onKeepDraft={keepDraft}
       onDiscardDraft={discardDraft}
       todoNumbers={todoNumbers}
-      annotationMode={annotationMode}
       sections={sections}
       onAnnotateBlock={onAnnotateBlock}
       annotations={annotations}

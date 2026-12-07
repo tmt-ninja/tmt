@@ -16,7 +16,7 @@
   align-items: center;
   gap: 2px 8px;
   padding: 4px 0;
-  border-bottom: 1px solid var(--c-rule);
+  border-bottom: 1px solid var(--tmt-ui-surface-rule);
   font-size: 13px;
 }
 .attachment-name {
@@ -25,7 +25,7 @@
 }
 .attachment-size,
 .attachment-state {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
 .attachment-chip[data-state='refused'] .attachment-state,
@@ -34,7 +34,7 @@
 .attachment-pending-item[data-state='refused'] .attachment-state,
 .attachment-pending-item[data-state='unknown'] .attachment-state,
 .attachment-pending-item[data-state='again'] .attachment-state {
-  color: var(--c-blocked);
+  color: var(--tmt-ui-color-blocked);
 }
 .attachment-actions {
   margin-inline-start: auto;
@@ -44,7 +44,7 @@
 .attachment-notice {
   flex: 1 0 100%;
   margin: 0;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
 .attachment-pending {
@@ -89,7 +89,7 @@
 .attachment-pending-item[data-state='refused'],
 .attachment-pending-item[data-state='unknown'],
 .attachment-pending-item[data-state='again'] {
-  border-color: var(--c-blocked);
+  border-color: var(--tmt-ui-color-blocked);
 }
 .attachment-pending-preview {
   position: absolute;
@@ -121,7 +121,7 @@
 }
 .attachment-pending-item .attachment-label > svg {
   margin-bottom: auto;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .attachment-pending-item .attachment-label > span {
   max-width: 100%;
@@ -248,8 +248,8 @@
   padding: 0;
   border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-field);
-  background: var(--c-sheet);
-  color: var(--c-muted);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-secondary);
   cursor: pointer;
   overflow: hidden;
   font: inherit;
@@ -284,8 +284,8 @@
   padding: 8px;
   border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-field);
-  background: var(--c-sheet);
-  color: var(--c-muted);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
   text-align: center;
   /* The tile under it still opens the viewer; only Retry takes its own clicks. */
@@ -323,7 +323,7 @@
   font-size: 13px;
 }
 .message-file button:disabled {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .message-file .attachment-name {
   display: block;
@@ -350,7 +350,7 @@
 }
 .files-empty {
   margin: 0 0 16px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .files-panel .files-list {
   --tmt-ui-list-padding-inline: 0;
@@ -372,10 +372,10 @@
   height: 64px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--c-rule);
+  border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .files-type-mark svg {
   width: 27px;
@@ -414,7 +414,7 @@
 .files-add > p,
 .files-upload-note {
   font-size: 11px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   line-height: 1.8;
   margin: 0 0 15px;
 }
@@ -431,10 +431,10 @@
   padding: 10px;
   font: inherit;
   font-size: 12px;
-  border: 1px solid var(--c-rule);
+  border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
-  color: var(--c-text);
+  color: var(--tmt-ui-color-text);
 }
 .files-add input[type='file']:focus-visible {
   border-color: var(--tmt-ui-color-focus);
@@ -481,13 +481,6 @@
 .files-add p.files-upload-note {
   font-size: 10px;
   margin-top: 13px;
-}
-.files-preview-dialog img {
-  display: block;
-  max-width: 100%;
-  max-height: 60vh;
-  object-fit: contain;
-  margin: auto;
 }
 .attach-labeled {
   display: inline-flex;

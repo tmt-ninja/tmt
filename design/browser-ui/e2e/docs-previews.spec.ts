@@ -353,6 +353,15 @@ for (const [width, theme] of [
     await expect(ownByline).toHaveCSS('position', 'absolute');
     await expect(ownByline).toContainText('You');
     await expect(ownByline.locator('time')).toHaveAttribute('datetime', '15:29');
+    // The bubble wraps its words with its own padding and nothing more: no prose margin under them.
+    expect(
+      await own.first().evaluate((bubble) => {
+        const style = getComputedStyle(bubble);
+        const body = bubble.querySelector('.tmt-chat-bubble-body')!.getBoundingClientRect();
+        const box = bubble.getBoundingClientRect();
+        return Math.round(box.bottom - body.bottom) === Math.round(parseFloat(style.paddingBottom));
+      }),
+    ).toBe(true);
     const accessible = await own.ariaSnapshot();
     expect(accessible).toMatch(/You[\s\S]*15:29[\s\S]*Keep the/);
     await expect(conversation.locator('.tmt-chat-message-footer')).toHaveCount(0);
@@ -365,11 +374,18 @@ for (const [width, theme] of [
       await link.evaluate((element) => {
         const style = getComputedStyle(element);
         const bubble = getComputedStyle(element.closest('.tmt-chat-bubble')!);
+        // The own bubble is the neutral command surface: its link is the page's underlined text
+        // link, and focus is the app's own ring.
+        const probe = document.createElement('span');
+        probe.style.outlineColor = 'var(--tmt-ui-color-focus)';
+        element.append(probe);
+        const focus = getComputedStyle(probe).outlineColor;
+        probe.remove();
         return (
           style.color === bubble.color &&
           style.color !== bubble.backgroundColor &&
           style.outlineStyle === 'solid' &&
-          style.outlineColor === style.color &&
+          style.outlineColor === focus &&
           style.textDecorationLine.includes('underline')
         );
       }),
@@ -410,6 +426,12 @@ for (const [width, theme] of [
     );
 
     if (process.env.BROWSER_UI_CHAT_CAPTURE_DIR) {
+      // The focused link's ring on its own, then the page at rest.
+      await link.focus();
+      await own.first().screenshot({
+        path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-link-focus-${width}-${theme}.png`,
+      });
+      await link.blur();
       await page.screenshot({
         path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-${width}-${theme}.png`,
         fullPage: true,

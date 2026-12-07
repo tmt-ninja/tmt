@@ -165,6 +165,7 @@ test('a page converts in place and restores retained HTML after counted confirma
       .getByRole('button', { name: 'Convert page' })
       .click();
     await expect(heading).toHaveCount(0);
+    await expect(selection).toHaveCount(0);
     await capture(page, 'converted-empty');
     expect(colab(['page', 'read', created.pageId, '--legacy']).source).toBe(source);
     const afterConversion = path.join(world.workspace, 'after-conversion');

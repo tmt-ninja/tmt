@@ -1,0 +1,33 @@
+/* Only React chips have a separate label action. Static chips keep their existing shape. */
+.tmt-ui-chip[data-action-label] {
+  border-radius: var(--tmt-ui-radius-pill);
+}
+/* Bound the decorator as well as the chip, including in a standalone rich control. */
+.tmt-rich-input-chip-host:has(> .tmt-ui-chip[data-action-label]) {
+  display: inline-flex;
+  max-inline-size: 100%;
+}
+.tmt-ui-chip[data-action-label] > .tmt-ui-icon-action {
+  flex: none;
+}
+.tmt-ui-chip > button.tmt-ui-chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.tmt-ui-chip > button.tmt-ui-chip-label:not(:disabled):hover {
+  text-decoration: underline;
+}
+.tmt-ui-chip > button.tmt-ui-chip-label > svg {
+  flex: none;
+}
+.tmt-ui-chip:has(> button.tmt-ui-chip-label:focus-visible) {
+  border-color: var(--tmt-ui-color-focus);
+}
+.tmt-ui-chip > button.tmt-ui-chip-label:focus-visible {
+  outline: 0;
+}

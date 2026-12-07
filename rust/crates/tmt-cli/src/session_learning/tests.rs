@@ -1073,3 +1073,79 @@ fn clean_admitted_stage_does_not_acquire_a_sqlite_write_lock() {
     lock.execute_batch("ROLLBACK;").unwrap();
     assert_eq!(fresh.verified_owner(), Some(launch.owner));
 }
+
+#[test]
+fn hook_storage_packet_keeps_operation_and_sqlite_result_without_error_text() {
+    let fixture = launch(HostKind::pty(), "codex");
+    let writer = rusqlite::Connection::open(&fixture.paths.database).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let contender = rusqlite::Connection::open(&fixture.paths.database).unwrap();
+    contender.busy_timeout(Duration::ZERO).unwrap();
+    let sqlite = contender.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    let error = tmt_adapters::storage::classify(sqlite, "Begin binding transaction");
+    let line = hook_storage_error_line(DEFER_WRITE, &error);
+    assert_eq!(
+        worker_storage_failure(format!("unrelated stderr\n{line}\n").as_bytes()),
+        Some("tmt: hook storage failure deferred-start-transaction begin busy 5 unspent")
+    );
+    let io = StorageError::new(
+        tmt_adapters::storage::StorageErrorCode::Unknown,
+        "private path",
+    )
+    .caused_by(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+    assert_eq!(
+        worker_storage_failure(hook_storage_error_line(SESSION_CLOSE, &io).as_bytes()),
+        Some("tmt: hook storage failure session-start-close - io - unspent")
+    );
+}
+
+#[test]
+fn deferred_ancestry_packet_distinguishes_probe_deadline_and_refusal_classes() {
+    assert_eq!(
+        deferred_ancestry_probe_class(&AncestryError::Unavailable, false),
+        "probe-unavailable"
+    );
+    assert_eq!(
+        deferred_ancestry_probe_class(&AncestryError::Unavailable, true),
+        "probe-deadline"
+    );
+    for class in [
+        "probe-unavailable",
+        "probe-deadline",
+        "probe-error",
+        "missing-membership",
+        "order",
+        "incarnation-mismatch",
+    ] {
+        let line = format!("tmt: hook storage failure deferred-start-ancestry - {class} - -");
+        assert_eq!(worker_storage_failure(line.as_bytes()), Some(line.as_str()));
+    }
+}
+
+#[test]
+fn hook_storage_forwarding_accepts_first_bounded_ascii_record_after_stderr_noise() {
+    let line = "tmt: hook storage failure future-operation - future-class 123 unspent";
+    let mut mixed = vec![b'x'; 2047];
+    mixed.extend_from_slice("é".as_bytes());
+    mixed.extend_from_slice(b"\xff\n");
+    mixed.extend_from_slice(line.as_bytes());
+    mixed.extend_from_slice(b"\ntmt: hook storage failure later-record\n");
+    assert_eq!(worker_storage_failure(&mixed), Some(line));
+
+    let max_length = format!(
+        "{HOOK_STORAGE_PREFIX}{}",
+        "x".repeat(256 - HOOK_STORAGE_PREFIX.len())
+    );
+    assert_eq!(
+        worker_storage_failure(max_length.as_bytes()),
+        Some(max_length.as_str())
+    );
+    let too_long = format!("{max_length}x\n{line}\n");
+    assert_eq!(worker_storage_failure(too_long.as_bytes()), None);
+    let non_ascii = format!("{HOOK_STORAGE_PREFIX}é\n{line}\n");
+    assert_eq!(worker_storage_failure(non_ascii.as_bytes()), None);
+    let control = format!("{HOOK_STORAGE_PREFIX}\t\n{line}\n");
+    assert_eq!(worker_storage_failure(control.as_bytes()), None);
+}

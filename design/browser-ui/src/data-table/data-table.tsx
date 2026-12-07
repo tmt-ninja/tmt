@@ -1,11 +1,13 @@
+import { useWindowedRows } from '../windowed-list/use-windowed-rows.js';
 import {
-  Fragment,
-  useLayoutEffect,
-  useRef,
-  useState,
   type CSSProperties,
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
 } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, MoreHorizontal } from 'lucide-react';
 import {
@@ -69,6 +71,9 @@ export interface DataTableColumn<Row> {
   sub?: (row: Row) => ReactNode;
   /** Under 760px: `meta` puts the value on the card's second line, `menu` in the row menu. */
   phone?: 'meta' | 'menu';
+  /** At every width the value is a fact in the row menu, never a grid column: a detail a person
+   * looks up for one row rather than compares down the list (#7113). */
+  menuOnly?: boolean;
   sortable?: boolean;
 }
 
@@ -125,6 +130,9 @@ export interface DataTableProps<Row> {
   empty?: ReactNode;
   error?: ReactNode;
   loadingRows?: number;
+  /** Draw only the rows near the viewport (gui-smooth); `estimate` is a row's height before it is
+   * measured, and `phoneEstimate` a phone card's (under 760px). Ignored with row groups. */
+  windowed?: { estimate: number; phoneEstimate?: number; overscan?: number };
   className?: string;
   style?: CSSProperties;
 }
@@ -210,6 +218,20 @@ function SortIcon({ direction }: { direction?: DataTableSort['direction'] }) {
 }
 
 /**
+ * The grid's columns and the row menu's facts: `menuOnly` columns are facts at every width, and
+ * under 760px the `phone: 'menu'` ones join them, in their declared order.
+ */
+export function tableColumns<Row>(
+  declared: readonly DataTableColumn<Row>[],
+  narrow: boolean,
+): { columns: DataTableColumn<Row>[]; facts: DataTableColumn<Row>[] } {
+  return {
+    columns: declared.filter((column) => !column.menuOnly),
+    facts: declared.filter((column) => column.menuOnly || (narrow && column.phone === 'menu')),
+  };
+}
+
+/**
  * The dense data table (#5821 A6): declared columns with roles and widths, a reserved actions
  * column so hover actions never cover a cell, first-line alignment, sticky header with sort,
  * selection with a bulk bar, loading/empty/error rows, row keyboard, and two-line cards under 760px.
@@ -220,7 +242,7 @@ export function DataTable<Row>({
   rows,
   rowKey,
   rowLabel,
-  columns,
+  columns: declared,
   rowGroup,
   collapsedGroups,
   onGroupToggle,
@@ -242,6 +264,7 @@ export function DataTable<Row>({
   empty,
   error,
   loadingRows = 6,
+  windowed,
   className,
   style,
 }: DataTableProps<Row>) {
@@ -250,11 +273,16 @@ export function DataTable<Row>({
   const [active, setActive] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const selectable = !!onSelectedChange;
-  // A phone card moves `phone: 'menu'` columns into the row menu, so they need one even with no
-  // actions or menu of their own.
-  const menuFacts = narrow && columns.some((column) => column.phone === 'menu');
+  const { columns, facts } = tableColumns(declared, narrow);
+  // Menu facts need a row menu even with no actions or menu of their own.
+  const menuFacts = facts.length > 0;
   const trailing = !!(actions || menu || menuFacts);
-  const slots = actions ? Math.max(0, ...rows.map((row) => actions(row).length)) : 0;
+  // Every row's action count sets the trailing slots: counted when the rows change, not on each
+  // scroll of a windowed table, which draws only a few of them.
+  const slots = useMemo(
+    () => (actions ? Math.max(0, ...rows.map((row) => actions(row).length)) : 0),
+    [rows, actions],
+  );
   const shown =
     state === 'ready'
       ? rows.filter((row) => !rowGroup || !collapsedGroups?.has(rowGroup(row).id))
@@ -267,6 +295,17 @@ export function DataTable<Row>({
       groupCounts.set(id, (groupCounts.get(id) ?? 0) + 1);
     }
   const focusKey = active !== null && keys.includes(active) ? active : (keys[0] ?? null);
+  // A long list draws the rows near the viewport; the focused row stays drawn wherever it is.
+  const windowing = !!windowed && !rowGroup && state === 'ready';
+  const drawn = useWindowedRows({
+    count: windowing ? shown.length : 0,
+    estimate: (narrow ? windowed?.phoneEstimate : undefined) ?? windowed?.estimate ?? 44,
+    overscan: windowed?.overscan,
+    list: body,
+    kept: focusKey === null ? undefined : keys.indexOf(focusKey),
+  });
+  const rowAt = (index: number) =>
+    body.current?.querySelector<HTMLElement>(`[data-table-row][data-index="${index}"]`) ?? null;
   const eligible =
     state === 'ready'
       ? (selectionKeys ?? rows.filter((row) => canSelect?.(row) !== false).map(rowKey))
@@ -325,10 +364,20 @@ export function DataTable<Row>({
   const allState =
     chosen.length === 0 ? false : chosen.length === eligible.length ? true : 'indeterminate';
 
+  // A row a windowed table has not drawn becomes the kept row first, and takes focus once drawn.
+  const pendingFocus = useRef<number>(undefined);
   const focusRow = (index: number) => {
-    const target = body.current?.querySelectorAll<HTMLElement>('[data-table-row]')[index];
-    target?.focus();
+    const target = rowAt(index);
+    if (target) return target.focus();
+    pendingFocus.current = index;
+    setActive(keys[index] ?? null);
   };
+  useLayoutEffect(() => {
+    const index = pendingFocus.current;
+    if (index === undefined) return;
+    pendingFocus.current = undefined;
+    rowAt(index)?.focus();
+  });
   const onRowKey = (event: KeyboardEvent<HTMLDivElement>, row: Row, index: number) => {
     if (event.target !== event.currentTarget) return;
     const key = rowKey(row);
@@ -444,6 +493,7 @@ export function DataTable<Row>({
               type="button"
               variant="ghost"
               size="sm"
+              className="tmt-data-table-bulk-clear"
               aria-label="Clear selection"
               onClick={() => setAll(false)}
             >
@@ -514,17 +564,34 @@ export function DataTable<Row>({
                 ? spanRow(empty, 'empty')
                 : state === 'error'
                   ? spanRow(error, 'error')
-                  : rows.map((row, index) => {
+                  : (windowing
+                      ? drawn.parts.map((part, at) =>
+                          part.kind === 'space'
+                            ? {
+                                node: (
+                                  <div
+                                    key={`space-${at}`}
+                                    aria-hidden="true"
+                                    className="tmt-data-table-space"
+                                    style={{ height: part.height }}
+                                  />
+                                ),
+                              }
+                            : { row: shown[part.index]!, index: part.index },
+                        )
+                      : rows.map((row, index) => ({ row, index }))
+                    ).map((entry) => {
+                      if ('node' in entry) return entry.node;
+                      const { row, index } = entry;
                       const key = rowKey(row);
                       const group = rowGroup?.(row);
                       const first =
                         group && (index === 0 || rowGroup?.(rows[index - 1]!).id !== group.id);
-                      const visibleIndex = keys.indexOf(key);
+                      // A windowed table has no groups: a drawn row's index is its place in `keys`.
+                      const visibleIndex = windowing ? index : keys.indexOf(key);
                       const name = rowLabel(row);
                       const rowActions = actions?.(row) ?? [];
-                      const menuColumns = narrow
-                        ? columns.filter((column) => column.phone === 'menu')
-                        : [];
+                      const menuColumns = facts;
                       return (
                         <Fragment key={key}>
                           {first && (
@@ -544,8 +611,10 @@ export function DataTable<Row>({
                           )}
                           {visibleIndex >= 0 && (
                             <div
+                              ref={windowing ? drawn.measure(index) : undefined}
                               role="row"
                               aria-rowindex={rowGroup ? undefined : index + 2}
+                              data-index={visibleIndex}
                               aria-selected={
                                 selectable
                                   ? selected.has(key) && canSelect?.(row) !== false
@@ -658,11 +727,7 @@ export function DataTable<Row>({
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent
                                       align="end"
-                                      returnFocus={() =>
-                                        body.current?.querySelectorAll<HTMLElement>(
-                                          '[data-table-row]',
-                                        )[visibleIndex] ?? null
-                                      }
+                                      returnFocus={() => rowAt(visibleIndex)}
                                     >
                                       {menuColumns.map((column) => (
                                         <DropdownMenuLabel

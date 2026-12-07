@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./registered-doors": "./src/registered-doors.ts"
+  },
   "engines": {
     "node": ">=22.12.0"
   },

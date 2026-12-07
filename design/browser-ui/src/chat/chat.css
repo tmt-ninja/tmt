@@ -28,27 +28,21 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* Only the person's own turn is a bubble: the neutral command surface with the primary text. An
+   agent's turn has no bubble; its text sits on the panel at the panel's full width, like a page. */
 .tmt-chat-bubble[data-side='own'] {
   margin-inline-start: auto;
-  color: var(--tmt-ui-color-on-accent);
-  background: var(--tmt-ui-color-accent-fill);
-}
-.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body a {
-  color: var(--tmt-ui-color-on-accent);
-  text-decoration: underline;
-}
-.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body :focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
-  outline-offset: var(--tmt-ui-rule-width);
-}
-.tmt-chat-bubble-body pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.tmt-chat-bubble[data-side='agent'] {
-  margin-inline-end: auto;
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-command);
+}
+.tmt-chat-bubble[data-side='agent'] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: none;
+  padding-inline: 0;
+  border-radius: 0;
+  color: var(--tmt-ui-color-text);
+  background: none;
 }
 .tmt-chat-bubble-meta,
 .tmt-chat-composer-hint,
@@ -59,15 +53,13 @@
 .tmt-chat-bubble-meta {
   margin-block-end: var(--tmt-ui-space-xs);
 }
-.tmt-chat-bubble-body p {
-  margin: 0;
+/* A body's blocks are the page's block parts, which bring their own type, lists and code; the
+   bubble only spaces them, as a page does. A code box in a message is on the sheet surface. */
+.tmt-chat-bubble-body > * + * {
+  margin-block-start: var(--tmt-ui-space-s);
 }
-.tmt-chat-bubble-body p + p {
-  margin-block-start: var(--tmt-ui-space-xs);
-}
-.tmt-chat-bubble-body :is(ol, ul) {
-  margin: var(--tmt-ui-space-xs) 0;
-  padding-inline-start: var(--tmt-ui-space-l);
+.tmt-chat-bubble-body .tmt-block-code-body {
+  background: var(--tmt-ui-surface-sheet);
 }
 .tmt-chat-bubble-references {
   display: flex;
@@ -188,6 +180,9 @@
 }
 .tmt-chat-composer-editor {
   min-inline-size: 0;
+}
+.tmt-chat-composer-editor .rich-input-field {
+  border-radius: 0;
 }
 /* RichInput keeps its editor and key handling; the combined Chat field supplies its only frame. */
 .tmt-chat-composer-editor > .tmt-rich-input {

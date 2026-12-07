@@ -27,7 +27,7 @@
   width: 16px;
   height: 16px;
   transform: translateY(-50%);
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .quick-switcher-dialog .page-list-search-field {
   margin: 0;
@@ -47,7 +47,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .quick-switcher-filter > .tmt-ui-menu {
   min-width: 0;
@@ -60,7 +60,7 @@
 }
 .quick-switcher-scope {
   flex: none;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
 }
 .quick-switcher-dialog .tmt-listbox-group + .tmt-listbox-group {
@@ -68,7 +68,7 @@
 }
 .quick-switcher-dialog .tmt-listbox-group-label {
   padding: var(--tmt-ui-space-m) var(--tmt-ui-space-m) var(--tmt-ui-space-xs);
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 12px;
   font-weight: 500;
 }
@@ -77,7 +77,7 @@
   flex: none;
 }
 .quick-switcher-rule {
-  border-top: 1px solid var(--c-rule);
+  border-top: 1px solid var(--tmt-ui-surface-rule);
 }
 .quick-switcher-dialog .tmt-listbox-results-list {
   margin-top: var(--tmt-ui-space-l);
@@ -102,7 +102,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .quick-switcher-copy {
   flex: 1;
@@ -120,7 +120,7 @@
   overflow-wrap: anywhere;
   margin-top: var(--tmt-ui-space-xs);
   font-size: 12px;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .quick-switcher-dialog .quick-switcher-waiting {
   flex: none;
@@ -131,14 +131,14 @@
 }
 .quick-switcher-message {
   margin: var(--tmt-ui-space-l) 0 0;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .quick-switcher-shortcuts {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--tmt-ui-space-l);
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 11px;
 }
 .quick-switcher-shortcuts > span {
@@ -148,7 +148,7 @@
 }
 .quick-switcher-dialog kbd {
   padding: 1px 4px;
-  border: 1px solid var(--c-rule);
+  border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   font-size: 10px;
 }

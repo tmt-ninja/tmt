@@ -1482,6 +1482,11 @@ fn error_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> &'stat
     if let Some(refusal) = error.downcast_ref::<tmt_colab::template_catalog::Refusal>() {
         return refusal.code();
     }
+    // A hierarchy or team admission names its own code (COLAB_LINK_REFUSED, COLAB_TEAM_TAKEN),
+    // as the browser's work result does; `reason` is added below.
+    if let Some(refused) = error.downcast_ref::<tmt_colab::work_admission::Refused>() {
+        return refused.code;
+    }
     if error.is::<cli_work::OrderConflict>() {
         return "COLAB_ORDER_CONFLICT";
     }
@@ -1726,6 +1731,18 @@ mod cli_style_allowlist;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_work_admission_refusal_prints_its_own_code() {
+        for code in ["COLAB_TEAM_TAKEN", "COLAB_LINK_REFUSED"] {
+            let error: Box<dyn std::error::Error + Send + Sync> =
+                Box::new(tmt_colab::work_admission::Refused {
+                    code,
+                    message: String::new(),
+                    reason: None,
+                });
+            assert_eq!(error_code(error.as_ref()), code);
+        }
+    }
     #[test]
     fn schema_restart_hint_parses_without_execution() {
         let fault = tmt_colab::store::Fault::OutdatedSchema(4);

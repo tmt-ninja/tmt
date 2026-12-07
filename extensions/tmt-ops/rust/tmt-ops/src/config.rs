@@ -935,6 +935,10 @@ pub const DEFAULT_ASK_LEAD: &str = "List what waits on me: one line each with wh
 
 /// The board's reload interval when nothing sets one.
 pub const DEFAULT_REFRESH: Duration = Duration::from_secs(5);
+/// Lines a built-in terminal keeps for the reader to scroll back through (`[terminal] scrollback`).
+pub const DEFAULT_TERMINAL_SCROLLBACK: usize = 10_000;
+/// The most `[terminal] scrollback` may ask a terminal to keep.
+pub const MAX_TERMINAL_SCROLLBACK: usize = 100_000;
 
 /// Convert whole-unit durations; callers retain their units, ranges and errors.
 pub(crate) fn duration(text: &str, units: &[char]) -> Option<Duration> {
@@ -4354,6 +4358,37 @@ back = "C-b"
                 assert!(error.message.contains(place), "{error}");
             }
         }
+    }
+
+    #[test]
+    fn terminal_scrollback_defaults_to_ten_thousand_lines_and_refuses_bad_values() {
+        let (_scratch, path) = temp("scrollback");
+        let read = |body: &str| {
+            fs::write(&path, body).unwrap();
+            Config::read(path.clone()).unwrap().terminal_scrollback()
+        };
+        assert_eq!(read(""), Ok((10_000, "default:10000".into())));
+        assert_eq!(read("[terminal]\n"), Ok((10_000, "default:10000".into())));
+        for (lines, value) in [("0", 0), ("2500", 2500), ("100000", 100_000)] {
+            assert_eq!(
+                read(&format!("[terminal]\nscrollback = {lines}\n")),
+                Ok((value, "terminal.scrollback".into()))
+            );
+        }
+        for bad in ["-1", "100001", "\"10000\"", "1.5"] {
+            let error = read(&format!("[terminal]\nscrollback = {bad}\n")).unwrap_err();
+            assert!(
+                error.message.contains("from 0 to 100000"),
+                "{bad}: {error:?}"
+            );
+        }
+        let error = read("[terminal]\nhistory = 5\n").unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("`terminal.history` is not a terminal setting")
+        );
+        assert!(read("terminal = 5\n").is_err());
     }
 
     #[test]
