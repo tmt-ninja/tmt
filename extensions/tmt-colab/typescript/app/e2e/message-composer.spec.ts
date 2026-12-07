@@ -74,6 +74,23 @@ for (const width of [1440, 390])
       expect(hit.y).toBeGreaterThanOrEqual(outer.y);
       expect(hit.y + hit.height).toBeLessThanOrEqual(outer.y + outer.height);
       expect(outer.x + outer.width - hit.x - hit.width).toBe(1);
+      if (width === 390) {
+        const contentRight = await input.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return (
+            node.getBoundingClientRect().right -
+            parseFloat(style.borderRightWidth) -
+            parseFloat(style.paddingRight)
+          );
+        });
+        expect(outer.x + outer.width).toBeLessThanOrEqual(contentRight);
+        const roundedEnd = await chip.evaluate((node) => {
+          const { right, top, bottom, height } = node.getBoundingClientRect();
+          const hitsChip = (y: number) => node.contains(document.elementFromPoint(right - 2, y));
+          return [hitsChip(top + 2), hitsChip(top + height / 2), hitsChip(bottom - 2)];
+        });
+        expect(roundedEnd).toEqual([false, true, false]);
+      }
       expect(
         await remove.evaluate((node) => {
           const box = node.getBoundingClientRect();

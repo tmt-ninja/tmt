@@ -2,6 +2,13 @@
 .tmt-ui-chip[data-action-label] {
   border-radius: var(--tmt-ui-radius-pill);
 }
+/* Let the chip flex within the editor's width-limited decorator host. */
+.tmt-rich-input-chip-host:has(> .tmt-ui-chip[data-action-label]) {
+  display: inline-flex;
+}
+.tmt-ui-chip[data-action-label] > .tmt-ui-icon-action {
+  flex: none;
+}
 .tmt-ui-chip > button.tmt-ui-chip-label {
   display: inline-flex;
   align-items: center;
