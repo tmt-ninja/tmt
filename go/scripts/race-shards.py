@@ -21,6 +21,7 @@ PACKAGE_SHARDS = {
 SHARDS = (*PACKAGE_SHARDS[CLI], *PACKAGE_SHARDS[API], *PACKAGE_SHARDS[STORAGE], "remainder", "workspace")
 GO_TEST = ["go", "test", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
+GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
 TERMINAL = {"pass", "skip", "fail"}
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/go.yml"
 DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
@@ -77,8 +78,8 @@ def select(inventory, shard, module, weights):
         loads[i] += costs[key]
     return buckets[shards.index(shard)]
 
-def list_tests(packages):
-    listed = subprocess.check_output([*GO_RACE, "-list", ".", *packages], text=True)
+def list_tests(packages, command=GO_RACE):
+    listed = subprocess.check_output([*command, "-list", ".", *packages], text=True)
     tests = set()
     for line in listed.splitlines():
         event = json.loads(line)
@@ -99,8 +100,9 @@ def elapsed_seconds(value):
     return value
 
 
-def record_tests(command, timeout, args):
+def record_tests(command, timeout, args, skip_notes=None):
     runs, finished = set(), {}
+    last_output = {}
     with subprocess.Popen([*command, "-count=1", "-timeout", timeout, *args],
                           stdout=subprocess.PIPE, text=True) as child:
         for line in child.stdout:
@@ -108,9 +110,20 @@ def record_tests(command, timeout, args):
             action, name = event["Action"], event.get("Test")
             if action in ("output", "build-output"):
                 print(event["Output"], end="", flush=True)
-            if not name or "/" in name:
+            if not name:
                 continue
             key = (event["Package"], name)
+            if skip_notes is not None:
+                if action == "output":
+                    note = re.fullmatch(r"\s+[^:\n]+\.go:\d+:\s+([^\r\n]+)\s*", event["Output"])
+                    if note:
+                        last_output[key] = "".join(c for c in note[1] if c.isprintable())[:240]
+                elif action in TERMINAL:
+                    note = last_output.pop(key, "")
+                    if action == "skip":
+                        skip_notes[key] = note
+            if "/" in name:
+                continue
             if action == "run":
                 if key in runs:
                     raise ValueError(f"test started more than once: {key}")
@@ -221,7 +234,10 @@ def record_ordinary(kind, output):
 
 
 def read_receipt(directory, artifact, filename):
-    return json.loads((directory / artifact / filename).read_text())
+    try:
+        return json.loads((directory / artifact / filename).read_text())
+    except FileNotFoundError as error:
+        raise ValueError(f"Missing race receipt {artifact}/{filename}; check the job that uploads {artifact}.") from error
 
 
 def receive(record, label, expected, context, module):
@@ -241,7 +257,7 @@ def receive(record, label, expected, context, module):
     return results
 
 
-def verify(directory):
+def verify_standalone(directory):
     budget_pattern()
     manifest = {
         shard: read_receipt(directory, f"go-race-{shard}", f"race-{shard}.json")
@@ -267,34 +283,130 @@ def verify(directory):
         exact(expected, assigned, f"{shard} assignment")
         results = receive(record, shard, expected, context, module)
         union.update(results)
-        failed |= record.get("exitCode", 0) != 0 or "fail" in results.values()
+        failed |= record["exitCode"] != 0 or "fail" in results.values()
         report(f"Race {shard}: {len(expected)} identities, "
                f"{sum(s == 'skip' for s in results.values())} skipped, "
                f"{sum(s == 'fail' for s in results.values())} failed.")
     exact(inventory, set(union), "race shard union")
-    skips = {key for key, state in union.items() if state == "skip"}
     report(f"Exact race union: {len(union)} identities, {sum(s == 'pass' for s in union.values())} passed, "
-           f"{len(skips)} runtime skips, {sum(s == 'fail' for s in union.values())} failed.")
+           f"{sum(s == 'skip' for s in union.values())} runtime skips, {sum(s == 'fail' for s in union.values())} failed.")
+    return inventory, module, context, union, failed
 
-    workspace = select(inventory, "workspace", module, weights)
+
+def verify_ordinary(directory, inventory, module, context, union):
+    workspace = select(inventory, "workspace", module, {})
     ordinary = {}
+    failed = False
     for kind, expected in (("ordinary", inventory - workspace), ("ordinary-workspace", workspace)):
         record = read_receipt(directory, "go-race-ordinary", f"{kind}.json")
         results = receive(record, kind, expected, context, module)
         ordinary.update(results)
         failed |= record["exitCode"] != 0 or "fail" in results.values()
     ordinary_skips = {key for key, state in ordinary.items() if state == "skip"}
+    skips = {key for key, state in union.items() if state == "skip"}
     if skips != ordinary_skips:
         for package, name in sorted(skips ^ ordinary_skips):
             report(f"Skip mismatch: {package} {name}: ordinary={ordinary[package, name]}, race={union[package, name]}")
         raise ValueError("race and ordinary Ubuntu runtime skips differ")
     report(f"Race and ordinary Ubuntu runs have the same {len(skips)} runtime skips.")
+    return failed
+
+
+def record_nativecompat(directory, output):
+    _, module, _, standalone, failed = verify_standalone(directory)
+    if failed:
+        raise ValueError("Cannot derive nativecompat selection from failed standalone race shards")
+    skipped = {key for key, state in standalone.items() if state == "skip"}
+    start = time.monotonic()
+    merged_packages = set(subprocess.check_output(
+        ["go", "list", "-race", "-tags", "nativecompat", "./..."], text=True
+    ).splitlines())
+    if not merged_packages:
+        raise ValueError("Empty nativecompat package inventory")
+    packages = sorted({package for package, _ in skipped} & merged_packages)
+    inventory = list_tests(packages, GO_NATIVE_RACE) if packages else set()
+    selected = skipped & inventory
+    report(f"Nativecompat race discovery: {time.monotonic() - start:.2f}s.")
+
+    start = time.monotonic()
+    status, started, finished, skip_notes = 0, set(), {}, {}
+    for package in sorted({package for package, _ in selected}):
+        names = sorted(name for owner, name in selected if owner == package)
+        pattern = "^(" + "|".join(map(re.escape, names)) + ")$"
+        exit_code, runs, results = record_tests(
+            GO_NATIVE_RACE, "25m", ["-run", pattern, package], skip_notes
+        )
+        if started & runs or finished.keys() & results.keys():
+            raise ValueError(f"Overlapping nativecompat test executions for {package}")
+        status = status or exit_code
+        started.update(runs)
+        finished.update(results)
+    report(f"Nativecompat race commands: {time.monotonic() - start:.2f}s.")
+    write_receipt(output, module, status, started, finished,
+                  requested=sorted(skipped), inventory=sorted(inventory),
+                  absent=sorted(skipped - inventory),
+                  skipNotes=sorted((*key, note) for key, note in skip_notes.items()))
+    if status == 0:
+        exact(selected, started, "nativecompat starts")
+        exact(selected, set(finished), "nativecompat results")
+    return status
+
+
+def identities(rows, label):
+    if any(not isinstance(row, list) or len(row) != 2 or not all(isinstance(value, str) for value in row)
+           for row in rows):
+        raise ValueError(f"Malformed identity in {label}")
+    unique = {tuple(row) for row in rows}
+    if len(unique) != len(rows):
+        raise ValueError(f"Duplicate identity in {label}")
+    return unique
+
+
+def verify_nativecompat(directory, module, context, standalone):
+    record = read_receipt(directory, "go-race-nativecompat", "race-nativecompat.json")
+    skipped = {key for key, state in standalone.items() if state == "skip"}
+    exact(skipped, identities(record["requested"], "nativecompat request"), "nativecompat request")
+    inventory = identities(record["inventory"], "nativecompat discovery")
+    packages = {package for package, _ in skipped}
+    if any(package not in packages or not name.isidentifier() for package, name in inventory):
+        raise ValueError("Nativecompat discovery contains an invalid or unrelated test")
+    absent = skipped - inventory
+    exact(absent, identities(record["absent"], "nativecompat absent"), "nativecompat absent")
+    results = receive(record, "nativecompat race", skipped & inventory, context, module)
+    for package, name in sorted(absent):
+        report(f"Absent under the nativecompat build: {package} {name}")
+    skipped_in_nativecompat = {key for key, state in results.items() if state == "skip"}
+    notes = {}
+    for package, name, note in record["skipNotes"]:
+        key = (package, name)
+        if key in notes or (package, name.split("/", 1)[0]) not in results or not isinstance(note, str):
+            raise ValueError("Invalid nativecompat skip evidence")
+        notes[key] = note
+    exact(skipped_in_nativecompat, {key for key in notes if "/" not in key[1]}, "nativecompat top-level skips")
+    for (package, name), note in sorted(notes.items()):
+        report(f"Still skipped under nativecompat: {package} {name}: {note or 'no reason in test output'}")
+    report(f"Nativecompat race complement: {len(skipped)} requested, {len(absent)} absent, "
+           f"{sum(state == 'pass' for state in results.values())} top-level passes, "
+           f"{len(skipped_in_nativecompat)} top-level skips, {sum('/' in key[1] for key in notes)} subtest skips, "
+           f"{sum(state == 'fail' for state in results.values())} failed.")
+    return record["exitCode"] != 0 or "fail" in results.values()
+
+
+def verify(directory):
+    inventory, module, context, union, failed = verify_standalone(directory)
+    failed |= verify_ordinary(directory, inventory, module, context, union)
+    failed |= verify_nativecompat(directory, module, context, union)
     return int(failed)
 
 
 if __name__ == "__main__":
     try:
-        operation, path = sys.argv[1:]
+        operation, path, *extra = sys.argv[1:]
+        if operation == "nativecompat":
+            output, = extra
+            sys.exit(record_nativecompat(Path(path), Path(output)))
+        if extra:
+            raise ValueError(f"unexpected arguments for {operation}")
         if operation == "verify":
             sys.exit(verify(Path(path)))
         if operation in ("ordinary", "ordinary-workspace"):
