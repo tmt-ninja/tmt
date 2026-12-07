@@ -571,6 +571,10 @@ type bindingEntry struct {
 	// created reports that this bind created the identity (native
 	// bound.created), as opposed to resolving an existing one.
 	created bool
+	// identityCreated is native BindResult.created for the outcome hint:
+	// this bind inserted the identity row (reserveBinding), not only got
+	// past the preflight.
+	identityCreated bool
 }
 
 func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {

@@ -183,7 +183,7 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 		_, failure := b.recheckGuardedTmux(ctx, frozen, expect)
 		return failure
 	})
-	result.created = created && failure == nil
+	result.identityCreated = created && failure == nil
 	return result, false, true, failure
 }
 

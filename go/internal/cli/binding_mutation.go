@@ -269,7 +269,7 @@ func bindingSuccess(entry bindingEntry) bindingReport {
 		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), completion.document(), warnings}
 	}
 	var created *core.Identity
-	if entry.created {
+	if entry.identityCreated {
 		created = entry.identity
 	}
 	return bindingReport{
@@ -482,7 +482,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
 		PaneIncarnation: pane.Incarnation,
 	}
-	identity, reservation, created, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, identityCreated, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
@@ -499,7 +499,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 	}
 	entry, failure = b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
-	entry.created = created && failure == nil
+	entry.identityCreated = identityCreated && failure == nil
 	return entry, failure
 }
 
