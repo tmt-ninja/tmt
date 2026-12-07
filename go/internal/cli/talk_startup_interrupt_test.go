@@ -163,6 +163,37 @@ func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {
 	defer cancel()
 	world := t.TempDir()
 	root := seedTalkInterruptStore(t, ctx, world)
+	args := []string{"talk", "worker", "private startup fixture", "--identity", "lead", "--json"}
+	if detach {
+		args = append(args, "--detach")
+	} else {
+		args = append(args, "--delay", "30s")
+	}
+	exit, stdout, stderr := interruptDuringRequestOpen(t, ctx, world, root, binary, args, !detach)
+	if detach {
+		assertDefaultStartupSIGINT(t, exit, stdout, stderr)
+	} else {
+		const interrupted = `{"error":{"code":"INTERRUPTED","message":"Interrupted before sending; no message was sent.","suggestion":"It is safe to run the command again when ready."}}` + "\n"
+		if exit.ExitCode() != 1 || stdout != interrupted || stderr != "" {
+			t.Fatalf("foreground child = %v, stdout %q, stderr %q, want INTERRUPTED", exit, stdout, stderr)
+		}
+	}
+	assertTalkInterruptRows(t, root, 0)
+}
+
+func assertDefaultStartupSIGINT(t *testing.T, exit *exec.ExitError, stdout, stderr string) {
+	t.Helper()
+	if exit.ProcessState.String() != "signal: interrupt" || stdout != "" || stderr != "" {
+		t.Fatalf("child = %v, stdout %q, stderr %q, want default SIGINT termination", exit, stdout, stderr)
+	}
+}
+
+func interruptDuringRequestOpen(t *testing.T, ctx context.Context, world string, root home.Root,
+	binary string, args []string, releaseBeforeExit bool,
+) (*exec.ExitError, string, string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	db, err := sql.Open("sqlite", root.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -199,12 +230,6 @@ func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {
 		released = true
 	}
 
-	args := []string{"talk", "worker", "private startup fixture", "--identity", "lead", "--json"}
-	if detach {
-		args = append(args, "--detach")
-	} else {
-		args = append(args, "--delay", "30s")
-	}
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = world
 	nativeHome := root.Dir
@@ -230,7 +255,7 @@ func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {
 
 	// The exact child has opened the private database while the WAL change
 	// is still fenced. Send SIGINT before releasing the fence.
-	if err := waitForTalkOpenDescriptor(ctx, cmd.Process.Pid, root.Database, done); err != nil {
+	if err := waitForRequestOpenDescriptor(ctx, cmd.Process.Pid, root.Database, done); err != nil {
 		cancel()
 		<-done
 		t.Fatalf("could not establish storage-open barrier: %v (stdout %q, stderr %q)", err, &stdout, &stderr)
@@ -238,7 +263,7 @@ func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	if !detach {
+	if releaseBeforeExit {
 		release()
 	}
 	<-done
@@ -246,21 +271,13 @@ func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {
 	if !errors.As(waitErr, &exit) || ctx.Err() != nil {
 		t.Fatalf("expected child exit before the fixture deadline: %v (stdout %q, stderr %q)", waitErr, &stdout, &stderr)
 	}
-	if detach {
-		if exit.ProcessState.String() != "signal: interrupt" || stdout.Len() != 0 || stderr.Len() != 0 {
-			t.Fatalf("detached child = %v, stdout %q, stderr %q, want default SIGINT termination", waitErr, &stdout, &stderr)
-		}
+	if !released {
 		release()
-	} else {
-		const interrupted = `{"error":{"code":"INTERRUPTED","message":"Interrupted before sending; no message was sent.","suggestion":"It is safe to run the command again when ready."}}` + "\n"
-		if exit.ExitCode() != 1 || stdout.String() != interrupted || stderr.Len() != 0 {
-			t.Fatalf("foreground child = %v, stdout %q, stderr %q, want INTERRUPTED", waitErr, &stdout, &stderr)
-		}
 	}
-	assertTalkInterruptRows(t, root, 0)
+	return exit, stdout.String(), stderr.String()
 }
 
-func waitForTalkOpenDescriptor(ctx context.Context, pid int, database string, done <-chan struct{}) error {
+func waitForRequestOpenDescriptor(ctx context.Context, pid int, database string, done <-chan struct{}) error {
 	dir := fmt.Sprintf("/proc/%d/fd", pid)
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
