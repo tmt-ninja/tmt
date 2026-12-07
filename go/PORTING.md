@@ -6083,7 +6083,13 @@ paired row or a port closes it.
   `metadata.rs:5`), so a field written `1.0` or `1e3` reads as an integer;
   Go decodes those fields straight into unsigned integers and refuses the
   document. Decided (lead, 12-07): port it with one shared owner of the
-  number rule and paired rows.
+  number rule (`adapters/jsondocument`) and paired rows. The workspace
+  documents have the pair
+  `TestWorkspaceDocumentsReadNumbersAsJavaScriptDoesLikeNative`; pane
+  metadata has the decoder unit
+  `TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative` and no pair of
+  its own, because it uses the same reader the workspace pair proves on
+  both arms.
 - [ ] Driver address colour (go-5). Native `cli/src/driver_style.rs:7` `token`
   maps a driver descriptor's hue to a style role (magenta review, cyan link,
   amber waiting, green working, neutral dimmed) for human output. No hue to
