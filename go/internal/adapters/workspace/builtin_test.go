@@ -521,3 +521,98 @@ func TestWorkspaceBuiltinMemberFolderUsesProtectedThenNewestCommittedCapture(t *
 	}
 	check("worker", "")
 }
+
+// builtinStoreSteps drives the built-in store as native's tests do: publish a
+// capture of these members, forget one, and read the protected default.
+type builtinStoreSteps struct {
+	t    *testing.T
+	root home.Root
+}
+
+func (s builtinStoreSteps) publish(at uint64, want bool, ids ...string) {
+	s.t.Helper()
+	snapshot := BuiltinSnapshot{CapturedAtMs: at}
+	for _, id := range ids {
+		snapshot.Members = append(snapshot.Members, BuiltinMember{Identity: SnapshotIdentity{
+			ID: id, Name: id, Lifetime: "saved", Binding: "binding-" + id,
+		}})
+	}
+	got, err := publishBuiltinEvent(s.t.Context(), s.root, func(context.Context) (BuiltinSnapshot, error) { return snapshot, nil })
+	if got != want || err != nil {
+		s.t.Fatalf("capture %d of %q published = %v, want %v, error = %v", at, ids, got, want, err)
+	}
+}
+
+func (s builtinStoreSteps) forget(at uint64, want bool, id string) {
+	s.t.Helper()
+	if got, err := ForgetBuiltinMember(s.t.Context(), s.root, core.IdentityID(id), at); got != want || err != nil {
+		s.t.Fatalf("forget %s = %v, want %v, error = %v", id, got, want, err)
+	}
+}
+
+func (s builtinStoreSteps) protected(want ...string) {
+	s.t.Helper()
+	document, err := AcquireBuiltin(s.root, "")
+	if err != nil || !document.entry.Protected {
+		s.t.Fatalf("the default selection is not the protected baseline: %+v, %v", document.entry, err)
+	}
+	var got []string
+	for _, member := range document.snapshot.Members {
+		got = append(got, member.Identity.ID)
+	}
+	if !slices.Equal(got, want) {
+		s.t.Fatalf("protected members = %q, want %q", got, want)
+	}
+}
+
+// Native adapters/src/workspace/tests.rs:638
+// an_explicit_stop_leaves_the_baseline_and_a_new_member_then_advances_it.
+func TestWorkspaceBuiltinExplicitStopLeavesTheBaselineAndANewMemberAdvancesIt(t *testing.T) {
+	dir := t.TempDir()
+	store := builtinStoreSteps{t: t, root: home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}}
+	store.forget(1, false, "a")
+	if _, err := os.Lstat(filepath.Join(dir, "workspace")); !os.IsNotExist(err) {
+		t.Fatalf("a forget with no store created one: %v", err)
+	}
+	store.publish(1, true, "a", "b", "c", "d")
+	// d is stopped on purpose; its supervisor's end is then captured.
+	store.forget(2, true, "d")
+	store.forget(2, false, "d")
+	store.protected("a", "b", "c")
+	store.publish(2, false, "a", "b", "c")
+	// c is stopped and e started: the capture advances the remaining baseline.
+	store.forget(3, true, "c")
+	store.publish(3, true, "a", "b", "e")
+	store.protected("a", "b", "e")
+	// A capture that also lost an unexplained member is a shrink.
+	store.publish(4, true, "a", "e")
+	store.protected("a", "b", "e")
+}
+
+// Native adapters/src/workspace/tests.rs:665
+// a_member_started_after_an_unexplained_end_is_protected_at_once, whole: the
+// steps TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes
+// proves from a legacy file, here from an empty store and through the
+// settling capture, the forget and the logout that follows.
+func TestWorkspaceBuiltinMemberStartedAfterAnUnexplainedEndIsProtectedAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	store := builtinStoreSteps{t: t, root: home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}}
+	store.publish(1, true, "a", "b", "c")
+	// c exits on its own: a shrink that keeps c.
+	store.publish(2, true, "a", "b")
+	store.protected("a", "b", "c")
+	// d starts: the capture merges into the baseline at once.
+	store.publish(3, true, "a", "b", "d")
+	store.protected("a", "b", "c", "d")
+	// The same live set settles: one more shrink record, then nothing to write.
+	store.publish(4, true, "a", "b", "d")
+	store.publish(5, false, "a", "b", "d")
+	store.protected("a", "b", "c", "d")
+	store.forget(6, true, "c")
+	store.protected("a", "b", "d")
+	// Logout afterwards still keeps everyone.
+	store.publish(6, true, "a", "b")
+	store.publish(7, true, "a")
+	store.publish(8, true)
+	store.protected("a", "b", "d")
+}
