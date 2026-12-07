@@ -40,9 +40,11 @@ func TestFocusFromOutsideThePaneMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native})
 	}
+	// The outcome quotes stdout (%q): the document's own quotes are escaped
+	// in it.
 	for _, scenario := range []struct{ name, want string }{
-		{"order", `"code":"PANE_NOT_FOUND"`},
-		{"focus", `"focused":{"pane":`},
+		{"order", `\"code\":\"PANE_NOT_FOUND\"`},
+		{"focus", `\"focused\":{\"pane\":`},
 	} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
