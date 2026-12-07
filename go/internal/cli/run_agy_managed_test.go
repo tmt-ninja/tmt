@@ -4223,7 +4223,9 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		t.Fatalf("%s reply capture = %q, %q, %v, %v", route, bound, prompt, recordsReply, err)
 	}
 	if route == "send-now refused" {
-		if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: request, Body: "Answered before the final."}); err != nil {
+		inbox := core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}
+		receipt := core.EncodeReceipt(request, "44444444-4444-4444-8444-444444444444", inbox)
+		if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: request, Receipt: receipt, Body: "Answered before the final."}); err != nil {
 			t.Fatal(err)
 		}
 	}
