@@ -2230,13 +2230,31 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       any other client must have an absolute tty.
     - second viewer (verifyUnsharedFocus): another client attached to
       either affected session refuses the focus.
-    - Not yet compared with native, listed so none is missed: the claimed
-      server PID must equal the pane's server PID (invokerPane); the
-      client and the target are read again and must be unchanged before
-      the action (checkFocus), the exact client after it (clientAfter);
-      and the action runs inside an if-shell that compares the pane, its
-      PID, the server and its start, the session and the window
-      (runPaneAction).
+    - claimed server PID (invokerPane): the server PID in TMUX must equal
+      the invoking pane's server PID. Native has none for a plain focus:
+      the invoker is built from TMUX and TMUX_PANE alone (`tmux/focus.rs`
+      from_environment :27-44, `focus_command.rs` invoker :39-41) and
+      focus_pane compares no PID. For a swap (`--into`) native checks the
+      same claim (`focus_command.rs` :96-101 caller_pane, `tmux/caller.rs`
+      resolve :105-131), so there it is parity.
+    - re-read before the action (checkFocus): the invoking client and the
+      target's row are read again and must be unchanged. Native has none:
+      `tmux/focus.rs` focus_pane :174-207 reads the target once and the
+      client once (invoker_client :114-169) and acts; a bound target is
+      proved present once before that (`host/driver.rs` focus :346-368).
+    - exact client after the action (clientAfter). Native has none:
+      focus_pane returns the client it read before the switch (:207).
+    - conditional action (runPaneAction): the switch runs inside an
+      if-shell that compares the pane, its PID, the server and its start,
+      the session and the window. Native has none: it issues
+      `switch-client -c <client> -t <pane> ; select-window ; select-pane`
+      unconditionally (:187-203), and a plain `swap-pane` (:366-372).
+    Each of these guards is also paid for in tmux commands, and native's
+    command counts are the contract: by source native issues about six
+    per focus and Go about fourteen. The exact lists per arm are pinned by
+    TestFocusTmuxCommandsAgainstNative (branch go-2/focus-counts) and go
+    to Ben as one question; nothing in `focus.go` changes before he
+    answers.
 
 ## go-3 (cli, output)
 
