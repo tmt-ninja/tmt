@@ -70,6 +70,46 @@ function workAncestor(
   return undefined;
 }
 
+/** A Work page a page's Chat joins (#7314). */
+export interface WorkPageRef {
+  pageId: string;
+  team: string;
+  title: string;
+}
+
+/**
+ * The nearest Work page above `pageId` (#7314), whose Chat a page under it joins; none for a Work
+ * page itself or a page under no team. The list keeps a page's last summary while the owner refolds
+ * it (`rememberPages`), so a page without one was never summarised and names no team or parent.
+ * `known` is a Work page the caller has read itself, such as the page on screen.
+ */
+export function nearestWorkPage(
+  pageId: string,
+  pages: readonly PageSummary[],
+  known?: WorkPageRef,
+): WorkPageRef | undefined {
+  const byId = new Map(
+    pages
+      .filter((page) => !page.archived && page.pageType !== 'shell')
+      .map((page) => [page.id, page]),
+  );
+  const page = byId.get(pageId);
+  if (!page || pageId === known?.pageId) return undefined;
+  if (teamOf(page)) return undefined;
+  const seen = new Set([pageId]);
+  let parent = page.summary?.parent?.page;
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    if (parent === known?.pageId) return known;
+    const above = byId.get(parent);
+    if (!above) return undefined;
+    const team = teamOf(above);
+    if (team) return { pageId: above.id, team, title: above.title };
+    parent = above.summary?.parent?.page;
+  }
+  return undefined;
+}
+
 /** Each assignee's to-dos on one Work page, in page order of first appearance. */
 function assignees(page: PageSummary): TeamMember[] {
   const rows = new Map<string, Extract<TeamMember, { kind: 'assignee' }>>();

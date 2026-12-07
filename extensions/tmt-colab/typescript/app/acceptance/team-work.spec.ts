@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { openPage, run } from './harness/ask.js';
+import { composeChat, openChat, openPage, run, sendChat } from './harness/ask.js';
+import { pageAction } from '../test/page-actions.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
@@ -147,6 +148,64 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
           expect(head.y, 'phone Work head').toBe(bar.y + bar.height);
         }
         await page.screenshot({ path: path.join(captures, `7314-b-tree-${width}-${theme}.png`) });
+      }
+  });
+});
+
+test("a page under a team's Work page talks in that page's Chat, says where, and counts unread once (#7314)", async () => {
+  await withWorld(async (world) => {
+    const captures = process.env.COLAB_7314_CAPTURE_DIR ?? path.join(world.root, 'captures');
+    fs.mkdirSync(captures, { recursive: true });
+    const { lead, subId, noteId } = teamPages(world);
+    const door = await startDoor(world);
+    const agent = await world.startAgent('team-agent', { gated: true });
+    const browser = await pairBrowser(world, 'team-owner', { talk: true });
+    const first = await openPage(door, browser, lead);
+    await expect(first.locator('[data-my-team]')).toBeVisible();
+    const noteUrl = pageAt(first, lead.pageId, noteId);
+    const workUrl = pageAt(first, lead.pageId, subId);
+    await first.close();
+    // The note opens directly in a fresh tab: its Chat finds the nearest Work page above it.
+    const note = await browser.context.newPage();
+    await note.goto(noteUrl);
+    await openChat(note);
+    await expect(note.locator('[data-team-chat]')).toHaveText(
+      "This is gui-4's Chat, on Side panel and Chat. Everyone who can see that page sees it, and each turn says it was said here.",
+    );
+    const composed = await composeChat(note, agent, 'Is the composer note right?');
+    await sendChat(note, composed);
+    await expect.poll(() => agent.received().length).toBe(1);
+    // The agent is told the Work page and where the turn was said.
+    expect(composed.delivered()).toContain('Page: Side panel and Chat');
+    expect(composed.delivered()).toContain(`Said on: page ${noteId}`);
+    for (const theme of ['light', 'dark'] as const) {
+      await note.emulateMedia({ colorScheme: theme });
+      await note.screenshot({ path: path.join(captures, `7314-chat-note-1440-${theme}.png`) });
+    }
+    // The note leaves its Chat for Comments; the Work page opens in another tab before the answer.
+    await (await pageAction(note, 'Comments')).click();
+    await expect(note.getByTestId('chat-panel')).toBeHidden();
+    const work = await browser.context.newPage();
+    await work.goto(workUrl);
+    const chat = (tab: typeof work) =>
+      tab.locator('.tmt-side-rail').getByRole('button', { name: /^Chat(?: · Unread)?$/ });
+    await expect(chat(work)).toHaveAccessibleName('Chat');
+    fs.writeFileSync(`${agent.gate}/${agent.received()[0].requestId}.release`, '');
+    // The answer is unread on the Work page, whose Chat it is, and not on the note as well.
+    await expect(chat(work)).toHaveAccessibleName('Chat · Unread');
+    await expect(chat(note)).toHaveAccessibleName('Chat');
+    // The Work page's own Chat names no team notice and shows where the turn was said.
+    await openChat(work);
+    const panel = work.getByTestId('chat-panel');
+    await expect(panel.locator(`[data-said-on="${noteId}"]`)).toHaveText('Said on Composer notes');
+    await expect(work.locator('[data-team-chat]')).toHaveCount(0);
+    for (const width of [1440, 390])
+      for (const theme of ['light', 'dark'] as const) {
+        await work.setViewportSize({ width, height: 900 });
+        await work.emulateMedia({ colorScheme: theme });
+        await work.screenshot({
+          path: path.join(captures, `7314-chat-work-${width}-${theme}.png`),
+        });
       }
   });
 });

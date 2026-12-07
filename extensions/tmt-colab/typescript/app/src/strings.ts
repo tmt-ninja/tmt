@@ -1406,6 +1406,15 @@ export const text = {
     recent: 'Recent updates',
     noRecent: 'No pages yet.',
   },
+  /** A page under a team's Work page joins that page's one Chat (#7314). */
+  teamChat: {
+    joined: (team: string, page: string) =>
+      `This is ${team}'s Chat, on ${page}. Everyone who can see that page sees it, and each turn says it was said here.`,
+    opening: (team: string) => `Opening ${team}'s Chat…`,
+    stayed: (team: string) =>
+      `${team}'s Work page could not be opened for you, so this Chat stays on this page.`,
+    saidOn: 'Said on',
+  },
   /** The multi-level team tree on Work home and a Work page's My team (#7314). */
   teamWork: {
     view: 'Team',

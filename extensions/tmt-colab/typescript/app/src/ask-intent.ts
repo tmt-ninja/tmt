@@ -41,6 +41,8 @@ export interface AdmittedSelection {
   shortId?: string;
   /** A block page's comment Ask names the to-do it becomes once sent (#6474). */
   todo?: import('./ask-todo.js').AskTodo;
+  /** A Work page's Chat turn said on a page under it (#7314). */
+  from?: import('./thread-records.js').FromPage;
 }
 /** Caller-verified machine/grant snapshot; this primitive creates no authority.
  * Revision and session expiry reference the verified Remote grant; unavailable policy stays null. */
@@ -66,10 +68,14 @@ export interface SignedAsk {
 /** Display and capture use the same framing; callers own mounted URL admission. */
 export function formatAskMessage(
   input: Pick<AdmittedSelection, 'title' | 'url' | 'quote' | 'comment'> &
-    Partial<Pick<AdmittedSelection, 'page' | 'todo'>>,
+    Partial<Pick<AdmittedSelection, 'page' | 'todo' | 'from'>>,
 ) {
   const todo = input.todo && input.page ? todoSection(input.page, input.todo) : '';
-  return `Page: ${input.title}\nLink: ${input.url}\n\nQuote:\n${capped(input.quote, QUOTE_POINTS)}\n\nComment:\n${input.comment}${todo}`;
+  // Said on a page under this Work page (#7314): the agent edits there, not here.
+  const from = input.from
+    ? `\nSaid on: ${input.from.blockId ? `colab://block/${input.from.pageId}/${input.from.blockId}` : `page ${input.from.pageId}`}`
+    : '';
+  return `Page: ${input.title}\nLink: ${input.url}${from}\n\nQuote:\n${capped(input.quote, QUOTE_POINTS)}\n\nComment:\n${input.comment}${todo}`;
 }
 
 /** The most code points of an anchored passage an Ask quotes (#6002); the thread keeps it whole. */

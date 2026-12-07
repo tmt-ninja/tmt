@@ -33,6 +33,7 @@ import {
   type CommentRecord,
   type DiscussionRef,
   type DiscussionScope,
+  type FromPage,
   type QuoteSelector,
   type ThreadAnchor,
   type ThreadView,
@@ -93,7 +94,11 @@ export interface ThreadBinding {
     questionId?: string,
     expectedFormDigest?: string,
   ): Promise<CommentContext>;
-  createChat(body: string, attach?: MessageAttachments): Promise<CommentContext>;
+  createChat(
+    body: string,
+    attach?: MessageAttachments,
+    fromPage?: FromPage,
+  ): Promise<CommentContext>;
   reply(
     thread: DiscussionRef,
     body: string,
@@ -101,6 +106,7 @@ export interface ThreadBinding {
     attach?: MessageAttachments,
     questionId?: string,
     expectedFormDigest?: string,
+    fromPage?: FromPage,
   ): Promise<CommentContext>;
   edit(message: DiscussionRef, revision: string, body: string): Promise<void>;
   deleteComment(message: DiscussionRef, revision: string): Promise<void>;
@@ -284,8 +290,9 @@ export class ThreadStore implements ThreadBinding {
     requireValue(threadId !== this.deviceId);
     return this.#create(body, anchor, threadId, attach, questionId, expectedFormDigest);
   }
-  async createChat(body: string, attach?: MessageAttachments) {
-    return this.#create(body, null, this.deviceId, attach);
+  /** This device's Chat thread; a turn said on a page under a Work page names it (#7314). */
+  async createChat(body: string, attach?: MessageAttachments, fromPage?: FromPage) {
+    return this.#create(body, null, this.deviceId, attach, undefined, undefined, fromPage);
   }
   /** The message record's attachment list and the verified publication records for it.
    * Preparation runs under the discussion lock, so the batch is checked against the
@@ -314,6 +321,7 @@ export class ThreadStore implements ThreadBinding {
     attach?: MessageAttachments,
     questionId?: string,
     expectedFormDigest?: string,
+    fromPage?: FromPage,
   ) {
     const captured = structuredClone(anchor),
       messageId = attach?.messageId ?? crypto.randomUUID();
@@ -352,6 +360,7 @@ export class ThreadStore implements ThreadBinding {
             body,
             sequence: '1',
             ...attached.list,
+            ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
             deleted: false,
           },
         ],
@@ -372,6 +381,7 @@ export class ThreadStore implements ThreadBinding {
     attach?: MessageAttachments,
     questionId?: string,
     expectedFormDigest?: string,
+    fromPage?: FromPage,
   ) {
     const ref = structuredClone(thread),
       messageId = attach?.messageId ?? crypto.randomUUID();
@@ -399,6 +409,7 @@ export class ThreadStore implements ThreadBinding {
             body,
             sequence: nextSequence(view.comments),
             ...attached.list,
+            ...(fromPage ? { fromPage: structuredClone(fromPage) } : {}),
             deleted: false,
           },
         ],
@@ -684,6 +695,8 @@ export function commentForAsk(threads: ThreadView[], context: CommentContext) {
     messageIds: [comment.messageId],
     quote: anchorContext(thread.anchor),
     comment: messageText(comment, anchorContext(thread.anchor), true),
+    // A Work page's Chat turn names the page it was said on to the agent (#7314).
+    ...(comment.fromPage ? { from: structuredClone(comment.fromPage) } : {}),
   };
 }
 
