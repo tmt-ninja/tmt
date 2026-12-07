@@ -3628,9 +3628,34 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   a native pair in `install_guidance_test.go` and `install_herdr_test.go`.
   `TestInstallProviderMatrixMatchesNative` pairs every registered provider
   in human and JSON form (install, its repeat, --force, an unknown provider,
-  a bare install) with the written tree, and proves by stat that the real
-  home's guidance targets stay unchanged. It has run only in hosted CI,
-  not yet green.
+  a bare install, an upper-case provider and an upper-case HERDR) with the
+  written tree, and proves by stat that the real home's guidance targets
+  stay unchanged. Run 47762697614 (poc/go dea4487b03, native-pairs) passes
+  every install pair.
+  Aligned with native on 12-07 (go-4/cli-37-install):
+  - The operand stays as typed (`main.rs` `Invocation::Install`): only the
+    exact word herdr selects the back key, so `install HERDR` is an unknown
+    agent, while a provider and "all" match without case.
+  - The hook launcher (`drivers/pi/user_extension.rs::detect_launcher`) is
+    the first executable `tmt` on PATH, unresolved, else the running
+    executable; an empty PATH is the working directory. Merged build only:
+    the standalone flavor installs beside a native `tmt` and keeps its
+    same-file rule, so it never writes another build into a provider's
+    hooks. The Pi and Herdr pairs compare the launcher as written.
+  - Pi's version is asked of the `pi` a spawn by name would run, and more
+    than 1024 bytes of output fails the check (`drivers/pi.rs::check_version`).
+  - A regular file, or a link to one, at a skill target is published over
+    like native `files.rs::replace_link` (owner decision 2026-12-05). Merged
+    build only: the standalone flavor still refuses it.
+  - The skill installation lock refuses in native's words
+    (`file_lock.rs::exclusive` under `files.rs::lock`).
+    `TestInstallLockRefusalsAndFileLeavesMatchNative` pairs a directory at
+    the lock path, a held lock and both file leaves.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: Go also refuses a skill installation lock file another user
+    owns ("Invalid skill installation lock.", `install/guidance.go`
+    `withSkillInstallLock`); native has no owner check. No paired row: a
+    test cannot create a file of another user.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
   Upgrade is dispatched in full (entry, preview, consent, progress,
   integrations, pane and root cutover, extension plans). Native pairs: the

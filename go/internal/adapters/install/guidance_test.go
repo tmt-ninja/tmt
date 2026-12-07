@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -64,7 +65,7 @@ func TestInstallGuidanceReplacesOnlyCatalogLeaves(t *testing.T) {
 	}
 }
 
-func TestInstallGuidancePreservesExistingBinaryAndBinaryLink(t *testing.T) {
+func TestInstallGuidanceFileLeafFollowsTheFlavor(t *testing.T) {
 	for _, link := range []bool{false, true} {
 		world := t.TempDir()
 		root := home.Root{Dir: filepath.Join(world, "go")}
@@ -85,7 +86,20 @@ func TestInstallGuidancePreservesExistingBinaryAndBinaryLink(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := InstallGuidance(root, target); err == nil || !strings.Contains(err.Error(), "Skill target is a file") {
+		_, err := InstallGuidance(root, target)
+		if flavor.NativeCompatible {
+			// The merged build publishes over the leaf like native replace_link;
+			// a link's destination is never written through.
+			source, linkErr := os.Readlink(leaf)
+			if err != nil || linkErr != nil || filepath.Base(source) != skills.Names()[0] {
+				t.Fatalf("binary link=%v: %v, leaf -> %s (%v)", link, err, source, linkErr)
+			}
+			if body, err := os.ReadFile(binary); link && (err != nil || string(body) != "native fixture") {
+				t.Fatalf("the link's destination changed: %s %v", body, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "Skill target is a file") {
 			t.Fatalf("binary link=%v: %v", link, err)
 		}
 		if body, err := os.ReadFile(leaf); err != nil || string(body) != "native fixture" {
