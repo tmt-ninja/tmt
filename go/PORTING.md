@@ -4531,15 +4531,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     compare documents, final text and refusals. The wire protocol between
     worker and parent is equal by a line-for-line read (the `child` module
     against `extension_upgrade_progress.go`); the screen was not read, a
-    read would close nothing. One open line per state:
-    - [ ] plain frames of one product's successful step sequence;
-    - [ ] ranked blocks for several products;
-    - [ ] a note printed above running blocks;
-    - [ ] settle without a warning, and with one;
-    - [ ] a failure shown on its step;
-    - [ ] an interrupt closing the blocks still running;
-    - [ ] the cursor hidden and restored once (pty);
-    - [ ] short-terminal compaction and shrink (pty).
+    read would close nothing. Why none can be closed by a pair today: the
+    native parent draws the screen only after the Core step has an install
+    report (`native_upgrade_command.rs` :339-349), and that step asks the
+    release host with no source override (`online.rs`); a pair needs the
+    network or a seam in main's Rust. Native's own tests hold no literal
+    frame to compare with either: `presentation_tests` (:927-986) assert
+    bounds (no escape, 4 lines, the width, two substrings) and
+    `screen_tests.rs` positions and counts. One open line per state:
+    - [ ] plain frames of one product's successful step sequence (both
+      sides hold the same bounds, neither the bytes);
+    - [ ] ranked blocks for several products (the worker runs only inside
+      an upgrade that reached the release host);
+    - [ ] a note printed above running blocks (same reason; native tests
+      it through its Screen alone);
+    - [ ] settle without a warning, and with one (the warning comes from
+      a real skills settlement after a real release);
+    - [ ] a failure shown on its step (a failed step needs a release that
+      was selected first);
+    - [ ] an interrupt closing the blocks still running (needs a signal
+      during a networked upgrade);
+    - [ ] the cursor hidden and restored once (pty; needs the pty harness
+      on top of the above);
+    - [ ] short-terminal compaction and shrink (pty; the same).
   - The rename, compaction and integration workers run whenever the upgrade
     has not failed, also when an interrupt arrives during them
     (`native_upgrade_command.rs::finish`); the extension phase reports it.
