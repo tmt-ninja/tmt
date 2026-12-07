@@ -435,6 +435,13 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
+	// Native run_command.rs run_observed (:245) fences the implicit caller
+	// before anything can bind or execute the supplied child.
+	if len(inv.operands) > 0 {
+		if failure := requireIndependentHost(ctx, inv.operands[0]); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	if failure := requireLaunchSettings(root, inv); failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
