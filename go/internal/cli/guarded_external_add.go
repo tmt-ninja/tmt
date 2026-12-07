@@ -159,6 +159,7 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 			selected.orphan = orphan
 		}
 	}
+	selected.markerRead = true
 	existing, occupied, failure := b.guardedOwner(ctx, target.observation, selected)
 	if failure != nil {
 		if failure.Code == "PANE_ALREADY_BOUND" {

@@ -29,6 +29,12 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
+	// markerRead is set by a caller that read the target pane's marker in
+	// the target's own observation and refuses any marker it has no orphan
+	// claim for: then a nil orphan means the pane carries no marker. The
+	// tmux bind and the guarded adds do; the remembered bind and the
+	// built-in run do not.
+	markerRead bool
 	// createdSaved is set when --save created the named identity before the
 	// bind (native create_or_resolve in bind_with_origin).
 	createdSaved       bool
@@ -466,6 +472,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		}
 		selected.orphan = orphan
 	}
+	selected.markerRead = true
 	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
 		case core.BindingActive:
@@ -686,10 +693,10 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	}
 	liveHeld := observedHeld != nil && !b.stalePublisher(ctx, *observedHeld)
 	liveOwn := observedOwn != nil && !b.stalePublisher(ctx, *observedOwn)
-	// Recovering a dead publisher's reservation without a marker is ported
-	// for tmux targets, where the pane's marker is read in the same
-	// observation (selected.orphan is nil exactly when it has none).
-	recovers := target.Server.Host == "tmux"
+	// Recovering a dead publisher's reservation needs a caller that read
+	// the pane's marker with the target (selected.markerRead): then a nil
+	// orphan is native's 'no marker' arm.
+	recovers := selected.markerRead
 	var identity *core.Identity
 	var created bool
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {

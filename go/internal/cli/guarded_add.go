@@ -153,6 +153,8 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 	if _, failure := b.recheckGuardedTmux(ctx, frozen, expect); failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
+	// guardedOwner refuses a fenced marker without a matching orphan claim.
+	selected.markerRead = true
 	existing, occupied, failure := b.guardedOwner(ctx, tmuxDiscoveryCandidate(frozen), selected)
 	if failure != nil {
 		return bindingEntry{}, false, false, failure

@@ -2080,11 +2080,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestReserveRecoversADeadPublishersReservation` pins the five cases on the
   real store; `TestBindRecoversADeadPublishersReservationLikeNative` is the
   nativecompat pair (stale row seeded in each arm's store, `name` in a
-  private tmux pane). Open, owner go-2: tmux targets only. For herdr,
-  external and built-in terminal targets an unexpired dead publisher's
-  reservation without a marker is still refused (RECONCILIATION_FAILED)
-  until it is confirmed that `selected.orphan == nil` means 'no marker on
-  the pane' on those hosts.
+  private tmux pane). The recovery needs a caller that read the pane's
+  marker with the target (`bindingSelection.markerRead`): the tmux bind and
+  the guarded tmux and external adds (guardedOwner refuses a fenced marker
+  without a matching orphan claim). Open, owner go-2: the remembered bind
+  (`hook_remembered_bind.go` bindRememberedPane reads no marker) and the
+  built-in run (`run_pty.go` continues with a marker and a nil orphan) still
+  refuse an unexpired dead publisher's reservation (RECONCILIATION_FAILED).
 - Required caller budget (#4260): native `tmux/mod.rs` REQUIRED_CALLER_TIMEOUT
   and caller_pane_required (:49-66, :401-422) map to
   `tmux.RequiredCallerTimeout`, `Client.DiscoverRequiredCaller` and

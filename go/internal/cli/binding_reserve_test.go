@@ -99,16 +99,16 @@ func TestReserveRefusesAPaneAnotherBindIsPublishing(t *testing.T) {
 // between reserving and publishing: its reservation of the pane (no marker
 // on the pane) and its reservation of the same identity for another pane
 // are finished and the bind proceeds; a live reservation of the identity
-// elsewhere stays Unverified. Hosts other than tmux keep the refusal until
-// their marker reading is confirmed (PORTING).
+// elsewhere stays Unverified. A caller that did not read the pane's marker
+// (the remembered bind, the built-in run) keeps the refusal on any host.
 func TestReserveRecoversADeadPublishersReservation(t *testing.T) {
 	const first, second = "ps-v1:Sun Dec 6 09:42:24 2026", "ps-v1:Mon Dec 7 09:42:24 2026"
-	selection := func(text string) bindingSelection {
+	selection := func(text string, markerRead bool) bindingSelection {
 		name, err := core.ValidateName(text)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return bindingSelection{name: name}
+		return bindingSelection{name: name, markerRead: markerRead}
 	}
 	target := func(host, id, pane string) core.Binding {
 		return core.Binding{ID: core.BindingID(id), PaneID: pane, PanePID: 42,
@@ -118,13 +118,16 @@ func TestReserveRecoversADeadPublishersReservation(t *testing.T) {
 		name, host, bind, pane string
 		publisherDies          bool
 		sameIdentity           bool
+		markerRead             bool
 		code                   string
 	}{
-		{"stale reservation of the pane, no marker", "tmux", "Late", "%1", true, false, ""},
-		{"stale reservation of the identity elsewhere", "tmux", "Anchor", "%2", true, true, ""},
-		{"live reservation of the identity elsewhere", "tmux", "Anchor", "%2", false, true, "RECONCILIATION_FAILED"},
-		{"live reservation of the pane", "tmux", "Late", "%1", false, false, "PANE_ALREADY_BOUND"},
-		{"stale reservation of another host's pane", "herdr", "Late", "%1", true, false, "RECONCILIATION_FAILED"},
+		{"stale reservation of the pane, no marker", "tmux", "Late", "%1", true, false, true, ""},
+		{"stale reservation of the identity elsewhere", "tmux", "Anchor", "%2", true, true, true, ""},
+		{"live reservation of the identity elsewhere", "tmux", "Anchor", "%2", false, true, true, "RECONCILIATION_FAILED"},
+		{"live reservation of the pane", "tmux", "Late", "%1", false, false, true, "PANE_ALREADY_BOUND"},
+		{"stale reservation of a guarded external pane", "herdr", "Late", "%1", true, false, true, ""},
+		{"stale reservation, marker not read (tmux)", "tmux", "Late", "%1", true, false, false, "RECONCILIATION_FAILED"},
+		{"stale reservation, marker not read (external)", "herdr", "Late", "%1", true, false, false, "RECONCILIATION_FAILED"},
 	} {
 		root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 		store, err := storage.Open(t.Context(), root)
@@ -137,7 +140,7 @@ func TestReserveRecoversADeadPublishersReservation(t *testing.T) {
 			process: func(_ context.Context, pid int) (runtime.Observation, error) {
 				return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: start}}, nil
 			}}
-		anchor, _, _, failure := b.reserveBinding(t.Context(), selection("Anchor"), bindingEntry{},
+		anchor, _, _, failure := b.reserveBinding(t.Context(), selection("Anchor", true), bindingEntry{},
 			target(tc.host, "11111111-1111-4111-8111-111111111111", "%1"))
 		if failure != nil {
 			t.Fatalf("%s: first reservation: %+v", tc.name, failure)
@@ -150,7 +153,7 @@ func TestReserveRecoversADeadPublishersReservation(t *testing.T) {
 		if tc.sameIdentity {
 			existing.identity = anchor
 		}
-		_, reserved, _, failure := b.reserveBinding(t.Context(), selection(tc.bind), existing,
+		_, reserved, _, failure := b.reserveBinding(t.Context(), selection(tc.bind, tc.markerRead), existing,
 			target(tc.host, "22222222-2222-4222-8222-222222222222", tc.pane))
 		switch {
 		case tc.code == "" && failure != nil:
