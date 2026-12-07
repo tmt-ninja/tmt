@@ -1,6 +1,7 @@
 """Run one race shard or verify their complete top-level test inventory."""
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -9,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CLI_SHARDS = ("cli-0", "cli-1", "cli-2")
+CLI_SHARDS = ("cli-0", "cli-1", "cli-2", "cli-3")
 SHARDS = (*CLI_SHARDS, "other", "workspace")
 CLI = "./internal/cli"
 GO_RACE = ["go", "test", "-race", "-json"]
@@ -52,6 +53,12 @@ def list_tests(packages):
     return tests
 
 
+def elapsed_seconds(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"invalid Go test elapsed seconds: {value!r}")
+    return value
+
+
 def record_tests(args):
     runs, finished = set(), {}
     with subprocess.Popen([*GO_RACE, "-count=1", "-timeout", "25m", *args],
@@ -71,7 +78,8 @@ def record_tests(args):
             elif action in TERMINAL:
                 if key in finished:
                     raise ValueError(f"test finished more than once: {key}")
-                finished[key] = action
+                # Go omits zero Elapsed values from its JSON stream.
+                finished[key] = (action, elapsed_seconds(event.get("Elapsed", 0)))
         status = child.wait()
     return status, runs, finished
 
@@ -121,7 +129,7 @@ def run(shard, output):
         "inventory": sorted(inventory) if shard == "other" else None,
         "assigned": sorted(expected),
         "started": sorted(runs),
-        "finished": sorted((*key, state) for key, state in finished.items()),
+        "finished": sorted((*key, state, seconds) for key, (state, seconds) in finished.items()),
     }) + "\n")
     if status != 0:
         return status
@@ -155,7 +163,10 @@ def verify(directory, expected_skips=EXPECTED_SKIPS):
             raise ValueError(f"{shard} identified a different CLI package")
         expected = select(inventory, shard, cli_package)
         assigned = set(map(tuple, record["assigned"]))
-        results = {(package, name): status for package, name, status in record["finished"]}
+        results = {}
+        for package, name, status, seconds in record["finished"]:
+            elapsed_seconds(seconds)
+            results[package, name] = status
         started = set(map(tuple, record["started"]))
         if (len(assigned) != len(record["assigned"]) or len(started) != len(record["started"])
                 or len(results) != len(record["finished"])):
