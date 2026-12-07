@@ -480,6 +480,25 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 	return current
 }
 
+func matchesIndependentSession(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
+	mode core.ResumeRuntimeMode,
+) bool {
+	state, selected := current.PriorBinding.Session, current.Selected
+	return state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil && *state.Runtime == runtime &&
+		state.ProviderSessionID != nil && current.PreferredDriver != nil && *current.PreferredDriver == driver &&
+		selected != nil && selected.Driver == driver && selected.Mode == mode && selected.ProviderSession == *state.ProviderSessionID
+}
+
+// A stale terminal SessionEnd for a verified key is native's refused proposal
+// (provider_hook_command.rs:1808-1822), reported through the lifecycle warning.
+func staleIndependentSessionEnd(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
+	mode core.ResumeRuntimeMode, session string,
+) bool {
+	state := current.PriorBinding.Session
+	return state.RuntimeState == "running" && matchesIndependentSession(current, runtime, driver, mode) &&
+		*state.ProviderSessionID != session
+}
+
 // independentTurnover admits an ordinary start after the exact ownerless
 // process ended its previous session, as in the Claude and Codex proposals.
 // The same transaction fences that binding and its remembered selection.
@@ -488,12 +507,9 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
 ) (output.Report, bool) {
 	binding := *current.PriorBinding
-	state, selected := binding.Session, current.Selected
-	if state.LaunchOwner != nil || state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
-		state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
-		state.ProviderSessionID == nil || current.PreferredDriver == nil || *current.PreferredDriver != driver ||
-		selected == nil || selected.Driver != driver || selected.Mode != mode ||
-		selected.ProviderSession != *state.ProviderSessionID {
+	state := binding.Session
+	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
+		!matchesIndependentSession(current, runtime, driver, mode) {
 		return nil, false
 	}
 	next, ok := state.Admit(runtime, &session, core.LaunchTransitionStarted)
@@ -554,6 +570,10 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model); handled {
 				return report
 			}
+		}
+		if !lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionEnded &&
+			staleIndependentSessionEnd(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {

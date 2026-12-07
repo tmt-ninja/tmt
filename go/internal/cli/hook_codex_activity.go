@@ -116,6 +116,10 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 				return report
 			}
 		}
+		if event.Transition == codex.HookEnded &&
+			staleIndependentSessionEnd(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session) {
+			return codexHookReport{}
+		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 			return hookReport{}

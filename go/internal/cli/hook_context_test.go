@@ -114,8 +114,8 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 		ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
 	}}}
 
-	app := application{}
-	callback := func(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, body string) string {
+	app := application{caller: callerSelector{lookup: func(string) (string, bool) { return "", false }}}
+	callback := func(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, body string) (string, string) {
 		t.Helper()
 		var report output.Report
 		switch driver {
@@ -132,13 +132,11 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 			}
 			report = app.independentCodexLifecycle(ctx, root, event)(store, current, probe, runtime, read)
 		}
-		var stdout strings.Builder
-		if report.HumanStream() == output.Stdout {
-			if err := report.Human(&stdout); err != nil {
-				t.Fatal(err)
-			}
+		var stdout, stderr strings.Builder
+		if status := publish(&stdout, &stderr, report, false); status != 0 {
+			t.Fatalf("hook exit = %d, stdout %q stderr %q", status, &stdout, &stderr)
 		}
-		return stdout.String()
+		return stdout.String(), stderr.String()
 	}
 	start := func(session string) string {
 		return fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, session)
@@ -165,7 +163,7 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 			t.Fatalf("refused callback changed the runtime or preferences: %+v (%v)", got, err)
 		}
 	}
-	if text := callback(after, incarnation, start(successor)); text != "" {
+	if text, _ := callback(after, incarnation, start(successor)); text != "" {
 		t.Fatalf("different session emitted context while running: %q", text)
 	}
 	assertUnchanged(after)
@@ -183,13 +181,13 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 		t.Fatalf("end did not keep the live process with an ended session: %+v", endedState)
 	}
 	wrong := core.ProcessIncarnation{PID: incarnation.PID, StartIdentity: "reused-pid"}
-	if text := callback(ended, wrong, start(successor)); text != "" {
+	if text, _ := callback(ended, wrong, start(successor)); text != "" {
 		t.Fatalf("wrong incarnation emitted context: %q", text)
 	}
 	assertUnchanged(ended)
 
-	if text := callback(ended, incarnation, start(successor)); !strings.Contains(text, string(identity.ID)) {
-		t.Fatalf("successor did not receive identity context: %q", text)
+	if text, diagnostic := callback(ended, incarnation, start(successor)); diagnostic != "" || !strings.Contains(text, string(identity.ID)) {
+		t.Fatalf("successor context = %q, diagnostic = %q", text, diagnostic)
 	}
 	next, err := read()
 	if err != nil || next == nil || next.PriorBinding == nil || next.Selected == nil ||
@@ -202,7 +200,20 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 		state.ProviderSessionID == nil || *state.ProviderSessionID != successor {
 		t.Fatalf("successor did not keep the exact ownerless process: %+v", next.PriorBinding)
 	}
-	callback(next, incarnation, end)
+	if text, diagnostic := callback(next, incarnation, end); text != "" ||
+		diagnostic != flavor.Binary+": lifecycle context unavailable; continuing without context.\n" {
+		t.Fatalf("stale SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
+	assertUnchanged(next)
+
+	if text, diagnostic := callback(next, wrong, end); text != "" || diagnostic != "" {
+		t.Fatalf("foreign incarnation SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
+	unmatched := *next
+	unmatched.PreferredDriver = new(core.DriverAgy)
+	if text, diagnostic := callback(&unmatched, incarnation, end); text != "" || diagnostic != "" {
+		t.Fatalf("foreign preference SessionEnd stdout = %q, stderr = %q", text, diagnostic)
+	}
 	assertUnchanged(next)
 }
 
