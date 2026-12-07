@@ -2,7 +2,17 @@
   "skipped": [
     [
       "internal/cli",
-      "TestExtensionExplicitSkillsUsesOwnedPublisher/native_verified_publication",
+      "TestExtensionExplicitSkillsUsesOwnedPublisher/exact/native_verified_publication",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestExtensionExplicitSkillsUsesOwnedPublisher/unmanaged_directory/native_verified_publication",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestExtensionExplicitSkillsUsesOwnedPublisher/unmanaged_link/native_verified_publication",
       "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
     ],
     [
@@ -22,7 +32,22 @@
     ],
     [
       "internal/cli",
-      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/native",
+      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/edited/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/missing/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/occupied/native",
+      "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
+    ],
+    [
+      "internal/cli",
+      "TestGuidanceRefreshWorkerConvertsRecordedFormerSkill/verified/native",
       "requires the explicit native Rust oracle (TMT_GO_PARITY_NATIVE)"
     ],
     [
