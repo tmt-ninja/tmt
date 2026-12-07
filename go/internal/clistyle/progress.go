@@ -57,18 +57,16 @@ var spinner = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"
 // SpinnerTick is the interval between caller-driven spinner frames.
 const SpinnerTick = 80 * time.Millisecond
 
-// Progress renders three observed steps. Its caller owns the clock,
-// terminal admission and an exclusive region during live repaint.
+// Progress is one product's four rows. It knows nothing about the screen:
+// its caller owns the clock and a ProgressRegion owns the live repaint.
 type Progress struct {
 	title string
 	rows  [len(progressLabels)]progressRow
-	live  bool
-	drawn bool
 	frame string
 }
 
-func NewProgress(title string, live bool) *Progress {
-	return &Progress{title: Escape(title), live: live, frame: "⠹"}
+func NewProgress(title string) *Progress {
+	return &Progress{title: Escape(title), frame: "⠹"}
 }
 
 func (p *Progress) SetFrame(frame uint) {
@@ -97,16 +95,14 @@ func (p *Progress) Update(update StepProgress) {
 	p.rows[update.Step] = row
 }
 
+// Write writes the four rows once, with no cursor movement: a still capture.
+// A ProgressRegion owns where rows go and how a later frame replaces them.
 func (p *Progress) Write(out io.Writer, terminal Terminal) error {
 	var b strings.Builder
-	if p.live && p.drawn {
-		b.WriteString("\x1b[4A")
-	}
-	p.render(&b, terminal, p.live)
+	p.render(&b, terminal, false)
 	if err := writeProgress(out, b.String()); err != nil {
 		return err
 	}
-	p.drawn = true
 	return flushProgress(out)
 }
 
@@ -210,7 +206,7 @@ func (r *ProgressRegion) Add(title string) *Progress {
 // block never moves above one already printed in its final form.
 func (r *ProgressRegion) AddRanked(title string, rank int) *Progress {
 	index := len(r.blocks)
-	block := NewProgress(title, false)
+	block := NewProgress(title)
 	r.blocks = append(r.blocks, block)
 	r.ranks = append(r.ranks, rank)
 	r.displayed = append(r.displayed, progressReached{})
@@ -281,15 +277,17 @@ func (r *ProgressRegion) layout() progressLayout {
 
 func (r *ProgressRegion) Write(out io.Writer, terminal Terminal) error {
 	var output strings.Builder
-	switch {
-	case !r.Live:
+	if !r.Live {
 		r.plain(&output, terminal)
-	case r.layout() == progressLayoutBlocks:
-		r.redraw(&output, terminal, false)
-	case r.layout() == progressLayoutRows:
-		r.redraw(&output, terminal, true)
-	default:
-		r.append(&output, terminal)
+	} else {
+		switch r.layout() {
+		case progressLayoutBlocks:
+			r.redraw(&output, terminal, false)
+		case progressLayoutRows:
+			r.redraw(&output, terminal, true)
+		default:
+			r.append(&output, terminal)
+		}
 	}
 	if output.Len() > 0 {
 		if err := writeProgress(out, output.String()); err != nil {

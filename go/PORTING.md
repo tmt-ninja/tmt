@@ -7350,7 +7350,17 @@ both runtimes after receiving sync was added.
   same defect on a short terminal
   (`TestCoreUpgradeProgressFitsAShortTerminal`, seen failing first). Two
   existing tests give the region a height in their setup, since a buffer
-  has none. Not ported: `note()`, which has no production caller on native.
+  has none. `clistyle.Progress.Write` is now a still capture, as native's
+  `Progress::write`; its old live repaint had no caller left and is
+  removed, its test moved to the region. The plain text of a block is
+  written only when it changed, as native `plain()` (:519-541): no
+  TypeScript test and no pure Go test counts repeats of the Core block;
+  the hosted parent tests with frame constants
+  (`extension_upgrade_parent_test.go`) hold region frames and have not run
+  on this head. Go reads the rows of the stream it writes to, native those
+  of the process's terminal (`crossterm::terminal::size`); they differ only
+  when stdout is a terminal other than the controlling one. Not ported:
+  `note()`, which has no production caller on native.
   Open until a run is green; no pair exists for the screen.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
