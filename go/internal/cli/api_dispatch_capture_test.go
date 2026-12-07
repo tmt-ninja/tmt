@@ -94,11 +94,12 @@ func TestTalkReplyCaptureStorageErrorIsNativeStateError(t *testing.T) {
 	recipient := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Member", CanonicalName: "member"}
 	binding := core.Binding{PaneID: "%1"}
 	const id = core.RequestID("req_00000000-0000-4000-8000-000000000009")
-	failure := app.talkReplyCapture(t.Context(), talkPlan{root: root, target: "Member"}, recipient, binding, id)
-	if failure == nil || failure.Code != "REQUEST_STATE_ERROR" || failure.Status != 1 ||
+	captured, failure := app.talkReplyCapture(t.Context(), talkPlan{root: root, target: "Member"}, recipient, binding, id)
+	// The storage branch is only correlated with the request; the target is
+	// the unhooked refusal's (correlation.error), not this one's.
+	if captured || failure == nil || failure.Code != "REQUEST_STATE_ERROR" || failure.Status != 1 ||
 		failure.Message != "Request state failed before transport; no message was sent." ||
-		failure.Request == nil || failure.Request.RequestID != string(id) ||
-		failure.Target == nil || failure.Target.Pane != "%1" || failure.Target.Identity == nil ||
+		failure.Request == nil || failure.Request.RequestID != string(id) || failure.Target != nil ||
 		failure.Suggestion == "" {
 		t.Fatalf("talk capture storage error = %+v", failure)
 	}

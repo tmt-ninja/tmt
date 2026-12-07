@@ -494,8 +494,8 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		// a capturing driver gets the captured frame, whose capture starts
 		// before input; a false start leaves the wake unavailable, untyped.
 		var typed bool
-		frame, typed, err = releasedRequestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
-			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)})
+		frame, typed, err = requestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
+			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}, plan.captured)
 		if err != nil {
 			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1), true
 		}
