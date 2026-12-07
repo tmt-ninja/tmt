@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,7 +29,11 @@ import (
 // terminal Ctrl-Z never freezes a run that still holds the database: after
 // admission the run and its program hold no descriptor on the store, and a
 // suspended run still holds none. Both arms run the same scenario in a
-// private tmux server.
+// private tmux server, under a job-control shell as TypeScript's pane is:
+// without one the run's process group is orphaned and the terminal's
+// SIGTSTP is discarded. Each arm must really stop the run (/proc state T)
+// before its descriptors are read; tmt's own durable state is compared
+// between the arms, never against a constant.
 func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -53,10 +56,6 @@ func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	for _, rt := range runtimes {
 		results[rt.name] = runSuspendedStorageOutcome(t, ctx, rt.executable, rt.rootKey, bin)
 		t.Logf("%s: %s", rt.name, results[rt.name])
-	}
-	const want = "admitted=running suspended=stopped store=released"
-	if results["go"] != want {
-		t.Fatalf("Go run suspended = %q, want %q", results["go"], want)
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("run suspended\nGo:     %s\nnative: %s", results["go"], native)
@@ -84,9 +83,14 @@ func runSuspendedStorageOutcome(t *testing.T, ctx context.Context, executable, r
 		t.Fatal(err)
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "run", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+		// bash -m gives the run its own foreground process group and returns
+		// to the script when the terminal stops it; fg continues it.
+		Command: ports.ProcessSpec{Path: "/bin/bash", Args: []string{"-m", "-c", `
 PATH="$3"; export PATH
 "$1" run Worker "$4/trapper" "$2.p" 2> "$2.err"
+printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2.stop"
+until [ -e "$2.cont" ]; do /bin/sleep 0.05; done
+fg > /dev/null 2>&1
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2.out"
 IFS= read -r keep
 `, "fixture", executable, steps, panePath, world},
@@ -134,28 +138,34 @@ IFS= read -r keep
 		fatal("the admitted run still holds its store: " + processTreeStoreHolders(owner, root))
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-z")
-	suspended := "running"
-	if poll("suspension", 5*time.Second, func() bool { return procState(owner) == "T" }) {
-		suspended = "stopped"
+	// The proof needs a run that is really stopped when its descriptors are
+	// read: wait for the terminal's stop to reach the run process itself.
+	if !poll("suspension", 10*time.Second, func() bool { return procState(owner) == "T" }) {
+		fatal("Ctrl-Z never stopped the run process (state " + procState(owner) + ")")
 	}
-	store := "held"
-	if released() {
-		store = "released"
+	if !poll("shell continuation", 10*time.Second, func() bool { return exists(steps + ".stop") }) {
+		fatal("the job-control shell never resumed after the stop")
 	}
-	// Continue the stopped job (from inside the private server), then let
-	// the program finish.
-	// A run may give its program its own foreground group, so every group
-	// in the run's tree is continued.
-	for _, group := range processTreeGroups(owner) {
-		server.Run("new-window", "-d", "/bin/kill -CONT -- -"+strconv.Itoa(group))
+	if !released() {
+		fatal("the suspended run holds its store: " + processTreeStoreHolders(owner, root))
 	}
+	// tmt's own durable state and the shell's status for the stopped job
+	// are compared between the arms.
+	suspended := strings.SplitN(plainSessionRow(t, ctx, root), "/", 2)[0]
+	stop, _ := os.ReadFile(steps + ".stop")
+	// Let the program finish, then continue the stopped job.
 	if err := os.WriteFile(program+".go", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(steps+".cont", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !poll("run exit", 30*time.Second, func() bool { return exists(steps + ".out") }) {
 		fatal("run never exited after continue")
 	}
-	return "admitted=" + admitted + " suspended=" + suspended + " store=" + store
+	exit, _ := os.ReadFile(steps + ".out")
+	return "admitted=" + admitted + " os=T store=released durable=" + suspended +
+		" stop=" + strings.TrimSpace(string(stop)) + " exit=" + strings.TrimSpace(string(exit))
 }
 
 // processTreeHoldsFile reports whether pid or any descendant holds an open
@@ -234,34 +244,4 @@ func procState(pid int) string {
 		return fields[0]
 	}
 	return ""
-}
-
-func processTreeGroups(pid int) []int {
-	var groups []int
-	pending := []int{pid}
-	for len(pending) > 0 {
-		current := pending[0]
-		pending = pending[1:]
-		if group := procGroup(current); group > 1 && !slices.Contains(groups, group) {
-			groups = append(groups, group)
-		}
-		tasks, _ := os.ReadDir("/proc/" + strconv.Itoa(current) + "/task")
-		for _, task := range tasks {
-			children, _ := os.ReadFile("/proc/" + strconv.Itoa(current) + "/task/" + task.Name() + "/children")
-			for _, field := range strings.Fields(string(children)) {
-				if child, err := strconv.Atoi(field); err == nil {
-					pending = append(pending, child)
-				}
-			}
-		}
-	}
-	return groups
-}
-
-func procGroup(pid int) int {
-	if fields := procStat(pid); len(fields) > 2 {
-		group, _ := strconv.Atoi(fields[2])
-		return group
-	}
-	return 0
 }
