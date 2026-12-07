@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"io"
 	"math"
 	"os"
@@ -370,7 +371,7 @@ func bindingMarker(text string) *core.BindingMarker {
 // read as JavaScript reads them, so "version":1.0 is version 1. Text that is
 // not a JSON document keeps its own refusal below.
 func paneMetadata(text string) map[string]json.RawMessage {
-	if normalized, err := core.NormalizeJSONDocument([]byte(text)); err == nil {
+	if normalized, err := jsondocument.Normalize([]byte(text)); err == nil {
 		return uniqueObject(normalized)
 	}
 	return uniqueObject([]byte(text))

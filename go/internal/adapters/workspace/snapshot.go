@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"strings"
 	"unicode"
 
@@ -207,7 +208,7 @@ func (d *snapshotDecoder) command(value jsontext.Value) SnapshotCommand {
 // number means what JavaScript makes of it, so a whole value written 1.0 or
 // 1e3 reads as that integer and a value outside binary64 reads as null.
 func editableDocument(data []byte, invalid error) ([]byte, error) {
-	normalized, err := core.NormalizeJSONDocument(data)
+	normalized, err := jsondocument.Normalize(data)
 	if err != nil {
 		return nil, invalid
 	}

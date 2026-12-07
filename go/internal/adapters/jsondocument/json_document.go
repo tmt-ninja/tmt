@@ -1,4 +1,4 @@
-package core
+package jsondocument
 
 import (
 	"bytes"
@@ -7,12 +7,12 @@ import (
 	"strconv"
 )
 
-// JSONDocumentNumber is native tmt-adapters json_document.rs normalize_numbers
+// Number is native tmt-adapters json_document.rs normalize_numbers
 // for one number token: tmt's editable JSON documents were once written by
 // JavaScript, so a number means what JSON.parse and JSON.stringify make of it.
 // A whole binary64 value becomes an integer, a value outside binary64 becomes
 // null, and anything else stays a float.
-func JSONDocumentNumber(raw []byte) (jsontext.Token, error) {
+func Number(raw []byte) (jsontext.Token, error) {
 	number, err := strconv.ParseFloat(string(raw), 64)
 	if math.IsInf(number, 0) {
 		return jsontext.Null, nil
@@ -30,13 +30,13 @@ func JSONDocumentNumber(raw []byte) (jsontext.Token, error) {
 	}
 }
 
-// NormalizeJSONDocument is native json_document.rs parse for a document that
+// Normalize is native json_document.rs parse for a document that
 // is decoded afterwards: the same text with every number replaced by
-// JSONDocumentNumber. Member order and duplicate names are kept for the
+// Number. Member order and duplicate names are kept for the
 // decoder that follows to judge. Native applies it to editable documents only
 // (config, workspace snapshots and indexes, pane metadata), never to retained
 // request or response bodies.
-func NormalizeJSONDocument(data []byte) ([]byte, error) {
+func Normalize(data []byte) ([]byte, error) {
 	decoder := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
 	var out bytes.Buffer
 	encoder := jsontext.NewEncoder(&out, jsontext.AllowDuplicateNames(true))
@@ -47,7 +47,7 @@ func NormalizeJSONDocument(data []byte) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			token, err := JSONDocumentNumber(raw)
+			token, err := Number(raw)
 			if err != nil {
 				return nil, err
 			}

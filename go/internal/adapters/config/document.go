@@ -6,9 +6,8 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"slices"
-
-	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 var errObjectRequired = errors.New("configuration value must be a non-null object")
@@ -111,7 +110,7 @@ func (d *Document) MarshalJSONTo(encoder *jsontext.Encoder) error {
 }
 
 // Follow native editable JSON's binary64 normalization (the number rule is
-// core.JSONDocumentNumber, native json_document.rs) without applying it to
+// jsondocument.Number, native json_document.rs) without applying it to
 // other JSON surfaces or to the stored bytes of a read-only config command.
 func writeEditableValue(encoder *jsontext.Encoder, decoder *jsontext.Decoder) error {
 	switch decoder.PeekKind() {
@@ -146,7 +145,7 @@ func writeEditableValue(encoder *jsontext.Encoder, decoder *jsontext.Decoder) er
 		if err != nil {
 			return err
 		}
-		token, err := core.JSONDocumentNumber(raw)
+		token, err := jsondocument.Number(raw)
 		if err != nil {
 			return err
 		}
