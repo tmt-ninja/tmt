@@ -208,7 +208,10 @@ func TestInvalidProviderFileRefusesLaunchMatchesNative(t *testing.T) {
 		}
 	}
 	var mismatches []string
-	for i, args := range [][]string{{"run", "Worker", "claude"}, {"run", "claude"}, {"resume", "Worker"}} {
+	// The built-in host refuses before its supervisor or storage exists
+	// (native tests/pty_host.rs:1794): root keeps only providers.toml.
+	for i, args := range [][]string{{"run", "Worker", "claude"}, {"run", "claude"}, {"resume", "Worker"},
+		{"run", "--host", "pty", "Worker", "claude"}} {
 		goRoot := filepath.Join(scratch, fmt.Sprintf("go-%d", i))
 		prepare(goRoot)
 		t.Setenv(flavor.EnvHome, goRoot)
@@ -261,4 +264,93 @@ func rootEntries(t *testing.T, root string) string {
 		names = append(names, entry.Name())
 	}
 	return strings.Join(names, ",")
+}
+
+// TestLaunchRefusalOrderMatchesNative pins native run_command.rs
+// run_observed's prelude order for run and resume: the configuration loads
+// first (an invalid file refuses as its ConfigError), then a required
+// channel needs experimental.channel, and only then is providers.toml read.
+// Each world holds an invalid providers.toml beside the earlier refusal.
+func TestLaunchRefusalOrderMatchesNative(t *testing.T) {
+	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible {
+		oracle = ""
+	}
+	scratch := t.TempDir()
+	bin := filepath.Join(scratch, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\ntouch \"$0.ran\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"HOME=" + scratch, "PATH=" + bin + ":/usr/bin:/bin", "TMUX_TMPDIR=" + scratch,
+		"XDG_CONFIG_HOME=" + filepath.Join(scratch, "config"),
+		"XDG_DATA_HOME=" + filepath.Join(scratch, "data"), "XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
+		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
+	}
+	for _, entry := range append(slices.Clone(env), "TMT_HOME="+filepath.Join(scratch, "native-unused")) {
+		key, value, _ := strings.Cut(entry, "=")
+		t.Setenv(key, value)
+	}
+	const providers = "[claude]\ncommand = ['secret', 1]\n"
+	rows := []struct {
+		config string
+		args   []string
+		want   string
+	}{
+		{`{"experimental":{"channel":"yes"}}`, []string{"run", "Worker", "claude"}, "config.json"},
+		{`{"experimental":{"channel":"yes"}}`, []string{"resume", "Worker"}, "config.json"},
+		{`{}`, []string{"run", "--channel", "Worker", "claude"}, "Message channels require experimental.channel=true"},
+		{`{}`, []string{"resume", "--channel", "Worker"}, "Message channels require experimental.channel=true"},
+	}
+	prepare := func(root, config string) {
+		t.Helper()
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{"providers.toml": providers, "config.json": config} {
+			if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var mismatches []string
+	for i, row := range rows {
+		goRoot := filepath.Join(scratch, fmt.Sprintf("go-%d", i))
+		prepare(goRoot, row.config)
+		t.Setenv(flavor.EnvHome, goRoot)
+		var stdout, stderr bytes.Buffer
+		app := application{hookFlusherExecutable: filepath.Join(scratch, "unmanaged")}
+		status := app.run(t.Context(), row.args, &stdout, &stderr)
+		got := fmt.Sprintf("status=%d\nstdout=%s\nstderr=%s\nroot=%s", status, stdout.String(),
+			strings.ReplaceAll(stderr.String(), goRoot, "<root>"), rootEntries(t, goRoot))
+		if status != 1 || !strings.Contains(stderr.String(), row.want) || strings.Contains(stderr.String(), "providers.toml") {
+			t.Fatalf("Go %v refused out of native order:\n%s", row.args, got)
+		}
+		if _, err := os.Stat(filepath.Join(bin, "claude.ran")); err == nil {
+			t.Fatalf("Go %v launched the provider", row.args)
+		}
+		if oracle == "" {
+			continue
+		}
+		nativeRoot := filepath.Join(scratch, fmt.Sprintf("native-%d", i))
+		prepare(nativeRoot, row.config)
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: oracle, Args: row.args, Dir: scratch, Env: append(slices.Clone(env), "TMT_HOME="+nativeRoot),
+			Timeout: 8 * time.Second, MaxOut: 64 << 10,
+		})
+		if err != nil {
+			t.Fatalf("native %v: %v", row.args, err)
+		}
+		native := fmt.Sprintf("status=%d\nstdout=%s\nstderr=%s\nroot=%s", result.ExitCode, result.Stdout,
+			strings.ReplaceAll(string(result.Stderr), nativeRoot, "<root>"), rootEntries(t, nativeRoot))
+		if native != got {
+			mismatches = append(mismatches, fmt.Sprintf("%v\nGo:     %q\nnative: %q", row.args, got, native))
+		}
+	}
+	if len(mismatches) > 0 {
+		t.Fatalf("%d launch refusals differ from native:\n%s", len(mismatches), strings.Join(mismatches, "\n"))
+	}
 }

@@ -41,8 +41,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
-	// Native run_observed requires channel opt-in before resolving the launch host.
-	if failure := requireLaunchChannel(root, inv); failure != nil {
+	// Native run_observed loads the settings and requires channel opt-in
+	// before providers.toml and the launch host.
+	if failure := requireLaunchSettings(root, inv); failure != nil {
 		return fail(failure)
 	}
 	providers, failure := readLaunchProviders(root)
