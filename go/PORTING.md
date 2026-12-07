@@ -1670,6 +1670,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   caller without an installation and for a caller whose own payload was
   edited; each answer is an exact document with its hint, equal on both
   arms, and the prefix is unchanged after every answer.
+  The default prefix has one owner, `install.DefaultInstallPrefix`, used by
+  the CLI and by `extensions.uses`, and its home is `invoke.HomeDir`: Rust's
+  `std::env::home_dir` on Unix, which takes an EMPTY `HOME` as unset and
+  reads the account's home (`library/std/src/sys/paths/unix.rs` at 1.97.0).
+  Go took a present but empty `HOME` as the home, so an extension command
+  without `--prefix` used `<working directory>/.local`, install included.
+  `TestHomeDirTreatsAnEmptyHomeAsUnset` holds present, empty and absent.
+  - [ ] Label for the final gap review: every other default below the home
+    goes through `invoke.UserHomeDir`, Go's `os.UserHomeDir`, which FAILS
+    for an empty or unset `HOME` where native's `home_dir` reads the
+    account's home. Go refuses there and writes nothing; the callers that
+    ignore the error only shorten paths for display. The readers of `HOME`
+    itself (binding list, Herdr and Codex settings, workspace restore, the
+    API's terminal directory) are native's direct readers too and refuse a
+    path that is not absolute.
+  - [ ] A static Go build has no user database on macOS, so with an empty
+    or unset `HOME` there the account's home cannot be found and the
+    command fails with native's sentence instead of using it. Under the
+    private test guard the account's home is never read.
   Rerun `native_forms_wire.py` with those binaries and the same main-derived
   `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
   and Orchestration and exited 0, and all 13 form outcomes matched.
