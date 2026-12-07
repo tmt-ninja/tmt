@@ -138,12 +138,6 @@
   color: var(--tmt-ui-color-secondary);
 }
 
-.message-block-citation {
-  display: inline-flex;
-  max-inline-size: 100%;
-  align-items: center;
-  vertical-align: middle;
-}
 /* An outside link is a button that asks the page's link bar (#4083); it reads as the block link. */
 .markdown-body button.markdown-outside-link {
   display: inline;

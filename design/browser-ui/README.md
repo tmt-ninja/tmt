@@ -991,6 +991,8 @@ Callbacks retain the original event; the host admits trusted actions.
 restores editor focus and owns removal. Enter/Space on the remove control belongs
 to that button, not the surrounding editor. Static classes and item/option types live
 in the React-free static entry; checked CSS comes from the generator.
+For a separate action on the label, pass `labelButton` and import
+`@tmt/browser-ui/chips-action.css` alongside the static styles.
 
 Chips have rounded 1px edges, one-line labels and explicit remove controls. The list
 wraps; long names ellipsize without shortening accessible names. Add is disabled

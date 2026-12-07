@@ -69,6 +69,7 @@ const entries: Record<string, string> = {
   './menu-host': 'Browser entry menu',
   './chart': 'Browser entry chart',
   './react': 'Browser entries',
+  './chips-action.css': 'Browser entry chips (separate label action)',
   './ui': 'Components entries',
   './ui.css': 'Components entries',
   './theme': 'theme switch wiring for hosts, not a visual part',

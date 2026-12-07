@@ -181,6 +181,9 @@
 .tmt-chat-composer-editor {
   min-inline-size: 0;
 }
+.tmt-chat-composer-editor .rich-input-field {
+  border-radius: 0;
+}
 /* RichInput keeps its editor and key handling; the combined Chat field supplies its only frame. */
 .tmt-chat-composer-editor > .tmt-rich-input {
   border: 0;

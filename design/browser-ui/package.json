@@ -17,6 +17,7 @@
     "./menu-host": "./src/menu-host.ts",
     "./chart": "./src/chart.ts",
     "./react": "./src/react.ts",
+    "./chips-action.css": "./src/chips-action.css",
     "./ui": "./src/ui/index.ts",
     "./ui.css": "./generated/ui.css",
     "./theme": "./src/theme.ts",
