@@ -11,8 +11,6 @@ import type {
   BrowserChipOption as StaticChipOption,
 } from './static.js';
 
-import './chips-action.css';
-
 /** A chip value. `content` replaces the label text on screen; `label` stays the fallback. */
 export interface BrowserChipItem extends StaticChipItem {
   content?: ReactNode;
@@ -26,7 +24,7 @@ export interface BrowserChipProps {
   label: string;
   /** Shown instead of `label` when given, such as a host's agent mark and name. */
   content?: ReactNode;
-  /** An optional separate action on the label, before the remove control. */
+  /** A separate label action before Remove. Load @tmt/browser-ui/chips-action.css when used. */
   labelButton?: Omit<ComponentPropsWithoutRef<'button'>, 'type' | 'className' | 'children'>;
   removeLabel: string;
   disabled?: boolean;

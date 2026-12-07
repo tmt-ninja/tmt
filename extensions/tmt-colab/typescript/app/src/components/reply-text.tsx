@@ -1,6 +1,7 @@
 import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
 import { useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { BrowserChip } from '@tmt/browser-ui/react';
+import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   projectReplyBlockReferences,
