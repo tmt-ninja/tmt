@@ -1089,6 +1089,7 @@ test('paired guidance reopens once, reloads into the owner app and clears its re
     owner ? route.continue() : route.fulfill({ contentType: 'text/html', body: privateGuidance }),
   );
   await page.goto(mount);
+  await page.waitForURL(new URL('/colab/', page.url()).href);
   await backToList(page);
   await showAllPages(page);
   await page.locator(`[data-page-id="${v.page}"] a`).click();
