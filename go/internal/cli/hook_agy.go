@@ -85,7 +85,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
 	independentActivity := launch == nil && (isPrompt || isTool || isStop)
 	managedStop := launch != nil && isStop && !stop.Interrupted && !activityOnly
-	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity, launch == nil)
+	// A managed callback may come from an approved external pane too; its
+	// launch scope still proves the exact owner downstream.
+	caller, probe, failure := app.observeAgyCaller(ctx, root, independentStart, independentActivity || launch != nil, launch == nil)
 	if failure != nil {
 		if launch != nil && (managedStop || isPrompt) && caller.unobservedTmux &&
 			proveAgyCallbackOwner(ctx, launch.Owner) {
