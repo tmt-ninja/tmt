@@ -49,7 +49,7 @@ func (app application) listenX(ctx context.Context, inv invocation, selected ide
 	}
 	observer, ok := app.requests.(ports.IncomingXObserver)
 	if !ok {
-		return bindingFailure("X_ERROR", "Could not complete the exchange operation.", 1)
+		return exchangeUnavailable()
 	}
 	query := core.XQuery{Identity: identity.ID, Direction: core.XIncoming}
 	if inv.has("room") {
@@ -232,4 +232,9 @@ func (r listenReport) Human(w io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// exchangeUnavailable is native exchange_command.rs unavailable.
+func exchangeUnavailable() *output.Failure {
+	return bindingFailure("X_ERROR", "Could not complete the exchange operation.", 1)
 }

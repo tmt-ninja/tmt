@@ -3,24 +3,21 @@ package cli
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
-	executable, err := os.Executable()
+	// Native workspace_restore_command/builtin.rs execute: core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return workspaceBuiltinStartFailure(err.Error())
-	}
-	if managed, err := install.ReadNativeInstallation(executable); err == nil {
-		executable = managed.Launcher()
 	}
 	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh), folder)
 	var exited *pty.LaunchExited

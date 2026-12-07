@@ -46,7 +46,8 @@ func (app application) prepareHookLaunch(ctx context.Context, root home.Root, bi
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
 ) (ports.ProcessSpec, *hookLaunchIntent, bool, error) {
-	executable, err := os.Executable()
+	// Native run.rs prepare_launch_hooks: core_executable::selected.
+	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return ports.ProcessSpec{}, nil, false, err
 	}

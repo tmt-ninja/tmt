@@ -162,22 +162,25 @@ func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
 		// '!' runs the word after it instead of tmt: Claude started by hand.
 		{tag: "herdr", argv: "! claude", steps: []string{"startup"}},
 	}
-	results := map[string][]string{}
-	for _, rt := range runtimes {
-		results[rt.name] = herdrResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan)
-		for _, line := range results[rt.name] {
-			t.Logf("%s: %s", rt.name, line)
+	// CLI-29b1: the same steps through a driver without conditionalPublish.
+	for _, legacy := range []bool{false, true} {
+		results := map[string][]string{}
+		for _, rt := range runtimes {
+			results[rt.name] = herdrOutcome(t, ctx, rt.executable, rt.rootKey, bin, plan, legacy)
+			for _, line := range results[rt.name] {
+				t.Logf("%s legacy=%t: %s", rt.name, legacy, line)
+			}
 		}
-	}
-	got := strings.Join(results["go"], "\n")
-	// Run 47662122829: on both runtimes the hand-started fake Claude refuses
-	// ('missing exact Digest launch argument') before any SessionStart, so
-	// native's rows are the oracle until the fixture can start unmanaged.
-	if strings.Count(got, "this pane has no identity") != 0 {
-		t.Fatalf("Go remembered Claude start in herdr = %q; want no unbound hint", results["go"])
-	}
-	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
-		t.Fatalf("remembered Claude start in herdr\nGo:     %q\nnative: %q", results["go"], native)
+		got := strings.Join(results["go"], "\n")
+		// Run 47662122829: on both runtimes the hand-started fake Claude refuses
+		// ('missing exact Digest launch argument') before any SessionStart, so
+		// native's rows are the oracle until the fixture can start unmanaged.
+		if strings.Count(got, "this pane has no identity") != 0 {
+			t.Fatalf("Go remembered Claude start in herdr (legacy=%t) = %q; want no unbound hint", legacy, results["go"])
+		}
+		if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
+			t.Fatalf("remembered Claude start in herdr (legacy=%t)\nGo:     %q\nnative: %q", legacy, results["go"], native)
+		}
 	}
 }
 
@@ -194,6 +197,13 @@ type herdrStep struct {
 var herdrOpaque = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,}`)
 
 func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string, plan []herdrStep) []string {
+	t.Helper()
+	return herdrOutcome(t, ctx, executable, rootKey, bin, plan, false)
+}
+
+// herdrOutcome is herdrResumeOutcome, optionally through a driver that does
+// not declare conditionalPublish (legacy).
+func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin string, plan []herdrStep, legacy bool) []string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hw-")
 	if err != nil {
@@ -245,7 +255,12 @@ func herdrResumeOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 	if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`)
+	capabilities := `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`
+	if legacy {
+		capabilities = strings.Replace(capabilities, `,"conditionalPublish":true`, ``, 1)
+		writeFile("legacy", "")
+	}
+	writeFile("capabilities", capabilities)
 	writeFile("marker", "null")
 	installed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", driver, "--yes"},
 		Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 4096})

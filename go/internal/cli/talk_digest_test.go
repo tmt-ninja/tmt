@@ -57,7 +57,7 @@ func TestTalkUnknownTargetReturnsBeforeCallerDiscovery(t *testing.T) {
 		if invalid != nil {
 			t.Fatal(invalid)
 		}
-		report := app.runRequest(t.Context(), root, inv, nil)
+		report := app.runRequest(t.Context(), resolvedRoot(root), inv, nil)
 		failure, ok := report.(*output.Failure)
 		if !ok || failure.Code != "NAME_NOT_FOUND" || failure.Status != 3 {
 			t.Fatalf("unknown target %q: %+v", target, report)

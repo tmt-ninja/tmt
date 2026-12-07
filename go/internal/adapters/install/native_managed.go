@@ -66,6 +66,17 @@ func (i NativeInstallation) Launcher() string {
 	return filepath.Join(i.receipt.Prefix, "bin", flavor.Binary)
 }
 
+// CallbackExecutable is native core_executable::callback_executable: an
+// active managed release's companions call its stable launcher, which
+// follows activation; an unmanaged or uncertain executable keeps its path.
+// The launcher is intentionally not resolved into a release directory.
+func CallbackExecutable(executable string) string {
+	if managed, err := InspectNativeInstallation(executable); err == nil {
+		return managed.Launcher()
+	}
+	return executable
+}
+
 // Prefix returns the exact prefix verified by installation inspection.
 func (i NativeInstallation) Prefix() string { return i.receipt.Prefix }
 

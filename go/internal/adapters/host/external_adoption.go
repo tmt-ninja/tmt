@@ -16,7 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-var ErrExternalAdoptionUnsupported = errors.New("guarded adoption requires a host driver with conditional publication")
+var ErrExternalAdoptionUnsupported = errors.New("guarded adoption requires a host driver with server, snapshot, publish and clear")
 
 // ExternalAdoption pins one admitted driver and its exact pane grammar for
 // the duration of guarded adoption. Each protocol call rechecks file trust.
@@ -53,7 +53,9 @@ func (c *ExternalHookCaller) OpenAdoption() (*ExternalAdoption, error) {
 }
 
 func openExternalAdoption(driver *externalDriver, pane string) (*ExternalAdoption, error) {
-	if driver == nil || !driver.grammar.IsPaneID(pane) || !driver.caps.ConditionalPublish ||
+	// Native never requires conditionalPublish: publish_if only sends the
+	// expected binding to a driver that declares it (session.rs:675).
+	if driver == nil || !driver.grammar.IsPaneID(pane) ||
 		!driver.supports(driverprotocol.OpPublish) || !driver.supports(driverprotocol.OpClear) ||
 		!driver.supports(driverprotocol.OpServer) || !driver.supports(driverprotocol.OpSnapshot) {
 		return nil, ErrExternalAdoptionUnsupported
@@ -124,16 +126,20 @@ func (a *ExternalAdoption) publishReplacing(ctx context.Context, binding core.Bi
 		(orphan == nil) != (pane.Marker == nil) || orphan != nil && *pane.Marker != *orphan {
 		return false, nil
 	}
-	// Conditional publication requires the pane to remain unbound, or to
-	// still carry the exact orphan marker this bind replaces.
-	request := publishRequest(binding, identity, true)
-	if orphan != nil {
+	// Native session.rs publish_if: a conditional driver publishes only while
+	// the pane stays unbound, or still carries the exact orphan marker this
+	// bind replaces, and its Refused answer means not published (:692). A
+	// driver without conditionalPublish publishes unconditionally, and any
+	// refusal is an error.
+	conditional := a.driver.caps.ConditionalPublish
+	request := publishRequest(binding, identity, conditional)
+	if orphan != nil && conditional {
 		expected := string(orphan.BindingID)
 		request.ExpectedBindingID = &expected
 	}
 	err = a.driver.deliver(ctx, driverprotocol.OpPublish, request)
 	var refusal *driverprotocol.DriverError
-	if errors.As(err, &refusal) && refusal.Code == driverprotocol.ErrorRefused {
+	if conditional && errors.As(err, &refusal) && refusal.Code == driverprotocol.ErrorRefused {
 		return false, nil
 	}
 	return err == nil, err
