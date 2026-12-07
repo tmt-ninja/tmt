@@ -2204,6 +2204,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     an absent product (go-4, run 47846592515: parity; native's directory
     is 0755, Go's 0700). `extension upgrade` of an absent product creates
     nothing on either arm.
+  - [ ] Open, read not observed (go-4's note): three more places in
+    `cli/extension_install_entry.go` resolve the root with `adapterRoot`,
+    with no default-root discovery before their first write.
+    `runExtensionInstall` with `--skills` (:85) then creates the root
+    (`EnsureSkillPublicationRoots`); `refreshExtensionSkills` (:232),
+    after a completed install or upgrade, publishes skills under it;
+    `remoteUpgradeHooks` `ResolveRoot` (:45) hands it to the Remote
+    upgrade hooks. Native discovers its paths in the skills helper
+    (`extension_install_command/skills.rs` :19, :166, :206). No row
+    covers the default root awaiting its move for these; none is changed.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
