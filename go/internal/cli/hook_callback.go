@@ -271,11 +271,21 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		app.observeClaudeStop(ctx, root, stop, scope, inv.has("activity-only"))
 		return hookReport{}
 	}
+	// Native provider_hook_command.rs :1538-1552: an approval prompt or a
+	// finished tool is observed as activity, for an activity-only hook too.
+	if activity, decoded := claude.DecodeActivity(body); decoded {
+		var scope *hookCoordinates
+		if ok {
+			scope = &launch
+		}
+		return app.runClaudeActivity(ctx, root, activity, scope)
+	}
 	promptSession := claude.PromptSession(body)
 	prompt := promptSession != ""
 	lifecycle, decoded := claude.DecodeLifecycle(body)
 	// Native observe: a payload no turn, prompt, activity or lifecycle decoder
-	// admits is Err. Activity events stay silent until CLI-29 ports them.
+	// admits is Err. An activity event its decoder does not admit (another
+	// tool's PreToolUse, a subagent's event) stays silent.
 	if !prompt && !decoded && !claude.IsActivityEvent(body) {
 		return app.hookFailed("claude", body, false)
 	}

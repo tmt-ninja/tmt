@@ -15,3 +15,4 @@
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
 ./internal/cli TestConfigShowJSONBytesMatchNative
 ./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover
+./internal/cli TestClaudeActivityEventsStoreFormsLikeNative
