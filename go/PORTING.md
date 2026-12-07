@@ -4491,7 +4491,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and provider roots. The writer opens the destination relative to that
   state directory and excludes recorded former shared targets. The isolated
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
-  namespaces. Handoff: go-1/isolation-wip, hosted verification pending.
+  namespaces. Merged from go-1/isolation-wip; the refusal rows run in the
+  default flavor of the hosted test job.
+  Audit of 12-07/08 (go-4), open until its table is finished:
+  - Hole found: `uninstall` had no fence and planned provider hooks, the
+    Claude mod, the Pi extension, Herdr keys and skills in the isolated
+    flavor too, where a hook counts as TMT's whatever launcher it names.
+    Fixed on go-4/isolated-uninstall: the isolated flavor plans only its own
+    prefix namespace and data root (`TestIsolatedUninstallLeavesNativeIntegrations`,
+    hosted CI only).
+  - `TestIsolatedInstallAndSetupLeaveSharedTargets`: a successful extension
+    install on an explicit prefix, `setup --status` and the per-launch Pi
+    consent change nothing outside the isolated root and that prefix, and
+    the install keeps no skill ledger.
+  - `extension rm` and `upgrade` of an absent product create nothing in the
+    isolated flavor (`TestAbsentExtensionCommandsListWhatTheyCreate`).
+  - Read, no hole: the data root guard (`home.Guard`), tmux user options
+    (all under the flavor's namespace, no hooks set), driver registry,
+    channel records, sockets, leases, hints, allowance store and notes
+    (all under the root), launches (provider arguments only). Outside the
+    root by design: `tick timer install` writes its own launchd or systemd
+    user unit, labelled by the root, after consent; `init` and local
+    `config` write the workspace file in the current directory. Not yet
+    read: `terminal` and the terminal-send request kind, `providers show`,
+    `mcp`, `orch` writers and the api operations one by one.
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
@@ -6743,6 +6766,15 @@ paired row or a port closes it.
   `TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative` and no pair of
   its own, because it uses the same reader the workspace pair proves on
   both arms.
+  The built-in store's periodic stamp (`hook_capture.go` `admitPeriod`,
+  native `capture.rs:118`) decoded the bytes directly and refused 1.0 or
+  1e5; it now reads through the same normaliser, unit
+  `TestBuiltinHookCaptureStampReadsNumbersAsJavaScriptDoes`. Thin: no pair
+  possible, the stamp is read only by the hook worker of a live built-in
+  host member and its result is not reported. The config read side has the
+  probe `TestConfigReadNumberFormsOnBothArms` (whole forms read as the
+  integer, 1e400 and a fraction refused on the Go arm); the row is ticked
+  when that pair is green.
 - [ ] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
   `token` maps a driver descriptor's hue to a style role (magenta review,
   cyan link, amber waiting, green working, neutral or not built in dimmed)
