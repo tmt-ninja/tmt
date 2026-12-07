@@ -7332,6 +7332,36 @@ both runtimes after receiving sync was added.
   managed release.", "The data directory overlaps the managed release.",
   "The data directory changed after planning.", "The selected data
   directory is outside the uninstall scope.".
+- [ ] Labelled divergences in Claude's plain setup (go-4; sweep of
+  `setup/provider_mod.rs`; with Ben as a question, unchanged until he
+  answers). They came with the authorization of provider setup writes
+  (b9f40db48e, "no-write refusal for foreign or linked paths") and are
+  deliberate guards, not unported cases.
+  (1) Something that is not TMT's at `<claude>/skills/tmt-allowance`.
+  Native: `provider_mod::pending` gives Blocked, setup previews "Leaves
+  <target> as it is: it is not TMT's, so the claude mod is not installed."
+  (`setup_command.rs` :51-53), publishes hooks and settings, and warns
+  "Left <target> as it is: it is not TMT's, so the claude mod was not
+  installed" (:273-279); with usage off it says nothing. Go: the plan
+  reads `claudeSetupState` unconditionally (`setup_apply.go`) and fails
+  with "Refusing to change the unowned Claude allowance module: <target>",
+  exit 1, nothing written, also with usage off and for `--remove`
+  (`setup_status_test.go`). Go's GUIDED setup does the native thing in the
+  same state (`guided_setup_apply.go`, "Blocked the claude mod").
+  (2) Any linked component of the setup path refuses ("Refusing linked
+  Claude setup path: <component>"), including a configuration directory
+  that is itself a link, such as a dotfiles-managed `~/.claude` (unit
+  `TestPlainClaudeSetupRefusesALinkedConfigurationDirectory`). Native
+  declines only a linked parent or target of the mod as foreign
+  (`state_for_files`) and a settings file that is a link; a link higher
+  up it follows (by reading, not run).
+  (3) A linked or not-owned entry inside the installed copy is an error
+  ("Refusing linked or unowned Claude allowance entry") where native calls
+  the copy stale and replaces it; a state that changed between plan and
+  apply is an error where native's `apply` acts on the new state.
+  (4) Text: native wraps a mod file write failure as "Could not write
+  skill file <path>: <error>" (`skill_installation/files.rs` :129-138); Go
+  returns the bare error.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
