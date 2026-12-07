@@ -3,10 +3,12 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -165,5 +167,64 @@ func TestWorkspaceCommandRefreshUsesStrictNativeInterval(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Native adapters/src/workspace/tests.rs:443
+// command_contender_skips_and_observes_the_committed_timestamp_next_time: a
+// refresh that meets another refresh inside its capture skips without
+// capturing, and the next one sees the committed timestamp and skips too.
+func TestWorkspaceCommandRefreshContenderSkipsAndThenSeesTheCommittedTimestamp(t *testing.T) {
+	root, socket, _ := namedFixture(t)
+	root.Config = filepath.Join(root.Dir, "config.json")
+	if err := os.WriteFile(root.Config, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, 100_000, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := uint64(100_000)
+	entered, release := make(chan struct{}), make(chan struct{})
+	type outcome struct {
+		published bool
+		err       error
+	}
+	writer := make(chan outcome, 1)
+	go func() {
+		at := now
+		published, err := captureTmuxEvent(t.Context(), root, socket, &at, func(ctx context.Context) (Snapshot, error) {
+			close(entered)
+			select {
+			case <-release:
+				return snapshot, nil
+			case <-ctx.Done():
+				return Snapshot{}, ctx.Err()
+			}
+		})
+		writer <- outcome{published, err}
+	}()
+	select {
+	case <-entered:
+	case result := <-writer:
+		t.Fatalf("the writer ended before its capture: %+v", result)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the writer never reached its capture")
+	}
+	refused := func(context.Context) (Snapshot, error) {
+		t.Error("a refresh that should skip captured")
+		return Snapshot{}, errors.New("unexpected capture")
+	}
+	at := now
+	if published, err := captureTmuxEvent(t.Context(), root, socket, &at, refused); published || err != nil {
+		t.Fatalf("contender during a capture: published=%v err=%v", published, err)
+	}
+	close(release)
+	if result := <-writer; !result.published || result.err != nil {
+		t.Fatalf("writer: %+v", result)
+	}
+	at = now
+	if published, err := captureTmuxEvent(t.Context(), root, socket, &at, refused); published || err != nil {
+		t.Fatalf("refresh at the committed timestamp: published=%v err=%v", published, err)
 	}
 }
