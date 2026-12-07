@@ -156,6 +156,12 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 // the former installation is retargeted, then bin is synced. Only the merged
 // build that can upgrade: the isolated flavor owns one link and no former
 // installation, and the trial build never publishes.
+//
+// finalizeNativeMove requires bin to be a real directory. That cannot fail
+// here for an installation that was fine before: the confirm wrapped below is
+// confirmNativeCurrent, whose reader (checkNativeLauncher) already refuses a
+// prefix whose bin is a link, before the stage and again before the pointer
+// moves. Native follows a linked bin; that older difference is in PORTING.
 func nativePublishLinks(prefix string, confirm func() error) (check, finalize func() error) {
 	check = func() error {
 		if err := confirm(); err != nil {

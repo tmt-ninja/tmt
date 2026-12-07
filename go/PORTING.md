@@ -7273,6 +7273,19 @@ both runtimes after receiving sync was added.
   shapes on a private prefix). Limit: a `tmt` link that names the former
   installation while `lib/tmt` is current is still refused earlier, by the
   installation reader, where native would retarget it.
+  Two outcomes users will see, both native's: an installation with only
+  the `tmt` link gains `tmux-team` at its next upgrade, and a foreign
+  `bin/tmux-team` (a real file or another link, such as an old package's)
+  now refuses the upgrade before anything is activated, where Go used to
+  upgrade and leave it alone.
+  Open, found while checking this (go-2's question): a prefix whose `bin`
+  is itself a link to a directory. Native follows it like any path
+  (`check_links`, `ensure_links`; its rule is that prefix ancestors may be
+  aliases and only managed leaf entries may not). Go's installation reader
+  on the publish path (`checkNativeLauncher`, `native_managed.go`) requires
+  `bin` to be a real directory and answers that the installation is not
+  managed, so such an installation cannot be upgraded by Go at all. Not
+  changed here.
   Same head: the three text files of a CLI release are written 0644
   whatever the archive's mode bits say, as native does (:381-407); both
   sides' later verification only requires the executable bit on
