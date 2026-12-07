@@ -85,6 +85,33 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			}},
 		{name: "hosted executable", detail: "Native archive requires nonempty regular files with safe permissions.",
 			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) { (*entries)[6].mode = 0755 }},
+		// Native artifact_tests.rs duplicate_and_missing_required_entries,
+		// rejects_empty_and_non_executable_required_files and
+		// symlink_path_traversal_and_special_permissions, and decode's entry
+		// and directory bounds (artifact.rs:384, :427).
+		{name: "missing required file", detail: "Native archive is missing required files.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) {
+				*entries = slices.Delete(*entries, 1, 2)
+			}},
+		{name: "empty required file", detail: "Native archive requires nonempty regular files with safe permissions.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) { (*entries)[1].body = "" }},
+		{name: "non-executable command", detail: "Native archive requires nonempty regular files with safe permissions.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) { (*entries)[0].mode = 0644 }},
+		{name: "set-user-ID command", detail: "Native archive requires nonempty regular files with safe permissions.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) { (*entries)[0].mode = 04755 }},
+		{name: "executable metadata", detail: "Native archive requires nonempty regular files with safe permissions.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) { (*entries)[4].mode = 0755 }},
+		{name: "duplicate directory", detail: "Duplicate native archive directory.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) {
+				*entries = append(*entries, (*entries)[8])
+			}},
+		{name: "too many entries", detail: "Native archive has too many entries.",
+			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) {
+				for i := range 2049 {
+					*entries = append(*entries, extensionArchiveTestEntry{
+						name: fmt.Sprintf("dist-hosted/extra-%04d.txt", i), body: "x", mode: 0644})
+				}
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			world := t.TempDir()

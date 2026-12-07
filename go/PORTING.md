@@ -6419,9 +6419,15 @@ paired row or a port closes it.
   - [ ] Install progress screen: `cli/src/native_progress.rs:182` frames are
     covered by Go-only tests (`cli/extension_upgrade_parent_test.go`); only the
     plan is paired (`TestExtensionUpgradePlanMatchesNativeWithoutDiscovery`).
-  - [ ] `adapters/src/native_install/artifact.rs:36`: only archive validation
-    is paired (`TestLocalExtensionArchiveMatchesNativeValidation`); download
-    and checksum paths rest on the install TypeScript rows.
+  - [ ] `adapters/src/native_install/artifact.rs:36`: archive validation is
+    paired (`TestLocalExtensionArchiveMatchesNativeValidation`, 18 rows: the
+    first 11 plus missing, empty and non-executable required files,
+    set-user-ID, executable metadata, duplicate directory and the entry
+    bound). Still without a both-arm row: a truncated archive after the
+    checksum, the compressed (64 MiB) and expanded (128 MiB) bounds, a
+    malformed manifest, a cross-product archive and manifest selection
+    (`select` :136); the download path (`acquire_candidate` :319) rests on
+    the install TypeScript rows.
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);
