@@ -7440,6 +7440,28 @@ both runtimes after receiving sync was added.
   - [ ] OPEN, a later read: the semver parser and ordering in the same Go
     file (`parseExtensionReleaseVersion`, `compareMinimum`, the
     build-metadata order) against the semver crate.
+- [ ] A malformed release manifest refuses with the member's own sentence
+  (go-4; sweep of tmt-adapters `native_install/artifact.rs`), ported.
+  Native reads the manifest as a JSON value (`metadata` :189-225), so a
+  member of another kind is null: "artifacts" that is not an object is
+  "Native archive metadata or target does not match." and "checksums" that
+  is not an object is "Native archive requires a SHA-256 checksum.". Go
+  decoded into a struct and said "Invalid native release manifest." and the
+  metadata sentence. `localNativeArchiveMetadata` reads those members raw.
+  Unit `TestManifestMembersRefuseWithTheirOwnSentenceAsNative`, a row per
+  sentence; two rows added to the hosted pair
+  `TestLocalExtensionArchiveMatchesNativeValidation`, unrun here. Open
+  until a run is green.
+  - LABEL, text only, the code is the same on both sides: a manifest that
+    is not JSON. Native passes serde_json's own error on ("EOF while
+    parsing a value at line 1 column 13"); Go says "Invalid native release
+    manifest.". The pair's "malformed manifest" row compares the refusal
+    and its effects, not the wording.
+  - OPEN, order only, each needs two faults in one archive, not claimed as
+    visible: Go counts a 1025th skill file after the duplicate check and
+    native before; Go validates both trees after both "declared but empty"
+    checks; Go refuses a duplicated asset path while reading where native
+    collects every path first, so a later path that is not text wins there.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
