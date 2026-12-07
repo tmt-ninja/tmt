@@ -3,6 +3,7 @@ package jsondocument
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"io"
 	"math"
 	"strconv"
 )
@@ -73,8 +74,9 @@ func Normalize(data []byte) ([]byte, error) {
 			break
 		}
 	}
-	// Exactly one value: anything after it is not a JSON document.
-	if _, err := decoder.ReadToken(); err == nil {
+	// Exactly one value: only the end of input may follow it. A second value
+	// and malformed trailing text are both not a JSON document.
+	if _, err := decoder.ReadToken(); err != io.EOF {
 		return nil, strconv.ErrSyntax
 	}
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil

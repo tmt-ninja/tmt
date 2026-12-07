@@ -246,6 +246,10 @@ func TestSnapshotReadsNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
 		replace(`"pid":20`, `"pid":2.5e0`),
 		replace(`"width":80`, `"width":-8.0e1`),
 		replace(`"capturedAtMs":1`, `"capturedAtMs":9007199254740993`),
+		// Trailing text after the document is not hidden by the number pass.
+		body + "!",
+		body + " tru",
+		body + "{}",
 	} {
 		if _, err := DecodeSnapshot([]byte(refused)); err == nil {
 			t.Errorf("accepted %s", refused)

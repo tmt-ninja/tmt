@@ -387,6 +387,9 @@ func TestBindingMarkerReadsNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
 		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":10.5`, 1) + `}`,
 		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":-1e1`, 1) + `}`,
 		`{"version":1,"globalIdentity":` + strings.Replace(marker, `"panePid":10`, `"panePid":9007199254740993`, 1) + `}`,
+		// Trailing text after the document is not hidden by the number pass.
+		`{"version":1.0,"globalIdentity":` + marker + `}!`,
+		`{"version":1.0,"globalIdentity":` + marker + `} tru`,
 	} {
 		if got := bindingMarker(input); got != nil {
 			t.Errorf("bindingMarker(%s) = %+v, want none", input, got)

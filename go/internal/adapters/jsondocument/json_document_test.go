@@ -26,7 +26,8 @@ func TestNormalizeFollowsJavaScriptNumbers(t *testing.T) {
 			t.Errorf("Normalize(%s) = %s, %v; want %s", input, got, err, want)
 		}
 	}
-	for _, invalid := range []string{``, `{`, `{"a":1}{"b":2}`, `1 2`, `01`, `{"a":}`, `nul`} {
+	for _, invalid := range []string{``, `{`, `{"a":1}{"b":2}`, `1 2`, `01`, `{"a":}`, `nul`,
+		`{"a":1}!`, `true tru`, `[1]]`, `{"a":1},`, `1.0x`, "{\"a\":1}\x00"} {
 		if got, err := Normalize([]byte(invalid)); err == nil {
 			t.Errorf("Normalize(%q) = %s, want an error", invalid, got)
 		}
