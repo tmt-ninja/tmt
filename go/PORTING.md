@@ -2059,8 +2059,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   requires an unchanged durable state (:298). The helper
   `recipientEndpointFailure` with native's three cases comes with that
   port. Open, owner go-2 (go-1 reviews): `check`'s named-member branch
-  (`check.go` :149-157) calls that helper once native's answer for each
-  not-live case (unreachable, dead, pane gone, socket denied) is traced.
+  (`check.go` :149-157) calls that helper for a failed probe (server
+  unreachable or dead: native takes one scoped snapshot and has no death
+  probe on this path) and answers a confirmed socket denial with
+  TMUX_PERMISSION_DENIED (`binding_error.rs` socket_failure), after the
+  helper exists.
+  Divergence for the final gap review (Ben decides), wording: for that
+  failed probe native's message is the tmux error's own text
+  (`binding_error.rs` endpoint_failure :35-40), Go's is the fixed "Could
+  not verify the recipient's tmux endpoint." in `check` and talk alike;
+  the code, exit status and suggestion match.
   Divergence for the final gap review (Ben decides): native's failed-probe
   arm is probe_death (tmux/mod.rs:640, :653, :675, :835-843), Dead on ESRCH
   for the recorded server PID alone and Unknown otherwise. Go's probe
