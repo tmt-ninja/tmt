@@ -65,8 +65,9 @@ func TestHandResumeMatchesNative(t *testing.T) {
 				}
 				facts, transcript := handResumeCase(t, ctx, launcher, fakes, provider, scenario)
 				want := map[string]string{
-					"A-adopt": "first=observed:old,resume:old,unbound:false refused=resume:old,unbound:true adopted=resume:new,unbound:false",
-					"B-this":  "bind=unbound:false listed=resume:new,unbound:false",
+					"A-adopt": "first=observed:old,resume:old,unbound:false refused=resume:old,unbound:true adopted=resume:new,unbound:false" +
+						" row=state:running,transition:resumed,observed:new,same-process:true,remembered:new,model-kept:true",
+					"B-this": "bind=unbound:false listed=resume:new,unbound:false",
 					// Native ClaudeObservation::propose (drivers/claude.rs:60-110)
 					// and the Codex proposal (drivers/codex.rs:200-242): a
 					// binding with no key admits the start with the event's own
@@ -263,15 +264,32 @@ IFS= read -r keep
 	switch scenario {
 	case "A-adopt":
 		step(first, "", "name", "Hand Reader", "-s", "--json")
-		step(first, start(probeOldSession, "startup"))
-		observed, _, _ := row()
+		// The first start reports a model, which the adoption must keep.
+		step(first, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":"fixture-model"}`, probeOldSession))
+		observed, _, firstPID := row()
 		facts = "first=observed:" + observed + "," + ls(first)
 		step(first, start(probeNewSession, "startup"))
 		facts += " refused=" + ls(first)
 		step(first, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, probeOldSession))
 		step(first, start(probeNewSession, "resume"))
 		facts += " adopted=" + ls(first)
-		row()
+		// The adopted row itself: running and resumed, the successor on the
+		// same process, and the remembered state still holding the model.
+		adopted, _, adoptedPID := row()
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var remembered, driverState sql.NullString
+		if err := db.QueryRowContext(ctx, `SELECT p.provider_session_id, p.driver_state FROM identity_session_preferences p
+ JOIN identities i ON i.id=p.identity_id WHERE i.name='Hand Reader'`).Scan(&remembered, &driverState); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&transcript, "  preferences session=%q driver_state=%q\n", remembered.String, driverState.String)
+		facts += fmt.Sprintf(" row=state:%s,transition:%s,observed:%s,same-process:%t,remembered:%s,model-kept:%t",
+			rowState, rowTransition, adopted, firstPID > 1 && firstPID == adoptedPID, label(&remembered.String),
+			strings.Contains(driverState.String, `"fixture-model"`))
 	case "B-this":
 		// The TypeScript peer names its session and its provider parent.
 		pid := strings.TrimSpace(read(filepath.Join(first, "ready")))
