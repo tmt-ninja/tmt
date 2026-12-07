@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -60,7 +61,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
 	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
-		"move-driver"}
+		"move-driver", "move-unbound", "move-driver-same"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -86,6 +87,13 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// --driver always moves (native parser.rs move_running): with --move
 		// it is the same switch.
 		"move-driver": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
+		// CLI-29b2: native move_binding returns None and run.rs:518-523 binds
+		// through bind_existing_identity. With no current binding
+		// (move_session.rs:114-115) the move is an ordinary resume here.
+		"move-unbound": {"move=0 ", "pane=B resumed=true"},
+		// A same-pane switch (move_session.rs:127-140): check_process, then
+		// the ordinary bind with the handoff; nothing is stopped.
+		"move-driver-same": {"move=0 ", "pane=A", "codex=launched"},
 		// Native host send reads no screen: a talk reaches a fake Claude whose
 		// screen is blank or shows an approval prompt, which answers it.
 		"talk-blank":    {"move=0 ", "pane=A", "replied=true", "codex=none"},
@@ -245,10 +253,16 @@ PATH="$5"; export PATH
 [ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$4.a"; exit 97; }
 /bin/stty -echo || exit
 "$1" run --save Worker claude 2> "$4.a.err"; printf '%s\n' "$?" > "$4.a.tmp" && /bin/mv "$4.a.tmp" "$4.a"
+if [ "$6" = move-unbound ]; then
+  "$1" unbind > /dev/null 2> "$4.unbind.err"; printf '%s\n' "$?" > "$4.unbound.tmp" && /bin/mv "$4.unbound.tmp" "$4.unbound"
+fi
 until [ -e "$4.go-same" ]; do /bin/sleep 0.02; done
-"$1" resume --move -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
+mode=--move
+[ "$6" = move-driver-same ] && mode="--move --driver codex"
+# $mode is split on purpose.
+"$1" resume $mode -- Worker 2> "$4.move.err"; printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
 IFS= read -r keep
-`, "fixture", executable, claudeFake, "", steps, panePath},
+`, "fixture", executable, claudeFake, "", steps, panePath, mode},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -374,10 +388,19 @@ IFS= read -r keep
 		if err := os.WriteFile(filepath.Join(claudeDir, "go-reply"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-	case "same":
+	case "same", "move-driver-same":
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
 		release("same")
+	case "move-unbound":
+		send(paneA.PaneID, "exit")
+		poll("pane A run exit", exists(steps+".a"))
+		poll("pane A unbind", exists(steps+".unbound"))
+		if status, _ := os.ReadFile(steps + ".unbound"); strings.TrimSpace(string(status)) != "0" {
+			stderr, _ := os.ReadFile(steps + ".unbind.err")
+			t.Fatalf("%s unbind in pane A = %s %s", mode, status, stderr)
+		}
+		release("b")
 	case "pane-process", "stale", "foreign":
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
@@ -400,7 +423,7 @@ IFS= read -r keep
 		release("b")
 	}
 	launched := filepath.Join(claudeDir, "ready")
-	switching := mode == "switch" || mode == "move-driver" || mode == "member-switch"
+	switching := mode == "switch" || mode == "move-driver" || mode == "member-switch" || mode == "move-driver-same"
 	if switching {
 		launched = filepath.Join(codexDir, "provider-ready")
 	}
@@ -414,7 +437,9 @@ IFS= read -r keep
 	if exists(launched)() {
 		// The old agent got its TERM: pane A's launcher has exited.
 		poll("pane A launcher exit after the stop", exists(steps+".a"))
-		if switching {
+		if mode == "move-driver-same" {
+			send(paneA.PaneID, "quit")
+		} else if switching {
 			send(paneB.PaneID, "quit")
 		} else {
 			send(paneB.PaneID, "exit")
@@ -433,7 +458,7 @@ IFS= read -r keep
 		}
 		var id string
 		if err := db.QueryRowContext(ctx, `SELECT b.pane_id FROM bindings b JOIN identities i ON i.id = b.identity_id
-			WHERE i.canonical_name = 'worker'`).Scan(&id); err != nil {
+			WHERE i.canonical_name = 'worker'`).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			t.Fatal(err)
 		}
 		_ = db.Close()
