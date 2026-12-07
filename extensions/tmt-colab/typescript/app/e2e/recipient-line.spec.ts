@@ -167,10 +167,12 @@ for (const surface of ['annotation', 'reply', 'chat'])
   test(`${surface}: focus marks the field's edge without changing its size`, async ({ page }) => {
     const input = await mount(page, surface);
     await page.locator('body').click({ position: { x: 2, y: 2 } });
-    // Chat's field is the shared chat composer's frame (#7026).
-    const chat = surface === 'chat';
+    // Chat's field and a reply's are the shared chat composer's frame; a new annotation's card
+    // draws its own.
     const box = page.locator(
-      chat ? '.tmt-chat-composer-field' : '.annotation-compose .rich-input-surface',
+      surface === 'annotation'
+        ? '.annotation-compose .rich-input-surface'
+        : '.tmt-chat-composer-field',
     );
     const resting = await box.evaluate((node) => {
       // Read before the editor's focus-restoration callback can reclaim focus.

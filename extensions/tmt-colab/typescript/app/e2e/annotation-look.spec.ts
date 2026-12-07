@@ -304,48 +304,59 @@ test('number metrics wait for a replacement marker to be styled and laid out', a
   await expect(frame.locator('body')).toHaveAttribute('data-replacements', '1');
 });
 
-/** A thread's replies send with one box on the sheet surface, its toolbar inside it and the round
-    arrow Send at the toolbar's end. */
+/** A thread's replies send with the shared chat composer (#7415): who is asked over one bordered
+    field on the sheet surface, the arrow Send inside it under the text. */
 async function sharedComposer(
   window: Locator,
   frame: { padding: string; rule: string } = { padding: '12px 16px 16px', rule: '1px' },
 ) {
   const compose = window.locator('.annotation-compose');
   await expect(compose).toHaveCount(1);
+  await expect(compose.locator('.tmt-chat-composer')).toHaveCount(1);
   await expect(compose.locator('.rich-input-field')).toHaveCount(1);
   const send = compose.getByRole('button', { name: 'Send', exact: true });
   await expect(send.locator('.lucide-arrow-up')).toHaveCount(1);
   await expect(send).toHaveText('');
   const geometry = await compose.evaluate((node) => {
-    const box = node.querySelector('.rich-input-surface')!;
-    const send = node.querySelector('.message-toolbar-end .tmt-ui-icon-action button')!;
-    const tools = node.querySelector('.message-toolbar-tools')!;
-    const a = box.getBoundingClientRect(),
-      b = tools.getBoundingClientRect(),
-      c = send.getBoundingClientRect();
-    const style = getComputedStyle(box);
+    const field = node.querySelector('.tmt-chat-composer-field')!;
+    const box = field.getBoundingClientRect(),
+      hint = node
+        .querySelector('.tmt-chat-composer-hint .annotation-hint')!
+        .getBoundingClientRect(),
+      text = node.querySelector('.rich-input-field')!.getBoundingClientRect(),
+      send = node.querySelector('.tmt-chat-composer-send')!.getBoundingClientRect();
+    const tools = node.querySelector('.tmt-chat-composer-tools')!.getBoundingClientRect();
+    const style = getComputedStyle(field);
     const composer = getComputedStyle(node.parentElement!);
+    const inset = (side: 'Left' | 'Right') =>
+      parseFloat(style[`padding${side}`]) + parseFloat(style[`border${side}Width`]);
     return {
-      // The toolbar sits 6px in from the box's edges.
-      left: b.left - a.left,
-      right: a.right - c.right,
-      square: c.width - c.height,
+      hintOverField: hint.height > 0 && hint.bottom <= box.top + 1,
+      sendUnderText: send.top >= text.bottom - 1,
+      sendInField: send.right <= box.right && send.bottom <= box.bottom,
+      // The tools and Send start on the field's own padding, at either end of one row.
+      left: tools.left - box.left - inset('Left'),
+      right: box.right - send.right - inset('Right'),
       border: style.borderTopWidth,
       background: style.backgroundColor,
       padding: composer.padding,
       rule: composer.borderTopWidth,
     };
   });
-  expect(Math.abs(geometry.left - 7)).toBeLessThanOrEqual(1);
-  expect(Math.abs(geometry.right - 7)).toBeLessThanOrEqual(1);
-  expect(Math.abs(geometry.square)).toBeLessThanOrEqual(1);
-  expect(geometry).toMatchObject({ border: '1px', ...frame });
+  expect(geometry).toMatchObject({
+    hintOverField: true,
+    sendUnderText: true,
+    sendInField: true,
+    border: '1px',
+    ...frame,
+  });
+  expect(Math.abs(geometry.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.right)).toBeLessThanOrEqual(1);
   expect(geometry.background).not.toBe('rgba(0, 0, 0, 0)');
 }
 /** A new thread's window is m3's card (#7089): no title row, a rule around the sheet surface, and
     the field's row ends with Cancel, then Comment as the primary action. */
 async function cardComposer(window: Locator) {
-  await expect(window.getByRole('button', { name: 'Close annotation' })).toHaveCount(0);
   await expect(window.locator('.annotation-compose .message-toolbar-end button')).toHaveText([
     'Cancel',
     'Comment',

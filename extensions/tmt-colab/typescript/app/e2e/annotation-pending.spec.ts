@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
 import {
+  backToComments,
   commentsClose,
   commentsRegion,
   discussionThread,
@@ -74,7 +75,7 @@ async function captureUnsent(page: Page, state: string) {
 const send = (page: Page) =>
   dialog(page).getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
 
-for (const close of ['×', 'Escape', 'outside'] as const)
+for (const close of ['Back', 'Escape', 'outside'] as const)
   test(`a pending annotation closes by ${close}; a second one opens, keeps its text and sends`, async ({
     page,
   }) => {
@@ -84,11 +85,8 @@ for (const close of ['×', 'Escape', 'outside'] as const)
     await run(page, 'holdReply');
     await send(page).click();
     await expect(dialog(page).getByTestId('comment-echo')).toBeVisible();
-    if (close === '×')
-      await dialog(page)
-        .getByRole('button', { name: /^(Close|Collapse)/ })
-        .first()
-        .click();
+    // Once sent, the window is a thread's view: the panel's Back puts it away, its send still running.
+    if (close === 'Back') await backToComments(page).click();
     else if (close === 'Escape') await page.keyboard.press('Escape');
     else await page.mouse.click(4, 600);
     await expect(dialog(page)).toHaveCount(0);
@@ -101,7 +99,7 @@ for (const close of ['×', 'Escape', 'outside'] as const)
           .evaluate(() => CSS.highlights.get('colab-unsent-sending')?.size ?? 0),
       )
       .toBe(1);
-    if (close === '×') await captureUnsent(page, 'sending');
+    if (close === 'Back') await captureUnsent(page, 'sending');
     // The second annotation is not fenced by the first send: a fresh, enabled composer.
     await annotate(page, SECOND);
     await expect(input(page)).toBeEnabled();
@@ -114,6 +112,74 @@ for (const close of ['×', 'Escape', 'outside'] as const)
     await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(2);
     await expect.poll(() => paint(page, 'sending')).toBe(0);
     await expect.poll(() => paint(page, 'failed')).toBe(0);
+  });
+
+// One look for a thread (#7415): from its first send a new thread's window draws as the thread's
+// view does, so when its record lands and that view takes over, nothing the reader looks at moves.
+for (const width of [1440, 390])
+  test(`a sent annotation hands over to its thread's view without moving at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount');
+    await annotate(page, FIRST, 'Held, then recorded.');
+    await run(page, 'holdReply');
+    await send(page).click();
+    await expect(dialog(page).getByTestId('comment-echo')).toBeVisible();
+    /** Where the quote, the one turn and the composer are drawn, and the window's own surface. */
+    const drawn = (window: Locator, turn: string) =>
+      window.evaluate((node, turn) => {
+        const box = (selector: string) => {
+          const { x, y, width, height } = node.querySelector(selector)!.getBoundingClientRect();
+          return [x, y, width, height].map((value) => Math.round(value * 2) / 2);
+        };
+        return {
+          layout: node.getAttribute('data-layout'),
+          surface: getComputedStyle(node).backgroundColor,
+          quote: box('.discussion-quote'),
+          turn: box(`[data-testid="${turn}"]`),
+          text: box(`[data-testid="${turn}"] .conversation-body`),
+          composer: box('.conversation-composer'),
+        };
+      }, turn);
+    const sending = await drawn(page.getByTestId('annotation-window'), 'comment-echo');
+    // Its send still running, the window is already the thread's view, not a panel of its own.
+    expect(sending).toMatchObject({ layout: 'discussion', surface: 'rgba(0, 0, 0, 0)' });
+    await expect(backToComments(page)).toBeVisible();
+    await run(page, 'releaseReply');
+    await expect(discussionThread(page).getByTestId('comment-entry')).toHaveCount(1);
+    await expect(dialog(page)).toHaveCount(0);
+    expect(await drawn(discussionThread(page), 'comment-entry')).toEqual(sending);
+  });
+
+// The recipient line changes its words as a message is typed (nobody asked, an unknown name, a
+// chosen agent). It stays one line, so the field above it and the history never move (#7415).
+for (const width of [1440, 390])
+  test(`typing through the recipient line's states keeps the composer still at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount');
+    await annotate(page, FIRST);
+    const place = () =>
+      dialog(page).evaluate((node) => {
+        const box = (selector: string) => {
+          const { y, height } = node.querySelector(selector)!.getBoundingClientRect();
+          return [y, height].map((value) => Math.round(value * 2) / 2);
+        };
+        return { line: box('.annotation-helper'), field: box('.rich-input-surface') };
+      });
+    const hint = dialog(page).locator('.annotation-hint');
+    await expect(hint).toHaveText('Comment only, no agent is asked · Enter to send');
+    const empty = await place();
+    await input(page).pressSequentially('@Agent');
+    await expect(hint).toHaveText('Comment only · No agent named @Agent. This posts as a comment.');
+    expect(await place()).toEqual(empty);
+    await page.keyboard.press('Enter');
+    await expect(hint).toHaveText('Send to Agent 1 · Enter to send');
+    expect(await place()).toEqual(empty);
   });
 
 test('a sent annotation clears the page selection and its Annotate control (#6725)', async ({

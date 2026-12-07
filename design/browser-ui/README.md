@@ -24,7 +24,7 @@ There is no root entry. `@tmt/browser-ui/static.css` exports checked
 [Shell](../gui-style.md#shell) model (`shellRail`, `describedMenu`, `shellCount`), its reader
 `loadShellAnswer` and the framework-free `mountShell` renderer, with Lucide icon data
 (`src/shell-icons.ts`, ISC, `src/LICENSE.lucide`); `@tmt/browser-ui/chart` exports the framework-free chart painters and their pure models ([Charts](../gui-style.md#charts)), including opt-in monotone areas and the six-colour `tmt-ui-chart-seats` palette; `@tmt/browser-ui/react`
-exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot; search and pairing live in the pill's menu), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
+exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot, and `BrowserShellNotice`, a notice in the bar's notices row under the header, which grows the bar and leaves with a suspended module; search and pairing live in the pill's menu), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
 `BrowserToggle`, `BrowserCheckbox`, `BrowserList`, `BrowserListRow`, `BrowserCommand`, `BrowserDrawer`, `BrowserDialog`, `BrowserPanel`, `BrowserMenu`, `BrowserTabs`, `BrowserNotifications`, `BrowserChips`, `BrowserChip` and their prop types. The static entry also exports `BrowserTab` and `BrowserTabSelectReason` types. The optional peers are React 19.2.8 and
 lucide-react 1.52.0. React components use built-in icons for controls such as Drawer
 and Notifications dismissal; IconAction also accepts a caller-supplied icon.
@@ -391,6 +391,13 @@ the function that releases everything the module started, or a `ShellMounted`
   nodes, the menu and the title, makes the kept element the main again and calls `resume(slot)`
   with a fresh slot. It never calls `mount` again. Focus goes back to where it was in the module
   only when the user returned with the keyboard through the rail.
+- **Notices row.** A React shell (`BrowserShell`, `HostedShell`) owns one notices row,
+  `.tmt-ui-shell-notices`, the last line of its bar under the header; `BrowserShellNotice` draws
+  a notice in it, or in place outside a shell. The bar's measured height includes the row, so a
+  notice moves the page down; empty, the row has no box. The row is one of the module's header
+  nodes: a top-bar redraw keeps it after the header, and it is set aside with a suspended module
+  and returns with it, so a notice never shows on another route. A route that draws no notice
+  through a React shell has no row.
 - **Release.** One suspended module per route and two in all; the least recently used goes
   first. The host also releases one after 10 minutes, on `pagehide`, on a session change and on
   `dispose`. A `suspend` or `resume` that throws releases the module, and the next visit mounts

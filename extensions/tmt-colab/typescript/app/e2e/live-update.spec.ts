@@ -421,7 +421,8 @@ for (const width of [1440, 390]) {
       const threadId = await thread.getAttribute('data-thread-id');
       const editorBox = (await composer.boundingBox())!;
       const hintBox = (await thread.locator('.annotation-hint[role="status"]').boundingBox())!;
-      expect(hintBox.y).toBeGreaterThan(editorBox.y + editorBox.height);
+      // A thread's composer is the shared chat composer: who is asked sits over the field.
+      expect(hintBox.y + hintBox.height).toBeLessThanOrEqual(editorBox.y);
       await page.screenshot({ path: `${captureDir}/window-${width}-${theme}-sent.png` });
       // Shared top-layer menus fit the viewport, independently of the history scroller.
       const latestTurn = thread.getByTestId('comment-entry').last();

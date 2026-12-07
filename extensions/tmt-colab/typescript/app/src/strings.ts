@@ -521,7 +521,6 @@ export const text = {
   annotationTitle: 'Annotate',
   annotateSelection: 'Annotate the selection',
   annotateBlock: 'Annotate the block',
-  annotationClose: 'Close annotation',
   /** A new thread window's send (m3, #7089). */
   annotationComment: 'Comment',
   messagePlaceholder: 'Write a message…',

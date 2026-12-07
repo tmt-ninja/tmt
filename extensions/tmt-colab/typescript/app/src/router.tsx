@@ -246,7 +246,7 @@ import { MetadataDialogs } from './metadata-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
-import { CHAT_DRAFT, SavedDrafts, savedDrafts, unconfirmedDrafts } from './saved-drafts.js';
+import { CHAT_DRAFT, SavedDrafts, listedDrafts, unconfirmedDrafts } from './saved-drafts.js';
 import { PendingMessageContext, pendingMessageStore } from './draft-store.js';
 import type { ComposerRecovery } from './components/message-composer-edit.js';
 import { isChatThread, threadNumbers } from './thread-records.js';
@@ -2118,6 +2118,7 @@ function OpenPage({
   // The Discussion header's arrows walk the threads in the order of their numbers, the order of the
   // position it shows.
   const [resolveSlot, setResolveSlot] = useState<HTMLElement | null>(null);
+  const [backSlot, setBackSlot] = useState<HTMLElement | null>(null);
   const [resolveAllSlot, setResolveAllSlot] = useState<HTMLElement | null>(null);
   const [batchStatus, setBatchStatus] = useState<{ generation: number; content: ReactNode } | null>(
     null,
@@ -4625,6 +4626,7 @@ function OpenPage({
                 }}
                 blocked={discussionBlocked}
                 observationUnavailable={view.askUnavailable}
+                backSlot={shown ? backSlot : null}
                 composer={
                   <>
                     {draftsUnsaved && <p className="annotation-hint">{text.draftsNotSaved}</p>}
@@ -4912,6 +4914,10 @@ function OpenPage({
                           }}
                         />
                       )}
+                      {/* A new thread's window that has sent puts itself away from here. */}
+                      {!discussedThread && (
+                        <span className="discussion-header-slot" ref={setBackSlot} />
+                      )}
                       {discussedThread && position >= 0 && (
                         <span className="discussion-position">
                           {text.discussionPosition(position + 1, listed.length)}
@@ -4970,16 +4976,11 @@ function OpenPage({
                         drafts={
                           discussionPending
                             ? []
-                            : [
-                                ...savedDrafts(
-                                  drafts.current,
-                                  view.threads,
-                                  annotation
-                                    ? annotationKey(annotation)
-                                    : (activeThread ?? undefined),
-                                ),
-                                ...unconfirmedDrafts(drafts.current, 'comment'),
-                              ]
+                            : listedDrafts(
+                                drafts.current,
+                                view.threads,
+                                !!annotation || !!discussedThread,
+                              )
                         }
                         discard={discardDraft}
                         canRestore={(key) => !!commentRecovery(key)}
