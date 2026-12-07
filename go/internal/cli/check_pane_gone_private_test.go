@@ -43,9 +43,9 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native})
 	}
-	for _, scenario := range []struct{ name, save, message string }{
-		{"saved", "-s", "Identity 'Warm' is not active."},
-		{"temporary", "", "Identity 'Warm' was not found."},
+	for _, scenario := range []struct{ name, save, message, stored string }{
+		{"saved", "-s", "Identity 'Warm' is not active.", " after bindings=0 identities=1 retired=0"},
+		{"temporary", "", "Identity 'Warm' was not found.", " after bindings=0 identities=1 retired=1"},
 	} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
@@ -57,7 +57,7 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 		got := results["go"]
 		if !strings.HasPrefix(got, "status=3 ") || !strings.Contains(got, `\"code\":\"NAME_NOT_FOUND\"`) ||
 			!strings.Contains(got, scenario.message) || !strings.Contains(got, " before bindings=1 ") ||
-			!strings.Contains(got, " after bindings=0 ") {
+			!strings.HasSuffix(got, scenario.stored) {
 			t.Errorf("%s: Go did not reconcile: %s", scenario.name, got)
 		}
 		if native, ok := results["native"]; ok && native != got {
@@ -119,12 +119,14 @@ IFS= read -r keep
 			t.Fatal(err)
 		}
 		defer db.Close()
-		var bindings, identities int
-		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM bindings), (SELECT count(*) FROM identities)`).
-			Scan(&bindings, &identities); err != nil {
+		// A retired identity keeps its row; the mark is the durable state.
+		var bindings, identities, retired int
+		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM bindings), (SELECT count(*) FROM identities),
+			(SELECT count(*) FROM identities WHERE retired_at_ms IS NOT NULL)`).
+			Scan(&bindings, &identities, &retired); err != nil {
 			t.Fatal(err)
 		}
-		return fmt.Sprintf("bindings=%d identities=%d", bindings, identities)
+		return fmt.Sprintf("bindings=%d identities=%d retired=%d", bindings, identities, retired)
 	}
 	before := stored()
 	// Close the bound pane on this test's own server; the session's first
