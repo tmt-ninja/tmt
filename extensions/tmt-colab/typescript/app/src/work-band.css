@@ -446,12 +446,9 @@ button.page-meta-labels {
   cursor: pointer;
 }
 button.page-meta-state {
-  /* Keep the leading button's box steady as its label and the rest of the metadata load. */
-  inline-size: 9em;
+  /* Match the avatar row before the attribution has arrived. */
   block-size: 24px;
-  overflow: hidden;
   text-align: start;
-  text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0;
   border: 0;

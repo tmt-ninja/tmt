@@ -638,7 +638,13 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
             releaseFacts();
             await expect(trigger).toHaveAttribute('data-state', 'discussing');
             await expect(meta.getByText(/^Updated /)).toBeVisible();
-            expect(await trigger.boundingBox()).toEqual(box);
+            const settled = (await trigger.boundingBox())!;
+            // New status text can change the width. The leading edge and row stay fixed.
+            expect({ x: settled.x, y: settled.y, height: settled.height }).toEqual({
+              x: box.x,
+              y: box.y,
+              height: box.height,
+            });
             expect(
               await trigger.evaluate(
                 (button, point) => button.contains(document.elementFromPoint(point.x, point.y)),
