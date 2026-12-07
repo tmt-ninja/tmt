@@ -20,6 +20,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -161,6 +162,7 @@ type talkReport struct {
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
 	boundOffline        bool
+	unbound             bool    // native Correlation.unbound: no recorded endpoint
 	Offline             bool    `json:"offline,omitempty"`
 	DeliveryState       string  `json:"deliveryState,omitempty"`
 	Notification        string  `json:"notification,omitempty"`
@@ -347,21 +349,42 @@ func (r talkReport) heldByDigest(until uint64, recipient core.IdentityID, now ui
 	return r
 }
 
-func (r talkReport) recipientHints() string {
-	return fmt.Sprintf("recipient pull: "+flavor.Binary+" inbox --identity '%s' --json; recipient inspection: "+flavor.Binary+" x show %s --incoming --identity '%s' --json",
-		r.RecipientIdentityID, r.RequestID, r.RecipientIdentityID)
+// inboxHints is native talk_command/presentation.rs inbox_hints.
+func (r talkReport) inboxHints() []string {
+	hints := []string{"no live notification was attempted; waiting for the recipient's inbox pull"}
+	if r.Identity != nil && r.RecipientIdentityID != "" {
+		hints = append(hints,
+			fmt.Sprintf("recipient pull: "+flavor.Binary+" inbox --identity '%s' --json", r.RecipientIdentityID),
+			fmt.Sprintf("recipient inspection: "+flavor.Binary+" x show %s --incoming --identity '%s' --json", r.RequestID, r.RecipientIdentityID))
+	}
+	return hints
 }
 
-// inspection is native talk_command.rs Correlation::inspection (:126-150)
-// for a request that took a live route (neither unbound nor inbox).
+// inbox is native Correlation.inbox: the request waits in the recipient's
+// inbox (offline, unbound or held by Digest), so no pane is named.
+func (r talkReport) inbox() bool { return r.Pane == "" }
+
+// inspection is native talk_command.rs Correlation::inspection (:126-150).
 func (r talkReport) inspection() string {
+	switch {
+	case r.unbound:
+		suggestion := fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. The request stays queued for a later reply; do not resend solely because the observer ended.", r.RequestID)
+		for _, hint := range r.inboxHints()[1:] {
+			suggestion += " " + hint + "."
+		}
+		return suggestion
+	case r.inbox():
+		return fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s'. Do not resend solely because the observer ended.", r.RequestID)
+	}
 	return fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s' and '"+flavor.Binary+" check %s' before deciding whether to retry.",
 		r.RequestID, r.Target)
 }
 
-// recipientRecovery is native Correlation::recipient_recovery (:157-170)
-// for a bound recipient or a raw pane target.
+// recipientRecovery is native Correlation::recipient_recovery (:157-170).
 func (r talkReport) recipientRecovery() string {
+	if r.unbound {
+		return strings.Join(r.inboxHints(), "; ")
+	}
 	recipient := r.Target
 	if r.Identity != nil {
 		recipient = r.Identity.Name
@@ -371,18 +394,58 @@ func (r talkReport) recipientRecovery() string {
 		flavor.Binary + " resume " + word + " there to repair live delivery."
 }
 
-func (r talkReport) observerFailure(code, message string, status int) *output.Failure {
-	suggestion := fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. Do not resend solely because the observer ended.", r.RequestID)
-	if r.Pane == "" {
-		suggestion = fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. The request stays queued for a later reply; do not resend solely because the observer ended. %s.",
-			r.RequestID, r.recipientHints())
-	}
+// failure is native Correlation::error (:118-125): the request and target
+// envelope with no suggestion; each constructor adds its own.
+func (r talkReport) failure(code, message string, status int) *output.Failure {
 	return &output.Failure{
 		Code: code, Message: message, Status: status,
-		Request:    &output.RequestFailure{RequestID: string(r.RequestID), DeliveryState: r.DeliveryState},
-		Target:     &output.TargetFailure{Target: r.Target, Pane: r.Pane, Identity: r.Identity},
-		Suggestion: suggestion,
+		Request: &output.RequestFailure{RequestID: string(r.RequestID), DeliveryState: r.DeliveryState},
+		Target:  &output.TargetFailure{Target: r.Target, Pane: r.Pane, Identity: r.Identity},
 	}
+}
+
+// goObserverFailure keeps Go's own observer suggestion for the sites whose
+// native outcome PORTING still lists as untraced (transport, cleanup and
+// the Go-only sentences); no new caller may use it.
+func (r talkReport) goObserverFailure(code, message string, status int) *output.Failure {
+	failure := r.failure(code, message, status)
+	failure.Suggestion = fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s --json'. Do not resend solely because the observer ended.", r.RequestID)
+	return failure
+}
+
+// stateFailure is native Correlation::state_error (:191-238): a withdrawn
+// request, an unwritable data directory, or request state that failed
+// before or after transport.
+func (r talkReport) stateFailure(root home.Root, err error, possibleDelivery bool) *output.Failure {
+	var typed *core.RequestFailure
+	if errors.As(err, &typed) && typed != nil && typed.Code == "REQUEST_WITHDRAWN" {
+		failure := r.failure("REQUEST_WITHDRAWN", "Request was withdrawn by its originator.", 5)
+		failure.Request.DeliveryState = "withdrawn"
+		return failure
+	}
+	message := "Request state failed before transport; no message was sent."
+	effect := "No message was sent; inspect the retained request before retrying."
+	if possibleDelivery {
+		message = "Request state failed after transport; delivery may have occurred."
+		effect = "Pane input may have happened; inspect the retained request before retrying."
+	}
+	if r.DeliveryState == "uncertain" {
+		effect = "The channel write may have been delivered; do not resend. Inspect the retained request."
+	}
+	failure := r.failure("REQUEST_STATE_ERROR", message, 1)
+	if err != nil && storage.IsNotWritable(err) {
+		refused := identityStorageNotWritable(root, effect)
+		failure.Code, failure.Message, failure.Status = refused.Code, refused.Message, refused.Status
+	}
+	failure.Suggestion = r.inspection()
+	return failure
+}
+
+// interrupted is native Correlation::interrupted (:240-247).
+func (r talkReport) interrupted() *output.Failure {
+	failure := r.failure("INTERRUPTED", "Interrupted while waiting for a durable reply.", 1)
+	failure.Suggestion = r.inspection()
+	return failure
 }
 
 func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
@@ -577,7 +640,8 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if plan.detach || offline {
 		report.Status, report.Offline, report.boundOffline = "queued", true, offline
 		report.Notification, report.WaitingFor = "not_attempted", "recipient_inbox_pull"
-		report.Suggestion = "no live notification was attempted; waiting for the recipient's inbox pull; " + report.recipientHints()
+		report.unbound = binding == nil
+		report.Suggestion = strings.Join(report.inboxHints(), "; ")
 		if offline {
 			result := app.deliverQueuedTalk(ctx, plan, delivery.PasteTarget{Identity: *recipient}, prepared, report, false, senderName)
 			if queued, ok := result.(talkReport); ok && queued.boundOffline && queued.Response == nil &&
@@ -588,6 +652,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}
 		return report
 	}
+	report.unbound = true
 	return app.waitForTalk(ctx, plan, prepared, report)
 }
 
@@ -689,7 +754,7 @@ func (app application) releaseTalkWait(ctx context.Context, root home.Root, prep
 	}
 	if err != nil {
 		if _, failed := (*result).(*output.Failure); !failed {
-			*result = report.observerFailure("CLEANUP_ERROR", "Could not release the request observer. Effects may already have occurred.", 1)
+			*result = report.goObserverFailure("CLEANUP_ERROR", "Could not release the request observer. Effects may already have occurred.", 1)
 		}
 	}
 }
@@ -704,7 +769,7 @@ func (app application) observeTalk(ctx context.Context, plan talkPlan, prepared 
 			return failure
 		}
 		if err != nil {
-			return report.observerFailure("REQUEST_STATE_ERROR", "Could not read the durable reply.", 1)
+			return report.stateFailure(plan.root, err, true)
 		}
 		if lookup.Status == core.ResponseAvailable && lookup.Final != nil {
 			report.Status, report.Response = "completed", &lookup.Final.Body
@@ -715,21 +780,22 @@ func (app application) observeTalk(ctx context.Context, plan talkPlan, prepared 
 	}
 }
 
+// talkObserverState is native talk_command/observation.rs observe: the
+// interrupt and the deadline, each with the inspection suggestion.
 func talkObserverState(ctx context.Context, plan talkPlan, report talkReport, deadline time.Time) *output.Failure {
 	if ctx.Err() != nil {
-		return report.observerFailure("INTERRUPTED", "Interrupted while waiting for a durable reply.", 1)
+		return report.interrupted()
 	}
 	if !time.Now().Before(deadline) {
 		message := fmt.Sprintf("Timed out waiting for %s after %gs", report.Target, plan.timeout.Seconds())
-		if report.Pane == "" {
+		if report.DeliveryState == "uncertain" {
+			message += "; delivery was uncertain (the channel gave no receipt), so do not resend"
+		}
+		if report.unbound {
 			message = fmt.Sprintf("%s has not responded within %gs; the request is still queued for inbox pull", report.Target, plan.timeout.Seconds())
 		}
-		failure := report.observerFailure("TIMEOUT", message, 4)
-		if report.Pane != "" {
-			// Native talk_command.rs Correlation::inspection for a live pane.
-			failure.Suggestion = fmt.Sprintf("Inspect with '%s result %s' and '%s check %s' before deciding whether to retry.",
-				flavor.Binary, report.RequestID, flavor.Binary, report.Target)
-		}
+		failure := report.failure("TIMEOUT", message, 4)
+		failure.Suggestion = report.inspection()
 		failure.Request.Status = "timeout"
 		return failure
 	}

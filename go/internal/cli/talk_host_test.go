@@ -246,7 +246,8 @@ esac
 			t.Fatal(err)
 		}
 		if _, err := db.ExecContext(ctx, `INSERT INTO identities(id,name,canonical_name,created_at,updated_at)
-			VALUES(?1,'Worker','worker','1','1'),(?2,'Sender','sender','1','1');
+			VALUES(?1,'Worker','worker','1','1'),(?2,'Sender','sender','1','1'),
+				('60000000-0000-4000-8000-000000000013','Idle','idle','1','1');
 			INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
 				pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state)
 			VALUES(?3,?1,'fixture',?4,?5,?6,?7,?8,?9,?10,'1','1','unknown');
@@ -336,23 +337,17 @@ esac
 		// Native talk's two channel-refusal shapes for a named member
 		// (talk_command.rs :460-467 ChannelUnavailable, :172-180
 		// unverified_delivery), compared whole.
-		named := func(label, message string) string {
-			report, out := run("talk", "Worker", message, "--detach", "--identity", "Sender", "--json")
-			failure, _ := report["error"].(map[string]any)
-			request, _ := report["request"].(map[string]any)
-			if request == nil {
-				request, _ = failure["request"].(map[string]any)
-			}
+		named := func(label string, args ...string) string {
+			_, out := run(append([]string{"talk"}, append(args, "--identity", "Sender", "--json")...)...)
 			requestID := regexp.MustCompile(`req_[0-9a-f-]+`).FindString(out)
 			if requestID == "" {
 				requestID = "<no request id>"
 			}
-			normal := strings.NewReplacer(requestID, "<id>", private, "<private>", "'"+filepath.Base(tc.executable)+" ", "'<tmt> ",
-				filepath.Base(tc.executable)+" ", "<tmt> ")
-			text, _ := failure["message"].(string)
-			suggestion, _ := failure["suggestion"].(string)
-			return fmt.Sprintf("\n%s: %s code=%v message=%s delivery=%v suggestion=%s", label, strings.Fields(out)[0], failure["code"],
-				normal.Replace(text), request["deliveryState"], normal.Replace(suggestion))
+			// The whole failure document: code, message, suggestion, request
+			// and target fields, with only the request, the fixture's
+			// private paths and the binary name normalized.
+			return "\n" + label + ": " + strings.NewReplacer(requestID, "<id>", private, "<private>",
+				"'"+filepath.Base(tc.executable)+" ", "'<tmt> ", filepath.Base(tc.executable)+" ", "<tmt> ").Replace(out)
 		}
 		record := filepath.Join(root.Dir, "channels", bindingID+".json")
 		if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
@@ -361,14 +356,17 @@ esac
 		if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		row += named("unreadable enrollment", "fenced member talk")
+		row += named("unreadable enrollment", "Worker", "fenced member talk", "--detach")
 		if err := os.Remove(record); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(private, "refuse"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		row += named("refused member", "refused member talk")
+		row += named("refused member", "Worker", "refused member talk", "--detach")
+		// An unbound recipient waits for its inbox pull: the timeout carries
+		// native inspection()'s unbound form (talk_command.rs :127-137).
+		row += named("unbound timeout", "Idle", "unbound member talk", "--timeout", "1")
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}
