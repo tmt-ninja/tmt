@@ -53,13 +53,19 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		selected != nil && selected.Driver == event.Driver && selected.Mode == event.Mode &&
 		selected.ProviderSession == *state.ProviderSessionID
 	if event.Mode == core.ResumeRuntimeShared && transition != core.LaunchTransitionCompacted {
-		// The caller proves the old incarnation gone before proposing this
-		// exact thread's move from embedded to shared (drivers/codex.rs:188-198).
 		if transition != core.LaunchTransitionResumed || state.LaunchOwner != nil || state.PlainProgram != nil ||
-			state.Runtime == nil || *state.Runtime == *next.Runtime ||
-			state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
-			selected == nil || selected.Driver != core.DriverCodex || selected.Mode != core.ResumeRuntimeEmbedded ||
-			selected.ProviderSession != event.ProviderSession {
+			state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
+			selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != event.ProviderSession {
+			return false, nil
+		}
+		if *state.Runtime == *next.Runtime {
+			// Native drivers/codex.rs:199–225 resumes the same app-server
+			// key in place. A truly Ended runtime stays refused.
+			if selected.Mode != core.ResumeRuntimeShared || state.RuntimeState == "ended" {
+				return false, nil
+			}
+		} else if selected.Mode != core.ResumeRuntimeEmbedded {
+			// The caller must prove Gone before this move from embedded.
 			return false, nil
 		}
 	}
