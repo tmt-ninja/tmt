@@ -7453,8 +7453,8 @@ both runtimes after receiving sync was added.
   `TestLocalExtensionArchiveMatchesNativeValidation`, unrun here. Open
   until a run is green.
   - LABEL, text only, the code is the same on both sides: a manifest that
-    is not JSON. Native passes serde_json's own error on ("EOF while
-    parsing a value at line 1 column 13"); Go says "Invalid native release
+    is not JSON. Native passes serde_json's own error text on
+    (`metadata_bytes` :95; its wording was not captured); Go says "Invalid native release
     manifest.". The pair's "malformed manifest" row compares the refusal
     and its effects, not the wording.
   - OPEN, order only, each needs two faults in one archive, not claimed as
