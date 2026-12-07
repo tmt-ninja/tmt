@@ -187,7 +187,13 @@ func installPublishedExtension(ctx context.Context, product, prefix, exact strin
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) && !approvedMissing {
-		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, exact, channel, false, running, acquire, remote)
+		// An install over an installed release has no empty --to: its entry
+		// refuses one before this (extension_install_entry.go).
+		var selected *string
+		if exact != "" {
+			selected = &exact
+		}
+		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, selected, channel, false, running, acquire, remote)
 		return upgrade.LocalExtensionInstallation, err
 	}
 	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {

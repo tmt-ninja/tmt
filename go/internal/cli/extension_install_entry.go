@@ -558,9 +558,12 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
 	}
 	unpin := inv.has("unpin")
+	// Native takes any --to, the empty one included, and refuses it in the
+	// adapter's selection after the question (list_upgrade.rs :20-58).
+	var selected *string
 	exact := inv.options["to"]
-	if inv.has("to") && exact == "" {
-		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
+	if inv.has("to") {
+		selected = &exact
 	}
 	prefix, failure := standaloneExtensionPrefix(inv, defaultInstallPrefix)
 	if failure != nil {
@@ -595,7 +598,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
 		return fail("USAGE_ERROR", "Published release channel required.", 1)
 	}
-	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+	result, err := install.UpgradePublishedExtension(ctx, name, prefix, selected, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	if err != nil {
 		if errors.Is(err, install.ErrExtensionNotInstalled) {
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)

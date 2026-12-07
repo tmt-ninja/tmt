@@ -63,8 +63,10 @@ type publishedExtensionSelection struct {
 }
 
 // UpgradePublishedExtension updates a verified managed stable/alpha release.
-// The caller owns consent and prefix resolution.
-func UpgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+// The caller owns consent and prefix resolution. A nil exact is no --to; an
+// empty one is a version that was given and is not one, as native's
+// Option<&str> (native_install.rs select_upgrade :180-185).
+func UpgradePublishedExtension(ctx context.Context, product, prefix string, exact *string, channel release.NativeChannel,
 	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
 	return upgradePublishedExtension(ctx, product, prefix, exact, channel, unpin, running, acquire, remote, nil, nil)
 }
@@ -106,11 +108,11 @@ func InspectExtensionUpgradePrefetch(prefix, product, previous, selected string)
 func UpgradeSelectedPublishedExtension(ctx context.Context, product, prefix, previous, selected, running string,
 	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, observe func(release.NativeProgress),
 	predecessor *ExtensionUpgradePredecessor) (PublishedExtensionUpgrade, error) {
-	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, remote, observe,
+	return upgradePublishedExtension(ctx, product, prefix, nil, "", false, running, acquire, remote, observe,
 		&frozenExtensionUpgrade{previous: previous, selected: selected, predecessor: predecessor})
 }
 
-func upgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+func upgradePublishedExtension(ctx context.Context, product, prefix string, exact *string, channel release.NativeChannel,
 	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
 	observe func(release.NativeProgress), frozen *frozenExtensionUpgrade) (PublishedExtensionUpgrade, error) {
 	var result PublishedExtensionUpgrade
@@ -241,9 +243,9 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 // selectPublishedExtensionVersion mirrors native_install.rs::select_upgrade
 // for already-verified stable/alpha receipts. Installed SemVer admission is
 // independent of the published index's canonical version grammar.
-func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel release.NativeChannel, exact string, unpin bool) (publishedExtensionSelection, error) {
+func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel release.NativeChannel, exact *string, unpin bool) (publishedExtensionSelection, error) {
 	var result publishedExtensionSelection
-	if exact != "" && unpin {
+	if exact != nil && unpin {
 		return result, errors.New("Select a valid exact version or unpin, not both.")
 	}
 	if channel == "" {
@@ -252,25 +254,25 @@ func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel 
 	if channel != release.NativeStable && channel != release.NativeAlpha {
 		return result, errors.New("Published release channel required.")
 	}
-	result.Channel, result.Exact = channel, exact
-	if receipt.pinned != nil && exact == "" && !unpin {
+	result.Channel = channel
+	if receipt.pinned != nil && exact == nil && !unpin {
 		if string(channel) != receipt.channel {
 			return publishedExtensionSelection{}, errors.New("The installation is pinned; explicitly select a version or unpin it.")
 		}
 		result.SkippedPinned = true
 		return result, nil
 	}
-	if exact != "" {
-		if _, valid := parseExtensionVersion(exact); !valid {
+	if exact != nil {
+		if _, valid := parseExtensionVersion(*exact); !valid {
 			return publishedExtensionSelection{}, errors.New("Select a valid exact version or unpin, not both.")
 		}
-		if err := admitExtensionChannel(exact, channel); err != nil {
+		if err := admitExtensionChannel(*exact, channel); err != nil {
 			return publishedExtensionSelection{}, err
 		}
-		if _, err := compareExtensionUpgradeVersion(receipt, exact); err != nil {
+		if _, err := compareExtensionUpgradeVersion(receipt, *exact); err != nil {
 			return publishedExtensionSelection{}, err
 		}
-		result.Pin = ExtensionPinCandidate
+		result.Exact, result.Pin = *exact, ExtensionPinCandidate
 	} else if unpin {
 		result.Pin = ExtensionPinClear
 	}

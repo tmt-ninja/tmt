@@ -7361,6 +7361,22 @@ both runtimes after receiving sync was added.
   on Go and is followed by native. The system error is formatted into
   the sentence, so its kind is lost to `errors.Is`, where native keeps the
   io kind; no caller asks today. Open until a run is green.
+- [ ] `extension upgrade <name> --to ""` takes the malformed path (go-4;
+  sweep of tmt-adapters `native_install/upgrade.rs`), ported. Native takes
+  any `--to` (`grammar.rs` :391), asks the question, and its selection
+  refuses a version that does not parse, the empty one included
+  (`native_install.rs::select_upgrade` :170-185), leaving through
+  `failure()` as EXTENSION_UPGRADE_FAILED "Select a valid exact version or
+  unpin, not both. Inspect with: tmt extension ls". Go answered USAGE_ERROR
+  with the bare sentence before the question, because its adapter read ""
+  as no `--to`. `UpgradePublishedExtension` now takes the version as given
+  or absent, and the entry's special case is gone. Unit
+  `TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate` holds the
+  empty version alone, with unpin and on a pinned installation. OPEN proof:
+  the entry's order (question first) and code are not held by a row; every
+  `extension upgrade` row is hosted and none passes an empty `--to`. Not
+  read: `extension install --to ""`, which Go refuses as USAGE_ERROR
+  "Select a valid exact published version with --to.".
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
