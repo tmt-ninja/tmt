@@ -775,3 +775,81 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 		})
 	}
 }
+
+// A fresh Codex channel launch whose child exited before admission, with
+// the thread its lease proved (run.rs:900-918, admission.rs:168-174):
+// client_exit keys the child on that lease session with the owner and ends
+// it; the learned observation is Admitted (admission.rs:272-293), the
+// enrolled channel is remembered and no preset is associated inside the
+// admission (a metadata fault cannot abort it). A lease with another
+// channel choice, a zero thread or a Claude lease stays refused.
+func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
+	parallelStorageFixture(t)
+	const thread = "60000000-0000-4000-8000-000000000001"
+	for _, tc := range []struct {
+		name   string
+		modify func(*ports.LaunchAdmission)
+	}{
+		{name: "proved thread"},
+		{name: "no channel choice", modify: func(a *ports.LaunchAdmission) { a.Channel = nil }},
+		{name: "channel off", modify: func(a *ports.LaunchAdmission) { a.Channel = new(false) }},
+		{name: "zero thread", modify: func(a *ports.LaunchAdmission) {
+			a.LeaseSession = "00000000-0000-0000-0000-000000000000"
+		}},
+		{name: "claude lease", modify: func(a *ports.LaunchAdmission) { a.Intent.Driver = core.DriverClaude }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverCodex, CreatedAtMs: 2500,
+				ExpiresAtMs: 3000, Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				_, err = tx.Bindings().RecordLaunchPreset(bindingOwnerID, &ports.LaunchPresetCapture{
+					Executable: "codex", Binding: bindingID1, Owner: intent.Owner}, false)
+				return err
+			})
+			for _, op := range []string{"INSERT", "UPDATE", "DELETE"} {
+				editResumeFixture(t, store, `CREATE TRIGGER preset_fault_`+strings.ToLower(op)+` BEFORE `+op+
+					` ON identity_metadata BEGIN SELECT RAISE(ABORT, 'preset fault'); END`)
+			}
+			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
+				Observed: ports.LaunchExited, LeaseSession: thread, Channel: new(true)}
+			if tc.modify != nil {
+				tc.modify(&attempt)
+			}
+			var got *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			})
+			if tc.modify != nil && tc.name != "no channel choice" {
+				if got != nil {
+					t.Fatalf("refused lease exit admitted %+v", got.Session)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("lease exit refused")
+			}
+			s := got.Session
+			if s.RuntimeState != "ended" || s.LastTransition == nil || *s.LastTransition != "ended" ||
+				s.Runtime == nil || *s.Runtime != child || s.ProviderSessionID == nil || *s.ProviderSessionID != thread ||
+				s.LaunchOwner == nil || *s.LaunchOwner != intent.Owner {
+				t.Fatalf("lease exit = %+v", s)
+			}
+			var status, preferred string
+			var channel *bool
+			if err := store.db.QueryRowContext(t.Context(), `SELECT (SELECT status FROM launch_observations),
+				preferred_harness, channel FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).
+				Scan(&status, &preferred, &channel); err != nil || status != "admitted" ||
+				preferred != string(core.DriverCodex) || (channel != nil) != (attempt.Channel != nil) ||
+				channel != nil && !*channel {
+				t.Fatalf("lease exit observation %s, preferred %s, channel %v, %v", status, preferred, channel, err)
+			}
+		})
+	}
+}

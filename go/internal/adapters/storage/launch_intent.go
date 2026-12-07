@@ -220,8 +220,14 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if stored.observedAt != nil && *stored.observedAt > now {
 			return nil, nil
 		}
-		transition, runtimeState, session = launchTransitionEnded, "ended", nil
-		status, step, reason = "settled", new("storage"), new("launch_ended")
+		// A Codex lease keys the exit on the thread it proved (admitted_key);
+		// that learned key is Admitted, an unlearned one Settled LaunchEnded
+		// (admission.rs:272-293).
+		transition, runtimeState = launchTransitionEnded, "ended"
+		if admission.LeaseSession == "" {
+			session = nil
+			status, step, reason = "settled", new("storage"), new("launch_ended")
+		}
 	} else if stored.status == "pending" {
 		// Native admission learns the staged session whatever it is
 		// (preferences_match only); a resumed hook may name another thread.
@@ -270,7 +276,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		if err != nil {
 			return nil, err
 		}
-	} else if admission.Observed == ports.LaunchStopped {
+	} else if admission.Observed != ports.LaunchLive {
 		// Native remember_driver (admission.rs:246-247, :312-323), fresh or
 		// resumed, after staged learning is dropped (:168).
 		channel, err := r.launchedChannel(binding.IdentityID, intent.Driver)
@@ -303,10 +309,10 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
 	// run.rs:900-912: the admitted session takes this launch's preset. A
-	// stopped key is associated after admission by the CLI
+	// stopped or exited key is associated after admission by the CLI
 	// (AssociateAdmittedLaunchPreset, run.rs:941-953), so a preset failure
 	// cannot roll back its exact ownership.
-	if session != nil && admission.Observed != ports.LaunchStopped {
+	if session != nil && admission.Observed == ports.LaunchLive {
 		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
 			return nil, err
 		}
@@ -362,8 +368,18 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	}
 	if admission.Observed == ports.LaunchExited {
 		driver := admission.Intent.Driver
-		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&
-			(driver == core.DriverClaude || driver == core.DriverCodex)
+		if admission.Intent.Resume != nil || driver != core.DriverClaude && driver != core.DriverCodex {
+			return false
+		}
+		if lease == "" && admission.Channel != nil && !*admission.Channel {
+			return true
+		}
+		// A fresh Codex lease keyed on the thread it proved, with the channel
+		// it enrolled (remember_channel.then(enrolled), run.rs:918). A lease
+		// that proved no thread is not told apart from a plain launch here and
+		// stays refused (go/PORTING.md CLI-27).
+		return driver == core.DriverCodex && (admission.Channel == nil || *admission.Channel) &&
+			core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000"
 	}
 	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {
 		// Native run.rs remember_channel: an explicit flag records exactly the

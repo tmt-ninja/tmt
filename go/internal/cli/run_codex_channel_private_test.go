@@ -40,12 +40,43 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 	}
 }
 
+// threadFixtureSession is the one fresh thread the fake app-server supplies
+// (test/fixtures/fakeprovider/codex_channel.go threadID).
+const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
+
+// A fresh `run --channel` Codex foreground that exits at once, before its
+// admission (admission.rs:168-174, run.rs:868-918): native records the exact
+// child through the lease (foreground_started, the lease session it proves
+// or none) and finishes it with client_exit, remembering the channel. The
+// row the finished launch leaves, the exit status and the pane must match.
+func TestCodexChannelExitBeforeAdmissionMatchesNative(t *testing.T) {
+	var goRow string
+	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{exited: &goRow}) })
+	t.Logf("go: %s", goRow)
+	if !strings.Contains(goRow, " exited=ended/ended/runtime=true/") || !strings.Contains(goRow, "/owner=true/") {
+		t.Errorf("Go channel fast exit = %s, want an ended row with its owner", goRow)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		var nativeRow string
+		t.Run("native", func(t *testing.T) {
+			verifyPrivateCodexChannelReply(t, codexChannelCase{native: native, exited: &nativeRow})
+		})
+		t.Logf("native: %s", nativeRow)
+		if nativeRow != goRow {
+			t.Errorf("channel fast exit\nGo:     %s\nnative: %s", goRow, nativeRow)
+		}
+	}
+}
+
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
 // launches through the private npm layout, and native names the native
 // runtime instead of the private Go build.
 type codexChannelCase struct {
 	sendNow, npm bool
 	native       string
+	// exited makes the channel foreground exit at once, before admission;
+	// the outcome (status, stderr, finished row) is written to *exited.
+	exited *string
 }
 
 func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
@@ -130,7 +161,8 @@ printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit
 IFS= read -r keep
 `, "fixture", world, executable, fake},
 			Env: clitest.RequireEnvironment(t, append(append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world, "TMT_EXECUTABLE="+executable), launcherEnv...))}})
+				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world, "TMT_EXECUTABLE="+executable,
+				"TMT_GO_CODEX_FOREGROUND_EXIT="+map[bool]string{true: "1"}[c.exited != nil]), launcherEnv...))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +172,25 @@ IFS= read -r keep
 			t.Logf("private pane: %s", screen.Text)
 		}
 	})
+	if c.exited != nil {
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, err := os.Stat(filepath.Join(world, "run-exit"))
+			return err == nil, nil
+		})
+		code, _ := os.ReadFile(filepath.Join(world, "run-exit"))
+		screen, err := host.Capture(ctx, endpoint, ports.CaptureOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The pane shows the run's stderr; mask the per-arm executable,
+		// socket and world.
+		private := strings.NewReplacer(executable, "<tmt>", world, "<world>", server.Socket, "<socket>",
+			filepath.Base(executable)+":", "<tmt>:")
+		*c.exited = "status=" + strings.TrimSpace(string(code)) + " pane=" +
+			strings.Join(strings.Fields(private.Replace(screen.Text)), " ") +
+			" exited=" + exitedLaunchRowOf(t, ctx, root, "worker", threadFixtureSession)
+		return
+	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

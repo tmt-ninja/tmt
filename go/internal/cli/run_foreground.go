@@ -242,6 +242,24 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		!plan.admissionOff && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex) {
 		admitted = admitStoppedChild(ctx, store, *intent, owned, child.Process.Pid, plan.channelChoice)
 	}
+	// Native run.rs:900-918: a fresh Codex lease records the exact owned
+	// child even when it already exited (foreground_started, with the thread
+	// it proves, if any), and admit_foreground finishes it with client_exit
+	// keyed on that lease session (admission.rs:168-174), before any wait.
+	if lease != nil && directChannel && intent.Resume == nil && !plan.admissionOff &&
+		owned.State == runtime.UnreapedZombie && ownedForeground.PID != 0 {
+		foreground = ownedForeground
+		thread, err := lease.ForegroundStarted(ctx, ownedForeground)
+		if err != nil {
+			thread = ""
+			_ = warn(stderr, flavor.Binary+": could not record the command's process in its channel enrollment "+
+				"(The channel enrollment could not be recorded.); the enrollment stays unconfirmed.")
+		}
+		if admitted, err = admitObservedChild(ctx, store, *intent, ownedForeground, child.Process.Pid,
+			ports.LaunchExited, plan.channelChoice, thread); err != nil {
+			_ = warn(stderr, flavor.Binary+": could not commit foreground admission.")
+		}
+	}
 	// An invalid npm shim still runs, without any path to direct admission.
 observeLaunch:
 	for inspectionErr == nil && startup.Err() == nil && admitted == nil {
@@ -364,7 +382,8 @@ observeLaunch:
 		if launchStoreClosed {
 			err = closeErr
 		}
-		if lease != nil && err == nil {
+		// Native publishes channel readiness only for a Running admission.
+		if lease != nil && err == nil && admitted.Session.RuntimeState == "running" {
 			ready, stop := context.WithTimeout(ctx, 5*time.Second)
 			var fresh core.EndpointProbe
 			fresh, err = probeBinding(ready, pane)
@@ -499,7 +518,7 @@ func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
 	owned core.ProcessIncarnation, childPID int,
 ) error {
-	_, err := admitObservedChild(ctx, store, intent, owned, childPID, ports.LaunchExited, new(false))
+	_, err := admitObservedChild(ctx, store, intent, owned, childPID, ports.LaunchExited, new(false), "")
 	return err
 }
 
@@ -513,14 +532,14 @@ func admitStoppedChild(ctx context.Context, store ports.Store, intent hookLaunch
 		return nil
 	}
 	child := core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
-	admitted, _ := admitObservedChild(ctx, store, intent, child, childPID, ports.LaunchStopped, channel)
+	admitted, _ := admitObservedChild(ctx, store, intent, child, childPID, ports.LaunchStopped, channel, "")
 	return admitted
 }
 
 // admitObservedChild records the exact owned child in the state native
 // admission observed it in before anything waited on it.
 func admitObservedChild(ctx context.Context, store ports.Store, intent hookLaunchIntent,
-	owned core.ProcessIncarnation, childPID int, observed ports.LaunchObserved, channel *bool,
+	owned core.ProcessIncarnation, childPID int, observed ports.LaunchObserved, channel *bool, leaseSession string,
 ) (*core.Binding, error) {
 	if childPID <= 0 || owned.PID != uint64(childPID) || owned.StartIdentity == "" {
 		return nil, nil
@@ -532,7 +551,7 @@ func admitObservedChild(ctx context.Context, store ports.Store, intent hookLaunc
 		var err error
 		admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
 			Intent: intent, Runtime: owned, ObservedAtMs: uint64(wallClock{}.NowMs()),
-			Channel: channel, Observed: observed,
+			Channel: channel, Observed: observed, LeaseSession: leaseSession,
 		})
 		return err
 	})

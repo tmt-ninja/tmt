@@ -54,6 +54,11 @@ func runCodexChannel(dir, executable string) error {
 		}
 		return serve(dir, string(token))
 	}
+	// A channel foreground that exits at once, before its launch is admitted
+	// (exited-before-admission pair); the app-server above still serves.
+	if os.Getenv("TMT_GO_CODEX_FOREGROUND_EXIT") == "1" {
+		os.Exit(0)
+	}
 	if !privateReplyExecutable(executable) || !slices.Contains(os.Args, "--remote") || os.Getenv("TMT_CODEX_ENDPOINT_TOKEN") == "" {
 		return errors.New("fresh channel foreground expected")
 	}
