@@ -983,7 +983,7 @@ func TestIndependentClaudeStopCarriesTheUsageFollowUp(t *testing.T) {
 	}
 	plain := p
 	plain.FollowUp = core.HookCaptureFollowUp{}
-	if event, err := store.PrepareHookCapture(ctx, plain); err != nil || event == nil || event.FollowUp.Usage || event.FollowUp.Transcript != nil {
+	if event, err := store.PrepareHookCapture(ctx, plain); err != nil || event == nil || event.FollowUp != (core.HookCaptureFollowUp{}) {
 		t.Fatalf("event without consent = %+v (%v), want no follow-up", event, err)
 	}
 	learning := p

@@ -180,9 +180,7 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 		}
 		// Native observe_turn queues the consented usage follow-up with the
 		// turn end (provider_hook_command.rs:504-507, :537-541).
-		if !stop.Interrupted && codex.UsageConsented(root) {
-			preparation.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
-		}
+		preparation.FollowUp = turnEndFollowUp(!stop.Interrupted && codex.UsageConsented(root), stop.Transcript)
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)
@@ -257,7 +255,11 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	if !ok {
 		return false, errCodexHookUnavailable
 	}
-	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly)
+	// Native observe_turn: the full, uninterrupted turn end carries the
+	// consented usage follow-up (provider_hook_command.rs:400-403, :504-507,
+	// :537-541).
+	usage := !activityOnly && !event.Interrupted && codex.UsageConsented(root)
+	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly, usage)
 	if err != nil || prepared == nil {
 		return false, err
 	}
@@ -265,7 +267,7 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 }
 
 func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
-	event codex.ActivityHook, activityOnly bool,
+	event codex.ActivityHook, activityOnly, usage bool,
 ) (*core.HookCaptureEvent, error) {
 	var model *string
 	if event.Model != "" {
@@ -275,12 +277,14 @@ func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore
 	if activityOnly || event.Interrupted {
 		final = nil
 	}
-	return capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+	preparation := ports.HookCapturePreparation{
 		Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 		Driver: core.DriverCodex, ProviderSession: event.Session, Turn: &event.Turn, Model: model,
 		Continuation: event.Kind == codex.HookContinuationEnded, Interrupted: event.Interrupted,
 		Final: final, ObservedAtMs: evidence.observedAt,
-	})
+	}
+	preparation.FollowUp = turnEndFollowUp(usage, event.Transcript)
+	return capture.PrepareHookCapture(ctx, preparation)
 }
 
 func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) bool {

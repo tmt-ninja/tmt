@@ -1563,6 +1563,7 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: this completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: name completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: add completes its own session before any hook"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "records claude usage only for the remembered conversation"),
               ],
           }
           project = "/workspace/typescript"
