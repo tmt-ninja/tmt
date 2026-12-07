@@ -1301,6 +1301,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.
   - Replacement observation: native `runtime/evidence.rs::observe_replacement` (ps kept, #7371) per driver (`claude.rs`, `pi.rs`, `agy.rs`; `codex.rs` also requires `observe_host` Independent with the same pid, under a fresh 3 s bound) is `runtime.Observer.ObserveReplacement`. Native `delivery.rs::recover` (talk: gone check, then the preferred harness's replacement, `session.admit` Started over any key, none or a plain program) is `cli/talk_recovery.go` with `storage.RecoverRuntime`. Units: `TestObserveReplacementIsUniqueOnlyOnASnapshotWithNoBadRow`, `TestObserveCodexReplacementRequiresItsOwnIndependentHost`, `TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone`, `TestRecoverRuntime*`; private tmux: `TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane`; pairs: `TestTalkRecoversAHandStartedClaudeReplacementMatchesNative`, `TestTalkRecoversAnIndependentPiReplacementMatchesNative`. `complete_binding` (go-3) consumes the same observer.
+  - With no proved replacement, named tmux talk records a conclusively gone
+    runtime as ended through the exact identity and binding CAS, keeping
+    the key and launch owner (native `delivery.rs::recover` and
+    `BindingSessionState::record_runtime_lost`). That request queues
+    offline with no live input. A later talk can recover a proved
+    replacement without replaying the offline request. A failed replacement
+    lookup after exact loss still records the loss. Inconclusive checks and
+    CAS misses leave recovery as a no-op; a fresh sample decides whether to
+    queue offline. The scoped Go checks pin these paths, and the
+    unchanged `session-routing.e2e.test.ts` ended-shell case checks both
+    requests and their wake states on the real runtimes.
   - Divergence for the final gap review (Ben decides): live talk input screen gate. Native `rust/crates/tmt-adapters/src/host/driver.rs:296` `send` verifies the recorded runtime and types, reading no screen state, for every harness. Go types into Claude, Codex and Gemini only after their screen classifier reports Idle (`go/internal/cli/talk_live.go:236` `driver.Classify(screen)`; `drivers/claude/driver.go:60`, `drivers/codex/driver.go:102`, `drivers/gemini/driver.go:44`), and refuses Busy or an approval prompt. Pi and Agy follow native (no gate). Unchanged until Ben decides.
   - Known parity limit (#7390): verified native walks (caller chain, `MainInPane`, `processText`) compare each link's two reads on the start that Linux rebuilds from `/proc/stat` `btime` on every read, exactly like native `ancestry.rs::verified_native_walk` and `process_info.rs::LinuxClock::read`. A wall-clock step between the two reads can fail such a walk closed (never open). Native moves the comparison to the kernel start ticks under #7390, and Go follows the same rule when it lands.
 - [x] GO2-02: Launch a missing exact tmux session detached on the explicitly selected socket. Native `tmux/launch.rs` uses exact `has-session`, `new-window` when present and `new-session -d -P -F` when absent. `host-templates.test.ts` first-window, unrelated-session and empty-input assertions map to `TestLaunchCreatesMissingSessionDetachedWithOneWindow` and `TestLaunchDoesNotRetryAfterProbeOrCommandFailure`. The adapter keeps the existing argv, environment and optional owned-pane recording. CLI-44 covers the separately published launch template.
@@ -3278,6 +3289,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `preview_is_in_memory_and_bad_candidate_or_future_schema_preserves_state`:
   a valid preview changes only its projection, duplicate keys and future
   schema refuse, and each operation leaves the change cursor untouched.
+  The paired plan selector rows keep the competing plan's effective state
+  while filtering the timeline. An exact UUID wins over a same-spelled
+  name, and a missing UUID refuses without falling back to that name.
+  The timed route pair checks both directions before a once plan pauses them,
+  then checks the grant's direction and its exact expiry without advancing
+  the storage cursor. The retained talks pair pins the count after a
+  resume mark, both live and expired holds, and the unchanged cursor.
   `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into

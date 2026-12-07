@@ -999,6 +999,7 @@ jobs:
                   ("test/e2e/session-routing.e2e.test.ts", "a detached request starts no timeout observer and its reply callback still fires once"),
                   ("test/e2e/session-routing.e2e.test.ts", "losing the offline timeout observer does not resend or suppress the later reply callback"),
                   ("test/e2e/session-routing.e2e.test.ts", "queues an offline recipient, emits a bounded timeout hint and never re-wakes after binding"),
+                  ("test/e2e/session-routing.e2e.test.ts", "does not paste into an ended shell and recovers a fresh plain runtime without replaying old work"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "starts exact resume and literal board argv, leaves missing/stale/changed identities as shells and skips existing sessions on rerun"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the four-pane producer layout on the live encoding with each pane's geometry and cwd"),
                   ("test/e2e/workspace-snapshot.e2e.test.ts", "restores the reversed-index producer layout on the live encoding with each pane's geometry and cwd"),

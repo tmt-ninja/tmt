@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -58,6 +59,7 @@ type talkRecoveryRepo struct {
 	callerBindingRepo
 	preferred core.DriverName
 	commit    func(core.Identity, core.Binding, core.ProcessIncarnation) *core.Binding
+	lost      func(core.Identity, core.Binding) *core.Binding
 }
 
 func (r *talkRecoveryRepo) ReadPreferredDriver(core.IdentityID) (*core.DriverName, error) {
@@ -73,6 +75,10 @@ func (r *talkRecoveryRepo) RecoverRuntime(identity core.Identity, expected core.
 		return nil, nil
 	}
 	return r.commit(identity, expected, replacement), nil
+}
+
+func (r *talkRecoveryRepo) RecordRuntimeLost(identity core.Identity, expected core.Binding, _ uint64) (*core.Binding, error) {
+	return r.lost(identity, expected), nil
 }
 
 type talkRecoveryStore struct {
@@ -111,6 +117,7 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 				expected.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &replacement}
 			}
 			var committed, delivered bool
+			var samples int
 			repo.commit = func(identity core.Identity, prior core.Binding, candidate core.ProcessIncarnation) *core.Binding {
 				if identity != *recipient || !reflect.DeepEqual(prior, binding) || candidate != replacement || committed {
 					t.Fatalf("unexpected recovery write: %+v %+v %+v", identity, prior, candidate)
@@ -138,11 +145,18 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 					}, nil
 				}},
 				live: liveTalkHost{
-					runtimeGone: func(_ context.Context, incumbent core.ProcessIncarnation) (bool, error) {
+					runtimeLiveness: func(_ context.Context, incumbent core.ProcessIncarnation) (runtime.State, error) {
+						samples++
+						if samples == 2 && !refused && incumbent == replacement {
+							return runtime.Alive, nil
+						}
 						if incumbent != old {
 							t.Fatalf("checked wrong incumbent: %+v", incumbent)
 						}
-						return true, nil
+						if samples == 2 && refused {
+							return runtime.Unknown, nil
+						}
+						return runtime.Gone, nil
 					},
 					replacement: func(_ context.Context, pid uint64, driver core.DriverName) (core.ProcessIncarnation, error) {
 						if pid != binding.PanePID || driver != core.DriverClaude {
@@ -205,6 +219,143 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 				}
 			} else if report.ExitStatus() != 0 || !delivered {
 				t.Fatalf("recovered talk did not deliver: %+v", report)
+			}
+		})
+	}
+}
+
+func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
+	records, recipient, sender := requestIdentitiesFixture()
+	runtimeKey := core.ProcessIncarnation{PID: 30, StartIdentity: "old-codex"}
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown", LastTransition: new("ended"), Runtime: &runtimeKey,
+			ProviderSessionID: new("old-session")},
+	}
+	marker := binding.Marker(*recipient)
+	for _, tc := range []struct {
+		name                         string
+		initial, fresh               runtime.State
+		initialErr, replacementErr   error
+		stale, wantWrite, wantQueued bool
+	}{
+		{name: "gone", initial: runtime.Gone, wantWrite: true, wantQueued: true},
+		{name: "lookup failure after exact loss", initial: runtime.Gone, replacementErr: errors.New("lookup failed"),
+			wantWrite: true, wantQueued: true},
+		{name: "inconclusive then gone", initial: runtime.Unknown, fresh: runtime.Gone, wantQueued: true},
+		{name: "probe error then unknown", initial: runtime.Gone, initialErr: errors.New("probe failed"), fresh: runtime.Unknown},
+		{name: "CAS miss then gone", initial: runtime.Gone, stale: true, fresh: runtime.Gone, wantWrite: true, wantQueued: true},
+		{name: "CAS miss then unknown", initial: runtime.Gone, stale: true, fresh: runtime.Unknown, wantWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var write, enqueued, settled, released bool
+			var samples int
+			var request core.RequestID
+			var attempt core.AttemptID
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}, preferred: core.DriverCodex}
+			repo.lost = func(identity core.Identity, expected core.Binding) *core.Binding {
+				if identity != *recipient || !reflect.DeepEqual(expected, binding) || write {
+					t.Fatalf("unexpected loss CAS: %+v", expected)
+				}
+				write = true
+				if tc.stale {
+					return nil
+				}
+				repo.row.Session.RuntimeState = "ended"
+				return &repo.row
+			}
+			generation := core.WakeClaimGeneration{1}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					return core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+						Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}, nil
+				}},
+				live: liveTalkHost{
+					runtimeLiveness: func(_ context.Context, incumbent core.ProcessIncarnation) (runtime.State, error) {
+						if incumbent != runtimeKey {
+							t.Fatalf("checked wrong incumbent: %+v", incumbent)
+						}
+						samples++
+						if samples == 1 {
+							return tc.initial, tc.initialErr
+						}
+						return tc.fresh, nil
+					},
+					replacement: func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error) {
+						if tc.initial != runtime.Gone || tc.initialErr != nil {
+							t.Fatal("looked for a replacement without conclusive loss")
+						}
+						return core.ProcessIncarnation{}, tc.replacementErr
+					},
+					driver: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error) {
+						if tc.wantQueued {
+							t.Fatal("offline queue reached live readiness")
+						}
+						return nil, nil
+					},
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+						t.Fatal("unavailable runtime received input")
+						return ports.DeliveryNotStarted, nil
+					},
+				},
+				requests: liveRequestFake{
+					talkWaitFake: talkWaitFake{
+						release: func(_ context.Context, id core.AttemptID) error {
+							if tc.wantQueued || id != attempt || released {
+								t.Fatalf("unexpected observer release for %s", id)
+							}
+							released = true
+							return nil
+						},
+						RequestService: heldTalkRequests{accept: func(in core.PrepareRequest, enqueue bool) (core.PreparedRequest, error) {
+							if !enqueue || in.Wait == tc.wantQueued || write != tc.wantWrite || enqueued {
+								t.Fatalf("unexpected acceptance: %+v", in)
+							}
+							enqueued, request, attempt = true, in.RequestID, in.AttemptID
+							return core.PreparedRequest{RequestID: request, AttemptID: in.AttemptID}, nil
+						}}},
+					claim: func(q core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+						if !enqueued || q.RequestID != request || q.RecipientID != recipient.ID {
+							t.Fatalf("unexpected wake claim: %+v", q)
+						}
+						return core.ReleasedWakeClaim{Claimed: true, Generation: &generation}, nil
+					},
+					wake: func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+						if tc.wantQueued {
+							t.Fatal("offline queue read a transport payload")
+						}
+						return &core.ReleasedWakePayload{Attempt: core.RequestAttempt{RequestID: request, AttemptID: attempt}, Message: "queue only"}, nil
+					},
+					settle: func(in core.ReleasedWakeSettlement) error {
+						if in.Proof.RequestID != request || in.Outcome != core.WakeUnavailable || settled {
+							t.Fatalf("unexpected settlement: %+v", in)
+						}
+						settled = true
+						return nil
+					},
+				},
+			}
+			senderName := string(sender.Name)
+			report := app.talk(t.Context(), talkPlan{
+				root: home.Root{Dir: t.TempDir()}, sender: &senderName, target: string(recipient.Name),
+				message: "queue only", timeout: time.Second,
+			})
+			if tc.wantQueued {
+				queued, ok := report.(talkReport)
+				if !ok || queued.Status != "queued" || !queued.Offline || !settled {
+					t.Fatalf("expected a settled offline request: %+v", report)
+				}
+			} else if failure, ok := report.(*output.Failure); !ok || failure.Code != "DELIVERY_PREPARATION_FAILED" || !enqueued || !settled || !released {
+				t.Fatalf("unproved loss bypassed the live readiness fence: %+v", report)
+			}
+			wantSamples := 2
+			if tc.wantWrite && !tc.stale {
+				wantSamples = 1
+			}
+			if samples != wantSamples || write != tc.wantWrite {
+				t.Fatalf("samples = %d, loss write = %t; want %d, %t", samples, write, wantSamples, tc.wantWrite)
 			}
 		})
 	}
@@ -648,7 +799,15 @@ func TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone(t *testin
 			}
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: current}, preferred: tc.preferred}
 			var observedDriver core.DriverName
-			var committed bool
+			var committed, recordedLoss bool
+			repo.lost = func(identity core.Identity, expected core.Binding) *core.Binding {
+				if identity != *recipient || !reflect.DeepEqual(expected, current) {
+					t.Fatalf("loss compared the wrong binding: %+v", expected)
+				}
+				recordedLoss = true
+				repo.row.Session.RuntimeState, repo.row.Session.LastTransition = "ended", new("ended")
+				return &repo.row
+			}
 			repo.commit = func(_ core.Identity, _ core.Binding, candidate core.ProcessIncarnation) *core.Binding {
 				committed = true
 				repo.row.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &candidate}
@@ -661,11 +820,14 @@ func TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone(t *testin
 						Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}, nil
 				}},
 				live: liveTalkHost{
-					runtimeGone: func(context.Context, core.ProcessIncarnation) (bool, error) {
+					runtimeLiveness: func(context.Context, core.ProcessIncarnation) (runtime.State, error) {
 						if current.Session.Runtime == nil {
 							t.Fatal("checked liveness of no recorded runtime")
 						}
-						return tc.gone, nil
+						if tc.gone {
+							return runtime.Gone, nil
+						}
+						return runtime.Alive, nil
 					},
 					replacement: func(_ context.Context, _ uint64, driver core.DriverName) (core.ProcessIncarnation, error) {
 						if !tc.gone && current.Session.Runtime != nil {
@@ -676,9 +838,12 @@ func TestTalkRecoveryUsesThePreferredDriverOnlyAfterTheIncumbentIsGone(t *testin
 					},
 				},
 			}
-			got, err := app.recoverTalkRuntime(t.Context(), home.Root{}, *recipient, &current)
-			if err != nil || committed != tc.want || tc.want && (observedDriver != tc.preferred || got.Session.Runtime == nil || *got.Session.Runtime != replacement) {
-				t.Fatalf("recovery = %+v, %v; committed %v via %q", got, err, committed, observedDriver)
+			got, offline, err := app.recoverTalkRuntime(t.Context(), home.Root{}, *recipient, &current)
+			wantOffline := tc.gone && !tc.want
+			if err != nil || committed != tc.want || offline != wantOffline || recordedLoss != wantOffline ||
+				tc.want && (observedDriver != tc.preferred || got.Session.Runtime == nil || *got.Session.Runtime != replacement) {
+				t.Fatalf("recovery = %+v, offline=%t, %v; replacement=%t via %q, recorded loss=%t",
+					got, offline, err, committed, observedDriver, recordedLoss)
 			}
 		})
 	}
