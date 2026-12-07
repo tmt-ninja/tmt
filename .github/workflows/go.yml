@@ -1566,8 +1566,6 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: add completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "tmux/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
                   ("test/e2e/hand-resume.e2e.test.ts", "tmux/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
-                  ("test/e2e/hand-resume.e2e.test.ts", "external/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
-                  ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
               ],
           }
           project = "/workspace/typescript"
