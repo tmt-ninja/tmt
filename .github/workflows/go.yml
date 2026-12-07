@@ -197,6 +197,20 @@ jobs:
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: trial build tests
+        # The binary Ben runs on his native root before merge (-tags
+        # nativecompat,trial): its tag-only and flavor.Trial branches, which
+        # the vet step above only compiles. The rehearsal pair runs here too.
+        if: ${{ !cancelled() }}
+        run: |
+          start=$(date +%s)
+          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m ./internal/home ./internal/adapters/install
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m \
+            -run 'Trial|^TestFirstPartyRenewalRegistryMatchesNative$|^TestShippedHerdr' \
+            ./internal/cli ./internal/adapters/storage ./internal/adapters/host
+          echo "trial: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget pairs
         # Runs even when the parallel step failed, so these 26 are always reported.
         if: ${{ !cancelled() }}
