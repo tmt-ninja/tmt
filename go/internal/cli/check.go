@@ -14,7 +14,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -320,9 +319,7 @@ func (app application) flushCheckDigest(ctx context.Context, root home.Root, ide
 // Native permits an ordinary full checklist for an unmanaged binding. Keep
 // managed or ambiguous evidence on the idle proof path.
 func (app application) checkOrdinaryDigestTarget(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
-	state := binding.Session
-	if binding.PaneIncarnation == nil || state.RuntimeState != "unknown" || state.LaunchOwner != nil ||
-		state.Runtime != nil || state.ProviderSessionID != nil || state.PlainProgram != nil {
+	if !digest.CanSendKeylessChecklist(&binding, nil) {
 		return false, nil
 	}
 	var current *core.ResumeSnapshot
@@ -335,16 +332,7 @@ func (app application) checkOrdinaryDigestTarget(ctx context.Context, identity c
 		current.Selected != nil {
 		return false, err
 	}
-	if current.PreferredDriver == nil {
-		return true, nil
-	}
-	if binding.Server.Host != "tmux" {
-		return false, nil
-	}
-	// Native can_report_idle: a keyless pane receives an ordinary wake when
-	// its preferred driver has no hooks or cannot load hooks without an owner.
-	hooks, known := drivers.NativeDriverHooks(string(*current.PreferredDriver))
-	return known && (hooks == drivers.NoHooks || hooks == drivers.PerLaunchHooks), nil
+	return digest.CanSendKeylessChecklist(current.PriorBinding, current.PreferredDriver), nil
 }
 
 func checkIdentityFailure(err error) *output.Failure {
