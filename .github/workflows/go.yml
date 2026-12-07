@@ -88,8 +88,9 @@ jobs:
           node --test scripts/colab-parity-identities.test.mjs
           # A selection row listed twice makes the exact-count check want its
           # case twice; two branches adding the same row merge without a conflict.
-          dup=$(grep -E '^ +\("test/' ../.github/workflows/go.yml | sed 's/^ *//; s/,$//' | sort | uniq -d)
-          test -z "$dup" || { echo "duplicated TypeScript selection rows:"; echo "$dup"; exit 1; }
+          # A title that really names several cases (it.each rows sharing one
+          # title) is declared with its count in test/parity/selection-repeats.txt.
+          sh scripts/selection-repeats.sh ../.github/workflows/go.yml test/parity/selection-repeats.txt
           echo "check: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: tmux
         run: |
@@ -636,6 +637,7 @@ jobs:
                   ("test/native/storage-denial.test.ts", "[ 'notes', 'path', '--identity', …(2) ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'room', 'ls', '--json' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'room', 'send', 'Review', …(4) ]: names the denied directory without changing bytes or modes, then recovers"),
+                  ("test/native/storage-denial.test.ts", "[ 'api' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "[ 'api' ]: names the denied directory without changing bytes or modes, then recovers"),
                   ("test/native/storage-denial.test.ts", "capabilities discovery remains independent of denied storage"),
                   ("test/native/storage-denial.test.ts", "storage.root discovery remains independent of denied storage"),
