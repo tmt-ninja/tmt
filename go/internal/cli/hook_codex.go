@@ -175,7 +175,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	}
 	if refresh == nil {
 		if launch == nil && event.Transition != codex.HookEnded {
-			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session)
+			context, failed, rebound := app.unboundStartContext(ctx, root, "codex", nil, event.Session, false)
 			if failed {
 				return app.hookFailed("codex", body, false)
 			}
