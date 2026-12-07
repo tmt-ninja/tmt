@@ -48,10 +48,12 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 	if err != nil {
 		return contributions
 	}
+	// The bytes an extension reads are native's, member order included
+	// (:589, serde_json with preserve_order): version, then identityId.
 	input, err := json.Marshal(struct {
-		Identity core.IdentityID `json:"identityId"`
 		Version  int             `json:"version"`
-	}{Identity: identity, Version: 1})
+		Identity core.IdentityID `json:"identityId"`
+	}{Version: 1, Identity: identity})
 	if err != nil {
 		return contributions
 	}

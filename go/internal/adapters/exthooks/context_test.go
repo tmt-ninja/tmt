@@ -27,7 +27,8 @@ func TestContextContributionsShareDeadlineAndVerifyConsent(t *testing.T) {
 			spec.Timeout <= 0 || spec.Timeout > contextDeadline || spec.MaxOut != contextOutput ||
 			!slices.Equal(spec.Args, []string{"__tmt-hooks", "1", "context"}) ||
 			!slices.Contains(spec.Env, deliveryMarker+"=1") ||
-			string(spec.Stdin) != `{"identityId":"11111111-1111-4111-8111-111111111111","version":1}` {
+			// Native extension_hooks.rs :589 writes version first.
+			string(spec.Stdin) != `{"version":1,"identityId":"11111111-1111-4111-8111-111111111111"}` {
 			t.Fatalf("unexpected context call %q %v with deadline %s and output cap %d", name, spec.Args, current, spec.MaxOut)
 		}
 		deadline = current
