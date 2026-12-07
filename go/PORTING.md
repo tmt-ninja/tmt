@@ -6746,10 +6746,20 @@ paired row or a port closes it.
   native's mapping and one paired human row.
 - Thin coverage, found by counting native-paired tests per module (each needs
   pairs, not a port):
-  - [ ] `tmt answer`: native `cli/src/answer_command.rs:61` `answer_failure`
-    and `core/src/request/inbox.rs:57-58` (`ANSWER_NOT_WAITING`,
-    `ANSWER_AMBIGUOUS`) and the `--request` selection rest on one TypeScript
-    case (`test/native/answer.test.ts`); no paired Go test.
+  - [x] `tmt answer` (go-2): native `cli/src/answer_command.rs:61`
+    `answer_failure` and `core/src/request/inbox.rs:57-58`
+    (`ANSWER_NOT_WAITING`, `ANSWER_AMBIGUOUS`) and the `--request`
+    selection (`request/service/answers.rs` answer_target :117-160) are
+    paired by `TestAnswerSelectionAndRefusalsMatchNative`
+    (`adapters/api`, storage only): whole JSON documents with exits, the
+    human form of the two rejections that carry lines, and the stored
+    attempts and responses after each row. Rows: nobody waiting; two open
+    requests (a CRLF first line, an empty first line); `--request`
+    choosing one; a request addressed to someone else; a request another
+    originator sent; neither originator nor request; an unknown
+    originator; answered by name; the originator given as its UUID.
+    Not paired: an expired attempt (the CLI takes no clock) and a prompt
+    no longer retained ("(prompt no longer retained)").
   - [x] Digest summary (`adapters/src/digest/summary.rs:5` `wake_step`, the
     body of `digest.wake.step`). The states were already paired by behaviour
     (`TestAPIWakeStepLiveMatchesNativeBytes`: unavailable, delivered with
