@@ -406,8 +406,12 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	var root home.Root
 	var owners map[string]skills.OwnerRecord
 	if flavor.NativeCompatible {
+		// Native discovers its paths here (extension_install_command.rs
+		// Uninstall :503, skills.rs global_dir :18-22): the default root's
+		// managed move happens, or is refused, before anything is read or
+		// written, and the refusal passes through as it is.
 		var failure *output.Failure
-		root, failure = adapterRoot()
+		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
 			return publish(stdout, stderr, failure, inv.json)
 		}

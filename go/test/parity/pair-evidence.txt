@@ -11,3 +11,4 @@
 ./internal/cli TestListPaintsDriverAddressesLikeNative
 ./internal/cli TestConfigReadNumberFormsOnBothArms
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
+./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover

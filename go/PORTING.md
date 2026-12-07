@@ -2075,10 +2075,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the cli `driftEligible` table, checked after a successful human command on
   a terminal stdin and stderr. `TestInspectLocalDriftMatchesNativeReadOnlyScan`
   and `TestDriftEligibilityMatchesNative` pin them; the unchanged
-  `skill-reminder.e2e.test.ts` case is the native pair. Open: native also
-  presents drift after `extension install|upgrade|rm` (ExtensionInstall
-  reaches the normal postamble), but Go dispatches those before root
-  resolution in execute, so they print no drift warning yet.
+  `skill-reminder.e2e.test.ts` case is the native pair. `extension
+  install|upgrade|rm` are native ExtensionInstall and reach the same
+  postamble; Go dispatches them before root resolution, so their return
+  passes through `presentPostamble` (cli.go), which only reads the root
+  from the environment. Drift after them is pinned by the table unit only:
+  the private pair has no terminal.
 - Listing with an unreachable recorded server: native `Tmux::probe`
   (tmux/mod.rs:644-654) turns a failed scoped probe into an error only for
   a cleanup failure or a denied socket; otherwise the recorded server is
@@ -2181,8 +2183,48 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   pair of Go and native on one root (same hint, same silence, same bytes).
   The only TypeScript case with the hint, `native/herdr.test.ts` 'binds,
   lists, renames, unbinds and removes identities, and loses them with the
-  server', needs a real Herdr and the pre-#1082 build. Open: the same
-  `extension install|upgrade|rm` gap as the drift line above.
+  server', needs a real Herdr and the pre-#1082 build. `extension
+  install|upgrade|rm` show the hint through `presentPostamble`, whatever
+  their status; the pair's rows are a removal of nothing, an upgrade of a
+  product that is not installed and a local-archive install, each silent
+  the second time. Outside a Herdr pane the postamble writes nothing
+  (native `skill_reminder.rs` present_driver_hint returns before its paths
+  are discovered, :166-177).
+  While the default root waits for its managed move from the former
+  default the postamble prints and records nothing (`rootCutoverPending`,
+  the read-only `home.PlanNativeRootCutover`;
+  `TestExtensionPostambleStaysSilentBeforeTheRootCutover`): a recorded hint
+  would create the destination before the move.
+  - [x] `extension rm` and the default root's move (go-2, run 47847123845):
+    native discovers its paths before the removal reads or writes anything
+    (`extension_install_command.rs` Uninstall :503). Go's removal resolved
+    the root without that discovery, so with the implicit default root, a
+    former `tmux-team` root holding a database and no current root it
+    exited 0 and created the current root (`skill-install.lock`,
+    `skill-owners.json`), after which discovery refuses to initialize it.
+    It now takes the path every other command takes
+    (`activatedWorkerRoot`). What a user in that state sees: from a
+    managed release the root is moved first and the removal proceeds; from
+    an unmanaged executable `extension rm` no longer answers "was not
+    installed" but refuses, exit 1, with "Refusing to move Core data
+    directory … from an unmanaged executable … Run the managed release or
+    set TMT_HOME to an isolated directory", and nothing is created.
+    `TestAbsentExtensionCommandsBeforeTheDefaultRootCutover` pins both
+    arms to native's rows (listed in `test/parity/pair-evidence.txt`).
+    With an explicit `TMT_HOME` both arms create the root on a removal of
+    an absent product (go-4, run 47846592515: parity; native's directory
+    is 0755, Go's 0700). `extension upgrade` of an absent product creates
+    nothing on either arm.
+  - [ ] Open, read not observed (go-4's note): three more places in
+    `cli/extension_install_entry.go` resolve the root with `adapterRoot`,
+    with no default-root discovery before their first write.
+    `runExtensionInstall` with `--skills` (:85) then creates the root
+    (`EnsureSkillPublicationRoots`); `refreshExtensionSkills` (:232),
+    after a completed install or upgrade, publishes skills under it;
+    `remoteUpgradeHooks` `ResolveRoot` (:45) hands it to the Remote
+    upgrade hooks. Native discovers its paths in the skills helper
+    (`extension_install_command/skills.rs` :19, :166, :206). No row
+    covers the default root awaiting its move for these; none is changed.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child
@@ -7169,12 +7211,10 @@ From the full-sweep inventory on #6938 (go-5, static read of base `dea4487b03`;
 comments 7475268989, 7475269447 and 7475270071). Each row is open until a
 paired row or a port closes it.
 
-- [ ] Herdr-driver hint cadence (go-2). Native `adapters/src/hint_cadence.rs:20`
-  `due_today` records in `hints.json` when an optional hint was last shown, and
-  its only caller, `cli/src/skill_reminder.rs:174-187`, shows the herdr-driver
-  hint at most once a day for each place. Neither `hints.json` nor
-  `herdr-driver` occurs in `go/`, and `skill-reminder.e2e.test.ts` has no case
-  on Go.
+- [x] Herdr-driver hint cadence (go-2). Ported and paired before this
+  inventory's base was read again: see "Herdr driver hint" above
+  (`runtime.HintDueToday`, `cli/driver_hint.go`,
+  `TestHerdrDriverHintCadenceIsSharedWithNative`).
 - [x] JavaScript number rules for editable JSON, read side (go-4, from go-5). Native
   `adapters/src/json_document.rs:6` `parse` normalises every number the way
   `JSON.parse` and `JSON.stringify` do (whole values become integers,
@@ -7223,10 +7263,22 @@ paired row or a port closes it.
   CLICOLOR_FORCE too.
 - Thin coverage, found by counting native-paired tests per module (each needs
   pairs, not a port):
-  - [ ] `tmt answer`: native `cli/src/answer_command.rs:61` `answer_failure`
-    and `core/src/request/inbox.rs:57-58` (`ANSWER_NOT_WAITING`,
-    `ANSWER_AMBIGUOUS`) and the `--request` selection rest on one TypeScript
-    case (`test/native/answer.test.ts`); no paired Go test.
+  - [x] `tmt answer` (go-2): native `cli/src/answer_command.rs:61`
+    `answer_failure` and `core/src/request/inbox.rs:57-58`
+    (`ANSWER_NOT_WAITING`, `ANSWER_AMBIGUOUS`) and the `--request`
+    selection (`request/service/answers.rs` answer_target :117-160) are
+    paired by `TestAnswerSelectionAndRefusalsMatchNative`
+    (`adapters/api`, storage only): whole JSON documents with exits, the
+    human form of the two rejections that carry lines, and the stored
+    attempts and responses after each row. Rows: nobody waiting; two open
+    requests (a CRLF first line, an empty first line); `--request`
+    choosing one; a request addressed to someone else; a request another
+    originator sent; neither originator nor request; an unknown
+    originator; answered by name; the originator given as its UUID.
+    Run 47847123845: every refusal equal; the success document's key
+    order differed (native adds `notification` last) and is now native's.
+    Not paired: an expired attempt (the CLI takes no clock) and a prompt
+    no longer retained ("(prompt no longer retained)").
   - [x] Digest summary (`adapters/src/digest/summary.rs:5` `wake_step`, the
     body of `digest.wake.step`). The states were already paired by behaviour
     (`TestAPIWakeStepLiveMatchesNativeBytes`: unavailable, delivered with
