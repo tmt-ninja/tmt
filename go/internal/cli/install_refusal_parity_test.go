@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -19,11 +18,11 @@ import (
 
 // TestInstallLockRefusalsAndFileLeavesMatchNative pairs, in human and JSON
 // form and each in its own fresh world, the skill installation lock's
-// refusals (a directory at its path, a lock another installer holds) and
-// publication over a regular file and over a link to one at a skill target
+// refusal of a directory at its path (a held lock is paired in
+// adapters/install, where the test may take one) and publication over a regular file and over a link to one at a skill target
 // (native files.rs replace_link). Every row compares the status, stdout,
 // stderr and the tree written; only the world root is masked.
-func TestInstallLockRefusalsAndFileLeavesMatchNative(t *testing.T) {
+func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -38,19 +37,6 @@ func TestInstallLockRefusalsAndFileLeavesMatchNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			return func() {}
-		}},
-		{"a held lock", func(t *testing.T, world string) func() {
-			if err := os.Mkdir(filepath.Join(world, "state"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			lock, err := os.OpenFile(filepath.Join(world, "state", "skill-install.lock"), os.O_CREATE|os.O_RDWR, 0600)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-				t.Fatal(err)
-			}
-			return func() { _ = lock.Close() }
 		}},
 		{"a regular file at the target", func(t *testing.T, world string) func() {
 			if err := os.Mkdir(filepath.Join(world, "skills"), 0700); err != nil {

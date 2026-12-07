@@ -142,7 +142,7 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force, private b
 			if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
 				return report, fmt.Errorf("Skill target overlaps bundled source: %s", filepath.Join(targetDir, name))
 			}
-			if err := rejectExecutableTarget(target); err != nil {
+			if err := installFileLeaf(target); err != nil {
 				return report, err
 			}
 			targets = append(targets, filepath.Join(targetDir, name))
@@ -278,7 +278,7 @@ func publishGuidanceDirectory(state *os.Root, report *GuidanceReport, directory 
 	}
 	defer destination.Close()
 	for _, name := range names {
-		if err := rejectExecutableTarget(filepath.Join(directory.actual, name)); err != nil {
+		if err := installFileLeaf(filepath.Join(directory.actual, name)); err != nil {
 			return err
 		}
 		target := filepath.Join(directory.directory, name)
@@ -352,13 +352,20 @@ func containsPath(parent, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// The standalone flavor never replaces a regular file, or a link to one, at a
-// skill target. The merged build publishes over it like native files.rs
-// replace_link (owner decision 2026-12-05, PORTING CLI-37).
-func rejectExecutableTarget(target string) error {
+// installFileLeaf is install's rule for a regular file, or a link to one, at
+// a skill target: the merged build publishes over it like native files.rs
+// replace_link (owner decision 2026-12-05, PORTING CLI-37), and the
+// standalone flavor refuses it.
+func installFileLeaf(target string) error {
 	if flavor.NativeCompatible {
 		return nil
 	}
+	return rejectExecutableTarget(target)
+}
+
+// A skills directory cannot be used to replace an executable leaf or a link
+// to one. Check only metadata of a link target, then publish the selected leaf.
+func rejectExecutableTarget(target string) error {
 	info, err := os.Stat(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

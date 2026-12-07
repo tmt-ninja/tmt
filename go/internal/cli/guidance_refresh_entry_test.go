@@ -209,11 +209,8 @@ esac
 [ "$TMT_TEST_HERDR_REFUSE" != 1 ]
 `, 0700)
 		launcher := filepath.Join(bin, "tmt")
+		// Both runtimes name the first executable tmt on PATH (native detect_launcher).
 		write(launcher, "#!/bin/sh\nexit 99\n", 0700)
-		if native == "" {
-			launcher, err = os.Executable()
-			must(err)
-		}
 		run := func(want int) []byte {
 			t.Helper()
 			if native == "" {

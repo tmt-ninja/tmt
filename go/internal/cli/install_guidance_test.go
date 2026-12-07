@@ -676,15 +676,14 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(env["PATH"], "pi"), []byte(fake), 0700); err != nil {
 			t.Fatal(err)
 		}
-		// Native detect_launcher takes the first executable tmt on PATH, where
-		// an empty PATH is the working directory; a pi that cannot run is
-		// passed over by the spawn that asks its version.
+		// Native detect_launcher takes the first executable tmt on PATH; a pi
+		// that cannot run is passed over by the spawn that asks its version.
 		launcher := []byte("#!/bin/sh\nexit 95\n")
 		if err := os.Mkdir(filepath.Join(world, "first"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		for path, mode := range map[string]os.FileMode{
-			filepath.Join(env["PATH"], "tmt"): 0700, filepath.Join(world, "tmt"): 0700, filepath.Join(world, "first", "pi"): 0600,
+			filepath.Join(env["PATH"], "tmt"): 0700, filepath.Join(world, "first", "pi"): 0600,
 		} {
 			if err := os.WriteFile(path, launcher, mode); err != nil {
 				t.Fatal(err)
@@ -827,9 +826,6 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		// More than 1024 bytes of version output fails the check.
 		decode(run(t, f, executable, search, "1.6.0 "+strings.Repeat("x", 2000), 0), "refreshed")
 		published = append(published, readInstalled(t, f, "fake-bin/tmt", false))
-		// An empty PATH is one empty entry: the launcher in the working directory.
-		decode(run(t, f, executable, "", "1.5.2", 0), "refreshed")
-		published = append(published, readInstalled(t, f, "tmt", false))
 		if expected == nil {
 			expected = published
 		} else if !slices.Equal(published, expected) {

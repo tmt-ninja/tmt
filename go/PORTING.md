@@ -3649,8 +3649,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     build only: the standalone flavor still refuses it.
   - The skill installation lock refuses in native's words
     (`file_lock.rs::exclusive` under `files.rs::lock`).
-    `TestInstallLockRefusalsAndFileLeavesMatchNative` pairs a directory at
-    the lock path, a held lock and both file leaves.
+    `TestInstallLockDirectoryAndFileLeavesMatchNative` pairs a directory at
+    the lock path and both file leaves; `TestHeldSkillInstallLockMatchesNative`
+    (adapters/install) pairs a lock another installer holds.
   - [ ] Divergence for the final gap review (Ben decides), stricter than
     native: Go also refuses a skill installation lock file another user
     owns ("Invalid skill installation lock.", `install/guidance.go`
