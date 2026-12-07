@@ -13,3 +13,4 @@
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
 ./internal/cli TestConfigShowJSONBytesMatchNative
+./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover

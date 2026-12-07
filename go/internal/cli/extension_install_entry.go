@@ -81,8 +81,12 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	var skillRoot home.Root
 	var userHome string
 	if inv.has("skills") {
+		// Native refuses an explicit publication before anything activates
+		// (extension_install_command.rs :339 refuse_split_roots), and its
+		// global_dir is the path discovery: the default root's managed
+		// move happens, or is refused, before the first write.
 		var failure *output.Failure
-		skillRoot, failure = adapterRoot()
+		skillRoot, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
 			return publish(stdout, stderr, failure, inv.json)
 		}
@@ -228,8 +232,13 @@ func newExtensionSkillPublication(available []string) *extensionSkillPublication
 	return &extensionSkillPublication{available: append([]string{}, available...), published: []install.OwnedPublication{}, removed: []string{}}
 }
 
-func refreshExtensionSkills(prefix, product string, installed install.LocalExtensionInstallation) *extensionSkillPublication {
-	root, failure := adapterRoot()
+// refreshExtensionSkills is native skills.rs settle_skills after an upgrade:
+// the activated release's skills are settled against the discovered root
+// (settle_publication :166, ConfigPaths::discover), so the default root's
+// managed move happens, or is refused, before the owners are read or
+// written; a refusal is the publication's warning, not the upgrade's failure.
+func (app application) refreshExtensionSkills(prefix, product string, installed install.LocalExtensionInstallation) *extensionSkillPublication {
+	root, failure := app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 	if failure != nil {
 		result := newExtensionSkillPublication(installed.Skills)
 		result.warning = failure
@@ -583,7 +592,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects, restartHint: result.RestartHint}
 	if flavor.NativeCompatible && !result.SkippedPinned {
-		report.publication = refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
+		report.publication = app.refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
 	}
 	if !result.SkippedPinned {
 		report.retiredSquadHint = extensionRetiredSquadHint(name, prefix)
