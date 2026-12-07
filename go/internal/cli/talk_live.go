@@ -406,8 +406,14 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 			current, err = tx.Bindings().FindByIdentity(target.Identity.ID)
 			return err
 		})
-		if err != nil || !reflect.DeepEqual(current, target.Binding) {
-			return report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
+		if err != nil {
+			return report.stateFailure(plan.root, err, false)
+		}
+		if !reflect.DeepEqual(current, target.Binding) {
+			// Native has no "binding changed" refusal: a recipient that is
+			// no longer the prepared one is not eligible for the wake
+			// (talk_command.rs :402-404, :446), Delivery::Unavailable.
+			return talkChannelFailure(&report, "", nil)
 		}
 	}
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
@@ -451,7 +457,7 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		// (delivery.rs receipt_window), not the binding it resolved earlier.
 		_, current, err := app.sendNowRecipient(ctx, target.Identity.ID)
 		if err != nil {
-			return talkFailure(err)
+			return report.requestFailure(plan.root, err, false)
 		}
 		if window := piReceiptWindow(ctx, plan.root, current); window != nil {
 			query.ReceiptDeadlineMs = window
@@ -466,7 +472,7 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		claim, err = app.requests.ClaimReleasedWake(ctx, query)
 	}
 	if err != nil {
-		return talkFailure(err)
+		return report.requestFailure(plan.root, err, false)
 	}
 	if claim.DigestUntilMs != nil {
 		return report.heldByDigest(*claim.DigestUntilMs, query.RecipientID, uint64(wallClock{}.NowMs()))
@@ -475,7 +481,7 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		report.Status, report.Pane, report.RecipientIdentityID = "queued", "", query.RecipientID
 		lookup, err := app.requests.Result(ctx, prepared.RequestID)
 		if err != nil {
-			return talkFailure(err)
+			return report.requestFailure(plan.root, err, false)
 		}
 		if lookup.Status == core.ResponseAvailable && lookup.Final != nil {
 			final := lookup.Final
@@ -524,15 +530,20 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 	prepared core.PreparedRequest, report *talkReport, deadline time.Time, proof core.ReleasedWakeProof, sender string,
 ) (ports.DeliveryOutcome, *output.Failure, bool) {
 	identity, current, err := app.sendNowRecipient(ctx, proof.RecipientID)
-	if err != nil || identity == nil || *identity != target.Identity || !reflect.DeepEqual(current, target.Binding) {
-		return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1), false
+	if err != nil {
+		return ports.DeliveryNotStarted, report.stateFailure(plan.root, err, false), false
+	}
+	if identity == nil || *identity != target.Identity || !reflect.DeepEqual(current, target.Binding) {
+		// Not the prepared recipient any more: Delivery::Unavailable.
+		return ports.DeliveryNotStarted, talkChannelFailure(report, "", nil), false
 	}
 	payload, err := app.requests.ReadClaimedWake(ctx, proof)
-	if err != nil || payload == nil || payload.Attempt.AttemptID != prepared.AttemptID || payload.Attempt.RequestID != proof.RequestID {
-		return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1), false
+	if err != nil {
+		return ports.DeliveryNotStarted, report.stateFailure(plan.root, err, false), false
 	}
-	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
-		return ports.DeliveryNotStarted, failure, false
+	if payload == nil || payload.Attempt.AttemptID != prepared.AttemptID || payload.Attempt.RequestID != proof.RequestID {
+		// The request is no longer a claimed, unanswered one: not eligible.
+		return ports.DeliveryNotStarted, talkChannelFailure(report, "", nil), false
 	}
 	frame := payload.Message
 	if !plan.passthrough {
@@ -546,7 +557,8 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		frame, typed, err = requestText(ctx, app.requests, releasedRequest{ID: prepared.RequestID,
 			Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}, plan.captured)
 		if err != nil {
-			return ports.DeliveryNotStarted, report.goObserverFailure("DELIVERY_PREPARATION_FAILED", "Could not verify delivery state.", 1), true
+			// Native start_reply_capture (:412-413): state_error(error, false).
+			return ports.DeliveryNotStarted, report.stateFailure(plan.root, err, false), true
 		}
 		if !typed {
 			return ports.DeliveryNotStarted, nil, false
@@ -619,7 +631,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 						return ports.DeliveryNotStarted, blocked
 					}
 				}
-				return ports.DeliveryNotStarted, report.goObserverFailure(failure.Code, failure.Message, failure.Status)
+				// Native outcomes for a recipient that cannot take input:
+				// NotAgent, AwaitingApproval, else Unavailable (:468-535).
+				return ports.DeliveryNotStarted, hostTalkRefusal(report, target.Identity, *target.Binding, failure.Code)
 			}
 			input.Submit = submit
 		}
