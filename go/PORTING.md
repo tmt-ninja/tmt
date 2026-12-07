@@ -3237,7 +3237,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   talks resume), TestOrchJobsAndReadsMatchNative (the job lifecycle, the
   overview, plan, preview, why, routes and talks reads) and
   TestOrchJobSendMatchesNative (an unbound owner, queued only); they share
-  runOrchParitySteps. `orch job import|import-receipt` left with native's
+  runOrchParitySteps. The populated `orch why` pair mirrors native
+  `why_reads_actual_transactional_events_and_preserves_uncertainty`: both
+  arms page four seeded facts through the real CLI, retain the uncertain
+  outcome, and leave the change cursor untouched.
+  `orch job import|import-receipt` left with native's
   legacy jobs-file import (#7097, Step 0): CLI, adapter, storage, port and
   core types are gone; both are unrecognized subcommands. A live 'orch job send' into
   a member whose pane runs cat is TestOrchJobSendLiveMatchesNativeBytes
