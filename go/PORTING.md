@@ -1981,8 +1981,11 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   (:1138) wait on `fixtures/sqlite-close-gate.c`, a gcc-built libc
   interposer that a static Go binary using modernc SQLite never loads. The
   behavior has Go proof instead: :1075 (no database descriptor held by an
-  admitted run, before or while suspended) maps to
-  `TestRunSuspendedHoldsNoStorageMatchesNative` (Linux, both arms); :1138
+  admitted run, before or while suspended) is to map to
+  `TestRunSuspendedHoldsNoStorageMatchesNative` (Linux, both arms), which
+  found the Go arm's admitted run still holding the database (run
+  47761473743); it lands with the production fix from branch
+  go-2/suspend-holder (on go-3/bound-preset); :1138
   maps to go-3's CLI-27 units `TestStoppedLaunchKeepsExactOwnershipAsUnknown`
   (storage, record_stopped_launch's row against native's admission tests)
   and `TestStoppedObservationAdmitsOnlyTheExactStoppedChild` (cli, a Stopped
