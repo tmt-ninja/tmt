@@ -6748,6 +6748,16 @@ both runtimes after receiving sync was added.
       pinning. `TestExchangeListenerLifecycleMatchesNative` checks late queue
       wake, interrupt without mutation and exact identity retirement on both
       arms using the owned listener's open private database as readiness.
+      That readiness comes before the listener resolves its name, and the
+      window cannot be closed from outside: between its open and its
+      answer the listener only reads on both arms (it writes no row,
+      prints nothing and has no trace switch), so a retirement written in
+      the window binds it to the same-named replacement. The retire case
+      detects it instead: a listener silent for 2 s is sent one request
+      for the replacement, and only a page that names the replacement is
+      the race, logged as `readiness race, attempt n of 3` and run again
+      in a fresh world; three in a row fail with the pages printed, as a
+      listener that follows the name would on every attempt.
       The sender-interrupt row (:545) has the same test-technique limit:
       :568-574 also requires the process leader to sleep in poll after the
       durable attempt is queued. Native talk_command/observation.rs:77
