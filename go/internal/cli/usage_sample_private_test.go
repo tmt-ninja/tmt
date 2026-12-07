@@ -136,52 +136,25 @@ func usageSampleCase(t *testing.T, ctx context.Context, launcher string, provide
 			t.Fatal(err)
 		}
 	}
-	hook := func(event string) string {
-		payload, err := json.Marshal(map[string]string{"hook_event_name": event, "session_id": usageSampleSession,
-			"turn_id": usageSampleTurn, "source": "startup", "model": "model-a", "transcript_path": transcript})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return "printf '%s' " + core.CommandWord(string(payload)) + ` | "$launcher" __hook ` + provider.name +
-			` >>"$steps/hook.out" 2>>"$steps/hook.err"` + "\n"
-	}
-	// The provider of the TypeScript scenario: two hooks, a checkpoint the
-	// test releases after the transcript grew, a held Stop, and the closing
-	// Stop, each as its own child.
-	script := "#!/bin/sh\nlauncher=" + core.CommandWord(launcher) + "\nsteps=" + core.CommandWord(steps) + "\n" +
-		hook("SessionStart") + hook("UserPromptSubmit") +
-		`: > "$steps/append-ready"
-while [ ! -e "$steps/append-go" ]; do /bin/sleep 0.05; done
-"$launcher" whoami --json >"$steps/whoami.json" 2>>"$steps/hook.err"
-: > "$steps/stop-ready"
-while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
-` + hook("Stop") + `"$launcher" ls --json >"$steps/ls-1.json" 2>>"$steps/hook.err"
-` + hook("Stop") + `"$launcher" ls --json >"$steps/ls-2.json" 2>>"$steps/hook.err"
-`
+	// The provider is a compiled process under the provider's own name, as
+	// the TypeScript runtime is (native's claude-hook-fixture): fakehookcaller
+	// in its launched mode keeps the launch environment and runs each step the
+	// test publishes as its own child.
 	fake := filepath.Join(bin, provider.name)
-	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	server := tmuxtest.Start(t)
 	server.Run("set-option", "-gw", "pane-border-status", "off")
 	status, diagnostics := filepath.Join(world, "status"), filepath.Join(world, "diagnostics")
 	command := core.CommandWord(launcher) + " run --no-channel --save 'Sample Reader' " + core.CommandWord(fake) +
 		" 2>" + core.CommandWord(diagnostics) + `; printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r ignored"
 	env := append(tmuxtest.GuardEnv(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
-		flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath)
+		flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "TMT_EXECUTABLE="+launcher,
+		"TMT_HOOK_CALLER_DIR="+steps, "TMT_HOOK_CALLER_BARE=1", "TMT_HOOK_CALLER_LAUNCHED=1")
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "-e", "TMT_SAMPLE_DEBUG=1", "/bin/sh -c "+core.CommandWord(command))...))
-	released := map[string]bool{}
-	release := func(name string) {
-		if !released[name] {
-			released[name] = true
-			publishFixtureFile(t, filepath.Join(steps, name), nil)
-		}
-	}
 	t.Cleanup(func() {
 		// A failed case must still let its provider end on its own.
-		release("append-go")
-		release("stop-go")
+		publishFixtureFile(t, filepath.Join(steps, "stop"), nil)
 	})
 	var observed strings.Builder
 	t.Cleanup(func() {
@@ -193,6 +166,14 @@ while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
 	exists := func(path string) bool {
 		_, err := os.Stat(path)
 		return err == nil
+	}
+	hook := func(event string) string {
+		payload, err := json.Marshal(map[string]string{"hook_event_name": event, "session_id": usageSampleSession,
+			"turn_id": usageSampleTurn, "source": "startup", "model": "model-a", "transcript_path": transcript})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(payload)
 	}
 	// until polls for at most the given time and reports whether it came true;
 	// an early end of the launcher is reported as not true.
@@ -236,14 +217,36 @@ while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
 		}
 		return latest.String, decoded.Consumption.OutputTokens
 	}
-	// TypeScript: 10 s for the prompt baseline before the append.
-	if !until(10*time.Second, func() bool { return exists(filepath.Join(steps, "append-ready")) }) {
-		diagnostic, _ := os.ReadFile(diagnostics)
-		hookErr, _ := os.ReadFile(filepath.Join(steps, "hook.err"))
-		exit, _ := os.ReadFile(status)
-		t.Fatalf("%s %s: the provider never reached its checkpoint; exit %q\n launcher stderr: %s\n hook stderr: %s",
-			filepath.Base(launcher), provider.name, exit, diagnostic, hookErr)
+	count := 0
+	// step publishes one step, a hook payload or a CLI command, and waits for
+	// the provider to finish it; the TypeScript case allows 10 s to its
+	// first checkpoint.
+	step := func(payload string, args ...string) {
+		t.Helper()
+		count++
+		stage := filepath.Join(steps, fmt.Sprintf("event-%d", count))
+		label := "__hook " + provider.name
+		if len(args) != 0 {
+			label = strings.Join(args, " ")
+			publishFixtureFile(t, stage+".cmd", []byte(strings.Join(args, "\n")+"\n"))
+		}
+		publishFixtureFile(t, stage, []byte(payload))
+		if !until(10*time.Second, func() bool { return exists(stage + ".done") }) {
+			diagnostic, _ := os.ReadFile(diagnostics)
+			exit, _ := os.ReadFile(status)
+			t.Fatalf("%s %s: step %d (%s) never finished; launcher exit %q\n launcher stderr: %s\n%s",
+				filepath.Base(launcher), provider.name, count, label, exit, diagnostic, observed.String())
+		}
+		out, _ := os.ReadFile(stage + ".out")
+		stderr, _ := os.ReadFile(stage + ".err")
+		if len(out) > 300 {
+			out = append(out[:300:300], "..."...)
+		}
+		fmt.Fprintf(&observed, "  step %d %s %s\n    stdout=%s\n    stderr=%s\n", count, label, payload,
+			strings.TrimSpace(string(out)), strings.TrimSpace(string(stderr)))
 	}
+	step(hook("SessionStart"))
+	step(hook("UserPromptSubmit"))
 	before, _ := source()
 	fmt.Fprintf(&observed, "  source before the append: %s\n", before)
 	appended, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0600)
@@ -263,13 +266,13 @@ while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
 	})
 	after, _ := source()
 	fmt.Fprintf(&observed, "  source after the append, Stop still held (advanced %t): %s\n", advanced, after)
-	held := !exists(filepath.Join(steps, "stop-ready")) && !exists(filepath.Join(steps, "ls-1.json"))
-	fmt.Fprintf(&observed, "  Stop not yet run at that point: %t\n", held)
-	release("append-go")
-	if !until(5*time.Second, func() bool { return exists(filepath.Join(steps, "stop-ready")) }) {
-		t.Fatalf("%s %s: the provider never reached its held Stop\n%s", filepath.Base(launcher), provider.name, observed.String())
-	}
-	release("stop-go")
+	// No Stop has been published yet: the sample above came before any Stop.
+	step("", "whoami", "--json")
+	step(hook("Stop"))
+	step("", "ls", "--json")
+	step(hook("Stop"))
+	step("", "ls", "--json")
+	publishFixtureFile(t, filepath.Join(steps, "stop"), nil)
 	if !until(30*time.Second, func() bool {
 		data, err := os.ReadFile(status)
 		return err == nil && len(data) != 0
@@ -278,9 +281,8 @@ while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
 	}
 	exit, _ := os.ReadFile(status)
 	diagnostic, _ := os.ReadFile(diagnostics)
-	hookErr, _ := os.ReadFile(filepath.Join(steps, "hook.err"))
-	fmt.Fprintf(&observed, "  launcher exit %q\n  launcher stderr:\n%s  hook stderr:\n%s", strings.TrimSpace(string(exit)),
-		indentLines(string(diagnostic)), indentLines(string(hookErr)))
+	fmt.Fprintf(&observed, "  launcher exit %q\n  launcher stderr:\n%s", strings.TrimSpace(string(exit)),
+		indentLines(string(diagnostic)))
 	var state sql.NullString
 	var input, output sql.NullInt64
 	stateErr := db.QueryRowContext(ctx, `SELECT b.runtime_state FROM bindings b JOIN identities i ON i.id=b.identity_id
@@ -291,7 +293,7 @@ while [ ! -e "$steps/stop-go" ]; do /bin/sleep 0.05; done
 	fmt.Fprintf(&observed, "  source after the last Stop: %s\n  binding state %q (%v); bucket sums input=%v output=%v (%v)\n",
 		final, state.String, stateErr, input, output, bucketErr)
 	facts := fmt.Sprintf("admitted:%t advanced:%t state:%s buckets:input=%d,output=%d",
-		bytes.Contains(diagnostic, []byte("tmt: sampler wait admitted\n")), advanced && held, state.String, input.Int64, output.Int64)
+		bytes.Contains(diagnostic, []byte("tmt: sampler wait admitted\n")), advanced, state.String, input.Int64, output.Int64)
 	return facts, filepath.Base(launcher) + " " + provider.name + ":\n" + observed.String()
 }
 
