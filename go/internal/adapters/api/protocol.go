@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -21,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const ProtocolVersion = 1
@@ -38,6 +40,8 @@ var supported = versionRange{ProtocolVersion, ProtocolVersion}
 type Fault struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
+	Reason     string             `json:"reason,omitempty"`
+	Fix        string             `json:"fix,omitempty"`
 	Supported  *versionRange      `json:"supported,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
 	Signalled  *bool              `json:"signalled,omitempty"`
@@ -647,15 +651,25 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 	store, err := storage.Open(ctx, s.root)
 	if err != nil {
 		if storage.IsNotWritable(err) {
-			return &Fault{
-				Code:    "STORAGE_NOT_WRITABLE",
-				Message: fmt.Sprintf("TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. No API operation was performed.", s.root.Dir),
-			}
+			return storageNotWritable(s.root.Dir)
 		}
 		return unavailable()
 	}
 	s.store = store
 	return s.checkSchema(ctx)
+}
+
+// storageNotWritable is native api_command's fault for an unwritable root
+// (Failure::storage_access): the runtime's storage refusal (Codex's
+// sandbox) when there is one, else the generic sandbox explanation.
+func storageNotWritable(dir string) *Fault {
+	const effect = "No API operation was performed."
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv); refused {
+		return &Fault{Code: "STORAGE_NOT_WRITABLE", Reason: refusal.Reason, Fix: refusal.Fix,
+			Message: refusal.Why + "\n" + refusal.Consequence + "\nTMT data directory: " + dir + ". " + effect}
+	}
+	return &Fault{Code: "STORAGE_NOT_WRITABLE", Message: fmt.Sprintf(
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", dir, effect)}
 }
 
 func (s *requestSession) checkSchema(ctx context.Context) *Fault {

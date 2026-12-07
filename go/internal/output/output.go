@@ -128,23 +128,31 @@ func (f *Failure) JSON() any {
 }
 
 func (f *Failure) Human(w io.Writer) error {
+	return f.Render(w, func(label string) string { return label })
+}
+
+// Render is the single human failure layout (native Failure::publish): the
+// error line, any further message lines, a runtime refusal's fix, then the
+// hint. label presents each "error:", "fix:" or "hint:" label, so a styled
+// caller only supplies colour.
+func (f *Failure) Render(w io.Writer, label func(string) string) error {
 	lines := strings.SplitSeq(strings.TrimSuffix(strings.ReplaceAll(f.Message, "\r\n", "\n"), "\n"), "\n")
 	var rendered strings.Builder
 	first := true
 	for line := range lines {
 		if first {
-			fmt.Fprintln(&rendered, "error: "+escape(messageLine(strings.TrimPrefix(line, "error: "))))
+			fmt.Fprintln(&rendered, label("error:")+" "+escape(messageLine(strings.TrimPrefix(line, "error: "))))
 			first = false
 		} else {
 			fmt.Fprintln(&rendered, escape(line))
 		}
 	}
 	if f.Refusal != nil {
-		fmt.Fprintln(&rendered, "fix: "+escape(messageLine(f.Refusal.Instruction)))
+		fmt.Fprintln(&rendered, label("fix:")+" "+escape(messageLine(f.Refusal.Instruction)))
 	}
 	if f.Suggestion != "" {
 		hint := strings.TrimPrefix(strings.TrimPrefix(f.Suggestion, "Hint: "), "hint: ")
-		fmt.Fprintln(&rendered, "hint: "+escape(messageLine(hint)))
+		fmt.Fprintln(&rendered, label("hint:")+" "+escape(messageLine(hint)))
 	}
 	_, err := io.WriteString(w, rendered.String())
 	return err

@@ -2050,8 +2050,10 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   without a refusal. STORAGE_NOT_WRITABLE carries the codex-sandbox refusal.
   `runtime-caller.e2e.test.ts` :122 is selected; units
   `TestIdentifyCallerMatchesNativeClassifiers` and
-  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's own
-  not-writable text (`api/protocol.go`) does not carry the refusal yet.
+  `TestRequireIndependentHostMatchesNativeAllowHost`. The API's
+  not-writable fault (`api/protocol.go` storageNotWritable) carries it as
+  reason and fix. Human failures have one layout owner, `output.Failure.Render`;
+  cli `styledFailure` only colours its labels.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
