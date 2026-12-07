@@ -87,9 +87,59 @@ while :; do
   else
     "$run" "$@"
   fi
-  printf '%s' "$?" > "status-$tag-$n"
+  code=$?
+  status=status-$tag-$n
+  printf '%s' "$code" > "$status.tmp" && /bin/mv "$status.tmp" "$status" || exit 1
   n=$((n+1))
 done`
+
+// readHerdrPaneStatus returns empty until a runner publishes its exit status.
+func readHerdrPaneStatus(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("read pane runner status %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func TestHerdrPaneRunnerPublishesExitStatus(t *testing.T) {
+	world := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(world, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("status-herdr-1.tmp", "")
+	path := filepath.Join(world, "status-herdr-1")
+	if got := readHerdrPaneStatus(t, path); got != "" {
+		t.Fatalf("unpublished status = %q", got)
+	}
+	write("cmd-herdr-1", "-c 'exit 0'")
+	write("cmd-herdr-2", "! /bin/sh -c 'exit 7'")
+	write("done", "")
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: "/bin/sh", Args: []string{"-c", herdrPaneRunner, "runner", "herdr", "/bin/sh"},
+		Dir: world, Env: []string{"HOME=" + world, "TMT_HOME=" + filepath.Join(world, "state")},
+		Timeout: 5 * time.Second, MaxOut: 4096,
+	})
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("pane runner: %+v, %v", result, err)
+	}
+	for i, want := range []string{"0", "7"} {
+		path := filepath.Join(world, fmt.Sprintf("status-herdr-%d", i+1))
+		if got := readHerdrPaneStatus(t, path); got != want {
+			t.Errorf("published status %d = %q, want %q", i+1, got, want)
+		}
+		if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+			t.Errorf("temporary status %d still exists or could not be inspected: %v", i+1, err)
+		}
+	}
+}
 
 // TestClaudeCallbacksInHerdrPaneMatchNative pins native for_verified_caller
 // for Claude callbacks in an approved external pane: the startup callback
@@ -234,16 +284,22 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 	}
 	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
 	diagnose := func() string { return "" }
-	waitFor := func(what string, ok func() bool) {
-		t.Helper()
+	await := func(ok func() bool) bool {
 		wait, stop := context.WithTimeout(ctx, 20*time.Second)
 		defer stop()
 		for !ok() {
 			select {
 			case <-wait.Done():
-				t.Fatalf("%s %s never happened\n%s", filepath.Base(executable), what, diagnose())
+				return false
 			case <-time.After(25 * time.Millisecond):
 			}
+		}
+		return true
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		if !await(ok) {
+			t.Fatalf("%s %s never happened\n%s", filepath.Base(executable), what, diagnose())
 		}
 	}
 	paneEnv := []string{"PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
@@ -314,26 +370,27 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 		counts[tag]++
 		n := counts[tag]
 		writeFile(fmt.Sprintf("cmd-%s-%d", tag, n), argv)
+		statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
+		published := func() bool {
+			status = readHerdrPaneStatus(t, statusFile)
+			return status != ""
+		}
 		if strings.HasPrefix(argv, "unbind") {
 			// A command that starts no agent only ends. Every other row,
 			// resume included, may start the fake Claude (run 47665027050:
 			// resume rows waited here as if they never launched).
-			statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
-			waitFor(argv+" exit", func() bool { return exists(statusFile) })
-			data, _ := os.ReadFile(statusFile)
-			return string(data), "false", statusFile
+			waitFor(argv+" exit", published)
+			return status, "false", statusFile
 		}
 		// A launch the runtime refuses ends without starting the agent; its
 		// status and the pane's last line are the outcome to compare, so
 		// both arms report instead of the first one stopping the test.
-		statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
-		waitFor(argv+" start", func() bool { return exists(filepath.Join(claudeDir, "ready")) || exists(statusFile) })
+		waitFor(argv+" start", func() bool { return exists(filepath.Join(claudeDir, "ready")) || published() })
 		if !exists(filepath.Join(claudeDir, "ready")) {
-			data, _ := os.ReadFile(statusFile)
 			screen := strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-12"))
 			t.Logf("%s %s refused; pane:\n%s", filepath.Base(executable), argv, screen)
 			lines := strings.Split(screen, "\n")
-			return string(data) + " refused: " + strings.TrimSpace(lines[len(lines)-1]), "false", statusFile
+			return status + " refused: " + strings.TrimSpace(lines[len(lines)-1]), "false", statusFile
 		}
 		for _, step := range steps {
 			_ = os.Remove(filepath.Join(claudeDir, step))
@@ -344,7 +401,6 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 		}
 		args, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
 		resumed = fmt.Sprint(strings.Contains(string(args), "--resume\x00"))
-		statusFile = filepath.Join(world, fmt.Sprintf("status-%s-%d", tag, n))
 		if running {
 			return "running", resumed, statusFile
 		}
@@ -352,11 +408,7 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 		// A launch that never returns after its agent exits is an outcome
 		// too: record it, with the pane's last line and the binding state,
 		// so the other runtime still runs and the rows compare.
-		deadline := time.Now().Add(20 * time.Second)
-		for !exists(statusFile) && time.Now().Before(deadline) && ctx.Err() == nil {
-			time.Sleep(25 * time.Millisecond)
-		}
-		if !exists(statusFile) {
+		if !await(published) {
 			lines := strings.Split(strings.TrimSpace(server.Run("capture-pane", "-p", "-J", "-t", pane, "-S", "-5")), "\n")
 			t.Logf("%s %s never returned after exit\n%s", filepath.Base(executable), argv, diagnose())
 			// The hung launch leaks unless the private server's end takes
@@ -374,8 +426,7 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 			})
 			return "hung after exit: " + strings.TrimSpace(lines[len(lines)-1]), resumed, statusFile
 		}
-		data, _ := os.ReadFile(statusFile)
-		return string(data), resumed, statusFile
+		return status, resumed, statusFile
 	}
 	var kept []string
 	for _, step := range plan {
@@ -388,9 +439,12 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 	}
 	// A moved agent's own launch ends once the move stops it.
 	for i := 0; i < len(kept); i += 2 {
-		waitFor(kept[i]+" stop", func() bool { return exists(kept[i+1]) })
-		data, _ := os.ReadFile(kept[i+1])
-		got = append(got, fmt.Sprintf("moved %s -> %s", kept[i], data))
+		var status string
+		waitFor(kept[i]+" stop", func() bool {
+			status = readHerdrPaneStatus(t, kept[i+1])
+			return status != ""
+		})
+		got = append(got, fmt.Sprintf("moved %s -> %s", kept[i], status))
 	}
 	return got
 }

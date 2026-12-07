@@ -1024,6 +1024,149 @@ func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
 	}
 }
 
+// Native answer_command.rs selects one incoming request before submission.
+// Refusals must leave both offline requests intact, with no host invocation.
+func TestAnswerSelectionMatchesNative(t *testing.T) {
+	type refusalOutput struct {
+		json  string
+		human string
+	}
+	refusals := make(map[string]map[string]refusalOutput)
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		ada, bob := w.identity("Ada"), w.identity("Bob")
+		w.identity("Carol")
+		dispatch := func(message string) {
+			t.Helper()
+			sent := w.api("dispatch.create", map[string]any{
+				"operationId": randomUUID(t), "recipientIds": []string{bob}, "message": message,
+			}, ada)
+			if sent.status != 0 {
+				t.Fatalf("dispatch.create = %s", sent.stdout)
+			}
+		}
+		dispatch("First question")
+		dispatch("Second question")
+		inbox := w.runCli(nil, "inbox", "--identity", "Bob", "--json")
+		var listed struct {
+			Items []struct {
+				RequestID string `json:"requestId"`
+				Preview   string `json:"preview"`
+			}
+		}
+		if inbox.ExitCode != 0 || json.Unmarshal(inbox.Stdout, &listed) != nil || len(listed.Items) != 2 {
+			t.Fatalf("inbox = %d %q %q", inbox.ExitCode, inbox.Stdout, inbox.Stderr)
+		}
+		ids := make(map[string]string)
+		for _, item := range listed.Items {
+			ids[item.Preview] = item.RequestID
+		}
+		first, second := ids["First question"], ids["Second question"]
+		if first == "" || second == "" || first == second {
+			t.Fatalf("inbox did not identify both requests: %s", inbox.Stdout)
+		}
+		mask := strings.NewReplacer(first, "<first>", second, "<second>")
+		db, err := sql.Open("sqlite", readOnlyOracleDSN(w.database))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		finals := func() []map[string]any {
+			return w.query(db, "SELECT request_id, body FROM request_responses ORDER BY request_id")
+		}
+		run := func(args ...string) ports.Bounded {
+			return w.runCli(nil, append([]string{"answer", "--identity", "Bob"}, args...)...)
+		}
+		got := make(map[string]refusalOutput)
+		refuse := func(label, code string, status int, text, suggestion string, args ...string) {
+			t.Helper()
+			machine := run(append(slices.Clone(args), "--json")...)
+			var doc struct {
+				Error struct{ Code, Message, Suggestion string }
+			}
+			if machine.ExitCode != status || len(machine.Stderr) != 0 || json.Unmarshal(machine.Stdout, &doc) != nil ||
+				doc.Error.Code != code || !strings.Contains(doc.Error.Message, text) || doc.Error.Suggestion != suggestion {
+				t.Fatalf("%s JSON = %d %q %q", label, machine.ExitCode, machine.Stdout, machine.Stderr)
+			}
+			if code == "ANSWER_AMBIGUOUS" {
+				for preview, id := range ids {
+					if !strings.Contains(doc.Error.Message, id+"  "+preview) {
+						t.Fatalf("ambiguous refusal omits %s: %s", preview, machine.Stdout)
+					}
+				}
+			}
+			// answer_command.rs:61-89 supplies the message, request lines and hint.
+			// tmt-cli-style/src/message.rs removes the first line's final period.
+			wantHuman := "error: " + strings.TrimSuffix(text, ".") + "\n"
+			if code == "ANSWER_AMBIGUOUS" {
+				wantHuman += "  <first>  First question\n  <second>  Second question\n"
+			}
+			if suggestion != "" {
+				wantHuman += "hint: " + suggestion + "\n"
+			}
+			human := run(args...)
+			humanText := mask.Replace(string(human.Stderr))
+			if human.ExitCode != status || len(human.Stdout) != 0 || humanText != wantHuman {
+				t.Fatalf("%s human = %d %q %q, want exit %d, empty stdout and %q",
+					label, human.ExitCode, human.Stdout, humanText, status, wantHuman)
+			}
+			got[label] = refusalOutput{mask.Replace(string(machine.Stdout)), humanText}
+		}
+
+		refuse("ambiguous", "ANSWER_AMBIGUOUS", 1, "ada is waiting on you for 2 requests; nothing was sent.",
+			"choose one with --request <request-id>", "Ada", "ignored")
+		refuse("wrong sender", "X_NOT_FOUND", 3, "That request is not one carol sent you.",
+			"", "--request", first, "Carol", "ignored")
+		if rows := finals(); len(rows) != 0 {
+			t.Fatalf("refusal submitted a final: %v", rows)
+		}
+
+		submit := func(id, body string, sender ...string) {
+			t.Helper()
+			args := append([]string{"--request", id}, sender...)
+			res := run(append(args, body, "--json")...)
+			var report struct {
+				Status, RequestID string
+				BodyBytes         int
+				From              struct{ IdentityID string }
+			}
+			if res.ExitCode != 0 || len(res.Stderr) != 0 || json.Unmarshal(res.Stdout, &report) != nil ||
+				report.Status != "submitted" || report.RequestID != id || report.BodyBytes != len(body) ||
+				report.From.IdentityID != ada {
+				t.Fatalf("answer %v = %d %q %q", args, res.ExitCode, res.Stdout, res.Stderr)
+			}
+		}
+		submit(first, "First answer", "Ada")
+		if rows := finals(); !reflect.DeepEqual(rows, []map[string]any{{"request_id": first, "body": "First answer"}}) {
+			t.Fatalf("named selection did not write only its final: %v", rows)
+		}
+		submit(second, "Second answer")
+		refuse("not waiting", "ANSWER_NOT_WAITING", 3, "ada is not waiting on you for a response.",
+			"tmt inbox", "Ada", "ignored")
+		want := []map[string]any{
+			{"request_id": first, "body": "First answer"},
+			{"request_id": second, "body": "Second answer"},
+		}
+		if second < first {
+			want[0], want[1] = want[1], want[0]
+		}
+		if rows := finals(); !reflect.DeepEqual(rows, want) {
+			t.Fatalf("stored finals = %v, want %v", rows, want)
+		}
+		refusals[w.rt.name] = got
+	})
+	if native, ok := refusals["native"]; ok {
+		for _, label := range []string{"ambiguous", "wrong sender", "not waiting"} {
+			goOutput := refusals["go"][label]
+			if goOutput.json != native[label].json {
+				t.Errorf("%s JSON differs\nGo: %q\nNative: %q", label, goOutput.json, native[label].json)
+			}
+			if goOutput.human != native[label].human {
+				t.Errorf("%s human differs\nGo: %q\nNative: %q", label, goOutput.human, native[label].human)
+			}
+		}
+	}
+}
+
 // consumption.changes answers in native api/consumption.rs order: the page
 // (usage, reset, identities) and each row (identityId, consumption, then
 // usage and history as appended). Two changed identities without a
