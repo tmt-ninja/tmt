@@ -89,6 +89,9 @@ type BindingRepo interface {
 	// RecoverRuntime commits a proved replacement only while the prior
 	// identity, binding and preferred driver still match.
 	RecoverRuntime(identity core.Identity, expected core.Binding, driver core.DriverName, replacement core.ProcessIncarnation, observedAtMs uint64) (*core.Binding, error)
+	// RecordRuntimeLost settles a conclusively gone runtime under the exact
+	// identity and binding fence, preserving the recorded session key and owner.
+	RecordRuntimeLost(identity core.Identity, expected core.Binding, observedAtMs uint64) (*core.Binding, error)
 	ObserveIndependentClaudeStart(IndependentClaudeStart) (bool, error)
 	ObserveIndependentCodexLifecycle(IndependentCodexLifecycle) (bool, error)
 	// CommitIndependentSession is native commit_session for an ownerless

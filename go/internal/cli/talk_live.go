@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"time"
 
@@ -28,15 +29,15 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	runtimeGone func(context.Context, core.ProcessIncarnation) (bool, error)
-	replacement func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
-	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
-	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	runtimeLiveness func(context.Context, core.ProcessIncarnation) (runtime.State, error)
+	replacement     func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
+	launchChild     func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver          func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture         func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste      func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver         func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend       func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend      func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 // liveInputDriver resolves a proved main provider against native's runtime
@@ -76,9 +77,13 @@ func (nativeInputDriver) SubmitPlan(string) []ports.KeyStep { return drivers.Ent
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
-		runtimeGone: func(ctx context.Context, incumbent core.ProcessIncarnation) (bool, error) {
-			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(incumbent.PID))
-			return err == nil && observed.Match(runtime.Incarnation{PID: int(incumbent.PID), Start: incumbent.StartIdentity}) == runtime.Gone, err
+		runtimeLiveness: func(ctx context.Context, incumbent core.ProcessIncarnation) (runtime.State, error) {
+			if incumbent.PID == 0 || incumbent.PID > math.MaxInt32 {
+				return runtime.Unknown, nil
+			}
+			pid := int(incumbent.PID)
+			observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+			return observed.Match(runtime.Incarnation{PID: pid, Start: incumbent.StartIdentity}), err
 		},
 		replacement: (runtime.Observer{Process: process.Runner{}}).ObserveReplacement,
 		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {

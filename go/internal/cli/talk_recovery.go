@@ -2,36 +2,25 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// recoverTalkRuntime mirrors the replacement branch of native delivery.rs
-// recover for named tmux talk: once the recorded runtime is conclusively gone,
-// the preferred harness's one verified replacement under the same pane is
-// admitted as Started. It leaves other hosts and ended-without-replacement
-// handling on their existing paths.
-func (app application) recoverTalkRuntime(ctx context.Context, root home.Root, identity core.Identity, binding *core.Binding) (*core.Binding, error) {
-	if binding.Server.Host != "tmux" || binding.PaneIncarnation == nil ||
-		app.caller.probe == nil || app.live.runtimeGone == nil || app.live.replacement == nil {
-		return binding, nil
-	}
+var errTalkRuntimeUnverified = errors.New("could not verify the recipient runtime")
 
-	var preferred *core.DriverName
-	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		preferred, err = tx.Bindings().ReadPreferredDriver(identity.ID)
-		return err
-	}); err != nil {
-		return nil, err
+// recoverTalkRuntime mirrors native delivery.rs recover for named tmux talk.
+// A proved replacement takes precedence. Otherwise, an exact gone runtime is
+// recorded as ended and this request is queued without trying live input.
+func (app application) recoverTalkRuntime(ctx context.Context, root home.Root, identity core.Identity, binding *core.Binding) (*core.Binding, bool, error) {
+	if binding.Server.Host != "tmux" || binding.PaneIncarnation == nil ||
+		app.caller.probe == nil || app.live.runtimeLiveness == nil || app.live.replacement == nil {
+		return binding, false, nil
 	}
-	if preferred == nil || !preferred.HasNativeResumeRuntime() {
-		return binding, nil
-	}
-	driver := *preferred
 
 	observation, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -45,32 +34,73 @@ func (app application) recoverTalkRuntime(ctx context.Context, root home.Root, i
 		return state == core.BindingActive && observed.Incarnation != nil
 	}
 	if !samePane() {
-		return binding, nil
-	}
-	// Native recover: a recorded runtime must be conclusively gone first; a
-	// binding with none (a plain program or no admitted session yet) goes
-	// straight to the replacement, which session.admit accepts as Started.
-	if recorded := binding.Session.Runtime; recorded != nil {
-		if gone, err := app.live.runtimeGone(observation, *recorded); err != nil || !gone {
-			return binding, nil
-		}
-	}
-	replacement, err := app.live.replacement(observation, binding.PanePID, driver)
-	if err != nil || binding.Session.Runtime != nil && replacement == *binding.Session.Runtime || replacement.PID == 0 || !samePane() || observation.Err() != nil {
-		return binding, nil
+		return binding, false, nil
 	}
 
-	var committed *core.Binding
-	if err := app.store.Write(ctx, func(tx ports.StoreTx) error {
+	recorded := binding.Session.Runtime
+	if recorded != nil {
+		state, err := app.live.runtimeLiveness(observation, *recorded)
+		if err != nil {
+			return nil, false, err
+		}
+		if observation.Err() != nil {
+			return nil, false, observation.Err()
+		}
+		switch state {
+		case runtime.Alive:
+			return binding, false, nil
+		case runtime.Gone:
+			// Only conclusive loss permits replacement or offline settlement.
+		default:
+			return nil, false, errTalkRuntimeUnverified
+		}
+	}
+
+	var preferred *core.DriverName
+	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		committed, err = tx.Bindings().RecoverRuntime(identity, *binding, driver, replacement, uint64(wallClock{}.NowMs()))
+		preferred, err = tx.Bindings().ReadPreferredDriver(identity.ID)
 		return err
 	}); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	var replacement core.ProcessIncarnation
+	if preferred != nil && preferred.HasNativeResumeRuntime() {
+		var err error
+		replacement, err = app.live.replacement(observation, binding.PanePID, *preferred)
+		if err != nil {
+			return nil, false, err
+		}
+		if recorded != nil && replacement == *recorded {
+			replacement = core.ProcessIncarnation{}
+		}
+	}
+	if recorded == nil && replacement.PID == 0 {
+		return binding, false, nil
+	}
+	if !samePane() || observation.Err() != nil {
+		return nil, false, errTalkRuntimeUnverified
+	}
+
+	offline := replacement.PID == 0
+	var committed *core.Binding
+	if err := app.store.Write(ctx, func(tx ports.StoreTx) error {
+		now := uint64(wallClock{}.NowMs())
+		var err error
+		if offline {
+			committed, err = tx.Bindings().RecordRuntimeLost(identity, *binding, now)
+		} else {
+			committed, err = tx.Bindings().RecoverRuntime(identity, *binding, *preferred, replacement, now)
+		}
+		return err
+	}); err != nil {
+		return nil, false, err
 	}
 	if committed == nil {
-		return binding, nil
+		return nil, false, errTalkRuntimeUnverified
 	}
-	app.refreshRuntimePaneBadge(ctx, root, *committed, false)
-	return committed, nil
+	if !offline || binding.Session.RuntimeState != "ended" {
+		app.refreshRuntimePaneBadge(ctx, root, *committed, false)
+	}
+	return committed, offline, nil
 }
