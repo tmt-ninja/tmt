@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -2724,7 +2725,7 @@ func TestManagedAgyIdleDigestCaptureMatchesNative(t *testing.T) {
 // delivery.rs deliver_released via dispatch/wake.rs and send_now.rs), and
 // the next Stop final is the reply; an answered request refuses the final.
 func TestManagedAgyCapturedRequestRoutesMatchNative(t *testing.T) {
-	checkManagedAgyLaunches(t, []string{"capture talk", "capture dispatch", "capture send-now", "capture send-now refused"})
+	checkManagedAgyLaunches(t, []string{"capture talk", "capture dispatch", "capture send-now", "capture send-now refused", "capture talk unhooked"})
 }
 
 func TestManagedAgyAwaitingDigestMatchesNative(t *testing.T) {
@@ -4112,7 +4113,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	private, executable, rootKey, bin, member, route string, callback, read func(string) string,
 ) string {
 	t.Helper()
-	installManagedAgyStopObserver(t, private, executable)
+	hooks := installManagedAgyStopObserver(t, private, executable)
 	if out := callback("stop-final"); out != "{}" {
 		t.Fatalf("initial Agy Stop = %q", out)
 	}
@@ -4154,6 +4155,31 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		return string(out)
 	}
 	service := storage.NewRequestService(store, wallClock{})
+	if route == "talk unhooked" {
+		// Native preparation.rs reply_capture: no turn-end hook, no talk,
+		// and nothing is stored or typed.
+		if err := os.Remove(hooks); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, executable, "talk", "Member", message, "--detach", "--json")
+		cmd.Dir = private
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+			"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
+			"PATH="+bin+":"+clitest.ToolPath)
+		out, err := clitest.CombinedOutput(cmd)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(string(out), `"code":"REPLY_CAPTURE_UNAVAILABLE"`) {
+			t.Fatalf("unhooked Agy talk = %v, %s", err, out)
+		}
+		var stored int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&stored); err != nil || stored != 0 {
+			t.Fatalf("unhooked Agy talk stored %d requests, %v", stored, err)
+		}
+		if _, err := os.Stat(filepath.Join(bin, "captured-request-paste")); !os.IsNotExist(err) {
+			t.Fatalf("unhooked Agy talk typed input: %v", err)
+		}
+		return regexp.MustCompile(`req_[0-9a-f-]{36}`).ReplaceAllString(string(out), "<request>")
+	}
 	var request core.RequestID
 	switch route {
 	case "talk":

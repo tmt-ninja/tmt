@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -43,4 +46,31 @@ func releasedRequestText(ctx context.Context, requests replyCapturer, request re
 		return "", false, err
 	}
 	return text, true, nil
+}
+
+// talkReplyCapture is native talk preparation.rs reply_capture (:390-418)
+// for a live bound recipient, before anything is stored: a storage error is
+// state_error(Repository, false) through Failure::storage_access, and a
+// capturing driver whose turn-end hook is not installed refuses the talk.
+func (app application) talkReplyCapture(ctx context.Context, plan talkPlan, recipient core.Identity, binding core.Binding,
+	id core.RequestID,
+) *output.Failure {
+	target := &output.TargetFailure{Target: plan.target, Pane: binding.PaneID,
+		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
+	request := &output.RequestFailure{RequestID: string(id)}
+	driver, err := app.requests.ReplyCapturingDriver(ctx, recipient.ID)
+	if err != nil {
+		fallback := &output.Failure{Code: "REQUEST_STATE_ERROR", Message: "Request state failed before transport; no message was sent.", Status: 1}
+		failure := storageAccessFailure(plan.root, err, "No message was sent; inspect the retained request before retrying.", fallback)
+		failure.Request, failure.Target = request, target
+		failure.Suggestion = fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s' and '"+flavor.Binary+" check %s' before deciding whether to retry.", id, plan.target)
+		return failure
+	}
+	if driver == "" || driver != core.DriverAgy || agy.HasSetupStopObserver() {
+		return nil
+	}
+	return &output.Failure{Code: "REPLY_CAPTURE_UNAVAILABLE", Status: 1,
+		Message: fmt.Sprintf("%s runs %s, whose reply TMT records from its turn-end hook, and that hook is not installed. Nothing was sent.", plan.target, driver),
+		Request: request, Target: target,
+		Suggestion: fmt.Sprintf("Install it with `"+flavor.Binary+" setup %s`, then send again.", driver)}
 }

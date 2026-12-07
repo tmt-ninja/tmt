@@ -78,3 +78,28 @@ func TestCapturedDispatchWakeKeepsItsClaimOnARecipientReadError(t *testing.T) {
 		t.Fatalf("after a failed recipient read: wake %q, captures %d; want an unsettled claim and no capture", wake, captures)
 	}
 }
+
+type failingCaptureReader struct{ liveRequestFake }
+
+func (failingCaptureReader) ReplyCapturingDriver(context.Context, core.IdentityID) (core.DriverName, error) {
+	return "", errors.New("capture read failed")
+}
+
+// Native talk preparation.rs reply_capture maps a storage error through
+// state_error(Repository, false) and Failure::storage_access: before
+// transport, nothing stored, the request named with its inspection.
+func TestTalkReplyCaptureStorageErrorIsNativeStateError(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "go"))
+	app := application{requests: failingCaptureReader{}}
+	recipient := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Member", CanonicalName: "member"}
+	binding := core.Binding{PaneID: "%1"}
+	const id = core.RequestID("req_00000000-0000-4000-8000-000000000009")
+	failure := app.talkReplyCapture(t.Context(), talkPlan{root: root, target: "Member"}, recipient, binding, id)
+	if failure == nil || failure.Code != "REQUEST_STATE_ERROR" || failure.Status != 1 ||
+		failure.Message != "Request state failed before transport; no message was sent." ||
+		failure.Request == nil || failure.Request.RequestID != string(id) ||
+		failure.Target == nil || failure.Target.Pane != "%1" || failure.Target.Identity == nil ||
+		failure.Suggestion == "" {
+		t.Fatalf("talk capture storage error = %+v", failure)
+	}
+}

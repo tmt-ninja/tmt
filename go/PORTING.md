@@ -41,8 +41,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     (RequestService.ReplyCapturingDriver, core CapturesReplies: agy) gets the
     captured frame, its capture starts on that exact text before input, and a
     false start types nothing; dispatch leaves an unknown answer claimed.
-    `TestManagedAgyCapturedRequestRoutesMatchNative` pairs the three routes
-    and an answered request's refused final.
+    Talk reads the capturing driver before storing the request
+    (preparation.rs reply_capture): a storage error is native's
+    REQUEST_STATE_ERROR through storage_access, and an agy without its
+    turn-end hook refuses with REPLY_CAPTURE_UNAVAILABLE, nothing stored.
+    A capture storage error after a claim keeps the claim on every route.
+    `TestManagedAgyCapturedRequestRoutesMatchNative` pairs the three routes,
+    an answered request's refused final and the unhooked talk.
   - Schema 103 stores terminal sends with their request, applies the native
     rate and pending limits, and records the first final on Deny, expiry or
     typing result. Ordinary replies cannot settle terminal sends. go-2 owns

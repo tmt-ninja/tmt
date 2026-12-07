@@ -408,14 +408,6 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	}
 	var claim core.ReleasedWakeClaim
 	var err error
-	if !plan.passthrough && !report.boundOffline {
-		// Native preparation.rs:213 reads reply_capture (not for passthrough
-		// or offline) before any claim; a storage error refuses the talk with
-		// nothing claimed or typed.
-		if _, err := app.requests.ReplyCapturingDriver(ctx, query.RecipientID); err != nil {
-			return talkFailure(err)
-		}
-	}
 	if plan.passthrough {
 		claim, err = app.requests.(ports.PassthroughWaker).ClaimPassthroughWake(ctx, query.RequestID, query.RecipientID)
 	} else {

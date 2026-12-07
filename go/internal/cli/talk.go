@@ -496,6 +496,13 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if offline {
 		req.Wait = false
 	}
+	if binding != nil && !offline {
+		// Native preparation.rs:213-216 reads reply_capture before the
+		// preamble and before the request is stored.
+		if failure := app.talkReplyCapture(ctx, plan, *recipient, *binding, req.RequestID); failure != nil {
+			return failure
+		}
+	}
 	if binding != nil && !offline && plan.preambleEvery > 0 {
 		var profile *core.TextProfile
 		err := app.store.Read(ctx, func(tx ports.StoreTx) error {
