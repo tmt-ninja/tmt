@@ -360,7 +360,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
-		case "digest-legacy", "digest-legacy-repeat", "digest-legacy-wrong-session", "digest-legacy-wrong-owner":
+		case "digest-legacy", "digest-legacy-repeat", "digest-legacy-wrong-session", "digest-legacy-wrong-owner", "digest-legacy-wrong-pty-socket":
 			args = []string{"__focus-hook", "agy", "--discover-launch"}
 			if kind == "digest-legacy-wrong-session" {
 				session = "other-session"
@@ -376,6 +376,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "drift":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true}`
+		case "digest-pty-wrong-session":
+			args = []string{"__digest-hook", "agy", "--discover-launch"}
+			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true,"finalModelOutput":"wrong session final"}`
 		default:
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
 		}
@@ -428,7 +431,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), "TMUX_PANE="+string(pane))
 		case "pty-missing-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
-		case "pty-wrong-socket", "pty-wrong-prompt-socket", "pty-wrong-unbound-stop-socket":
+		case "pty-wrong-socket", "pty-wrong-prompt-socket", "pty-wrong-unbound-stop-socket", "digest-legacy-wrong-pty-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
 		case "pty-mixed", "pty-mixed-stop", "pty-mixed-prompt":
 			command.Env = append(os.Environ(), "TMUX_PANE=%91")

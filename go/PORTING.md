@@ -4815,9 +4815,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   A winning marker claim also sweeps only private, owned, empty native
   markers strictly older than 30 days within the same deadline.
 - [ ] `CLI-49f`. Antigravity off-tmux and remaining launch-scoped Digest
-  admission. Match native `verified_digest_launch` for built-in PTY and
-  remaining exact owned/continuation states, reusing CLI-29b caller
-  evidence and CLI-29c consented BeforeDigest capture follow-ups.
+  admission. BeforeDigest capture now reuses the verified built-in PTY
+  member and recorded marker for an already-running exact Agy binding.
+  Capture leaves the pending checklist unclaimed. The legacy parent uses
+  that verified PTY caller for its one-shot notice and exact awaiting
+  continuation. The approved external capture gate follows managed-external
+  admission.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.
