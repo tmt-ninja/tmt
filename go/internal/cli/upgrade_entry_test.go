@@ -1094,7 +1094,9 @@ func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
 					callsLock.Unlock()
 					if (product != "ops" && product != "digest") || tc.legacy && product != "ops" ||
 						channel != release.NativeAlpha || exact != selected || gotTarget != target {
-						t.Fatalf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
+						// Not on the test goroutine: report and fail the download.
+						t.Errorf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
+						return release.NativeReleaseEvidence{}, errors.New("unexpected extension acquisition")
 					}
 					name := "tmt-" + product + "-" + target + ".tar.gz"
 					manifest, archive := privateExtensionArchive(t, product, name, target, selected, "")
