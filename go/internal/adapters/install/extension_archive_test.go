@@ -122,7 +122,9 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			}},
 		{name: "too many entries", detail: "Native archive has too many entries.",
 			mutate: func(entries *[]extensionArchiveTestEntry, _ *[]string) {
-				for i := range 2049 {
+				// Nine healthy entries and 2040 more are 2049: native
+				// refuses the first entry past 2048 (artifact.rs:383).
+				for i := range 2040 {
 					*entries = append(*entries, extensionArchiveTestEntry{
 						name: fmt.Sprintf("dist-hosted/extra-%04d.txt", i), body: "x", mode: 0644})
 				}
