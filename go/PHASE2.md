@@ -223,8 +223,20 @@ Done condition:
 - The dist and release path for the Go binary is written and exercised once
   on `poc/go` without publishing.
 
+- The plan follows current practice, checked on the web (Ben 2026-12-07):
+  core-codex's measurement and plan and core-agy's review each check current
+  sources (Go release notes and the go command's build and test cache
+  behaviour, setup-go and GitHub Actions cache guidance, race-detector cost
+  and sharding approaches, test splitting tools, runner sizing, release
+  tooling), and the pinned Go version against the latest stable. Each
+  practice is listed below with its link, the date read, and "adopt" or
+  "decline" with the reason. The full cited list is a comment on #6938.
+
 Never loosen a bound or an assertion to meet a time, and never count a
 skipped test as coverage.
+
+Practices checked (link, date read, adopt or decline, reason): pending the
+first measurement and plan.
 
 ## Fix-PR rule on poc/go
 
