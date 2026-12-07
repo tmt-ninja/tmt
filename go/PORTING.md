@@ -1963,6 +1963,14 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
     `whoami` refusal matched after normalizing fixture UUIDs and paths.
     No production paths or board fixtures were changed.
 
+- Passive skill drift: native `skill_reminder.rs` eligible_for_drift and
+  present(Outcome::None) plus `skill_installation/drift.rs`
+  inspect_local_drift / `owned.rs` owned_drift map to
+  `install.InspectLocalDrift` (read-only; the refresh managed-link rule) and
+  the cli `driftEligible` table, checked after a successful human command on
+  a terminal stdin and stderr. `TestInspectLocalDriftMatchesNativeReadOnlyScan`
+  and `TestDriftEligibilityMatchesNative` pin them; the unchanged
+  `skill-reminder.e2e.test.ts` case is the native pair.
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

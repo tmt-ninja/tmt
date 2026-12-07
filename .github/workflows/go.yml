@@ -1143,6 +1143,7 @@ jobs:
                   ("test/e2e/request-state.e2e.test.ts", "consumes uncertain submit cadence once and preserves the next actual payload"),
                   ("test/e2e/transport-safety.e2e.test.ts", "reports uncertain paste and submit without replay in explicit detach mode"),
                   ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
+                  ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
               ],
           }
           project = "/workspace/typescript"

@@ -172,7 +172,7 @@ func isDriverAdapterCommand(args []string) bool {
 	return err != nil || executable != ""
 }
 
-func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
+func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) (status int) {
 	if invocation.path[0] == "upgrade" {
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
@@ -269,6 +269,16 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 			return publish(stdout, stderr, failure, invocation.json)
 		}
+	}
+	if driftEligible(invocation) {
+		// Native main.rs:212-214: after the command's own effects, hook
+		// delivery and workspace refresh (the defers registered below run
+		// first), a successful human result may add one drift warning.
+		defer func() {
+			if status == 0 {
+				app.presentSkillDrift(root, userHome, stderr)
+			}
+		}()
 	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.
