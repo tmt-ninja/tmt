@@ -1245,6 +1245,10 @@ func TestIndependentAgyPTYSameIncarnationStartupMatchesNative(t *testing.T) {
 	}, false)
 }
 
+func TestIndependentAgyPTYPlainStartupMatchesNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"plain exact child", "plain different pane"}, false)
+}
+
 func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -1476,6 +1480,24 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 	if strings.HasPrefix(scenario, "same ") {
 		kind := strings.Fields(scenario)[1]
 		out, result = checkAgyPTYSameIncarnationStartup(t, ctx, db, kind, binding, child.Incarnation, callback, row, write)
+	} else if strings.HasPrefix(scenario, "plain ") {
+		fixture := agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true}
+		old := child.Incarnation
+		if scenario == "plain different pane" {
+			// The caller is the pane process, but the recorded plain runtime
+			// belongs to an older incarnation of that PID.
+			old.Start = "ps-v1:Mon Jan 1 00:00:00 2001"
+			fixture = agyReplacementFixture{old: "reused", plain: true, selection: "foreign", refusal: "pane_process"}
+		}
+		var stderr string
+		result = fixture.checkSelectionStart(t, ctx, binding, db, child.Incarnation, old, "running", "started",
+			func(stage string) string {
+				var stdout string
+				stdout, stderr = callback(stage)
+				return stdout
+			},
+			func(string) string { return stderr },
+			write)
 	} else if kind, replace := strings.CutPrefix(scenario, "replace "); replace {
 		out, result = checkAgyPTYStartupReplacement(t, ctx, db, kind, binding, child.Incarnation, supervisor.Env, callback, row, write)
 	} else if rebind {
