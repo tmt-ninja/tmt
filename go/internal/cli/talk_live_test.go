@@ -952,10 +952,16 @@ func TestTalkFailuresUseNativeInspectionForms(t *testing.T) {
 		t.Fatalf("unbound recovery = %q", got)
 	}
 	root := home.Root{Dir: "/fixture"}
-	before := inbox.stateFailure(root, errors.New("fixture"), false)
-	after := live.stateFailure(root, errors.New("fixture"), true)
+	domain := &core.RequestFailure{Code: "REQUEST_STATE_INVALID"}
+	before := inbox.stateFailure(root, domain, false)
+	after := live.stateFailure(root, domain, true)
+	// A repository error carries the request but no target envelope.
+	if stored := live.stateFailure(root, errors.New("fixture"), true); stored.Target != nil || stored.Request.RequestID != id ||
+		stored.Message != after.Message || stored.Suggestion != liveText {
+		t.Fatalf("repository state failure = %+v", stored)
+	}
 	if before.Code != "REQUEST_STATE_ERROR" || before.Message != "Request state failed before transport; no message was sent." ||
-		before.Suggestion != inboxText || before.Request.DeliveryState != "" ||
+		before.Suggestion != inboxText || before.Request.DeliveryState != "" || before.Target == nil ||
 		after.Message != "Request state failed after transport; delivery may have occurred." || after.Suggestion != liveText {
 		t.Fatalf("state failures = %+v / %+v", before, after)
 	}

@@ -397,11 +397,19 @@ func (r talkReport) recipientRecovery() string {
 // failure is native Correlation::error (:118-125): the request and target
 // envelope with no suggestion; each constructor adds its own.
 func (r talkReport) failure(code, message string, status int) *output.Failure {
-	return &output.Failure{
-		Code: code, Message: message, Status: status,
-		Request: &output.RequestFailure{RequestID: string(r.RequestID), DeliveryState: r.DeliveryState},
-		Target:  &output.TargetFailure{Target: r.Target, Pane: r.Pane, Identity: r.Identity},
+	failure := r.correlated(&output.Failure{Code: code, Message: message, Status: status})
+	failure.Target = &output.TargetFailure{Target: r.Target, Pane: r.Pane, Identity: r.Identity}
+	return failure
+}
+
+// correlated is native Correlation::correlated: the request ID, and the
+// delivery state only when the channel write was uncertain.
+func (r talkReport) correlated(failure *output.Failure) *output.Failure {
+	failure.Request = &output.RequestFailure{RequestID: string(r.RequestID)}
+	if r.DeliveryState == "uncertain" {
+		failure.Request.DeliveryState = "uncertain"
 	}
+	return failure
 }
 
 // goObserverFailure keeps Go's own observer suggestion for the sites whose
@@ -433,9 +441,11 @@ func (r talkReport) stateFailure(root home.Root, err error, possibleDelivery boo
 		effect = "The channel write may have been delivered; do not resend. Inspect the retained request."
 	}
 	failure := r.failure("REQUEST_STATE_ERROR", message, 1)
-	if err != nil && storage.IsNotWritable(err) {
-		refused := identityStorageNotWritable(root, effect)
-		failure.Code, failure.Message, failure.Status = refused.Code, refused.Message, refused.Status
+	if err != nil && (typed == nil || storage.IsNotWritable(err)) {
+		// A repository error is correlated(Failure::storage_access(...)):
+		// the request without the target envelope.
+		failure = r.correlated(storageAccessFailure(root, err, effect,
+			&output.Failure{Code: "REQUEST_STATE_ERROR", Message: message, Status: 1}))
 	}
 	failure.Suggestion = r.inspection()
 	return failure
