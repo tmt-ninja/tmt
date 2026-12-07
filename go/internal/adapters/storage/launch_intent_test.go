@@ -780,7 +780,8 @@ func TestStoppedLaunchKeepsExactOwnershipAsUnknown(t *testing.T) {
 // the thread its lease proved (run.rs:900-918, admission.rs:168-174):
 // client_exit keys the child on that lease session with the owner and ends
 // it; the learned observation is Admitted (admission.rs:272-293), the
-// enrolled channel is remembered and no preset is associated inside the
+// earlier run's open capture closes, the enrolled channel is remembered
+// and no preset is associated inside the
 // admission (a metadata fault cannot abort it). A lease with another
 // channel choice, a zero thread or a Claude lease stays refused.
 func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
@@ -814,6 +815,9 @@ func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
 				editResumeFixture(t, store, `CREATE TRIGGER preset_fault_`+strings.ToLower(op)+` BEFORE `+op+
 					` ON identity_metadata BEGIN SELECT RAISE(ABORT, 'preset fault'); END`)
 			}
+			// An open capture batch of the earlier run (bindings.rs:274-288).
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+				SELECT 'prior',identity_id,id,'codex','old-key',120,'codex-child',100 FROM bindings`)
 			child := core.ProcessIncarnation{PID: 602, StartIdentity: "lease-child"}
 			attempt := ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2600,
 				Observed: ports.LaunchExited, LeaseSession: thread, Channel: new(true)}
@@ -849,6 +853,11 @@ func TestCodexLeaseExitKeysTheProvedThread(t *testing.T) {
 				preferred != string(core.DriverCodex) || (channel != nil) != (attempt.Channel != nil) ||
 				channel != nil && !*channel {
 				t.Fatalf("lease exit observation %s, preferred %s, channel %v, %v", status, preferred, channel, err)
+			}
+			var closed *int64
+			if err := store.db.QueryRowContext(t.Context(), `SELECT closed_ms FROM capture_batches WHERE id='prior'`).
+				Scan(&closed); err != nil || closed == nil {
+				t.Fatalf("earlier capture batch closed_ms = %v, %v", closed, err)
 			}
 		})
 	}

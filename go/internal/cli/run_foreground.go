@@ -227,14 +227,6 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			foreground = ownedForeground
 		}
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
-	if lease != nil || claudeLease != nil || piLease != nil {
-		defer func() {
-			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
-				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
-		}()
-	}
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	var admitted *core.Binding
@@ -253,11 +245,12 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs:900-918: a fresh Codex lease records the exact owned
 	// child even when it already exited (foreground_started, with the thread
 	// it proves, if any), and admit_foreground finishes it with client_exit
-	// keyed on that lease session (admission.rs:168-174), before any wait.
+	// keyed on that lease session (admission.rs:168-174). Nothing waits on
+	// the child yet, so it stays this exact unreaped incarnation.
 	if lease != nil && directChannel && intent.Resume == nil && !plan.admissionOff &&
 		owned.State == runtime.UnreapedZombie && ownedForeground.PID != 0 {
 		foreground = ownedForeground
-		thread, err := lease.ForegroundStarted(ctx, ownedForeground)
+		thread, err := lease.ForegroundExited(ctx, ownedForeground)
 		if err != nil {
 			thread = ""
 			_ = warn(stderr, flavor.Binary+": could not record the command's process in its channel enrollment "+
@@ -267,6 +260,16 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			ports.LaunchExited, plan.channelChoice, thread); err != nil {
 			_ = warn(stderr, flavor.Binary+": could not commit foreground admission.")
 		}
+	}
+	// Only now may anything reap the child: the admissions above use the
+	// exact unreaped incarnation observed before Wait (run.rs:868-918).
+	exited := make(chan error, 1)
+	go func() { exited <- child.Wait() }()
+	if lease != nil || claudeLease != nil || piLease != nil {
+		defer func() {
+			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
+				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
+		}()
 	}
 	// An invalid npm shim still runs, without any path to direct admission.
 observeLaunch:

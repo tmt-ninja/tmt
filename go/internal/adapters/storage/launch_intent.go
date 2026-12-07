@@ -263,9 +263,10 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 	}
-	// Native set_session_state closes open captures on a new key
-	// (bindings.rs:274-288); every Live or Stopped admission keys a new child.
-	if admission.Observed != ports.LaunchExited {
+	// Native set_session_state closes open captures when the new state is
+	// not Running or the key changed (bindings.rs:274-288): every admission
+	// here keys a new child.
+	{
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			now, binding.ID); err != nil {
 			return nil, err

@@ -146,11 +146,15 @@ func (l *codexLease) connect(ctx context.Context) (*codexClient, error) {
 
 // foregroundStarted persists the original child before discovering the one
 // fresh thread it created. Discovery never creates, resumes or sends input.
-func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.ProcessIncarnation) (string, error) {
+// exited is native supervisor.rs:192-205 for an owned child the caller
+// observed as its exact unreaped zombie and keeps unreaped: that proof
+// replaces the liveness check, since an outside observer sees a zombie as
+// gone.
+func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.ProcessIncarnation, exited bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	child := storedProcess(foreground)
-	if processState(ctx, l.observer, child) != runtime.Alive {
+	if !exited && processState(ctx, l.observer, child) != runtime.Alive {
 		return "", ErrEnrollment
 	}
 	thread := ""
@@ -176,7 +180,7 @@ func (l *codexLease) foregroundStarted(ctx context.Context, foreground core.Proc
 		if !l.ownsEndpoint(*record) || record.Fresh == nil || record.Fresh.Thread != nil ||
 			record.Foreground.Process == nil || *record.Foreground.Process != child ||
 			processState(ctx, l.observer, record.LaunchOwner) != runtime.Alive ||
-			processState(ctx, l.observer, child) != runtime.Alive ||
+			!exited && processState(ctx, l.observer, child) != runtime.Alive ||
 			processState(ctx, l.observer, l.endpointProcess) != runtime.Alive {
 			return ErrEnrollmentChanged
 		}
