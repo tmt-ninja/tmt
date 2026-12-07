@@ -27,6 +27,15 @@ import (
 
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
+// codexChannelRefusal carries the Codex channel's fault to talk's failure,
+// which native classifies like Claude's (delivery.rs runtime_failure and
+// ChannelFault::error_code).
+type codexChannelRefusal struct{ fault channel.SendFault }
+
+func (codexChannelRefusal) Error() string { return errCodexChannelDelivery.Error() }
+
+func (codexChannelRefusal) Is(target error) bool { return target == errCodexChannelDelivery }
+
 type liveTalkHost struct {
 	runtimeGone func(context.Context, core.ProcessIncarnation) (bool, error)
 	replacement func(context.Context, uint64, core.DriverName) (core.ProcessIncarnation, error)
@@ -176,7 +185,8 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	if target.Binding == nil || host.codexSend == nil {
 		return ports.DeliveryNotStarted, false, nil
 	}
-	switch host.codexSend(ctx, root, target, text).Outcome {
+	result := host.codexSend(ctx, root, target, text)
+	switch result.Outcome {
 	case channel.SendQueued:
 		return ports.DeliveryDelivered, true, nil
 	case channel.SendUnsupported:
@@ -184,7 +194,7 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	case channel.SendUncertain, channel.SendUnacknowledged:
 		return ports.DeliveryUncertain, true, nil
 	default:
-		return ports.DeliveryNotStarted, true, errCodexChannelDelivery
+		return ports.DeliveryNotStarted, true, codexChannelRefusal{result.Fault}
 	}
 }
 
@@ -617,8 +627,15 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-	if errors.Is(err, errCodexChannelDelivery) {
-		failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
+	var codexRefusal codexChannelRefusal
+	if errors.As(err, &codexRefusal) {
+		// Native talk_command.rs :460-467 with ChannelFault::error_code:
+		// NotReady, Unreachable and Stale name the channel; every other
+		// refusal (archived thread, mismatched or unverifiable record) is
+		// DELIVERY_PREPARATION_FAILED. Native talk has no
+		// DELIVERY_CHANNEL_UNAVAILABLE.
+		code, message := claudeTalkFault(codexRefusal.fault)
+		failure = report.observerFailure(code, message, 1)
 	}
 	if claudeFault != "" {
 		code, message := claudeTalkFault(claudeFault)
