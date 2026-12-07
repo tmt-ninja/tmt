@@ -603,10 +603,13 @@ type workspaceSocketExit struct {
 }
 
 func (e *workspaceSocketExit) Error() string {
-	message := "Could not execute tmux operation"
-	if e.permission {
-		message = "Could not access the tmux socket"
+	if !e.permission {
+		text, _ := CommandDiagnostic(e.cause)
+		return text
 	}
+	// Native TmuxFailure::SocketPermission keeps the cause's suffix under
+	// its own sentence (tmux/mod.rs :101-117).
+	message := "Could not access the tmux socket"
 	if status := e.cause.status; status >= 1 && status <= 255 {
 		return fmt.Sprintf("%s (tmux exit %d).", message, status)
 	}
