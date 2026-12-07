@@ -265,7 +265,9 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			// Two things wrong at once. Native settles the recipient before
 			// it reads the sender (preparation.rs :144-157) or checks room
 			// membership (:177-190), so the unreachable server is what both
-			// arms should report; the rows observe it.
+			// arms should report; the rows observe it. In the room row the
+			// sender is no member either: room create adds nobody and this
+			// caller has no identity, so the row does not isolate membership.
 			rows["unknown sender, server unreachable"] = talk("unknown sender, server unreachable",
 				"Able", "double fault", "--identity", "Nobody", "--detach", "--json")
 			rows["not a room member, server unreachable"] = talk("not a room member, server unreachable",

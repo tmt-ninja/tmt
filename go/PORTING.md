@@ -2466,20 +2466,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   handoff recheck against what resolution observed (:99-143), the
   caller's observation and identity (:144-157), room membership
   (:177-190), the delay. Go did the handoff recheck and the whole caller
-  first, and room membership before the recipient. `talkSenderHost` and
-  `talkObservedOriginator` split the caller at native's seam and talk()
-  follows that order; an offline recipient gives the recheck no observed
+  first, and room membership before the recipient. talk() follows
+  native's order; an offline recipient gives the recheck no observed
   binding, as native. Pinned by
   `TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff` and three
   rows of `TestNamedTalkPreparationMatchesNative` (an unknown sender or a
   room the recipient is not in, each with an unreachable server; an
   unknown sender with a healthy recipient, comparing what was written).
-  Not pinned on both arms: a caller refused at host selection together
-  with a refused recipient (it needs a recognized provider ancestor),
-  and the handoff recheck, which has no command-line surface (the driver
-  switch sets it); the latter is unit only. Still Go-first: a recipient
-  name that does not exist is answered before the caller's host is
-  selected.
+  The caller's step is native identity_context::optional whole: the
+  runtime's refusal (codex, pi) and the anonymous-sender warning
+  (identity_context.rs :117-131) come after the recipient was
+  reconciled, so such a caller is refused after the recipient's touch.
+  Thin evidence: no both-arm row is possible without a provider ancestor
+  in the fixture; the unit through the `identifyCaller` seam and
+  native's lines are the proof. The handoff recheck has no command-line
+  surface (the driver switch sets it) and is unit only. In the room row
+  of the pair the sender is not a member either.
+- [ ] The caller's host choice before the recipient (core-opus, open,
+  low). Native talk chooses which host an implicit caller runs in before
+  any recipient work (preparation.rs :21-25, caller_context::host,
+  Host::for_caller); its one failure is CLEANUP_ERROR "Could not tell
+  which host this command runs in" when a selection read cannot be
+  stopped. Go has no such answer and consults external hosts inside the
+  caller's observation, after the recipient. Visible only on that failed
+  cleanup.
 - [ ] Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the

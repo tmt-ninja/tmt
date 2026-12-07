@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1397,9 +1398,30 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 		probeErr error
 		sender   *string
 		expected *core.Binding
-		want     *output.Failure
-		writes   []string
+		// caller is what the process ancestry recognizes for an implicit
+		// sender; nil is an unrecognized caller.
+		caller  *runtime.RecognizedCaller
+		want    *output.Failure
+		refused string
+		warned  bool
+		writes  []string
 	}{
+		// Native answers the runtime's refusal, and prints the anonymous
+		// sender warning, in identity_context::select (identity_context.rs
+		// :117-131), which talk reaches through identity_context::optional
+		// at preparation.rs :145: after the recipient. Step :21-25 before
+		// the recipient only chooses the caller's host (caller_context.rs
+		// :32-34).
+		{name: "refused runtime and unreachable recipient", probeErr: unreachable, want: endpoint,
+			caller: &runtime.RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}},
+		{name: "refused runtime and healthy recipient", probe: live, writes: []string{"touch"}, refused: "CALLER_IDENTITY_AMBIGUOUS",
+			caller: &runtime.RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}},
+		// A shared host with no refusal of its own sends anonymously; the
+		// warning follows the recipient's listing and its touch.
+		{name: "anonymous sender and healthy recipient", probe: live, writes: []string{"touch"}, warned: true,
+			caller: &runtime.RecognizedCaller{Driver: "cursor-agent", Host: core.HostAmbiguous},
+			want: &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before sending; no message was sent.", Status: 1,
+				Suggestion: "It is safe to run the command again when ready."}},
 		{name: "unknown sender and unreachable recipient", probeErr: unreachable, sender: &stranger, want: endpoint},
 		{name: "changed handoff and unreachable recipient", probeErr: unreachable, sender: &stranger, expected: &other, want: endpoint},
 		// The caller is refused after the recipient was reconciled: the
@@ -1419,10 +1441,34 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes []string
+			previous, previousStderr := identifyCaller, os.Stderr
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stderr = stderr
+			t.Cleanup(func() { identifyCaller, os.Stderr = previous, previousStderr; _ = stderr.Close() })
+			identifyCaller = func(context.Context) (runtime.RecognizedCaller, bool, error) {
+				if tc.caller == nil {
+					return runtime.RecognizedCaller{}, false, nil
+				}
+				return *tc.caller, true, nil
+			}
+			printed := func() string {
+				t.Helper()
+				data, err := os.ReadFile(stderr.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
 			app := application{
 				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					if text := printed(); text != "" {
+						t.Errorf("stderr before the recipient's listing: %q", text)
+					}
 					return tc.probe, tc.probeErr
 				}},
 				requests: liveRequestFake{talkWaitFake: talkWaitFake{
@@ -1431,12 +1477,25 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 						return core.PreparedRequest{}, nil
 					}}}},
 			}
-			report := app.talk(t.Context(), talkPlan{
+			// A cancelled context ends an accepted talk at the delay, after
+			// preparation and before anything is stored.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			report := app.talk(ctx, talkPlan{
 				root: home.Root{Dir: t.TempDir()}, sender: tc.sender, target: string(recipient.Name),
 				message: "hello", timeout: time.Second, detach: true, delay: time.Hour, expectedBinding: tc.expected,
 			})
-			if !reflect.DeepEqual(report, tc.want) {
+			if tc.refused != "" {
+				failure, ok := report.(*output.Failure)
+				if !ok || failure.Code != tc.refused || failure.Refusal == nil {
+					t.Fatalf("refusal = %+v, want %s with the runtime's own refusal", report, tc.refused)
+				}
+			} else if !reflect.DeepEqual(report, tc.want) {
 				t.Fatalf("refusal = %+v, want %+v", report, tc.want)
+			}
+			const warning = "Sender identity not established on a shared runtime host; using an anonymous sender"
+			if text := printed(); strings.Contains(text, warning) != tc.warned {
+				t.Fatalf("stderr = %q, anonymous sender warning wanted: %t", text, tc.warned)
 			}
 			if !reflect.DeepEqual(writes, tc.writes) {
 				t.Fatalf("writes = %v, want %v", writes, tc.writes)

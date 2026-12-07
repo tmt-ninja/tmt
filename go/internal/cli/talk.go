@@ -506,15 +506,8 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if !directPane && recipient == nil {
 		return identityMissing(plan.target)
 	}
-	// Native preparation.rs :20-24: the implicit caller's host is selected,
-	// and its runtime refusal answered, before any recipient work. The
-	// caller itself is observed only after the recipient (:144-157).
-	anonymous, failure := app.talkSenderHost(ctx, plan.sender)
-	if failure != nil {
-		return failure
-	}
-
 	var pane directTalkPane
+	var failure *output.Failure
 	if name := approvals.TargetHost(core.TargetText(plan.target)); directPane && name != "" {
 		// Native talk preparation resolves the target like channel (target.rs
 		// resolve); an active binding takes the Inbox route.
@@ -561,7 +554,10 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	// Native's order from here (preparation.rs :99-190): the handoff
 	// recheck against what resolution observed, then the caller, then room
 	// membership. A recipient that was refused above is reported before
-	// any of them.
+	// any of them. The caller's whole step is identity_context::optional
+	// (:145-157): its runtime refusal and the anonymous-sender warning
+	// (identity_context.rs :117-131) come here too, after the recipient was
+	// reconciled.
 	if plan.expectedBinding != nil {
 		observed := binding
 		if availability.offline {
@@ -573,7 +569,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			return failure
 		}
 	}
-	originator, senderName, failure := app.talkObservedOriginator(ctx, plan.sender, directPane, anonymous)
+	originator, senderName, failure := app.talkOriginator(ctx, plan.sender, directPane)
 	if failure != nil {
 		return failure
 	}
@@ -737,18 +733,8 @@ func (app application) warnTalkOverlap(plan talkPlan, prepared core.PreparedRequ
 	}
 }
 
-// talkOriginator is both halves in one step, for callers with no recipient
-// work between them.
 func (app application) talkOriginator(ctx context.Context, explicit *string, directPane bool) (core.Originator, string, *output.Failure) {
-	anonymous, failure := app.talkSenderHost(ctx, explicit)
-	if failure != nil {
-		return core.Originator{Kind: core.OriginatorUnknown}, "", failure
-	}
-	return app.talkObservedOriginator(ctx, explicit, directPane, anonymous)
-}
-
-func (app application) talkObservedOriginator(ctx context.Context, explicit *string, directPane, anonymous bool) (core.Originator, string, *output.Failure) {
-	sender, originator, failure := app.talkSender(ctx, explicit, directPane, anonymous)
+	sender, originator, failure := app.talkSender(ctx, explicit, directPane)
 	switch {
 	case failure != nil:
 		return originator, "", failure
@@ -760,33 +746,20 @@ func (app application) talkObservedOriginator(ctx context.Context, explicit *str
 	return originator, string(sender.Name), nil
 }
 
-// talkSenderHost is the first half of native identity_context for an
-// implicit sender, which talk runs before any recipient work
-// (preparation.rs :20-24, caller_context::host): a runtime refusal stops the
-// talk; another host doubt sends anonymously.
-func (app application) talkSenderHost(ctx context.Context, explicit *string) (anonymous bool, failure *output.Failure) {
-	if explicit != nil {
-		return false, nil
-	}
-	if failure := requireIndependentHost(ctx, ""); failure != nil {
-		if failure.Refusal != nil {
-			return false, failure
-		}
-		_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
-			"Sender identity not established on a shared runtime host; using an anonymous sender.", "pass --identity <name>")
-		return true, nil
-	}
-	return false, nil
-}
-
 // talkSender is the confirmed sender, or nil with an unknown originator when
-// none is established (native identity_context::optional, preparation.rs
-// :144-157, after the recipient). anonymous is talkSenderHost's answer.
-func (app application) talkSender(ctx context.Context, explicit *string, directPane, anonymous bool) (*core.Identity, core.Originator, *output.Failure) {
+// none is established (native identity_context::optional).
+func (app application) talkSender(ctx context.Context, explicit *string, directPane bool) (*core.Identity, core.Originator, *output.Failure) {
 	unknown := core.Originator{Kind: core.OriginatorUnknown}
 	selected := identitySelection{explicit: explicit}
 	if explicit == nil {
-		if anonymous {
+		// Native identity_context.rs select with allow_anonymous: a runtime
+		// refusal stops the talk; another host doubt sends anonymously.
+		if failure := requireIndependentHost(ctx, ""); failure != nil {
+			if failure.Refusal != nil {
+				return nil, unknown, failure
+			}
+			_ = clistyle.WriteWarning(os.Stderr, outputTerminal(os.Stderr),
+				"Sender identity not established on a shared runtime host; using an anonymous sender.", "pass --identity <name>")
 			return nil, unknown, nil
 		}
 		claim, probe, failure := app.caller.observe(ctx)
