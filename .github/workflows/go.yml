@@ -1044,6 +1044,7 @@ jobs:
                   ("test/e2e/check-routing.e2e.test.ts", "checks and sends by name after the caller tmux context is removed"),
                   ("test/e2e/claude-channel.e2e.test.ts", "a record that names no pane is reported by name and blocks nothing, at both paste sites (a name, then the unbound raw pane)"),
                   ("test/e2e/claude-channel.e2e.test.ts", "losing the pane marker never makes the pane of a live opted-in session a paste target"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "an enrolled live channel retains delivery when provider bookkeeping is Unknown"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
