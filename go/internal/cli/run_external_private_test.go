@@ -360,8 +360,10 @@ func assertAgyExternalBeforeDigest(t *testing.T, ctx context.Context, root home.
 			runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity)
 			FROM bindings`)
 	}
+	// Decode the aggregate's text as JSON before embedding it: crossing
+	// the scalar subquery can discard SQLite's JSON subtype.
 	const capture = `SELECT json_array(
-		(SELECT json_group_array(text) FROM recent_responses),
+		json((SELECT json_group_array(text) FROM recent_responses)),
 		(SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'),
 		(SELECT count(*) FROM focus_checklists),
 		(SELECT count(*) FROM focus_items WHERE checklist_id IS NULL),

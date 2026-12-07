@@ -3496,8 +3496,16 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				return raw
 			}
 			working := rawState()
-			if got := callback("later-noop"); got != "{}" || rawState() != working || snapshot() != running {
-				t.Fatalf("later Working callback without attention = %q %s", got, snapshot())
+			// Native provider_hook_command.rs:2664-2671 renders each current
+			// prompt, including the still-unacknowledged request
+			// (context_command/presentation.rs:124-141).
+			binary := flavor.Binary
+			if native {
+				binary = "tmt"
+			}
+			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, binary)
+			if got := normalize(callback("later-noop")); got != wantAttention || rawState() != working || snapshot() != running {
+				t.Fatalf("later Working callback = %q %s, want %q with unchanged state", got, snapshot(), wantAttention)
 			}
 			write(`UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision
 				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
@@ -3970,9 +3978,11 @@ func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql
 	if got := read("later-context-stderr"); got != binary+warning {
 		t.Fatalf("failed caller read stderr = %q, want %q", got, binary+warning)
 	}
-	// The note retains the storage detail. execute's failure handler
-	// advances the reason to worker_error before publishing the warning.
-	const want = `["admitted","input","worker_error","digest_stop:launch:caller:storage"]`
+	// Native note_caller_failure records a DigestStop at
+	// provider_hook_command.rs:1388-1413. session_learning.rs:375-378,
+	// 405-409 and 430-433 keeps the input/not_admitted diagnostic on the
+	// admitted launch when execute subsequently records its failure.
+	const want = `["admitted","input","not_admitted","digest_stop:launch:caller:storage"]`
 	got := row(diagnostic)
 	if got != want {
 		t.Fatalf("failed caller read diagnostic = %s, want %s", got, want)
