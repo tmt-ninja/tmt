@@ -5143,15 +5143,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
-  - [ ] The Zsh half has never passed in hosted CI. The runner had no
-    `/bin/zsh`, so it skipped unseen until the pairs step listed its skips;
-    with zsh installed (run 47914940039) all six cases end
-    `context deadline exceeded` after the helper's 8 s with empty stdout and
-    stderr, on the native arm, which runs first, so the Go arm did not run:
-    the zsh driver hangs with either binary untested, and it is not yet a
-    Go/native difference. `compinit` waiting on a question is suspected, not
-    verified. Until the driver is fixed the runner has no zsh and
-    `test/parity/pair-skip-allow.txt` lists that one skip.
+  The Zsh half skipped unseen in hosted CI until the pairs step listed its
+  skips (the runner had no `/bin/zsh`), and with zsh installed its driver
+  hung for the helper's 8 s on the first arm (run 47914940039). `compinit`
+  stops to ask a question when a completion directory is writable by
+  others, and the driver's blocking pty read then waited for a marker that
+  never came. The fixture now runs `compinit -u`, and the driver reads the
+  pty without blocking and fails after 6 s with what the pty showed. The
+  runner installs zsh and prints `compaudit`'s list; the allow-list is empty.
 - [x] Isolated installation fences. Slice 1 requires a disjoint explicit
   extension writer prefix in default builds and rejects canonical overlap
   with the native prefix. Isolated self-upgrade keeps its own release
