@@ -1,7 +1,10 @@
 package storage
 
 import (
+	"context"
+
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -90,4 +93,19 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		return nil, err
 	}
 	return &now, nil
+}
+
+// HasWaitingClaudeToolSession is native's read-only shortcut for a finished
+// tool (provider_hook_command.rs :2484-2507): whether the stored activity of
+// this provider session is Waiting. It is never caller admission: a stale
+// miss leaves the activity for the next event, and a hit still needs the
+// whole live verification and the fenced write.
+func HasWaitingClaudeToolSession(ctx context.Context, root home.Root, session string) bool {
+	waiting := false
+	err := withCurrentReadOnlyDatabase(ctx, root, "Claude tool activity", callerContextWaitMs, func(r records) error {
+		_, activity, err := readToolActivity(r, core.DriverClaude, session)
+		waiting = activity != nil && activity.State == "waiting"
+		return err
+	})
+	return err == nil && waiting
 }

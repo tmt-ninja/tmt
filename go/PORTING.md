@@ -3099,16 +3099,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and `provider_forms` rows after each hook; the TypeScript case "Claude
   form hooks record forms that close with waiting and refuse every answer"
   is selected.
-  - [ ] Open: native's read-only shortcut for a finished tool (`:2484-2507`,
-    nothing is verified unless the stored state is Waiting) is not ported;
-    Go verifies the caller and the storage method declines. Same stored
-    result, more work per `PostToolUse`.
-  - [ ] Open: a committed activity change does not refresh the pane badge or
-    note the workspace in Go; what native does after this commit is not read.
-  - [ ] Open: a repeated envelope member outside the eight the typed decoder
-    knows is accepted by both; a repeated one of the eight is refused by
-    both; inside `tool_input` the last wins for the form, but the permission
-    summary writes a repeated key twice where serde keeps one.
+  - [x] Native's read-only shortcut for a finished tool (`:2484-2507`):
+    unless the stored activity of the session is Waiting, nothing is
+    verified, read from the host or written. Go
+    `storage.HasWaitingClaudeToolSession` (the read the Agy shortcut uses)
+    before the caller observation; the pair traces each hook's tmux
+    commands and requires none for a `PostToolUse` while Working.
+  - [x] After the observation native returns the binding's server with
+    every observed main event, changed or not (`:2757-2783`): the hook's
+    workspace note, now `noteHookWorkspace` in Go. Native refreshes no pane
+    badge there (`refresh_pane_badge` is called at `:1994` and `:2052`,
+    the lifecycle paths), so there is nothing to port for the badge. The
+    traced pair compares the tmux commands the note costs on both arms.
+  - [x] The permission summary writes an object as serde_json's Value under
+    `preserve_order`: a repeated member once, at its first position with
+    its last value (`readSerdeValue`, unit at two depths).
+  - [x] A launched caller: `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`
+    runs the shared fake Claude under `run` and compares the stored
+    activity and forms after each hook (the fake's new `payload <name>`
+    step sends a payload the test wrote).
+  - [ ] Open: a repeated envelope member outside the eight the typed
+    decoder knows is accepted by both arms; not paired.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended

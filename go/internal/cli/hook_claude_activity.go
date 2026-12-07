@@ -7,6 +7,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -19,6 +20,11 @@ import (
 // launched by TMT (launch) or started on its own. Such an event names,
 // binds, resumes or revives nothing, decides nothing and prints nothing.
 func (app application) runClaudeActivity(ctx context.Context, root home.Root, activity claude.Activity, launch *hookCoordinates) output.Report {
+	// Native :2484-2507: a finished tool matters only while the session
+	// waits; otherwise nothing is verified, read from the host or written.
+	if activity.Kind == ports.ClaudeToolFinished && !storage.HasWaitingClaudeToolSession(ctx, root, activity.Session) {
+		return hookReport{}
+	}
 	if launch == nil {
 		report, _ := app.withIndependentClaude(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 			_ core.EndpointProbe, incarnation core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
@@ -74,8 +80,15 @@ func recordClaudeActivity(ctx context.Context, store ports.Store, activity claud
 		waitingSince, err = tx.Bindings().ObserveClaudeActivity(event)
 		return err
 	})
+	if err != nil {
+		return
+	}
+	// Native returns the binding's server with every observed main event
+	// (:2757-2783), changed or not: the hook's workspace note. It refreshes
+	// no pane badge here; that belongs to the lifecycle paths (:1994, :2052).
+	noteHookWorkspace(ctx, event.Expected.Server)
 	forms, canRecord := store.(ports.ProviderFormStore)
-	if err != nil || waitingSince == nil || activity.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
+	if waitingSince == nil || activity.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
 		return
 	}
 	binding := event.Expected

@@ -57,9 +57,11 @@ func TestDecodeFormPlanPermissionAndWhatIsNotAForm(t *testing.T) {
 		`{"command":"ls"}`:                     `{"command":"ls"}`,
 		`{ "b" : 1.50, "a" : [ true, null ] }`: `{"b":1.50,"a":[true,null]}`,
 		`{"text":"<a> & é / \n"}`:              `{"text":"<a> & é / \n"}`,
-		`"plain text"`:                         "plain text",
-		`null`:                                 "",
-		`7`:                                    "7",
+		// A repeated member once: its first position, its last value.
+		`{"a":1,"b":{"x":1,"y":2,"x":[3,{"k":1,"k":2}]},"a":"last"}`: `{"a":"last","b":{"x":[3,{"k":2}],"y":2}}`,
+		`"plain text"`: "plain text",
+		`null`:         "",
+		`7`:            "7",
 	} {
 		permission, _ := DecodeForm([]byte(`{"hook_event_name":"PermissionRequest","session_id":"s","tool_name":"Bash","tool_input":` + input + `}`))
 		if permission == nil || permission.Kind != core.FormPermission || permission.Tool == nil ||

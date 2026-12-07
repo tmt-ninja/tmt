@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,13 +53,8 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
-	tmuxPath, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
-		t.Fatal(err)
-	}
+	// Every tmux command of a hook goes through the tracing wrapper.
+	trace := tmuxtest.TraceWrapper(t, bin)
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeFormClaude), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +65,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable)
+		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, trace)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
@@ -84,6 +78,15 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 		// Steps are numbered from the start; the first admits the session.
 		if line := results["go"][i+1]; !strings.Contains(line, " activity="+state+" ") {
 			t.Errorf("Go step %d: %s\nwant activity=%s", i+2, line, state)
+		}
+	}
+	// A finished tool while the session works (step 7) reads the stored
+	// state and stops: no tmux command at all, as native's shortcut
+	// (:2484-2507). The two events that are not activity (steps 9, 10)
+	// observe nothing either.
+	for _, step := range []int{7, 9, 10} {
+		if line := results["go"][step-1]; !strings.Contains(line, " tmux=[] ") {
+			t.Errorf("Go step %d issued tmux commands: %s", step, line)
 		}
 	}
 	if native, ok := results["native"]; ok {
@@ -102,7 +105,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 }
 
-func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable string) []string {
+func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, trace string) []string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -182,10 +185,33 @@ IFS= read -r keep
 	var outcomes []string
 	for i := range steps {
 		n := i + 1
+		if err := os.WriteFile(trace, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(world, fmt.Sprintf("go.%d", n)), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		status := wait(filepath.Join(world, fmt.Sprintf("status.%d", n)), fmt.Sprintf("hook %d", n))
+		// A hook's workspace note is captured after its output: the trace
+		// is read once it has kept its size across 25 polls.
+		size, quiet := int64(-1), 0
+		for quiet < 25 {
+			info, err := os.Stat(trace)
+			if err != nil || ctx.Err() != nil {
+				t.Fatalf("trace after hook %d: %v, %v", n, err, ctx.Err())
+			}
+			if info.Size() != size {
+				size, quiet = info.Size(), 0
+			} else {
+				quiet++
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		traced, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands := strings.Join(tmuxtest.TraceCommands(traced), " ")
 		// The hook's own output is compared from the first activity event
 		// on: a start and a prompt print each arm's context.
 		streams := ""
@@ -218,8 +244,180 @@ IFS= read -r keep
 			}
 			return rows.Err()
 		})
-		outcomes = append(outcomes, fmt.Sprintf("step %d status=%s%s activity=%s kinds=[%s] forms=[%s]", n, status, streams, activity,
-			strings.Join(kinds, " "), strings.Join(forms, " | ")))
+		outcomes = append(outcomes, fmt.Sprintf("step %d status=%s%s activity=%s kinds=[%s] tmux=[%s] forms=[%s]", n, status, streams, activity,
+			strings.Join(kinds, " "), commands, strings.Join(forms, " | ")))
 	}
+	return outcomes
+}
+
+// TestLaunchedClaudeActivityEventsStoreFormsLikeNative is the same
+// observation for a Claude that TMT launched ('run'): its hooks carry the
+// launch's owner, so the caller is proved through the launch capture and not
+// through the ownerless pane (cli/hook_claude_activity.go, the launched
+// branch). The shared fake Claude sends each payload on request.
+func TestLaunchedClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	tmuxtest.TraceWrapper(t, bin)
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	results := map[string][]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = launchedClaudeFormOutcomes(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)
+		for _, line := range results[rt.name] {
+			t.Logf("%s: %s", rt.name, line)
+		}
+	}
+	for i, state := range []string{"working kinds=[]", "waiting kinds=[question]", "waiting kinds=[question permission]",
+		"working kinds=[question permission]", "waiting kinds=[planApproval]"} {
+		if line := results["go"][i]; !strings.Contains(line, " activity="+state+" ") {
+			t.Errorf("Go %s\nwant activity=%s", line, state)
+		}
+	}
+	if native, ok := results["native"]; ok {
+		for i := range max(len(native), len(results["go"])) {
+			var g, n string
+			if i < len(results["go"]) {
+				g = results["go"][i]
+			}
+			if i < len(native) {
+				n = native[i]
+			}
+			if g != n {
+				t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
+			}
+		}
+	}
+}
+
+func launchedClaudeFormOutcomes(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake string) []string {
+	t.Helper()
+	// The shared fake's own session.
+	const session = "55555555-5555-4555-8555-555555555555"
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	claudeDir := filepath.Join(world, "claude-fixture")
+	if err := os.Mkdir(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hook := func(event, rest string) string {
+		return `{"hook_event_name":"` + event + `","session_id":"` + session + `"` + rest + `}`
+	}
+	steps := []struct{ name, payload string }{
+		{"question", hook("PreToolUse", `,"tool_name":"AskUserQuestion","tool_use_id":"toolu_q","tool_input":{"questions":[{"question":"Which file?",`+
+			`"options":[{"label":"a.txt"},{"label":"b.txt"}]}]}`)},
+		{"permission", hook("PermissionRequest", `,"tool_name":"Bash","tool_input":{"command":"ls"}`)},
+		{"finished", hook("PostToolUse", `,"tool_name":"Bash"`)},
+		{"plan", hook("PreToolUse", `,"tool_name":"ExitPlanMode","tool_use_id":"toolu_p","tool_input":{"plan":"1. write hello.txt"}`)},
+	}
+	for _, step := range steps {
+		if err := os.WriteFile(filepath.Join(claudeDir, step.name+".json"), []byte(step.payload), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := filepath.Join(world, "step")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-forms", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$4"; export PATH
+[ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.run"; exit 97; }
+/bin/stty -echo || exit
+"$1" run --save Worker claude 2> "$3.err"; printf '%s\n' "$?" > "$3.run.tmp" && /bin/mv "$3.run.tmp" "$3.run"
+printf '0\n' > "$3.settled.tmp" && /bin/mv "$3.settled.tmp" "$3.settled"
+IFS= read -r keep
+`, "fixture", executable, claudeFake, marks, panePath},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, marks+".settled", root) })
+	poll := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(marks + ".err")
+				t.Fatalf("%s: %s: %v; run stderr %q", filepath.Base(executable), what, ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	exists := func(path string) func() bool {
+		return func() bool { _, err := os.Stat(path); return err == nil }
+	}
+	send := func(text string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	stored := func(what, reported string) string {
+		var activity string
+		var kinds, forms []string
+		queryStore(t, root, false, func(db *sql.DB) error {
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(driver_state,'$.activity.state')
+				FROM identity_session_preferences WHERE provider_session_id=?),'none')`, session).Scan(&activity); err != nil {
+				return err
+			}
+			rows, err := db.QueryContext(ctx, `SELECT kind, kind || ' ' || document || ' version=' || COALESCE(provider_version,'none')
+				FROM provider_forms ORDER BY opened_ms, kind`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var kind, form string
+				if err := rows.Scan(&kind, &form); err != nil {
+					return err
+				}
+				kinds, forms = append(kinds, kind), append(forms, form)
+			}
+			return rows.Err()
+		})
+		return fmt.Sprintf("%s %s activity=%s kinds=[%s] forms=[%s]", what, reported, activity, strings.Join(kinds, " "), strings.Join(forms, " | "))
+	}
+	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	send("startup")
+	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
+	// The fake's own prompt step: a prompt of its session, which opens the turn.
+	send("context-prompt")
+	poll("claude prompt", exists(filepath.Join(claudeDir, "context-prompt")))
+	// The prompt's context differs by arm's wording elsewhere; only the
+	// stored state after it is compared.
+	outcomes := []string{stored("prompt", "")}
+	for _, step := range steps {
+		send("payload " + step.name)
+		poll("hook "+step.name, exists(filepath.Join(claudeDir, step.name)))
+		reported, err := os.ReadFile(filepath.Join(claudeDir, step.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, stored(step.name, string(reported)))
+	}
+	send("exit")
+	poll("claude run exit", exists(marks+".run"))
 	return outcomes
 }

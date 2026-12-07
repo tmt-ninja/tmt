@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
-	"io"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -252,19 +251,84 @@ func formToolSummary(input jsontext.Value) string {
 		}
 		return ""
 	}
-	var out bytes.Buffer
 	decoder := jsontext.NewDecoder(bytes.NewReader(input), jsontext.AllowDuplicateNames(true))
-	encoder := jsontext.NewEncoder(&out, jsontext.AllowDuplicateNames(true))
-	for {
-		token, err := decoder.ReadToken()
-		if err == io.EOF {
-			break
-		}
-		if err != nil || encoder.WriteToken(token) != nil {
-			return ""
-		}
+	value, ok := readSerdeValue(decoder)
+	if !ok {
+		return ""
 	}
-	return strings.TrimSuffix(out.String(), "\n")
+	return string(value)
+}
+
+// readSerdeValue reads one value and writes it as serde_json's Value does
+// under preserve_order: compact, an object's members in the order first
+// given, and a repeated member once, at its first position with its last
+// value.
+func readSerdeValue(decoder *jsontext.Decoder) ([]byte, bool) {
+	token, err := decoder.ReadToken()
+	if err != nil {
+		return nil, false
+	}
+	switch token.Kind() {
+	case '{':
+		var names []string
+		values := map[string][]byte{}
+		for decoder.PeekKind() != '}' {
+			name, err := decoder.ReadToken()
+			if err != nil {
+				return nil, false
+			}
+			// The token is the decoder's until its next read.
+			key := name.String()
+			value, ok := readSerdeValue(decoder)
+			if !ok {
+				return nil, false
+			}
+			if _, seen := values[key]; !seen {
+				names = append(names, key)
+			}
+			values[key] = value
+		}
+		if _, err := decoder.ReadToken(); err != nil {
+			return nil, false
+		}
+		out := []byte{'{'}
+		for i, name := range names {
+			if i != 0 {
+				out = append(out, ',')
+			}
+			label, ok := writeSerdeToken(jsontext.String(name))
+			if !ok {
+				return nil, false
+			}
+			out = append(append(append(out, label...), ':'), values[name]...)
+		}
+		return append(out, '}'), true
+	case '[':
+		out := []byte{'['}
+		for first := true; decoder.PeekKind() != ']'; first = false {
+			value, ok := readSerdeValue(decoder)
+			if !ok {
+				return nil, false
+			}
+			if !first {
+				out = append(out, ',')
+			}
+			out = append(out, value...)
+		}
+		if _, err := decoder.ReadToken(); err != nil {
+			return nil, false
+		}
+		return append(out, ']'), true
+	}
+	return writeSerdeToken(token)
+}
+
+func writeSerdeToken(token jsontext.Token) ([]byte, bool) {
+	var out bytes.Buffer
+	if jsontext.NewEncoder(&out).WriteToken(token) != nil {
+		return nil, false
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }
 
 func boundFormText(text string, limit int, truncated *bool) string {

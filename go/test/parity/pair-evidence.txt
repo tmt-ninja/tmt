@@ -13,3 +13,4 @@
 ./internal/cli TestIsolatedUninstallLeavesNativeIntegrations
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
 ./internal/cli TestClaudeActivityEventsStoreFormsLikeNative
+./internal/cli TestLaunchedClaudeActivityEventsStoreFormsLikeNative
