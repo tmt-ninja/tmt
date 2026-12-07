@@ -202,6 +202,11 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, nil
 		}
 		transition, runtimeState, session = launchTransitionEnded, "ended", nil
+		if intent.Resume != nil {
+			// admitted_key keys an exact resume on the child with the resumed
+			// session (run_command/channel.rs:324-344); client_exit ends that key.
+			session = &intent.Resume.ProviderSession
+		}
 		status, step, reason = "settled", new("storage"), new("launch_ended")
 	} else if stored.status == "pending" {
 		// Native admission learns the staged session whatever it is
@@ -316,8 +321,12 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 		return !admission.AlreadyExited && lease == ""
 	}
 	if admission.AlreadyExited {
-		driver := admission.Intent.Driver
-		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&
+		// Native admit_foreground admits a child that already exited, fresh
+		// or an exact resume without a message channel (client_exit).
+		driver, resume := admission.Intent.Driver, admission.Intent.Resume
+		exactResume := resume == nil || resume.IdentityID == admission.Intent.Expected.IdentityID && resume.Driver == driver &&
+			validStart(resume.ProviderSession) && (resume.Channel == nil || !*resume.Channel)
+		return exactResume && lease == "" && admission.Channel != nil && !*admission.Channel &&
 			(driver == core.DriverClaude || driver == core.DriverCodex)
 	}
 	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {

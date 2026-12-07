@@ -637,3 +637,73 @@ func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
 	updated, err := affectedOne(res, err)
 	requireBindingChange(t, updated, err, true)
 }
+
+// Native admit_foreground admits an exact resume whose child already exited:
+// admitted_key keys the child with the resumed session and client_exit ends
+// it with the launch owner (run_command/channel.rs:324-344). A channel
+// resume, a lease, an enrolled or missing channel choice, or an inexact
+// resume stays refused.
+func TestRecordLaunchedExitOfAnExactResumeKeepsItsSession(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name   string
+		modify func(*ports.LaunchAdmission)
+		want   bool
+	}{
+		{name: "exact", want: true},
+		{name: "lease", modify: func(a *ports.LaunchAdmission) { a.LeaseSession = savedResumeSession }},
+		{name: "enrolled", modify: func(a *ports.LaunchAdmission) { a.Channel = new(true) }},
+		{name: "no choice", modify: func(a *ports.LaunchAdmission) { a.Channel = nil }},
+		{name: "channel resume", modify: func(a *ports.LaunchAdmission) { a.Intent.Resume.Channel = new(true) }},
+		{name: "other driver", modify: func(a *ports.LaunchAdmission) { a.Intent.Resume.Driver = core.DriverCodex }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+				VALUES (?,'claude','claude','default',?,0)`, bindingOwnerID, savedResumeSession)
+			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			owner := core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, Owner: owner,
+				CreatedAtMs: 2500, ExpiresAtMs: 3000,
+				Resume: &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverClaude,
+					ProviderSession: savedResumeSession, Fence: snapshot.Fence}}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			attempt := ports.LaunchAdmission{Intent: intent, AlreadyExited: true, Channel: new(false),
+				Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, ObservedAtMs: 2600}
+			if tc.modify != nil {
+				resume := *intent.Resume
+				attempt.Intent.Resume = &resume
+				tc.modify(&attempt)
+			}
+			var got *core.Binding
+			if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				got, err = tx.Bindings().AdmitLaunch(attempt)
+				return err
+			}); err != nil {
+				t.Fatalf("exited resume admission: %v", err)
+			}
+			if !tc.want {
+				if got != nil {
+					t.Fatalf("refused shape admitted %+v", got.Session)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("exact exited resume refused")
+			}
+			s := got.Session
+			if s.RuntimeState != "ended" || s.LastTransition == nil || *s.LastTransition != "ended" ||
+				s.Runtime == nil || *s.Runtime != attempt.Runtime || s.ProviderSessionID == nil ||
+				*s.ProviderSessionID != savedResumeSession || s.LaunchOwner == nil || *s.LaunchOwner != owner {
+				t.Fatalf("exited exact resume = %+v", s)
+			}
+		})
+	}
+}

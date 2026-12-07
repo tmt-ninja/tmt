@@ -417,9 +417,18 @@ observeLaunch:
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	// Native admit_foreground returns before any child admission or exit
 	// record when can_admit is false (admission.rs:108-129).
-	if plainDirect && admitted == nil && verified && !plan.admissionOff {
-		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
+	// Native observes the owned child before it is reaped and admits one that
+	// already exited (admit_foreground, client_exit), fresh or an exact
+	// resume; Go reaps concurrently, so that exited admission is recorded here
+	// from the evidence captured before Wait, and a resume settles from it.
+	resumeDirect := intent.Resume != nil && lease == nil && claudeLease == nil && piLease == nil &&
+		npmLauncher == nil && inspectionErr == nil
+	if (plainDirect || resumeDirect) && admitted == nil && verified && !plan.admissionOff {
+		reaped, err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid)
+		if err != nil {
 			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
+		} else if resumeDirect && reaped != nil {
+			admitted = reaped
 		}
 	}
 	if intent.Resume != nil && verified {
@@ -470,20 +479,23 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
 	owned core.ProcessIncarnation, childPID int,
-) error {
+) (*core.Binding, error) {
 	if childPID <= 0 || owned.PID != uint64(childPID) || owned.StartIdentity == "" {
-		return nil
+		return nil, nil
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	return store.Write(finish, func(tx ports.StoreTx) error {
+	var admitted *core.Binding
+	err := store.Write(finish, func(tx ports.StoreTx) error {
 		plain := false
-		_, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
+		var err error
+		admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
 			Intent: intent, Runtime: owned, ObservedAtMs: uint64(wallClock{}.NowMs()),
 			Channel: &plain, AlreadyExited: true,
 		})
 		return err
 	})
+	return admitted, err
 }
 
 func finishResumeState(ctx context.Context, root home.Root, store ports.Store, closed bool, intent hookLaunchIntent,
