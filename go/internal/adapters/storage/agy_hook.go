@@ -401,6 +401,11 @@ type agyActivityState struct {
 	version  *uint16
 	document map[string]json.RawMessage
 	previous *launchActivity
+	// sessionWaiting is the stored activity read as native's NotWaiting
+	// shortcut reads it (provider_hook_command.rs:2475-2483): the same provider
+	// session in a waiting period, whatever incarnation recorded it. previous
+	// is that activity only when the verified runtime recorded it.
+	sessionWaiting bool
 }
 
 // errAgyActivityFence says the binding or its preferences changed after the
@@ -463,6 +468,7 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 	if !valid {
 		return nil, nil
 	}
+	state.sessionWaiting = previous != nil && previous.Session == providerSession && previous.State == "waiting"
 	if previous != nil && (previous.Session != providerSession || previous.PID != runtime.PID || previous.Start != runtime.StartIdentity) {
 		previous = nil
 	}
@@ -550,8 +556,12 @@ func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservati
 	}
 	// Native observe_activity_event (provider_hook_command.rs:2459-2483): a
 	// finished tool with no waiting period recorded for the session is a quiet
-	// no-op that names no server (Stop::NotWaiting), before any admission.
-	if event.Kind == ports.AgyToolFinished && (state.previous == nil || state.previous.State != "waiting") {
+	// no-op that names no server (Stop::NotWaiting), before any admission. The
+	// shortcut compares the session and the phase only: a waiting period an
+	// earlier incarnation recorded passes it, and the event is then admitted
+	// with nothing to write (native Activity::observe drops the old
+	// incarnation, activity.rs:87, 118-123).
+	if event.Kind == ports.AgyToolFinished && !state.sessionWaiting {
 		return ports.AgyToolActivityOutcome{}, nil
 	}
 	admitted := ports.AgyToolActivityOutcome{Admitted: true}

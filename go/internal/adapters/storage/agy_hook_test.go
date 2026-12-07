@@ -745,6 +745,29 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	observe(event, admitted, 13_000)
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyToolFinished
+	// go-1 review: native's NotWaiting shortcut reads the session and the phase
+	// only. A waiting period recorded by an earlier incarnation of the same
+	// session passes it; the finished tool is admitted and writes nothing.
+	driverState := func() string {
+		t.Helper()
+		var raw string
+		if err := store.db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	current := driverState()
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.start','earlier-incarnation')")
+	stale := driverState()
+	event.Target = read()
+	before = noticeChanges(t, store)
+	observe(event, admitted, 0)
+	requireNoNoticeWrites(t, store, before)
+	if after := driverState(); after != stale {
+		t.Fatalf("a finished tool for an earlier incarnation's waiting period wrote %s over %s", after, stale)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=?", current)
+	event.Target = read()
 	observe(event, admitted, 0)
 	event.Target = read()
 	before = noticeChanges(t, store)
