@@ -2203,6 +2203,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), to tick once green on both arms.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  Open (go-3, next item): native observes a managed launch's child before
+  anything waits on it (run.rs:868-900 child.observe_runtime), so a command
+  that exits at once is admitted as an unreaped zombie and finished
+  (client_exit). Go's launchForeground reaps the child in a Wait goroutine
+  from the spawn; since 17b52e9fe8 a child already gone after the loop
+  finishes like an exit the loop saw, and
+  TestResumeAfterIndependentlyRecordedSessionMatchesNative compares the
+  durable row it leaves ('exited='), but the admission order differs: port
+  native's observe-before-wait order.
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in

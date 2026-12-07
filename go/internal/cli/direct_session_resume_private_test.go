@@ -189,6 +189,11 @@ IFS= read -r keep
 	launched := launchCoordinates.ReplaceAllString(private.Replace(strings.TrimSpace(string(argv))), `$1<$2>`)
 	outcome := "status=" + strings.TrimSpace(string(status)) + " argv=" + launched +
 		" stderr=" + strings.ReplaceAll(private.Replace(strings.TrimSpace(string(stderr))), "\n", "\\n")
+	if mode == "gone" {
+		// The launched child exits at once: native admits it as an unreaped
+		// zombie and finishes it (client_exit). Compare what that leaves.
+		outcome += " exited=" + exitedLaunchRow(t, ctx, root, session)
+	}
 	if command == "run" && mode == "unknown" {
 		// Native admit_foreground records nothing for the launched child when
 		// can_admit is false (admission.rs:108-129): the old key stays.
@@ -278,6 +283,46 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 }
 
 // recordedRuntime reads the Direct binding's recorded process and state.
+// exitedLaunchRow is the binding a finished launch leaves: state, last
+// transition, whether the runtime is a new child, the provider session
+// (old, other or none), launch owner presence and plain program.
+func exitedLaunchRow(t *testing.T, ctx context.Context, root home.Root, oldSession string) string {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	row := "none"
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("direct")
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil || binding == nil {
+			return err
+		}
+		state := binding.Session
+		last, session, plain := "none", "none", "none"
+		if state.LastTransition != nil {
+			last = *state.LastTransition
+		}
+		if state.ProviderSessionID != nil {
+			session = map[bool]string{true: "old", false: "other"}[*state.ProviderSessionID == oldSession]
+		}
+		if state.PlainProgram != nil {
+			plain = *state.PlainProgram
+		}
+		row = state.RuntimeState + "/" + last + "/runtime=" + strconv.FormatBool(state.Runtime != nil) +
+			"/session=" + session + "/owner=" + strconv.FormatBool(state.LaunchOwner != nil) + "/plain=" + plain
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
 func recordedRuntime(t *testing.T, ctx context.Context, root home.Root) string {
 	t.Helper()
 	store, err := storage.Open(ctx, root)
