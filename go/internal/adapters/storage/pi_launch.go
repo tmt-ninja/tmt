@@ -112,6 +112,9 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
 		return nil, requiredMutation(ok, err, "Pi intent changed during foreground conflict")
 	}
+	if admission.Observed == ports.LaunchExited {
+		return r.recordPiExit(admission, binding)
+	}
 	state, transition := "running", core.PiHookStarted
 	session := stored.session
 	if resuming {
@@ -147,6 +150,45 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
 			return nil, err
 		}
+	}
+	return r.FindByIdentity(binding.IdentityID)
+}
+
+// recordPiExit is admit_foreground for a fresh Pi child that exited before
+// admission (admission.rs:168-174): Pi's default lifecycle client_exit is
+// record_launched_exit (runtime/lifecycle.rs:695-703, binding/session.rs:
+// 363-387), which keys the child without a session, keeps the owner and the
+// start refusal, and ends it. Staged learning is dropped (:168), the
+// unlearned observation settles as LaunchEnded (:279-293), the driver is
+// remembered (:246-247) and an explicit channel choice recorded (:294-298).
+// No preset is associated: the key has no session.
+func (r bindingRows) recordPiExit(admission ports.LaunchAdmission, binding core.Binding) (*core.Binding, error) {
+	runtime, owner := admission.Runtime, admission.Intent.Owner
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='ended',last_transition='ended',runtime_pid=?,
+		runtime_start_identity=?,observed_provider_session_id=NULL,launch_owner_pid=?,launch_owner_start_identity=?,
+		plain_program=NULL WHERE id=?`, runtime.PID, runtime.StartIdentity, owner.PID, owner.StartIdentity, binding.ID))
+	if err := requiredMutation(ok, err, "binding changed during Pi exit admission"); err != nil {
+		return nil, err
+	}
+	if err := r.closeBindingCapture(binding.ID, admission.ObservedAtMs); err != nil {
+		return nil, err
+	}
+	if err := endDigestContinuation(r.records, binding.IdentityID, admission.ObservedAtMs); err != nil {
+		return nil, err
+	}
+	ok, err = r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("launch_ended"))
+	if err := requiredMutation(ok, err, "Pi intent changed during exit admission"); err != nil {
+		return nil, err
+	}
+	channel, err := r.launchedChannel(binding.IdentityID, piDriver)
+	if err != nil {
+		return nil, err
+	}
+	if admission.Channel != nil {
+		channel = admission.Channel
+	}
+	if err := r.selectRememberedDriver(binding.IdentityID, piDriver, channel); err != nil {
+		return nil, err
 	}
 	return r.FindByIdentity(binding.IdentityID)
 }

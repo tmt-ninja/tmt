@@ -239,6 +239,54 @@ func TestUnmatchedResultPrefixKeepsRequestedID(t *testing.T) {
 	})
 }
 
+func TestReplyAndResultPostOpenStorageFailureMatchesNative(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(flavor.EnvHome, root)
+	const id = "req_12345678-0000-4000-8000-000000000000"
+	rejected := &core.RequestFailure{
+		Code: "RESPONSE_STATE_INVALID", Message: "Final response cannot be accepted in the current request state.", Status: 1,
+	}
+	for _, command := range []struct{ name, effect string }{
+		{"reply", "Nothing was stored; retrying the identical reply command is safe."},
+		{"result", "No result was changed; retrying the identical command is safe."},
+	} {
+		for _, tc := range []struct {
+			name, code, message string
+			err                 error
+		}{
+			{"write denied", "STORAGE_NOT_WRITABLE",
+				"TMT cannot write its data directory " + root + ". An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. " + command.effect,
+				fmt.Errorf("private transaction: %w", os.ErrPermission)},
+			{"generic", "RESPONSE_ERROR", "Could not complete the response operation.", errors.New("private failure")},
+			{"typed refusal", rejected.Code, rejected.Message, errors.Join(rejected, os.ErrPermission)},
+		} {
+			t.Run(command.name+"/"+tc.name, func(t *testing.T) {
+				calls := 0
+				service := responseFake{
+					submit: func(core.SubmitResponse) (core.FinalResponse, error) {
+						calls++
+						return core.FinalResponse{}, tc.err
+					},
+					result: func(string) (core.RequestID, core.ResponseLookup, error) {
+						calls++
+						return "", core.ResponseLookup{}, tc.err
+					},
+				}
+				args := []string{command.name, id, "--json"}
+				if command.name == "reply" {
+					args = append(args, "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA", "--message", "private body")
+				}
+				assertResponse(t, application{requests: service}, args, 1, map[string]any{
+					"error": map[string]any{"code": tc.code, "message": tc.message},
+				})
+				if calls != 1 {
+					t.Fatalf("response service called %d times, want once", calls)
+				}
+			})
+		}
+	}
+}
+
 func TestResultUnexpectedServiceErrorIsRedacted(t *testing.T) {
 	t.Setenv(flavor.EnvHome, t.TempDir())
 	service := responseFake{result: func(string) (core.RequestID, core.ResponseLookup, error) {

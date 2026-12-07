@@ -336,6 +336,7 @@ esac
 		}
 		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"), "ls orphan: "+run("ls", "fx2", "--json"),
 			"marker orphan names Claimed: "+markerNames("Claimed"))
+		lines = append(lines, externalRefusedSaveRows(t, ctx, db, state, run)...)
 		lines = append(lines, externalCosmeticRenameRows(t, ctx, db, state, run)...)
 
 		_ = db.Close()
@@ -379,6 +380,70 @@ esac
 	if native, ok := results["native-legacy"]; ok && native != results["go-legacy"] {
 		t.Fatalf("add through a driver without conditionalPublish\nGo:\n%s\nnative:\n%s", results["go-legacy"], native)
 	}
+}
+
+// Native bind_with_origin commits create_or_resolve before it checks
+// destination ownership. A refusal cannot undo promotion of an existing name.
+func externalRefusedSaveRows(t *testing.T, ctx context.Context, db *sql.DB, state string, run func(...string) string) []string {
+	t.Helper()
+	const name, canonical, id = "ExistingTemp", "existingtemp", "55555555-5555-4555-8555-555555555555"
+	if _, err := db.ExecContext(ctx, `INSERT INTO identities (id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES (?,?,?,'temporary','1','1')`, id, name, canonical); err != nil {
+		t.Fatal(err)
+	}
+	markerPath := filepath.Join(state, "marker")
+	markerBytes := func() string {
+		t.Helper()
+		data, err := os.ReadFile(markerPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	occupiedBinding := func() string {
+		t.Helper()
+		var row string
+		if err := db.QueryRowContext(ctx, `SELECT json_array(id,identity_id,transport,pane_id,server_id,socket_path,
+			server_pid,server_start_time,pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state,
+			last_transition,runtime_pid,runtime_start_identity,observed_provider_session_id,
+			launch_owner_pid,launch_owner_start_identity,plain_program,runtime_start_refusal)
+			FROM bindings WHERE pane_id='fixture_2'`).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	marker, occupied := markerBytes(), occupiedBinding()
+	var rows []string
+	for _, tc := range []struct {
+		label, target, refusal, lifetime string
+		save                             bool
+	}{
+		{"occupied without save", "fx2", `status=5 {"error":{"code":"PANE_ALREADY_BOUND"`, "temporary", false},
+		{"unresolved with save", "fx9", `status=3 {"error":{"code":"PANE_NOT_FOUND"`, "temporary", true},
+		{"occupied with save", "fx2", `status=5 {"error":{"code":"PANE_ALREADY_BOUND"`, "saved", true},
+	} {
+		args := []string{"add", tc.target, name, "--json"}
+		if tc.save {
+			args = append(args, "--save")
+		}
+		out := run(args...)
+		if !strings.HasPrefix(out, tc.refusal) {
+			t.Fatalf("%s: %s, want %s", tc.label, out, tc.refusal)
+		}
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(
+			i.id,i.lifetime,i.retired_at_ms IS NULL,b.id IS NULL))
+			FROM identities i LEFT JOIN bindings b ON b.identity_id=i.id WHERE i.canonical_name=?`,
+			canonical).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`[[%q,%q,1,1]]`, id, tc.lifetime)
+		if got != want || occupiedBinding() != occupied || markerBytes() != marker {
+			t.Fatalf("%s: identity rows %s, want %s; occupied binding and marker must stay exact", tc.label, got, want)
+		}
+		rows = append(rows, tc.label+": "+out+"; existing identity stays unbound and "+tc.lifetime)
+	}
+	return rows
 }
 
 func externalCosmeticRenameRows(t *testing.T, ctx context.Context, db *sql.DB, state string, run func(...string) string) []string {

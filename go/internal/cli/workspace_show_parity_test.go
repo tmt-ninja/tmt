@@ -730,3 +730,141 @@ func TestWorkspaceValueParsersMatchNative(t *testing.T) {
 		}
 	}
 }
+
+// Native json_document::parse in front of the workspace decoders
+// (adapters/src/json_document.rs; workspace/wire.rs:137, generations.rs:62):
+// a number in a saved workspace document means what JavaScript makes of it. A
+// whole value written 1.0 or 1e3 reads as that integer; a fraction, or a value
+// outside binary64 (read as null), is refused like any malformed document.
+// Every expectation holds on both runtimes.
+func TestWorkspaceDocumentsReadNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
+	forEachWorkspaceRuntime(t, func(t *testing.T, w *workspaceWorld) {
+		socket := filepath.Join(w.sandbox, "gone-socket")
+		directory := w.store(socket)
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		latest := filepath.Join(directory, "latest.json")
+		plain := string(mustJSON(t, tsWorkspaceSnapshot(socket)))
+		write := func(path, text string) {
+			t.Helper()
+			if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rewrite := func(text, pattern, replacement string) string {
+			t.Helper()
+			expression := regexp.MustCompile(pattern)
+			if !expression.MatchString(text) {
+				t.Fatalf("fixture has no %s: %s", pattern, text)
+			}
+			first := true
+			return expression.ReplaceAllStringFunc(text, func(match string) string {
+				if !first {
+					return match
+				}
+				first = false
+				return expression.ReplaceAllString(match, replacement)
+			})
+		}
+		// The shown plan without what names the file's own bytes.
+		shown := func(what string) any {
+			t.Helper()
+			result := w.run("workspace", "show", "--socket", socket, "--json")
+			if result.ExitCode != 0 {
+				t.Fatalf("%s: show = %d %q %q", what, result.ExitCode, result.Stdout, result.Stderr)
+			}
+			var value any
+			if err := json.Unmarshal(result.Stdout, &value); err != nil {
+				t.Fatalf("%s: %v in %q", what, err, result.Stdout)
+			}
+			var strip func(any)
+			strip = func(node any) {
+				switch node := node.(type) {
+				case map[string]any:
+					delete(node, "digest")
+					for _, child := range node {
+						strip(child)
+					}
+				case []any:
+					for _, child := range node {
+						strip(child)
+					}
+				}
+			}
+			strip(value)
+			return value
+		}
+		refused := func(what string) string {
+			t.Helper()
+			result := w.run("workspace", "show", "--socket", socket, "--json")
+			if result.ExitCode == 0 {
+				t.Fatalf("%s: show accepted %q", what, result.Stdout)
+			}
+			return fmt.Sprintf("%d %s", result.ExitCode, workspaceErrorCode(t, result))
+		}
+
+		write(latest, plain)
+		baseline := shown("plain integers")
+		whole := rewrite(plain, `"version":1`, `"version":1.0`)
+		whole = rewrite(whole, `"capturedAtMs":(\d+)`, `"capturedAtMs":${1}.0e0`)
+		whole = rewrite(whole, `"pid":(\d+)`, `"pid":${1}e0`)
+		write(latest, whole)
+		if got := shown("float-form integers"); !reflect.DeepEqual(got, baseline) {
+			t.Fatalf("float-form integers show %v, plain integers show %v", got, baseline)
+		}
+		write(latest, `{"version":999}`)
+		malformed := refused("unsupported version")
+		for what, text := range map[string]string{
+			"fractional version":         rewrite(plain, `"version":1`, `"version":1.5`),
+			"capturedAtMs past binary64": rewrite(plain, `"capturedAtMs":(\d+)`, `"capturedAtMs":1e400`),
+			"fractional pid":             rewrite(plain, `"pid":(\d+)`, `"pid":${1}.5`),
+		} {
+			write(latest, text)
+			if got := refused(what); got != malformed {
+				t.Errorf("%s refused as %s, a malformed document as %s", what, got, malformed)
+			}
+			if data, _ := os.ReadFile(latest); string(data) != text {
+				t.Errorf("%s: snapshot rewritten to %q", what, data)
+			}
+		}
+
+		// The generations index is read the same way (generations.rs:62).
+		if err := os.Remove(latest); err != nil {
+			t.Fatal(err)
+		}
+		digest := shaHex([]byte(plain))
+		write(filepath.Join(directory, "auto-"+digest+".json"), plain)
+		index := func(captured, panes string) string {
+			return `{"version":1,"protected":"g:` + digest + `","entries":[{"id":"g:` + digest +
+				`","capturedAtMs":` + captured + `,"panes":` + panes + `,"agents":0,"shrink":false}]}`
+		}
+		listed := func(what, text string) (int, string) {
+			t.Helper()
+			write(filepath.Join(directory, "generations.json"), text)
+			result := w.run("workspace", "ls", "--socket", socket, "--json")
+			return result.ExitCode, string(result.Stdout)
+		}
+		status, integers := listed("plain index", index("1", "1"))
+		if status != 0 {
+			t.Fatalf("plain index: ls = %d %q", status, integers)
+		}
+		if status, floats := listed("float-form index", index("1e0", "1.0")); status != 0 || floats != integers {
+			t.Fatalf("float-form index: ls = %d %q, plain index %q", status, floats, integers)
+		}
+		badStatus, bad := listed("unsupported index", `{"version":999,"entries":[]}`)
+		if badStatus == 0 {
+			t.Fatalf("unsupported index accepted: %q", bad)
+		}
+		for what, text := range map[string]string{
+			"fractional panes":           index("1", "1.5"),
+			"capturedAtMs past binary64": index("1e400", "1"),
+		} {
+			if status, out := listed(what, text); status != badStatus || out != bad {
+				t.Errorf("%s: ls = %d %q, an unsupported index gives %d %q", what, status, out, badStatus, bad)
+			}
+		}
+		w.requireNoTmux()
+		w.requireNoDatabase()
+	})
+}

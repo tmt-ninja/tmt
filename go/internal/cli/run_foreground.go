@@ -89,7 +89,16 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
 	app.refreshForegroundPane(ctx, root, entry, stderr)
-	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
+	if err == nil && prepared.HooksUnavailable != nil {
+		// Native run.rs:643-655: the one diagnostic, then the original command.
+		reason := strings.NewReplacer("\r", " ", "\n", " ").Replace(prepared.HooksUnavailable.Error())
+		if plan.fileSettings {
+			reason = "provider launch preparation failed"
+		}
+		_ = warn(stderr, flavor.Binary+": session-only Digest hooks unavailable for this launch: "+reason+"; continuing with the original command.")
+	}
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
 		if errors.As(err, &typed) && typed != nil {
@@ -202,12 +211,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
 		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex || intent.Driver == core.DriverAgy)
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
-	// Native's default lifecycle retains the directly owned Claude or Agy
-	// child, including an exec-style launcher with a different process name.
-	agyResumeDirect := intent.Driver == core.DriverAgy && intent.Resume != nil &&
-		intent.Expected.Server.Host == "tmux" && lease == nil && claudeLease == nil && piLease == nil &&
-		npmLauncher == nil && inspectionErr == nil
-	plainOwned := plainDirect && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverAgy) || agyResumeDirect
+	plainOwned := ownedChildIsForeground(*intent, lease != nil || claudeLease != nil || piLease != nil,
+		npmLauncher != nil || inspectionErr != nil)
 	// Native Pi retains the incarnation of its directly owned foreground, fresh
 	// or resumed (admission.rs admit_foreground is the same for both).
 	// The hook adapter verifies startup separately, including the scope and version.
@@ -223,14 +228,6 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			foreground = ownedForeground
 		}
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
-	if lease != nil || claudeLease != nil || piLease != nil {
-		defer func() {
-			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
-				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
-		}()
-	}
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	var admitted *core.Binding
@@ -245,6 +242,34 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if lease == nil && claudeLease == nil && piLease == nil && npmLauncher == nil && inspectionErr == nil &&
 		!plan.admissionOff && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex) {
 		admitted = admitStoppedChild(ctx, store, *intent, owned, child.Process.Pid, plan.channelChoice)
+	}
+	// Native run.rs:900-918: a fresh Codex lease records the exact owned
+	// child even when it already exited (foreground_started, with the thread
+	// it proves, if any), and admit_foreground finishes it with client_exit
+	// keyed on that lease session (admission.rs:168-174). Nothing waits on
+	// the child yet, so it stays this exact unreaped incarnation.
+	if lease != nil && directChannel && intent.Resume == nil && !plan.admissionOff &&
+		owned.State == runtime.UnreapedZombie && ownedForeground.PID != 0 {
+		foreground = ownedForeground
+		thread, err := lease.ForegroundExited(ctx, ownedForeground)
+		if err != nil {
+			thread = ""
+			_ = warn(stderr, flavor.Binary+": "+codexEnrollmentUnconfirmed)
+		}
+		if admitted, err = admitObservedChild(ctx, store, *intent, ownedForeground, child.Process.Pid,
+			ports.LaunchExited, plan.channelChoice, thread); err != nil {
+			_ = warn(stderr, flavor.Binary+": could not commit foreground admission.")
+		}
+	}
+	// Only now may anything reap the child: the admissions above use the
+	// exact unreaped incarnation observed before Wait (run.rs:868-918).
+	exited := make(chan error, 1)
+	go func() { exited <- child.Wait() }()
+	if lease != nil || claudeLease != nil || piLease != nil {
+		defer func() {
+			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
+				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
+		}()
 	}
 	// An invalid npm shim still runs, without any path to direct admission.
 observeLaunch:
@@ -295,8 +320,13 @@ observeLaunch:
 				admitCtx = ctx
 				thread, err = lease.ForegroundStarted(ctx, main)
 				if err != nil || thread == "" {
-					_ = warn(stderr, "could not prove the Codex message-channel thread; automatic delivery is not established")
-					break
+					// Native run.rs:900-918: a lease that cannot record the
+					// foreground reports it and the launch is still admitted,
+					// without a lease session; a resume proves its exact thread.
+					_ = warn(stderr, flavor.Binary+": "+codexEnrollmentUnconfirmed)
+					if thread = ""; intent.Resume != nil {
+						break
+					}
 				}
 			}
 			if claudeLease != nil {
@@ -368,12 +398,17 @@ observeLaunch:
 		if launchStoreClosed {
 			err = closeErr
 		}
-		if lease != nil && err == nil {
+		// Native publishes channel readiness only for a Running admission.
+		if lease != nil && err == nil && admitted.Session.RuntimeState == "running" {
 			ready, stop := context.WithTimeout(ctx, 5*time.Second)
 			var fresh core.EndpointProbe
 			fresh, err = probeBinding(ready, pane)
 			if err == nil {
-				err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh)
+				if err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh); err != nil {
+					// Native run.rs:966-971 foreground_admitted's own note.
+					_ = warn(stderr, flavor.Binary+": "+codexReadinessUnpublished)
+					err = nil
+				}
 			}
 			stop()
 		}
@@ -426,7 +461,10 @@ observeLaunch:
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	// Native admit_foreground returns before any child admission or exit
 	// record when can_admit is false (admission.rs:108-129).
-	if plainDirect && admitted == nil && verified && !plan.admissionOff {
+	// A fresh Pi without a channel is admitted the same way
+	// (admission.rs:168-174; storage recordPiExit).
+	freshPi := piDirect && piLease == nil && intent.Resume == nil
+	if (plainDirect || freshPi) && admitted == nil && verified && !plan.admissionOff {
 		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
 			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
 		}
@@ -477,10 +515,39 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 	return 0, false
 }
 
+// Native run_command/channel.rs foreground_started and foreground_admitted
+// notes, with ChannelError::Enrollment's text (runtime/channel.rs:374-376).
+const (
+	codexEnrollmentUnconfirmed = "could not record the command's process in its channel enrollment " +
+		"(The channel enrollment could not be recorded.); the enrollment stays unconfirmed."
+	codexReadinessUnpublished = "command admitted, but channel readiness could not be published " +
+		"(The channel enrollment could not be recorded.); its enrollment stays unready and the command keeps running."
+)
+
+// ownedChildIsForeground is native run.rs:868-900 for a launch without a
+// channel lease: child_evidence is the owned child's own observation unless
+// an npm launcher owner proves a foreground behind it, so a Claude, Codex or
+// Agy foreground, fresh or resumed, is admitted as the exact owned child
+// (spawned pid and start identity), never identified by its process name
+// (an exec-style wrapper keeps another name). A resumed Agy is owned this
+// way on tmux only.
+func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
+	if leased || npm {
+		return false
+	}
+	switch intent.Driver {
+	case core.DriverClaude, core.DriverCodex:
+		return true
+	case core.DriverAgy:
+		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
+	}
+	return false
+}
+
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
 	owned core.ProcessIncarnation, childPID int,
 ) error {
-	_, err := admitObservedChild(ctx, store, intent, owned, childPID, ports.LaunchExited, new(false))
+	_, err := admitObservedChild(ctx, store, intent, owned, childPID, ports.LaunchExited, new(false), "")
 	return err
 }
 
@@ -494,14 +561,14 @@ func admitStoppedChild(ctx context.Context, store ports.Store, intent hookLaunch
 		return nil
 	}
 	child := core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
-	admitted, _ := admitObservedChild(ctx, store, intent, child, childPID, ports.LaunchStopped, channel)
+	admitted, _ := admitObservedChild(ctx, store, intent, child, childPID, ports.LaunchStopped, channel, "")
 	return admitted
 }
 
 // admitObservedChild records the exact owned child in the state native
 // admission observed it in before anything waited on it.
 func admitObservedChild(ctx context.Context, store ports.Store, intent hookLaunchIntent,
-	owned core.ProcessIncarnation, childPID int, observed ports.LaunchObserved, channel *bool,
+	owned core.ProcessIncarnation, childPID int, observed ports.LaunchObserved, channel *bool, leaseSession string,
 ) (*core.Binding, error) {
 	if childPID <= 0 || owned.PID != uint64(childPID) || owned.StartIdentity == "" {
 		return nil, nil
@@ -513,7 +580,7 @@ func admitObservedChild(ctx context.Context, store ports.Store, intent hookLaunc
 		var err error
 		admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
 			Intent: intent, Runtime: owned, ObservedAtMs: uint64(wallClock{}.NowMs()),
-			Channel: channel, Observed: observed,
+			Channel: channel, Observed: observed, LeaseSession: leaseSession,
 		})
 		return err
 	})

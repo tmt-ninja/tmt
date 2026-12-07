@@ -3,6 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -88,5 +91,88 @@ func TestRestoreSessionFailureReportsOnlyProvedPartialSession(t *testing.T) {
 				t.Fatalf("message = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// Native tmux/workspace_restore/tests.rs
+// a_missing_directory_falls_back_to_the_nearest_existing_parent: a recorded
+// directory that exists is kept without a report, and one that is gone opens
+// in its nearest existing parent and is reported once with what was wanted.
+func TestRestoreDirectoryFallsBackToTheNearestExistingParent(t *testing.T) {
+	existing := filepath.Join(t.TempDir(), "here")
+	if err := os.Mkdir(existing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(existing, "gone", "deeper")
+	if got := restoreDirectory(gone); got != existing {
+		t.Fatalf("nearest directory = %q, want %q", got, existing)
+	}
+	restore := &restoreApplication{}
+	if got := restore.chooseDirectory(SnapshotPane{ID: "%1", Cwd: existing}); got != existing {
+		t.Fatalf("existing directory = %q, want %q", got, existing)
+	}
+	if got := restore.chooseDirectory(SnapshotPane{ID: "%2", Cwd: gone}); got != existing {
+		t.Fatalf("missing directory = %q, want %q", got, existing)
+	}
+	want := []RestoreFallback{{Pane: "%2", Wanted: gone, Used: existing}}
+	if !reflect.DeepEqual(restore.result.Fallbacks, want) {
+		t.Fatalf("fallbacks = %+v, want %+v", restore.result.Fallbacks, want)
+	}
+	if got := restoreDirectory("/no/such/place"); got != "/" {
+		t.Fatalf("directory with no existing parent = %q, want /", got)
+	}
+}
+
+// Native nearest_directory (tmux/workspace_restore.rs:1245-1257) for records a
+// live tmux never writes but a hand-edited or old file may hold: an empty or
+// relative directory has no existing absolute parent, so HOME is next, then `/`.
+func TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Chdir(work)
+	if err := os.Mkdir("here", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("file", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, home, recorded, want string }{
+		{"empty", home, "", home},
+		{"relative with no existing parent", home, "gone/deeper", home},
+		{"single relative name", home, "gone", home},
+		{"relative under an existing directory", home, "here/gone/deeper", "here"},
+		{"existing relative directory", home, "here", "here"},
+		{"empty with a missing HOME", filepath.Join(home, "absent"), "", "/"},
+		{"relative with an empty HOME", "", "gone/deeper", "/"},
+		{"relative with HOME naming a file", filepath.Join(work, "file"), "gone", "/"},
+		{"the root", home, "/", "/"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("HOME", test.home)
+			if got := restoreDirectory(test.recorded); got != test.want {
+				t.Fatalf("restoreDirectory(%q) = %q, want %q", test.recorded, got, test.want)
+			}
+		})
+	}
+	t.Run("relative with HOME unset", func(t *testing.T) {
+		t.Setenv("HOME", home)
+		if err := os.Unsetenv("HOME"); err != nil {
+			t.Fatal(err)
+		}
+		if got := restoreDirectory("gone"); got != "/" {
+			t.Fatalf("restoreDirectory without HOME = %q, want /", got)
+		}
+	})
+	for path, want := range map[string]string{"/a/b": "/a", "/a": "/", "/a/..": "/a", "a/b": "a", "/a//b/": "/a"} {
+		if got, ok := parentPath(path); !ok || got != want {
+			t.Errorf("parentPath(%q) = %q, %t, want %q", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"", "/", "//"} {
+		if got, ok := parentPath(path); ok {
+			t.Errorf("parentPath(%q) = %q, want none", path, got)
+		}
+	}
+	if got, ok := parentPath("a"); !ok || got != "" {
+		t.Errorf("parentPath(a) = %q, %t, want the empty parent", got, ok)
 	}
 }

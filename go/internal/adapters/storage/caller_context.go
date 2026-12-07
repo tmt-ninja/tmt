@@ -16,7 +16,22 @@ const callerContextRoleLimit = 500
 // ReadCallerContext mirrors native context_by_pane and projects only fields
 // rendered by the command. It does not establish live host authority.
 func ReadCallerContext(ctx context.Context, root home.Root, endpoint core.EndpointKey, nowMs uint64) (*core.CallerContextSnapshot, error) {
+	snapshot, _, err := readCallerContext(ctx, root, endpoint, nowMs, false)
+	return snapshot, err
+}
+
+// ReadAgyPromptContext reads the caller's remembered selection with the
+// rendered context, as in native storage/context.rs. It does not hydrate
+// display-only usage or account evidence.
+func ReadAgyPromptContext(ctx context.Context, root home.Root, endpoint core.EndpointKey, nowMs uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
+	return readCallerContext(ctx, root, endpoint, nowMs, true)
+}
+
+func readCallerContext(ctx context.Context, root home.Root, endpoint core.EndpointKey, nowMs uint64,
+	includeSelection bool,
+) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
 	var snapshot *core.CallerContextSnapshot
+	var remembered *core.ResumeSession
 	err := withCurrentReadOnlyDatabase(ctx, root, "caller context", callerContextWaitMs, func(r records) error {
 		bindings, err := scanRows(r, "SELECT "+bindingColumns+activeBindings+
 			" AND b.transport=? AND b.server_id=? AND b.pane_id=? LIMIT 2", readBinding,
@@ -37,13 +52,20 @@ func ReadCallerContext(ctx context.Context, root home.Root, endpoint core.Endpoi
 		if err := callerContextCounts(r, identity.ID, nowMs, next); err != nil {
 			return err
 		}
+		if includeSelection {
+			preferences, err := (bindingRows{r}).readResumeSelection(*identity)
+			if err != nil {
+				return err
+			}
+			remembered = preferences.Selected
+		}
 		snapshot = next
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return snapshot, nil
+	return snapshot, remembered, nil
 }
 
 func callerContextRole(r records, identity core.IdentityID) (*string, bool, error) {

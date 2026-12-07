@@ -448,7 +448,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	}
 	target := core.Binding{ID: core.BindingID(talkUUID()), Server: server, PaneID: evidence.PaneID,
 		PanePID: evidence.Program.PID, PaneIncarnation: &evidence.Program.StartIdentity}
-	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	identity, reservation, _, failure := b.reserveBinding(ctx, selected, existing, target)
 	if failure != nil {
 		return bindingEntry{}, failure
 	}

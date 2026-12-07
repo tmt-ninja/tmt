@@ -10,7 +10,7 @@ import (
 // advisory notices outside transactions.
 type RequestNoticeService interface {
 	EnableNotifications(context.Context, core.RequestID, core.NotificationPolicy) error
-	// EnqueueWithNotifications publishes policy with the inbox attempt unless Digest holds it.
+	// EnqueueWithNotifications publishes policy with the inbox attempt; a Digest-held attempt keeps it without a waiter.
 	EnqueueWithNotifications(context.Context, core.PrepareRequest, core.NotificationPolicy) (core.PreparedRequest, error)
 	ReadNotification(context.Context, core.RequestID) (*core.RequestNotification, error)
 	FinishWaitWithHint(ctx context.Context, attemptID core.AttemptID, delivered bool) (*core.OriginatorHint, error)
