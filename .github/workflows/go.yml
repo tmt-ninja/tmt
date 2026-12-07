@@ -1040,6 +1040,8 @@ jobs:
                   ("test/e2e/driver-switch.e2e.test.ts", "retains codex's exact session across a claude switch in a caller pane"),
                   ("test/e2e/run-harness.e2e.test.ts", "moves an exact session only after its old agent ends and keeps both panes"),
                   ("test/e2e/run-harness.e2e.test.ts", "auto-names a launch, names the same live identity, and resumes its hook-recorded session"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook in tmux inside an external pane records its session on the tmux pane"),
+                  ("test/e2e/nested-host-hooks.e2e.test.ts", "a hook whose external driver cannot answer refuses instead of using tmux"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
