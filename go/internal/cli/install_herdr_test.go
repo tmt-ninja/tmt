@@ -34,6 +34,11 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(env["PATH"], "herdr"), []byte(keyTool), 0700); err != nil {
 			t.Fatal(err)
 		}
+		// Native detect_launcher takes the first executable tmt on PATH, so both
+		// runtimes must name this one and the block is compared as written.
+		if err := os.WriteFile(filepath.Join(env["PATH"], "tmt"), []byte("#!/bin/sh\nexit 95\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
 		real := filepath.Join(world, "dotfiles", "herdr.toml")
 		if err := os.Mkdir(filepath.Dir(real), 0700); err != nil {
 			t.Fatal(err)
@@ -122,21 +127,27 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		for i := range reports {
 			keys := &reports[i].Keys
 			keys.Path = "<herdr-config>"
-			lines := strings.Split(keys.Block, "\n")
-			for i, line := range lines {
-				if strings.HasPrefix(line, "command = ") {
-					if !strings.HasSuffix(line, "' ops squad back\"") {
-						t.Fatalf("unexpected Herdr command: %s", line)
-					}
-					lines[i] = "command = <launcher> ops squad back"
+			keys.Block = strings.ReplaceAll(keys.Block, f.world, "<world>")
+			// The trial keeps the same-file rule: another build on PATH is
+			// never written, so it names the running executable.
+			want := "'<world>/fake-bin/tmt'"
+			if flavor.Trial && executable == "" {
+				running, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
 				}
+				want = "'" + running + "'"
 			}
-			keys.Block = strings.Join(lines, "\n")
+			if !strings.Contains(keys.Block, "\ncommand = \""+want+" ops squad back\"\n") {
+				t.Fatalf("the Herdr command does not name the launcher %s: %s", want, keys.Block)
+			}
 		}
 		return reports
 	}
 	goReports := check(t, goFixture, "")
-	if native != "" {
+	// The trial keeps the same-file launcher rule, so its block differs from
+	// native's by design: the merged build is the pair, the trial runs alone.
+	if native != "" && !flavor.Trial {
 		if nativeReports := check(t, nativeFixture, native); !reflect.DeepEqual(nativeReports, goReports) {
 			t.Fatalf("Herdr reports differ: Go %+v; native %+v", goReports, nativeReports)
 		}

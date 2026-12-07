@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -675,6 +676,19 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(env["PATH"], "pi"), []byte(fake), 0700); err != nil {
 			t.Fatal(err)
 		}
+		// Native detect_launcher takes the first executable tmt on PATH; a pi
+		// that cannot run is passed over by the spawn that asks its version.
+		launcher := []byte("#!/bin/sh\nexit 95\n")
+		if err := os.Mkdir(filepath.Join(world, "first"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for path, mode := range map[string]os.FileMode{
+			filepath.Join(env["PATH"], "tmt"): 0700, filepath.Join(world, "first", "pi"): 0600,
+		} {
+			if err := os.WriteFile(path, launcher, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return fixture{world, filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt", "index.js"), env}
 	}
 	goFixture := prepare(t)
@@ -682,13 +696,16 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	t.Setenv(flavor.EnvHome, filepath.Join(goFixture.world, "go-state"))
+	// The native arm runs in its world; a relative PATH entry needs the same here.
+	t.Chdir(goFixture.world)
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	nativeFixture := prepare(t)
 
-	run := func(t *testing.T, f fixture, executable, version string, wantStatus int, flags ...string) []byte {
+	run := func(t *testing.T, f fixture, executable, search, version string, wantStatus int, flags ...string) []byte {
 		t.Helper()
 		args := append([]string{"install", "pi", "--json"}, flags...)
 		if executable == "" {
+			t.Setenv("PATH", search)
 			t.Setenv("TMT_FIXTURE_PI_VERSION", version)
 			var stdout, stderr bytes.Buffer
 			if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != wantStatus || stderr.Len() != 0 {
@@ -704,6 +721,7 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		for key, value := range f.env {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
+		cmd.Env = append(cmd.Env, "PATH="+search)
 		body, err := clitest.Output(cmd)
 		if err != nil {
 			var exit *exec.ExitError
@@ -715,8 +733,9 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		}
 		return body
 	}
-	readInstalled := func(t *testing.T, entry string, ready bool) string {
+	readInstalled := func(t *testing.T, f fixture, launcher string, ready bool) string {
 		t.Helper()
+		entry := f.entry
 		body, err := os.ReadFile(entry)
 		if err != nil {
 			t.Fatal(err)
@@ -731,36 +750,40 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		if want := fmt.Sprintf(`{"owner":"tmt","digest":"%x"}`, hash.Sum(nil)); string(marker) != want {
 			t.Fatalf("marker = %q, want %s", marker, want)
 		}
-		lines := strings.Split(string(body), "\n")
-		foundLauncher := false
-		for i, line := range lines {
-			if strings.HasPrefix(line, "const HOOK_BIN = ") {
-				var launcher string
-				if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(line, "const HOOK_BIN = "), ";")), &launcher); err != nil || !filepath.IsAbs(launcher) {
-					t.Fatalf("invalid rendered launcher %q (%v)", line, err)
-				}
-				foundLauncher = true
-				lines[i] = "const HOOK_BIN = <launcher>;"
+		// Only the world root is masked: the launcher line is compared as written.
+		masked := strings.ReplaceAll(string(body), f.world, "<world>")
+		want := "<world>/" + launcher
+		if flavor.Trial {
+			// The trial keeps the same-file rule: another build on PATH is
+			// never written, so it names the running executable.
+			running, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
 			}
+			want = running
 		}
-		if !foundLauncher || !bytes.Contains(body, []byte(fmt.Sprintf("const STARTUP_READY = %t;", ready))) {
-			t.Fatalf("wrong Pi extension startup evidence for %s", entry)
+		if !strings.Contains(masked, fmt.Sprintf("const HOOK_BIN = %q;\n", want)) ||
+			!bytes.Contains(body, []byte(fmt.Sprintf("const STARTUP_READY = %t;", ready))) {
+			t.Fatalf("wrong Pi extension launcher or startup evidence for %s, want %s ready=%t", entry, launcher, ready)
 		}
-		return strings.Join(lines, "\n")
+		return masked
 	}
 	fixtures := []struct {
 		setup fixture
 		exe   string
 	}{{goFixture, ""}}
-	if native != "" {
+	// The trial keeps the same-file launcher rule, so its bytes differ from
+	// native's by design: the merged build is the pair, the trial runs alone.
+	if native != "" && !flavor.Trial {
 		fixtures = append(fixtures, struct {
 			setup fixture
 			exe   string
 		}{nativeFixture, native})
 	}
-	var expected string
+	var expected []string
 	for _, implementation := range fixtures {
 		f, executable := implementation.setup, implementation.exe
+		search := f.env["PATH"]
 		decode := func(body []byte, status string) {
 			t.Helper()
 			var report struct {
@@ -785,8 +808,8 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 				}
 			}
 		}
-		decode(run(t, f, executable, "1.5.2", 0, "--yes"), "skipped")
-		decode(run(t, f, executable, "1.5.2", 1, "--extension"), "refused")
+		decode(run(t, f, executable, search, "1.5.2", 0, "--yes"), "skipped")
+		decode(run(t, f, executable, search, "1.5.2", 1, "--extension"), "refused")
 		if _, err := os.Lstat(filepath.Dir(f.entry)); !os.IsNotExist(err) {
 			t.Fatalf("without consent created Pi extension directory: %v", err)
 		}
@@ -797,23 +820,29 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		if err := os.WriteFile(f.entry, []byte("foreign"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		decode(run(t, f, executable, "1.5.2", 0, "--extension", "--yes"), "blocked")
+		decode(run(t, f, executable, search, "1.5.2", 0, "--extension", "--yes"), "blocked")
 		if prior, err := os.ReadFile(f.entry); err != nil || string(prior) != "foreign" {
 			t.Fatalf("foreign file = %q (%v)", prior, err)
 		}
 		if err := os.RemoveAll(filepath.Dir(f.entry)); err != nil {
 			t.Fatal(err)
 		}
-		decode(run(t, f, executable, "1.5.2", 0, "--extension", "--yes"), "installed")
-		decode(run(t, f, executable, "1.5.2", 0), "current")
-		body := readInstalled(t, f.entry, true)
-		if expected == "" {
-			expected = body
-		} else if body != expected {
-			t.Fatal("Go and main Rust published different Pi extension template bytes")
+		decode(run(t, f, executable, search, "1.5.2", 0, "--extension", "--yes"), "installed")
+		decode(run(t, f, executable, search, "1.5.2", 0), "current")
+		published := []string{readInstalled(t, f, "fake-bin/tmt", true)}
+		decode(run(t, f, executable, search, "1.5.2-pre.1", 0), "refreshed")
+		published = append(published, readInstalled(t, f, "fake-bin/tmt", false))
+		// A pi that cannot run comes first: the version is asked of the next one.
+		decode(run(t, f, executable, filepath.Join(f.world, "first")+string(os.PathListSeparator)+search, "1.5.2", 0), "refreshed")
+		published = append(published, readInstalled(t, f, "fake-bin/tmt", true))
+		// More than 1024 bytes of version output fails the check.
+		decode(run(t, f, executable, search, "1.6.0 "+strings.Repeat("x", 2000), 0), "refreshed")
+		published = append(published, readInstalled(t, f, "fake-bin/tmt", false))
+		if expected == nil {
+			expected = published
+		} else if !slices.Equal(published, expected) {
+			t.Fatal("Go and main Rust published different Pi extension bytes")
 		}
-		decode(run(t, f, executable, "1.5.2-pre.1", 0), "refreshed")
-		readInstalled(t, f.entry, false)
 	}
 }
 
