@@ -273,7 +273,7 @@ jobs:
   # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
   # otherwise run only in the local gate (12-04: host memory gate).
   native-pairs:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -360,6 +360,7 @@ jobs:
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
+    if: github.event_name == 'push'
     needs: [test]
     concurrency:
       group: go-dist-${{ github.ref }}
@@ -401,7 +402,7 @@ jobs:
           retention-days: 14
 
   typescript-parity-leg:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Each leg builds the pinned local image and runs one unchanged suite/arm pair.
@@ -1737,7 +1738,7 @@ jobs:
           if-no-files-found: warn
 
   typescript-parity:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    if: github.event_name == 'push'
     needs: typescript-parity-leg
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1766,7 +1767,7 @@ jobs:
     # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
     # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
     # Demand rule: by default only poc/go and lead/integration-* heads run it.
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     strategy:
@@ -1937,7 +1938,7 @@ jobs:
           if-no-files-found: warn
 
   colab-parity:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    if: github.event_name == 'push'
     needs: colab-parity-leg
     runs-on: ubuntu-24.04
     timeout-minutes: 5
