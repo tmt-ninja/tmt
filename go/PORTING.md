@@ -2103,12 +2103,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native refuses at preparation through target resolution; the row
   requires an unchanged durable state (:298). The helper
   `recipientEndpointFailure` with native's three cases comes with that
-  port. Open, owner go-2 (go-1 reviews): `check`'s named-member branch
-  (`check.go` :149-157) calls that helper for a failed probe (server
-  unreachable or dead: native takes one scoped snapshot and has no death
-  probe on this path) and answers a confirmed socket denial with
-  TMUX_PERMISSION_DENIED (`binding_error.rs` socket_failure), after the
-  helper exists.
+  port. `check`'s named-member branch (`check.go` checkTmuxMember) calls
+  that helper for a probe that returned an error (native `target.rs`
+  resolve_identity :147-153, recipient_failure :167-196): the command's
+  text, the suggestion naming the server, and TMUX_PERMISSION_DENIED for a
+  confirmed socket denial (`binding_error.rs` socket_failure). The
+  denial's confirmation is a stat and a dial, no tmux command. Units:
+  `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`, two rows with
+  the socket file present and one with no socket while the recorded server
+  process lives (native's text on every platform: `current_snapshot` fails
+  the command, `tmux/binding.rs` :279-285, with no look at that process;
+  the row names its server process, since a fixed PID is a live process on
+  a macOS runner and none on Linux). Open, owner go-2 (go-1 reviews): a probe that
+  answers Dead or Unknown WITHOUT an error keeps Go's fixed sentence and
+  no suggestion (a missing socket with a gone server process; rows that
+  cannot be read), where native has no death probe on this path and would
+  report the failed command; and the both-arm hidden-socket pair has had
+  no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
@@ -3116,10 +3127,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   shared Resume uses the existing exact-key transition, admits again from
   Unknown after the provider end, and records a fenced refusal for an Ended
   runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
-  Those cases extend the private pair and await its hosted gate. Other
-  unscoped shared starts (including Started and Cleared) and handoff from
-  another remembered mode remain open. Explicit channel lease routing is
-  separate.
+  Unscoped Started and Cleared also use the exact stored thread. Started
+  admits on the same key or moves a gone embedded key; Cleared acts only
+  on the same process and refuses a competing incumbent
+  (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The extended
+  private pair includes these and the refusal controls. Other remembered-mode
+  handoff remains open. Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
   harness still needs native's unreported-model carry
   (`binding/session.rs:150-178`).
