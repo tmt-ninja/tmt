@@ -7358,8 +7358,10 @@ both runtimes after receiving sync was added.
   below HOME reads from `~`; Go printed the absolute path. Now
   `clistyle.HomePath`, as the same report already does for skill targets.
   The JSON `retainedRelease` keeps the absolute path on both sides. Unit
-  `TestRepairNamesTheKeptReleaseFromHome` (below HOME and elsewhere). Open
-  until a run is green.
+  `TestRepairNamesTheKeptReleaseFromHome` (below HOME and elsewhere).
+  Limit (go-2): with HOME unset native's `env::home_dir` falls back to
+  the account's home and still prints `~`; Go's lookup fails and the
+  absolute path is printed. Open until a run is green.
   Labels from the same sweep, no port: `retention.rs` says "Release
   inventory is not readable." where Go returns the bare permission error;
   Go does not prune in the trial build and stops on a release entry that
@@ -7379,7 +7381,7 @@ both runtimes after receiving sync was added.
   owned ones answer EditedHook. Go stopped at the second owned one. Both
   refuse; the row's reason on refresh (`invalid_settings` against
   `edited_hook`) and the message follow. Now counted after the loop on
-  both levels. Unit `TestShippedHookNearMissesFollowNative`: 28 entry rows
+  both levels. Unit `TestShippedHookNearMissesFollowNative`: 35 entry rows
   with native's verdict derived per row, and three event rows. Native's
   verdicts are derived from the lines, not run. Open until a run is green.
   Open against `upgrade_all::complete` (`Plan::parse`), to close with that

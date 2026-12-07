@@ -23,6 +23,15 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 		{"shipped with its matcher", "claude", "Bash", `{"matcher":"Bash","hooks":[` + c + `]}`, owned},
 		{"shipped agy bare", "agy", "", a, owned},
 		{"a quote in the launcher, canonical", "claude", "", handler(`"type":"command","command":"'/p/a'\\''b/tmt' __hook claude","timeout":3`), owned},
+		// The comparison is on parsed values, not bytes: member order,
+		// insignificant whitespace and JSON escapes do not matter.
+		{"members in another order", "claude", "", handler(`"timeout":3,"command":"'/p/tmt' __hook claude","type":"command"`), owned},
+		{"insignificant whitespace", "claude", "Bash", "{ \"hooks\" : [ { \"type\" : \"command\" ,\n \"command\" : \"'/p/tmt' __hook claude\" , \"timeout\" : 3 } ] , \"matcher\" : \"Bash\" }", owned},
+		{"JSON escapes in the strings", "claude", "", handler(`"type":"\u0063ommand","command":"\u0027\u002fp/tmt\u0027 __hook claude","timeout":3`), owned},
+		// contains() makes a mere mention a candidate (document.rs :176,
+		// :188); the suffix or the quotes then fail.
+		{"a foreign command that mentions the marker", "claude", "", handler(`"type":"command","command":"echo __hook claude"`), edited},
+		{"a longer driver name after the marker", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claudex","timeout":3`), edited},
 		{"extra outer member", "claude", "", `{"hooks":[` + c + `],"note":1}`, edited},
 		{"a matcher where none is generated", "claude", "", `{"matcher":"Bash","hooks":[` + c + `]}`, edited},
 		{"a different matcher", "claude", "Bash", `{"matcher":"Edit","hooks":[` + c + `]}`, edited},
@@ -30,8 +39,11 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 		{"a second, foreign handler", "claude", "", `{"hooks":[` + c + `,{"type":"command","command":"echo"}]}`, edited},
 		{"a second owned handler", "claude", "", `{"hooks":[` + c + `,` + c + `]}`, edited},
 		{"timeout 5", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":5`), edited},
-		// serde_json's Number equality: the float 3.0 is not the integer 3.
+		// rust/Cargo.toml builds serde_json with arbitrary_precision: a Number
+		// is its source text, so any other spelling of three is not "3".
 		{"timeout 3.0", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":3.0`), edited},
+		{"timeout 3e0", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":3e0`), edited},
+		{"timeout 3.00", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":3.00`), edited},
 		{"timeout as a string", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":"3"`), edited},
 		{"no timeout", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude"`), edited},
 		{"extra handler member", "claude", "", handler(`"type":"command","command":"'/p/tmt' __hook claude","timeout":3,"async":true`), edited},
@@ -73,7 +85,7 @@ func TestShippedHookNearMissesFollowNative(t *testing.T) {
 	entry := `{"hooks":[` + c + `]}`
 	for _, row := range []struct {
 		name, body string
-		want error
+		want       error
 	}{
 		{"two owned entries", `[` + entry + `,` + entry + `]`, editedSetupHook},
 		{"two owned entries, then an unparsable one", `[` + entry + `,` + entry + `,{"hooks":5}]`, invalidSetupSettings},
