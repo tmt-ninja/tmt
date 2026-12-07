@@ -214,6 +214,14 @@ func TestCommitIndependentSessionReplacesAPlainProgramInItsProcess(t *testing.T)
 // admitted_key), adds the owner and the plain program, and the launch's
 // preset takes the session.
 func TestPlainLaunchAdmissionKeepsAStartThatRacedItLikeNative(t *testing.T) {
+	for _, outcome := range []ports.PlainOutcome{ports.PlainRunning, ports.PlainExited} {
+		t.Run(map[ports.PlainOutcome]string{ports.PlainRunning: "running", ports.PlainExited: "exited"}[outcome], func(t *testing.T) {
+			plainLaunchKeepsARacedStart(t, outcome)
+		})
+	}
+}
+
+func plainLaunchKeepsARacedStart(t *testing.T, outcome ports.PlainOutcome) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
 	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
@@ -233,12 +241,16 @@ func TestPlainLaunchAdmissionKeepsAStartThatRacedItLikeNative(t *testing.T) {
 		requireBindingChange(t, ok, err, true)
 		return nil
 	})
+	// The hook's run has an open capture and a Stop continuation.
+	editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		SELECT 'open',identity_id,id,'claude','`+session+`',77,'ps-v1:child',2750 FROM bindings`)
+	handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
 	program := "claude_mini"
 	var admitted *core.Binding
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().AdmitPlainLaunch(ports.PlainAdmission{Expected: claimed, Owner: owner, Runtime: child,
-			PlainProgram: &program, Outcome: ports.PlainRunning, ObservedAtMs: 2800})
+			PlainProgram: &program, Outcome: outcome, ObservedAtMs: 2800})
 		if err != nil {
 			return err
 		}
@@ -248,10 +260,24 @@ func TestPlainLaunchAdmissionKeepsAStartThatRacedItLikeNative(t *testing.T) {
 		t.Fatal("the foreground admission refused the hook-keyed child")
 	}
 	state := admitted.Session
-	if state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != child ||
-		state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
+	if state.Runtime == nil || *state.Runtime != child || state.ProviderSessionID == nil || *state.ProviderSessionID != session ||
 		state.LaunchOwner == nil || *state.LaunchOwner != owner || state.PlainProgram == nil || *state.PlainProgram != program {
 		t.Fatalf("admitted = %+v", state)
+	}
+	// Native set_session_state and the binding writer: the same run keeps its
+	// continuation and capture while running; a terminal state ends both.
+	running := outcome == ports.PlainRunning
+	if want := map[bool]string{true: "running", false: "ended"}[running]; state.RuntimeState != want {
+		t.Fatalf("state = %s, want %s", state.RuntimeState, want)
+	}
+	assertDigestContinuation(t, store, running)
+	var closed *uint64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id='open'").Scan(&closed); err != nil ||
+		(closed == nil) != running {
+		t.Fatalf("capture closed = %v, %v (running %t)", closed, err, running)
+	}
+	if !running {
+		return
 	}
 	var preset string
 	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {

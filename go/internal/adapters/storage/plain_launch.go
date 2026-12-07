@@ -65,15 +65,19 @@ func (r bindingRows) AdmitPlainLaunch(admission ports.PlainAdmission) (*core.Bin
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during plain launch admission")
 	}
-	// Like native set_session_state, a terminal observation or a launch
-	// that replaces an earlier incarnation ends that run's continuation.
-	if state != "running" || old.Runtime != nil {
+	// Native set_session_state (storage/bindings/session.rs:458-473): a
+	// terminal state or a replaced run ends that run's continuation; the
+	// binding writer (bindings.rs:280-285) closes open captures for a
+	// terminal state or a changed key. A start hook's exact key on this
+	// child is the same run.
+	sameKey := sameChild && sameOptionalString(old.ProviderSessionID, session)
+	replaced := old.Runtime != nil && (!sameChild || old.ProviderSessionID != nil && !sameOptionalString(old.ProviderSessionID, session))
+	if state != "running" || replaced {
 		if err := endDigestContinuation(r.records, current.IdentityID, admission.ObservedAtMs); err != nil {
 			return nil, err
 		}
 	}
-	// As in AdmitLaunch, a new runtime closes the binding's open captures.
-	if admission.Outcome != ports.PlainExited {
+	if state != "running" || !sameKey {
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			admission.ObservedAtMs, current.ID); err != nil {
 			return nil, err
