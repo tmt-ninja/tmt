@@ -4921,7 +4921,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
-- [ ] Isolated installation fences. Slice 1 requires a disjoint explicit
+- [x] Isolated installation fences. Slice 1 requires a disjoint explicit
   extension writer prefix in default builds and rejects canonical overlap
   with the native prefix. Isolated self-upgrade keeps its own release
   activation and does not plan shared offers or dispatch native refresh
@@ -4938,7 +4938,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   CLI/API refusal fixtures pin consent and force bypasses and unchanged
   namespaces. Merged from go-1/isolation-wip; the refusal rows run in the
   default flavor of the hosted test job.
-  Audit of 12-07/08 (go-4), open until its table is finished:
+  Audit of 12-07/08 (go-4), finished: every top-level and hidden command
+  read for writes outside the isolated root or an explicit prefix; one hole,
+  fixed; the table is on #6938.
   - Hole found: `uninstall` had no fence and planned provider hooks, the
     Claude mod, the Pi extension, Herdr keys and skills in the isolated
     flavor too, where a hook counts as TMT's whatever launcher it names.
@@ -4957,9 +4959,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (all under the root), launches (provider arguments only). Outside the
     root by design: `tick timer install` writes its own launchd or systemd
     user unit, labelled by the root, after consent; `init` and local
-    `config` write the workspace file in the current directory. Not yet
-    read: `terminal` and the terminal-send request kind, `providers show`,
-    `mcp`, `orch` writers and the api operations one by one.
+    `config` write the workspace file in the current directory. `terminal`,
+    the terminal-send request kind, `mcp`, `orch` and the api operations
+    stay in the root's store and directories; `providers show` reads. The
+    api's skill publication is refused in the isolated flavor.
+  - `TestIsolatedFlavorWritesOnlyItsOwnTmuxNamespace` (hosted CI, private
+    server): after two bindings, `whoami` and a talk, no user option in
+    native's `@tmt.` or `@tmux-team.` namespace exists at any level.
+  - Gap list: the isolated `setup --status` suggests
+    `tmt-go setup <provider> --usage`, which the isolated flavor refuses.
+  - [ ] `uninstall` and a native-form Antigravity hook: unpaired on both
+    arms. The merged build did not plan a hand-written one (run
+    47855815953); seed form or planner gap unknown.
 - [x] Isolated Ops hotkeys delegation. The installed Ops companion receives
   the isolated Core root, but its `hotkeys install` and `hotkeys rm` commands
   can still modify shared tmux configuration and load keys on a selected
@@ -7247,6 +7258,20 @@ paired row or a port closes it.
   pair `TestConfigReadNumberFormsOnBothArms`: 7, 7.0, 7e0 and 0.7e1 resolve
   to 7 and 1e400 and 7.5 are refused with the same document on both arms
   (run 47857485170).
+- [x] `config --json` bytes (go-4). Native writes the document in source
+  order (`cli/src/config_command.rs` `show_json` :185-236, serde_json
+  preserve_order; `themeError` appended at :143) and prints every f64
+  setting with a fraction (timeout 180.0, pollInterval 1.0,
+  pasteEnterDelayMs 500.0). Go printed a sorted map and bare numbers: equal
+  for a JSON parser, different as text. `cli/config.go` now writes native's
+  order and takes each number's form from the setting's declared kind in
+  `settingFields`. Pair: `TestConfigShowJSONBytesMatchNative` compares the
+  whole document in three worlds (defaults, a global file, a local
+  override), byte-equal in run 47867394252. Not compared: a theme
+  with several colours, which native keeps in the order read and Go sorts.
+- [ ] Documents printed from Go maps. `config --json` was one; any other
+  command whose JSON report is a map prints sorted keys where native
+  prints source order. The class exists and is unaudited.
 - [x] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
   `token` maps a driver descriptor's hue to a style role (magenta review,
   cyan link, amber waiting, green working, neutral or not built in dimmed)

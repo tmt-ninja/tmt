@@ -246,6 +246,9 @@ func (w UsageRateWindow) MarshalJSON() ([]byte, error) {
 	return append(out, '}'), nil
 }
 
+// SerdeF64 is serdeF64 for other packages that print a native f64 field.
+func SerdeF64(value float64) string { return serdeF64(value) }
+
 // serdeF64 is native serde_json 1.0.151's f64 text: NaN and infinities are
 // null (ser.rs serialize_f64), and finite values use zmij 1.0.23
 // (lib.rs write): the shortest round-trip digits, fixed notation for
