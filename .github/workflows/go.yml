@@ -1404,6 +1404,8 @@ jobs:
         working-directory: typescript
         shell: bash
         run: |
+          # Actions runs bash with -e: a failing arm must not end the step before
+          # its evidence lines and the other arm run, so the arm's status is captured.
           set -uo pipefail
           read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
           if [ "${#specs[@]}" -eq 0 ]; then
@@ -1425,8 +1427,8 @@ jobs:
             # and only URL-free crash signatures (#7402).
             TMT_ACCEPTANCE_BIN_DIR="$dir" PLAYWRIGHT_JSON_OUTPUT_FILE="$private/results.json" DEBUG=pw:browser \
               env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
-              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log"
-            status=$?
+              --workers=1 --reporter=list,json --output "$private/traces" "${specs[@]}" 2> "$private/stderr.log" \
+              && status=0 || status=$?
             grep -v -e 'pw:browser' -e '://' "$private/stderr.log" >&2 || true
             grep -i -E 'received signal|out of memory|oom|target crashed|renderer.*(gone|crash)|page crashed' "$private/stderr.log" \
               | sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' | head -20 | sed "s/^/#7402 $arm browser: /" || true
