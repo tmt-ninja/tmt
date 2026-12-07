@@ -81,6 +81,7 @@ type hookObservationServe struct {
 func (app application) runHookWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	run := app.observeHook(ctx, root, inv, true)
 	if run.failed {
+		writeHookStorageDiagnostic(stderr, run.writeFailure)
 		if !run.turnEnd {
 			_, _ = io.WriteString(stderr, flavor.Binary+": lifecycle context unavailable; continuing without context.\n")
 		}
@@ -110,6 +111,9 @@ func hookCaptureAllowed(remaining time.Duration) bool {
 // when the remaining budget leaves the capture bound and its reserve.
 func (app application) runHookParent(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	run := app.observeHook(ctx, root, inv, false)
+	if run.failed {
+		writeHookStorageDiagnostic(stderr, run.writeFailure)
+	}
 	status := publish(stdout, stderr, run.report, inv.json)
 	if run.failed || run.workspace == nil {
 		return status

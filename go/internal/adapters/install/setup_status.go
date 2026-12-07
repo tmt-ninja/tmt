@@ -72,12 +72,24 @@ func ReadSetupStatus(root home.Root, selected string) ([]SetupIntegration, error
 			row.Diagnostic = provider.agent + ": " + err.Error()
 		}
 		if !row.Usage && row.Diagnostic == "" {
-			row.Diagnostic = provider.agent + ": consumption collection is off; enable it with: " +
-				flavor.Binary + " setup " + provider.agent + " --usage"
+			row.Diagnostic = setupStatusUsageOff(provider.agent)
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// setupStatusUsageOff is the status row's note for a provider whose
+// consumption collection is off. The merged build names native's command.
+// The isolated flavor refuses every setup that writes
+// (ISOLATED_INSTALLATION_REFUSED), so it must not suggest one: it says that
+// this build cannot turn collection on.
+func setupStatusUsageOff(agent string) string {
+	if !flavor.NativeCompatible {
+		return agent + ": consumption collection is off; the isolated " + flavor.Binary +
+			" build does not change provider settings, so it cannot be enabled here"
+	}
+	return agent + ": consumption collection is off; enable it with: " + flavor.Binary + " setup " + agent + " --usage"
 }
 
 func setupStatusRow(root home.Root, userHome string, provider guidanceProvider, record usage.SetupRecord) (SetupIntegration, error) {

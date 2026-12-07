@@ -122,16 +122,31 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
-	if launch == nil && event.Transition == codex.HookCompacted {
+	var attributed *runtime.CodexDigestHostEvidence
+	if launch == nil && (event.Transition == codex.HookResumed || event.Transition == codex.HookCompacted) &&
+		independentCodexLocatorsAbsent(app.caller.lookup) {
+		observer := runtime.Observer{Process: process.Runner{}}
+		host, err := observer.ObserveCodexDigestHost(ctx, os.Getpid())
+		if err != nil {
+			return codexHookReport{}
+		}
+		if host.Kind == runtime.CodexDigestHostShared {
+			return app.runOwnerlessSharedCodexLifecycle(ctx, root, event, host.PID, observer)
+		}
+		attributed = &host
+	}
+	if launch == nil && event.Transition == codex.HookCompacted &&
+		(attributed == nil || attributed.Kind == runtime.CodexDigestHostIndependent) {
 		if report, handled := app.runIndependentCompaction(ctx, root, core.DriverCodex,
-			core.ResumeRuntimeEmbedded, event.Session, event.Model); handled {
+			core.ResumeRuntimeEmbedded, event.Session, event.Model, attributed); handled {
 			return report
 		}
 	}
-	if launch == nil && event.Transition == codex.HookResumed {
+	if launch == nil && event.Transition == codex.HookResumed && attributed != nil &&
+		attributed.Kind == runtime.CodexDigestHostIndependent {
 		var declined bool
-		report, handled := app.withIndependentCodex(ctx, root, nil, app.independentResumedFirstKey(ctx, root,
-			core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, &declined))
+		report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, app.independentResumedFirstKey(ctx, root,
+			core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, &declined, codexHookReport{}))
 		if handled && !declined {
 			return report
 		}
@@ -185,6 +200,121 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	// Native observe_bound_lifecycle_event: a committed lifecycle names its server.
 	noteHookWorkspace(ctx, refresh.Server)
 	return report
+}
+
+// withAttributedIndependentCodex reuses the PID from the lifecycle's
+// ancestry read. A tmux locator and the ordinary exact caller proof are
+// still required before the independent callback can use a binding.
+func (app application) withAttributedIndependentCodex(ctx context.Context, root home.Root, selection *string,
+	pid int, use independentHookUse,
+) (output.Report, bool) {
+	tmuxSocket, _ := app.caller.lookup("TMUX")
+	pane, _ := app.caller.lookup("TMUX_PANE")
+	if pid <= 1 || tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+		return hookReport{}, false
+	}
+	return app.withIndependentTmuxHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use)
+}
+
+// runOwnerlessSharedCodexLifecycle resolves the stored thread before looking
+// up its pane. The app-server's own pane supplies neither binding nor badge.
+func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook,
+	hostPID int, observer runtime.Observer,
+) output.Report {
+	store, closeStore, err := app.openCodexHookStore(ctx, root)
+	if err != nil {
+		return codexHookReport{}
+	}
+	if store == nil {
+		return hookReport{}
+	}
+	defer closeStore()
+
+	var current *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		current, err = tx.Bindings().ReadBoundResumeBySession(core.DriverCodex, event.Session)
+		return err
+	}); err != nil {
+		return codexHookReport{}
+	}
+	if current == nil || current.PriorBinding == nil {
+		return hookReport{}
+	}
+	binding := *current.PriorBinding
+	state := binding.Session
+	if binding.Server.Host != "tmux" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+		state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session ||
+		current.Selected == nil || current.Selected.Driver != core.DriverCodex || current.Selected.ProviderSession != event.Session {
+		return hookReport{}
+	}
+	if app.caller.probe == nil {
+		return codexHookReport{}
+	}
+	probe, err := app.caller.probe(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	if err != nil {
+		return codexHookReport{}
+	}
+	if evidence, _ := core.EvaluateBinding(current.Identity, &binding, probe); evidence != core.BindingActive {
+		return codexHookReport{}
+	}
+
+	observed, err := observer.Observe(ctx, hostPID)
+	if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
+		return codexHookReport{}
+	}
+	shared := core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
+	write := ports.IndependentSessionCommit{
+		Expected: binding, Fence: current.Fence, Driver: core.DriverCodex, Mode: core.ResumeRuntimeShared,
+		ProviderSession: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
+	}
+	compacted := event.Transition == codex.HookCompacted
+	var proposed bool
+	switch {
+	case compacted && current.Selected.Mode == core.ResumeRuntimeShared && state.RuntimeState == "running":
+		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+	case event.Transition == codex.HookResumed && current.Selected.Mode == core.ResumeRuntimeEmbedded && shared != *state.Runtime:
+		prior := runtime.Incarnation{PID: int(state.Runtime.PID), Start: state.Runtime.StartIdentity}
+		observation, err := observer.Observe(ctx, prior.PID)
+		if err != nil {
+			return codexHookReport{}
+		}
+		proposed = proposeSharedCodexResume(&write, shared, prior, observation)
+	}
+	if !proposed && write.Refusal == nil {
+		return codexHookReport{}
+	}
+	write.Next.StartRefusal = nil
+	var committed bool
+	if err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().CommitIndependentSession(write)
+		return err
+	}); err != nil || !committed || write.Refusal != nil {
+		return codexHookReport{}
+	}
+	text, available := hookStartContextTextWithSession(ctx, root, binding, event.Session, probe, compacted, &write.Next)
+	app.refreshHookPaneBadge(ctx, root, binding)
+	noteHookWorkspace(ctx, binding.Server)
+	if !available {
+		return codexHookReport{}
+	}
+	return hookReport{context: encodeHookContext(text)}
+}
+
+// A stopped incarnation can resume. Only proved loss of the exact old
+// incarnation permits a different runtime to take its thread.
+func proposeSharedCodexResume(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
+	prior runtime.Incarnation, observation runtime.Observation,
+) bool {
+	if observation.Match(prior) != runtime.Gone {
+		reason := ports.StartRefusalSharedRuntime
+		write.Refusal = &reason
+		return false
+	}
+	var proposed bool
+	write.Next, proposed = write.Expected.Session.Admit(shared, &write.ProviderSession, core.LaunchTransitionResumed)
+	return proposed
 }
 
 func (app application) withCodexHookEvidence(ctx context.Context, root home.Root, launch *hookCoordinates,

@@ -452,7 +452,7 @@ func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefi
 		}
 		details := localExtensionInstallReport{
 			product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
-			publication: refreshExtensionSkills(prefix, row.Product, result.LocalExtensionInstallation), restartHint: result.RestartHint,
+			publication: app.refreshExtensionSkills(prefix, row.Product, result.LocalExtensionInstallation), restartHint: result.RestartHint,
 		}
 		warning = details.publication.warning != nil
 		if result.Changed {

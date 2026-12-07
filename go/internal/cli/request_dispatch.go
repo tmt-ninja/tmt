@@ -19,16 +19,16 @@ type wallClock struct{}
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
 func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) output.Report {
-	return app.runRequestWithOpen(ctx, source, inv, stderr, storage.Open, listenInterruptContext)
+	return app.runRequestWithOpen(ctx, source, inv, stderr, storage.Open, requestInterruptContext)
 }
 
-func listenInterruptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func requestInterruptContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(ctx, os.Interrupt)
 }
 
 func (app application) runRequestWithOpen(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer,
 	open func(context.Context, home.Root) (*storage.Storage, error),
-	listenInterrupt func(context.Context) (context.Context, context.CancelFunc),
+	notifyInterrupt func(context.Context) (context.Context, context.CancelFunc),
 ) (report output.Report) {
 	app.requestDiagnostics = stderr
 	var root home.Root
@@ -38,20 +38,23 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 	command := inv.path[0]
 	flow := command == "x" && len(inv.path) == 2 && inv.path[1] == "flow"
 	var talk talkPlan
+	talkWait := ctx
 	var sendDelay time.Duration
 	var listenStarted time.Time
 	var listenWait context.Context
 	switch command {
 	case "talk":
-		var stop context.CancelFunc
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
-		defer stop()
 		if root, failure = source.discover(); failure != nil {
 			return failure
 		}
 		talk, failure = prepareTalk(root, inv)
 		if failure != nil {
 			return failure
+		}
+		if !talk.detach {
+			var stop context.CancelFunc
+			talkWait, stop = notifyInterrupt(ctx)
+			defer stop()
 		}
 
 	case "send-now":
@@ -81,7 +84,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 				listenStarted = time.Now()
 				var stop context.CancelFunc
 				// Native latches the signal for the wait without cancelling startup or reads.
-				listenWait, stop = listenInterrupt(ctx)
+				listenWait, stop = notifyInterrupt(ctx)
 				defer stop()
 			}
 		}
@@ -141,7 +144,7 @@ func (app application) runRequestWithOpen(ctx context.Context, source commandRoo
 
 	switch command {
 	case "talk":
-		return app.talk(ctx, talk)
+		return app.talkWithInterrupt(ctx, talkWait, talk)
 	case "send-now":
 		return app.sendNow(ctx, root, selected, inv.operands[0], sendDelay)
 	case "reply":

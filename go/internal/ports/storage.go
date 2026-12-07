@@ -285,6 +285,7 @@ type StartRefusalReason string
 
 const (
 	StartRefusalDriverMismatch    StartRefusalReason = "driver_mismatch"
+	StartRefusalSharedRuntime     StartRefusalReason = "shared_runtime"
 	StartRefusalPaneProcess       StartRefusalReason = "pane_process"
 	StartRefusalPreviousUnknown   StartRefusalReason = "previous_session_unknown"
 	StartRefusalPreviousLive      StartRefusalReason = "previous_session_live"
@@ -294,7 +295,7 @@ const (
 
 func (r StartRefusalReason) Valid() bool {
 	switch r {
-	case StartRefusalDriverMismatch, StartRefusalPaneProcess, StartRefusalPreviousUnknown,
+	case StartRefusalDriverMismatch, StartRefusalSharedRuntime, StartRefusalPaneProcess, StartRefusalPreviousUnknown,
 		StartRefusalPreviousLive, StartRefusalProcessUnverified, StartRefusalAdmissionRefused:
 		return true
 	default:

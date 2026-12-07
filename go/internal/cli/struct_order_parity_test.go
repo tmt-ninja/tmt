@@ -1,0 +1,113 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// A partial `ls --detected` is native binding_command/presentation.rs
+// :150-164: the failure's envelope, then status, then identities and
+// detected; without a failure, identities then detected. No both-arm row: a
+// host scan would have to fail the same way on both arms.
+func TestPartialDetectedListFollowsNativeMemberOrder(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		report bindingListReport
+		want   string
+	}{
+		{"failed scan", bindingListReport{detected: &discoveryReport{}, failure: &output.Failure{Code: "HOST_ERROR", Message: "m", Status: 1}},
+			`{"error":{"code":"HOST_ERROR","message":"m"},"status":"partial","identities":[],"detected":{`},
+		{"scan", bindingListReport{detected: &discoveryReport{}}, `{"identities":[],"detected":{`},
+		{"no scan", bindingListReport{}, `{"identities":[]}`},
+	} {
+		body, err := json.Marshal(row.report.JSON())
+		if err != nil || !strings.HasPrefix(string(body), row.want) {
+			t.Errorf("%s: %s (%v), want prefix %s", row.name, body, err, row.want)
+		}
+	}
+}
+
+// TestExchangeShowRetainedFinalBytesMatchNative compares `x show --json` and
+// `x --json` as text for a request with a retained final: native writes the
+// final as status, submittedAtMs, bodyBytes, expiresAtMs, response
+// (exchange_command/presentation.rs final_document), and Go's struct had
+// expiresAtMs before bodyBytes, which a parser does not see.
+//
+// Each arm has its own world: two identities with no binding, a detached
+// talk (inbox delivery, no terminal), the recipient's answer, then the
+// originator's reads. Masked: UUIDs, request ids and millisecond times.
+func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial build never creates a store")
+	}
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if build.err != nil {
+		t.Fatal(build.err)
+	}
+	type arm struct{ name, executable, rootKey string }
+	arms := []arm{{"Go", build.path, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
+	}
+	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	millis := regexp.MustCompile(`:[0-9]{12,}`)
+	documents := map[string][2]string{}
+	for _, arm := range arms {
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(world, "home"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
+			"TMT_HOME=" + filepath.Join(world, "unused-native"), "TMT_GO_HOME=" + filepath.Join(world, "unused-go"),
+			arm.rootKey + "=" + filepath.Join(world, "root"), "PATH=" + clitest.ToolPath, "NO_COLOR=1", "LC_ALL=C"}
+		run := func(want int, args ...string) string {
+			t.Helper()
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: arm.executable, Args: args, Dir: world, Env: env, Timeout: 30 * time.Second, MaxOut: 256 << 10,
+			})
+			if err != nil || result.Truncated || result.ExitCode != want {
+				t.Fatalf("%s %q: %v, exit %d, stdout %q stderr %q", arm.name, args, err, result.ExitCode, result.Stdout, result.Stderr)
+			}
+			return string(result.Stdout)
+		}
+		run(0, "identity", "create", "Asker", "--json")
+		run(0, "identity", "create", "Worker", "--json")
+		var sent struct {
+			RequestID string `json:"requestId"`
+		}
+		if body := run(0, "talk", "Worker", "a question", "--detach", "--identity", "Asker", "--json"); json.Unmarshal([]byte(body), &sent) != nil || sent.RequestID == "" {
+			t.Fatalf("%s talk answered %q", arm.name, body)
+		}
+		run(0, "answer", "--identity", "Worker", "--request", sent.RequestID, "the answer", "--json")
+		mask := func(text string) string {
+			text = strings.ReplaceAll(strings.ReplaceAll(text, sent.RequestID, "<request>"), world, "<world>")
+			return millis.ReplaceAllString(uuid.ReplaceAllString(text, "<uuid>"), ":N")
+		}
+		shown := mask(run(0, "x", "show", sent.RequestID, "--identity", "Asker", "--json"))
+		listed := mask(run(0, "x", "--identity", "Asker", "--json"))
+		t.Logf("EXCHANGE_FINAL_ORDER arm=%s show=%q list=%q", arm.name, shown, listed)
+		documents[arm.name] = [2]string{shown, listed}
+	}
+	const final = `"final":{"status":"retained","submittedAtMs":N,"bodyBytes":10,"expiresAtMs":N`
+	for index, kind := range []string{"x show", "x"} {
+		if got := documents["Go"][index]; !strings.Contains(got, final) {
+			t.Errorf("Go %s: no %s in %q", kind, final, got)
+		}
+		if native, paired := documents["Rust"]; paired && native[index] != documents["Go"][index] {
+			t.Errorf("%s --json differs:\n Go   %q\n Rust %q", kind, documents["Go"][index], native[index])
+		}
+	}
+}
