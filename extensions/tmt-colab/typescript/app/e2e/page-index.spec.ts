@@ -97,7 +97,7 @@ for (const width of [1440, 390])
       await page.screenshot({ path: await capturePath(`2168-archived-${width}-${theme}.png`) });
     });
 
-    test(`200 rows draw 50 at a time in the shared Home viewport: ${width}px ${theme}`, async ({
+    test(`200 rows draw only near the shared Home viewport: ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -114,7 +114,15 @@ for (const width of [1440, 390])
       const rows = page.locator('#index-fixture .page-list-table [data-page-id]');
       const list = page.locator('#index-fixture [data-page-list]');
       const search = page.locator('#index-fixture .page-list-search');
-      await expect(rows).toHaveCount(50);
+      // Only the rows near the viewport are drawn; the grid still counts all 200 and the header.
+      await expect(rows.first()).toBeVisible();
+      const drawnAtTop = await rows.count();
+      expect(drawnAtTop).toBeGreaterThan(10);
+      expect(drawnAtTop).toBeLessThan(80);
+      await expect(page.locator('#index-fixture [role="grid"]')).toHaveAttribute(
+        'aria-rowcount',
+        '201',
+      );
       await expect(page.locator('#index-fixture [data-page-list-count]')).toHaveCount(0);
       await expect(rows.first().getByRole('link')).toHaveText('Page 001');
       await expect(rows.first()).toHaveCSS('box-shadow', 'none');
@@ -129,17 +137,27 @@ for (const width of [1440, 390])
               return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
             }),
           ),
-        ).toEqual(Array(50).fill(1));
+        ).toEqual(Array(drawnAtTop).fill(1));
       await page.screenshot({ path: await capturePath(`2168-many-${width}-${theme}.png`) });
       const searchTop = (await search.boundingBox())!.y;
-      // Each time the list's end comes near, it draws the next 50, until every row is drawn.
-      for (const drawn of [100, 150, 200]) {
-        await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-        await expect(rows).toHaveCount(drawn);
-      }
-      await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-      await expect(rows.last().getByRole('link')).toBeInViewport();
+      // The keyboard reaches rows that are not drawn: End draws the last row and focuses it, and
+      // Home comes back to the first.
+      await rows.first().focus();
+      await page.keyboard.press('End');
+      await expect(rows.last()).toBeFocused();
       await expect(rows.last().getByRole('link')).toHaveText('Page 200');
+      await page.keyboard.press('Home');
+      await expect(rows.first()).toBeFocused();
+      await expect(rows.first().getByRole('link')).toHaveText('Page 001');
+      expect((await search.boundingBox())!.y).toBe(searchTop);
+      // The undrawn rows keep their height: the end is one scroll away, and there the last rows
+      // draw while the first screen's rows leave (the first row stays as the list's tab stop).
+      await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await expect(rows.last().getByRole('link')).toHaveText('Page 200');
+      await expect(rows.last().getByRole('link')).toBeInViewport();
+      await expect(rows.last()).toHaveAttribute('aria-rowindex', '201');
+      expect(await rows.count()).toBeLessThan(80);
+      await expect(rows.filter({ hasText: 'Page 010' })).toHaveCount(0);
       expect((await search.boundingBox())!.y).toBeLessThan(searchTop);
       expect((await page.locator('.tmt-ui-topbar:visible').boundingBox())!.y).toBe(0);
       const scroll = await page.evaluate(() => {
@@ -330,7 +348,10 @@ test('Home fills only uncached visible title rows, including under StrictMode', 
     await mountPageIndex('missing');
   });
   const rows = page.locator('#index-fixture [data-page-id]');
-  await expect(rows).toHaveCount(30);
+  // All 30 pages count; at 600px only the rows near the viewport are drawn (gui-smooth).
+  await expect(page.locator('#index-fixture [role="grid"]')).toHaveAttribute('aria-rowcount', '31');
+  const last = page.locator('#index-fixture [role="row"][aria-rowindex="31"]');
+  await expect(last).toHaveCount(0);
   await expect(rows.first().getByRole('link')).toHaveText('Cached title');
   const reads = () =>
     page.evaluate(async () => {
@@ -340,11 +361,19 @@ test('Home fills only uncached visible title rows, including under StrictMode', 
   await expect.poll(async () => (await reads()).length).toBeGreaterThan(0);
   const initial = await reads();
   const cachedId = await rows.first().getAttribute('data-page-id');
-  const lastId = await rows.last().getAttribute('data-page-id');
   expect(initial.every((read) => read.visible)).toBe(true);
-  expect(initial.some((read) => read.id === cachedId || read.id === lastId)).toBe(false);
-  await rows.last().scrollIntoViewIfNeeded();
-  await expect(rows.last().getByRole('link')).toHaveText(`Loaded ${lastId}`);
+  expect(initial.some((read) => read.id === cachedId)).toBe(false);
+  // The list's last page is drawn, and then read, only once the list scrolls to it.
+  await rows.last().evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY))
+      scroller = scroller.parentElement;
+    (scroller ?? document.scrollingElement!).scrollTop = 1e6;
+  });
+  await expect(last).toBeVisible();
+  const lastId = await last.getAttribute('data-page-id');
+  expect(initial.some((read) => read.id === lastId)).toBe(false);
+  await expect(last.getByRole('link')).toHaveText(`Loaded ${lastId}`);
   const completed = await reads();
   expect(completed.every((read) => read.visible && read.id !== cachedId)).toBe(true);
   expect(new Set(completed.map((read) => read.id)).size).toBe(completed.length);

@@ -3192,7 +3192,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                 |
 | `code`        | plain | `language`, `filename`                                                                                                                                         |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`           |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (legacy), `toolbarLabels`    |
+| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`   |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                              |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`   |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                |
@@ -3216,7 +3216,9 @@ root, or one that measures nothing wide, takes the whole width instead of collap
 narrowest width (its min-content width) is wider than the column is laid out at that width and scaled
 down to fit, its aspect kept: Auto never clips. `390`, `1440` and
 `custom` (with `width`) draw a stage of that width, scaled down to the column. Every stage is as tall as
-its content: a stored `height` is legacy, accepted and never read. `theme` paints the stage `light` or
+its content. A stored `height` only reserves that much space until the stage first draws, so a page
+whose stored heights match its mockups does not move as they draw; it never sizes a drawn stage, and
+viewing a page never writes it. `theme` paints the stage `light` or
 `dark`, or draws one of each (`both`), side by side when each keeps 11/14 of its size (an Auto stage
 320 px) and Light above Dark otherwise; absent follows the viewer. Built-in `tmt-gui` markup that
 reads no `--tmt-ui-*` token and uses no `tmt-ui-` tag or class paints its own colours: it draws once,

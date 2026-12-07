@@ -401,6 +401,8 @@ export async function mount(
     commentMeasureQuote?: string;
     /** The page's sections: fewer than three, or more than the window holds after the first three. */
     outlineSections?: number;
+    /** This many more to-dos after the outline, for the To-dos measurements. */
+    scaleTodos?: number;
     /** The same sections' blocks without their headings: a page with no outline (#6951). */
     headingless?: boolean;
     /** A checked to-do in each section after the first three, so each counts as done. */
@@ -622,6 +624,25 @@ export async function mount(
       ? { creationRecipient: { machineId: destination().machine, agentId: destination().agent } }
       : {}),
   };
+  if (options.scaleTodos)
+    current = {
+      ...current,
+      blocks: {
+        ...current.blocks,
+        ...Object.fromEntries(
+          Array.from({ length: options.scaleTodos }, (_, n) => [
+            `80000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+            {
+              type: 'todo',
+              parent: 'root',
+              pos: `zz${String(n).padStart(4, '0')}`,
+              props: { checked: n % 3 === 0 },
+              text: { s: `To-do ${n + 1}: check the shared page`, marks: [] },
+            },
+          ]),
+        ),
+      },
+    };
   if (options.structuredKind === 'table') {
     // A table as wide as its column allows, in the first section: six columns of long cells.
     const columns = ['Area', 'Owner', 'State', 'Due', 'Risk', 'Notes'].map((name, at) => ({
@@ -2265,25 +2286,67 @@ export function updateWindowReply() {
   emit();
 }
 
-/** Long admitted history for both conversation surfaces, with stable identities. */
-export function scrollHistory() {
+/** Long admitted history for both conversation surfaces, with stable identities. The scale
+ * measurements ask for a thousand turns, or for turns that each carry their own link (Resources). */
+export function scrollHistory(turns = 40, links = false) {
+  const body = (index: number) =>
+    links
+      ? `Notes ${index + 1}: https://example.com/doc/${index}`
+      : `History turn ${index + 1}. Reading the shared page together.`;
   const thread = current.threads![0];
   const opening = thread.comments[0];
+  const message = (index: number) =>
+    index < 40 ? id(100 + index) : `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
   current = {
     ...current,
     threads: [
       {
         ...thread,
-        comments: Array.from({ length: 40 }, (_, index) => ({
+        comments: Array.from({ length: turns }, (_, index) => ({
           ...opening,
-          messageId: id(100 + index),
-          ref: { writer: id(7), id: id(100 + index) },
+          messageId: message(index),
+          ref: { writer: id(7), id: message(index) },
           senderDevice: id(7),
           deviceName: 'Other browser',
-          body: `History turn ${index + 1}. Reading the shared page together.`,
+          body: body(index),
         })),
       },
     ],
+    asks: [],
+  };
+  emit();
+}
+
+/** Many anchored threads of one comment each, for the Comments measurements. */
+export function scaleThreads(count: number) {
+  const thread = current.threads!.find((entry) => entry.anchor) ?? current.threads![0];
+  const opening = thread.comments[0];
+  const threadId = (n: number) => `60000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const messageId = (n: number) => `70000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  current = {
+    ...current,
+    threads: Array.from({ length: count }, (_, n) => {
+      const ref = { writer: id(7), id: threadId(n) };
+      return {
+        ...thread,
+        threadId: threadId(n),
+        ref,
+        senderDevice: id(7),
+        deviceName: 'Other browser',
+        anchor: { exact: 'Exact selected text', prefix: '', suffix: '' },
+        comments: [
+          {
+            ...opening,
+            messageId: messageId(n),
+            ref: { writer: id(7), id: messageId(n) },
+            thread: ref,
+            senderDevice: id(7),
+            deviceName: 'Other browser',
+            body: `Comment ${n + 1} on the selected text.`,
+          },
+        ],
+      };
+    }),
     asks: [],
   };
   emit();

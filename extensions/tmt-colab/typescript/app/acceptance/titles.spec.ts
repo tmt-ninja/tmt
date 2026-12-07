@@ -109,7 +109,7 @@ test('native page titles fill missing visible home labels without opening the pa
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: `Close ${title}`, exact: true }).click();
     await backToPageList(page);
     await showAllPages(page);
     await expect(row().getByRole('link')).toHaveText(title);

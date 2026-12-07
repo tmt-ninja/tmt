@@ -663,8 +663,9 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   const dialog = page.locator('dialog.management-dialog');
   const audience = dialog.getByRole('button', { name: /^Who can open this page/ });
   await expect(audience).toBeVisible();
-  const managementBody = dialog.locator('.management-dialog-body');
-  const closeManagement = dialog.getByRole('button', { name: 'Close', exact: true });
+  // The design system's dialog body scrolls under its fixed header.
+  const managementBody = dialog.locator('.tmt-ui-dialog-body');
+  const closeManagement = dialog.getByRole('button', { name: /^Close / });
   const originalViewport = page.viewportSize()!;
   const scrollCaptures = process.env.COLAB_MANAGE_SCROLL_CAPTURE_DIR;
   if (scrollCaptures) await mkdir(scrollCaptures, { recursive: true });
@@ -809,7 +810,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath('share-mobile.png') });
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(page.getByRole('button', { name: /^More for/ })).toBeFocused();
 });
 
@@ -941,16 +942,16 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await manage.click();
   const dialog = page.locator('dialog.management-dialog');
   await expect(dialog).toContainText('local only');
-  await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
-  await expect(dialog.getByRole('heading', { level: 2 })).toHaveCSS('outline-style', 'none');
-  await expect(dialog).not.toBeFocused();
-  await page.keyboard.press('Tab');
-  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  // Focus opens on the dialog's first control, its Close, named for the page; the keyboard ring
+  // shows once the keyboard moves focus.
+  const close = dialog.getByRole('button', { name: /^Close / });
   await expect(close).toBeFocused();
-  // An edge-bordered Colab button: one 2px frame of the focus colour drawn over its border.
+  await expect(dialog).toHaveAccessibleName(/\S/);
+  await page.keyboard.press('Tab');
+  await expect(close).not.toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
   await expect(close).toHaveCSS('outline-style', 'solid');
-  await expect(close).toHaveCSS('outline-width', '2px');
-  await expect(close).toHaveCSS('outline-offset', '-2px');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(row(pageId).getByRole('button', { name: /^More for/ })).toBeFocused();
@@ -958,7 +959,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     .getByRole('button', { name: /^More for/ })
     .click();
   await manage.click();
-  await expect(dialog.getByRole('heading', { level: 2 })).toBeFocused();
+  await expect(close).toBeFocused();
   await expect(close).toBeEnabled();
   await close.click();
   await expect(dialog).toHaveCount(0);
@@ -996,7 +997,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   expect(management.find((request) => request.operation === 'page.archive')?.pageId).toBe(pageId);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(row(pageId)).toHaveCount(0);
   await expect(row(other)).toBeVisible();
   await page.getByRole('tab', { name: /^Archived/ }).click();
@@ -1046,7 +1047,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   expect(requests).toBe(4);
   await expect(dialog.getByRole('button', { name: 'Manage another change' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(page.getByText('No archived pages.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
   await row(other)
@@ -1077,7 +1078,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   expect(requests).toBe(5);
   expect(contexts).toHaveLength(sockets);
   await expect(page.locator('iframe')).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.getByRole('button', { name: /^Close / }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('.page-list-table [data-page-id]')).toHaveCount(0);
   await expect(
@@ -1166,7 +1167,7 @@ test.describe('relative retention evidence', () => {
           fullPage: true,
         });
         await dialog.getByRole('button', { name: /^Who can open this page/ }).press('Escape');
-        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await dialog.getByRole('button', { name: /^Close / }).click();
       }
     }
     warning = 'not-in-cloud';
@@ -1182,7 +1183,7 @@ test.describe('relative retention evidence', () => {
     await expect(
       dialog.getByRole('button', { name: 'Set access expiry', exact: true }),
     ).toBeEnabled();
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     warning = '';
     now = expires - 10 * 86400000;
     await page.clock.setFixedTime(now);
@@ -1196,7 +1197,7 @@ test.describe('relative retention evidence', () => {
       'color',
       await page.locator('section.home').evaluate((home) => {
         const probe = home.appendChild(document.createElement('span'));
-        probe.style.color = 'var(--c-muted)';
+        probe.style.color = 'var(--tmt-ui-color-secondary)';
         const color = getComputedStyle(probe).color;
         probe.remove();
         return color;

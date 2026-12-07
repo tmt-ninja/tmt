@@ -62,6 +62,7 @@ export type { BlockMentionProps, BlockToastProps } from './mention.js';
 export { QuestionBlock, QuestionBlockEditor } from './question-block.js';
 export type { QuestionBlockEditorProps, QuestionBlockProps } from './question-block.js';
 export { ImageBlock } from './image-block.js';
+export { ImageViewer } from './image-viewer.js';
 export type { BlockFile, BlockImage, ImageBlockProps } from './image-block.js';
 export { ConnectedWorkBundle, WorkBundle } from './work-bundle.js';
 export type {

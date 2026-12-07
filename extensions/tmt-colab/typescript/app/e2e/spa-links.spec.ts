@@ -432,10 +432,29 @@ test.describe('the door serving the TMT app', () => {
       );
       await page.goto(`${door!.origin}/colab/pages/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
-      const row = page.locator('.tmt-ui-shell-bar > [data-update-notice]');
+      // Colab's notices row is the bar's last line, under the header it adopted on mount.
+      const row = page.locator('.tmt-ui-shell-bar > .colab-shell-notices > [data-update-notice]');
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute('role', 'status');
       expect(reads).toBeGreaterThanOrEqual(1);
+      const below = async () => {
+        const [header, notice] = await Promise.all([
+          page.locator('.tmt-ui-shell-bar > .tmt-ui-topbar').boundingBox(),
+          row.boundingBox(),
+        ]);
+        expect(notice!.y).toBeGreaterThanOrEqual(header!.y + header!.height - 1);
+      };
+      await below();
+      // Leaving through the rail suspends Colab: its notice leaves with it, so a Remote page shows
+      // none. Coming back redraws the bar, and the notice is under the header again.
+      await (await openShellMenu(page)).locator('a[data-id="digest"]').click();
+      await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
+      await expect(page.locator('[data-update-notice]')).toHaveCount(0);
+      await expect(page.locator('.tmt-ui-shell-bar .colab-shell-notices')).toHaveCount(0);
+      await (await openShellMenu(page)).getByRole('link', { name: 'Colab', exact: true }).click();
+      await expect(page.locator('.colab-route')).toBeVisible();
+      await expect(row).toBeVisible();
+      await below();
       await Promise.all([
         page.waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame() }),
         row.getByRole('button', { name: 'Reload', exact: true }).click(),

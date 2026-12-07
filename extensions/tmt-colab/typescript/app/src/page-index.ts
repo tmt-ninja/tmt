@@ -22,19 +22,22 @@ export function orderPages(pages: readonly PageSummary[]): PageSummary[] {
   );
 }
 
+// One formatter for every row: making one per page took most of a 2,000-page list's render.
+const absoluteUpdate = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZoneName: 'short',
+});
+
 export function pageUpdate(value: number | null | undefined, now: number) {
   const date = value == null ? undefined : new Date(value);
   if (!date || !Number.isFinite(date.getTime())) return { label: text.updateTimeUnknown };
   return {
     label: relativeTime(date.getTime(), now),
     dateTime: date.toISOString(),
-    absolute: new Intl.DateTimeFormat('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZoneName: 'short',
-    }).format(date),
+    absolute: absoluteUpdate.format(date),
   };
 }

@@ -85,6 +85,7 @@ import {
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumber, type QuestionEdit } from './block-ops.js';
+import { mockupStarts } from './mockup-start-queue.js';
 import {
   mockupSource,
   mockupStage,
@@ -479,7 +480,9 @@ export function StructuredPage(props: StructuredPageProps) {
       });
     };
     const resize = new ResizeObserver(schedule);
-    const mutations = new MutationObserver(schedule);
+    // A block's text or a new row places its markers before the frame paints, not a frame later.
+    // Placing writes only styles, which this observer does not watch.
+    const mutations = new MutationObserver(layout);
     resize.observe(documentBox);
     mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
     documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
@@ -491,6 +494,15 @@ export function StructuredPage(props: StructuredPageProps) {
       documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
     };
   }, []);
+  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
+  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
+  // placing them reads layout, which a render that changed nothing must not pay for.
+  const anchors = annotationKey(props.annotations);
+  useLayoutEffect(() => {
+    const documentBox = root.current;
+    const { annotations, tree } = commentInput.current;
+    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+  }, [anchors, props.tree]);
   const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
   const pointer: Pointer = {
     hovered,
@@ -1630,9 +1642,16 @@ export type MountMockup = (
   onReady?: () => void,
   /** Lay the markup out at its natural width, centred (an Auto stage, #7244). */
   fit?: boolean,
-  /** With `fit`: the narrowest width the markup fits in, each time it changes. */
+  /** While fitting: the narrowest width the markup fits in, each time it changes. */
   onFitWidth?: (width: number) => void,
-) => Promise<{ destroy(): void; setTheme(theme?: Theme): void }>;
+) => Promise<{
+  destroy(): void;
+  setTheme(theme?: Theme): void;
+  /** The stage's Auto turned on or off, in the open frame. */
+  setFit(fit: boolean): void;
+  /** New markup in the open frame; `remount` asks for a fresh frame. */
+  update(source: string): Promise<'applied' | 'remount' | 'superseded'>;
+}>;
 
 /**
  * A mockup block (#6005, #7244): DS `MockupBlock`'s frame around a sandboxed render frame per stage.
@@ -1656,6 +1675,13 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
       theme={stage.theme}
       themed={mockupThemed(block)}
       reportsFit
+      heightKey={block.id}
+      // A stored height reserves space until the stage first draws; it never sizes a drawn stage.
+      heightHint={
+        typeof block.props.height === 'number' && block.props.height > 0
+          ? block.props.height
+          : undefined
+      }
       labels={typeof block.props.toolbarLabels === 'string' ? block.props.toolbarLabels : undefined}
       unavailable={!mount || failed}
       onSettingsChange={(settings) => setSize(settings.size)}
@@ -1669,6 +1695,8 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
             fit={size === 'auto'}
             onFitWidth={fitWidth}
             onFailed={full ? undefined : () => setFailed(true)}
+            // The full-screen view is in front of the person: it starts at once.
+            eager={full}
           />
         ))}
     </MockupBlock>
@@ -1676,7 +1704,8 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
 }
 
 /** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. `fit`
- * lays the markup out at its natural width, centred (Auto). */
+ * lays the markup out at its natural width, centred (Auto). The frame starts near the viewport, a
+ * few at a time, and then stays: a new theme, size or markup goes into the open frame. */
 function MockupCanvas({
   source,
   mount,
@@ -1684,6 +1713,7 @@ function MockupCanvas({
   onFailed,
   fit,
   onFitWidth,
+  eager = false,
 }: {
   source: string;
   mount: MountMockup;
@@ -1691,54 +1721,113 @@ function MockupCanvas({
   onFailed?: () => void;
   fit: boolean;
   onFitWidth?: (width: number) => void;
+  /** Start now, outside the page's queue (the full-screen view). */
+  eager?: boolean;
 }) {
   // The stage may draw its content again (a new size, a theme): the frame follows the node it is in.
   const [node, setNode] = useState<HTMLDivElement | null>(null);
   // A design system may take a while to read: the stage says it is loading until the frame draws.
   const [ready, setReady] = useState(false);
+  // The place the queue gave this frame, released once it has drawn or failed.
+  const [started, setStarted] = useState<{ done(): void }>();
+  // A source the open frame could not take asks for a fresh one.
+  const [remounts, setRemounts] = useState(0);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const failedRef = useRef(onFailed);
   failedRef.current = onFailed;
   const fitWidthRef = useRef(onFitWidth);
   fitWidthRef.current = onFitWidth;
   const frame = useRef<Awaited<ReturnType<MountMockup>>>(undefined);
-  useEffect(() => frame.current?.setTheme(theme), [theme]);
+  // The source the open frame holds.
+  const drawn = useRef<string>(undefined);
+  // New markup goes into the open frame; only markup it cannot take draws a fresh frame.
+  const apply = (handle: Awaited<ReturnType<MountMockup>>, next: string) => {
+    drawn.current = next;
+    void handle.update(next).then((result) => {
+      if (result === 'remount' && frame.current === handle) setRemounts((count) => count + 1);
+    });
+  };
   useEffect(() => {
     if (!node) return;
+    if (eager) {
+      setStarted({ done() {} });
+      return;
+    }
+    // A place taken just before unmounting is given back even if the frame never began to draw.
+    let place: (() => void) | undefined;
+    // The stage's spot on the page comes near, not the frame inside it. Until it draws, the frame
+    // has no height and sits at the edge of the stage's clipped box: scaled down for a phone, the
+    // stage clipped it out of every intersection, so it never started (390). And a design-system
+    // stage scrolls its own content, so a scroller looked for from inside it can be the stage.
+    const spot = node.closest('[data-tmt-ds-scope]') ?? node;
+    const cancel = mockupStarts.request(spot, (done) => {
+      place = done;
+      setStarted({ done });
+    });
+    return () => {
+      cancel();
+      place?.();
+    };
+  }, [node, eager]);
+  useEffect(() => frame.current?.setTheme(theme), [theme]);
+  useEffect(() => {
+    frame.current?.setFit(fit);
+    // Out of Auto, the page lays out at the stage's width: nothing to fit.
+    if (!fit) fitWidthRef.current?.(0);
+  }, [fit]);
+  useEffect(() => {
+    if (!node || !started) return;
     const controller = new AbortController();
+    const settled = () => started.done();
     setReady(false);
-    const drawn = () => {
-      if (!controller.signal.aborted) setReady(true);
+    const draw = () => {
+      if (controller.signal.aborted) return;
+      setReady(true);
+      settled();
     };
     const fitWidth = (width: number) => {
       if (!controller.signal.aborted) fitWidthRef.current?.(width);
     };
-    // Out of Auto, the page lays out at the stage's width: nothing to fit.
-    if (!fit) fitWidthRef.current?.(0);
-    mount(node, source, controller.signal, themeRef.current, drawn, fit, fitWidth).then(
+    const opening = sourceRef.current;
+    mount(node, opening, controller.signal, themeRef.current, draw, fitRef.current, fitWidth).then(
       (handle) => {
-        if (controller.signal.aborted) handle.destroy();
-        else {
-          frame.current = handle;
-          handle.setTheme(themeRef.current);
-        }
+        if (controller.signal.aborted) return handle.destroy();
+        frame.current = handle;
+        drawn.current = opening;
+        handle.setTheme(themeRef.current);
+        handle.setFit(fitRef.current);
+        // Markup that changed while the frame opened goes in now.
+        if (sourceRef.current !== opening) apply(handle, sourceRef.current);
       },
       () => {
+        settled();
         if (!controller.signal.aborted) failedRef.current?.();
       },
     );
     return () => {
       controller.abort();
+      settled();
       frame.current?.destroy();
       frame.current = undefined;
+      drawn.current = undefined;
       node.replaceChildren();
     };
-  }, [node, mount, source, fit]);
+  }, [node, mount, started, remounts]);
+  useEffect(() => {
+    const handle = frame.current;
+    if (handle && drawn.current !== source) apply(handle, source);
+  }, [source]);
   return (
     <>
+      {/* Only a frame that has started announces its loading: a page of mockups waiting for
+          their turn off screen would otherwise hold one live status each. */}
       {!ready && (
-        <p className="tmt-block-mockup-loading" role="status">
+        <p className="tmt-block-mockup-loading" role={started ? 'status' : undefined}>
           Loading…
         </p>
       )}
@@ -2250,4 +2339,15 @@ function Content({
       // A type this editor does not draw (a newer one): its name, muted.
       return <TextBlock tone="muted">{block.type}</TextBlock>;
   }
+}
+
+/** What the comment markers are placed from: each anchor's block, thread, number, state and quote. */
+function annotationKey(
+  annotations: ReadonlyMap<string, readonly StructuredAnnotation[]> | undefined,
+) {
+  let key = '';
+  for (const [block, list] of annotations ?? [])
+    for (const { id, ordinal, open, quote } of list)
+      key += `${block} ${id} ${ordinal} ${open ? 1 : 0} ${quote ? JSON.stringify(quote) : ''}\n`;
+  return key;
 }

@@ -73,7 +73,7 @@ import { PageOperationDialog } from './page-operation-dialog.js';
 import { runPageOperations, type PageOperation } from './page-operations.js';
 import { operationStatus } from './page-operation-status.js';
 import { usePageListKeys } from './page-list-keys.js';
-import { useShownRows } from './page-list-rows.js';
+import { useListTop } from './page-list-rows.js';
 import { NewPageDialog } from './new-page-dialog.js';
 import { pageTitle } from './page-index.js';
 import {
@@ -290,7 +290,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
   const filteredPages = filterPages(scoped, filter, sort);
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
   const section = useRef<HTMLElement>(null);
-  const listEnd = useRef<HTMLParagraphElement>(null);
   const controlsBoundary = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const compactFocus = useRef<string | undefined>(undefined);
@@ -306,9 +305,15 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
     const boundary = controlsBoundary.current;
     if (!root || !boundary) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
-    const measure = () => {
-      const inset =
+    // The pill's inset is read when sizes change, not on every scroll: reading a style after the
+    // windowed rows changed forced a style recalculation per scroll step (gui-smooth).
+    let inset = 0;
+    const readInset = () => {
+      inset =
         Number.parseFloat(getComputedStyle(root).getPropertyValue('--tmt-ui-shell-pill-top')) || 0;
+    };
+    readInset();
+    const measure = () => {
       const next =
         boundary.getBoundingClientRect().bottom <= root.getBoundingClientRect().top + inset;
       const active = document.activeElement;
@@ -326,7 +331,10 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
     // An instant scroll can jump the marker from above to below a very short viewport
     // without changing its intersection ratio. The same geometry handles that jump.
     root.addEventListener('scroll', measure, { passive: true });
-    const resize = new ResizeObserver(measure);
+    const resize = new ResizeObserver(() => {
+      readInset();
+      measure();
+    });
     resize.observe(root);
     for (const node of root.querySelectorAll(
       '.colab-catalog-head, .tmt-page-list-pins, .tmt-ui-tabs-header',
@@ -339,7 +347,7 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
       root.removeEventListener('scroll', measure);
     };
   }, [view, projectKey, space.pages]);
-  const drawn = useShownRows(section, listEnd, pages.length, JSON.stringify([view, filter, sort]));
+  useListTop(section, JSON.stringify([view, filter, sort]));
   const counts = projectCounts(scoped);
   const waiting = waitingCount(scoped);
   const showNeeds = waiting > 0 || filter.needsYou;
@@ -941,7 +949,10 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
           <UiTheme theme={theme}>
             <PageListTable
               className="page-list-table"
-              rows={pages.slice(0, drawn).map((page) => {
+              // Only the rows near the viewport are drawn; the rest keep their height (gui-smooth).
+              // A row is one line; a phone card is two (measured: 43px and 68 to 75px).
+              windowed={{ estimate: 44, phoneEstimate: 74 }}
+              rows={pages.map((page) => {
                 const name = pageTitle(page);
                 const stage = pageStage(page);
                 const waiting = needsYou(page);
@@ -1174,7 +1185,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
               )}
             />
           </UiTheme>
-          <p className="page-list-end" ref={listEnd} aria-hidden="true" />
         </div>
       ) : (
         <UiTheme theme={theme}>

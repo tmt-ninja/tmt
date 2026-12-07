@@ -297,7 +297,7 @@
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/image-block\"></tmt-ui-component-docs></div>",
     "path": "components/image-block",
     "description": "A compact image collection with captions, a viewer and optional file cards.",
-    "usage": "import { ImageBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<ImageBlock images={images} layout=\"carousel\" />"
+    "usage": "import { ImageBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<ImageBlock images={images} layout=\"carousel\" />\n\n// A host's own images (a Chat attachment) open in the same viewer, inside the host's Dialog.\nimport { ImageViewer } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<Dialog open onOpenChange={(open) => !open && close()}>\n  <ImageViewer images={images} index={index} failed={new Set()} onMove={move}\n    onClose={close} onCloseAutoFocus={returnFocus} onDownload={download} />\n</Dialog>"
    },
    {
     "slug": "input",

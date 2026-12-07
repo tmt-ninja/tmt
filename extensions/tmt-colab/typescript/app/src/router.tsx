@@ -2727,7 +2727,10 @@ function OpenPage({
         fitContent: true,
         // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
         inlinePreview: true,
-        ...(fit ? { mockupFit: true, onFitWidth } : {}),
+        // The stage's Auto turns on and off in the open frame (`setFit`), so the width it fits in
+        // is always reported back.
+        mockupFit: fit === true,
+        ...(onFitWidth ? { onFitWidth } : {}),
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
@@ -2900,7 +2903,8 @@ function OpenPage({
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
   const [htmlStripFits, setHtmlStripFits] = useState(false);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
-  useEffect(() => {
+  // Measured before the first paint: the outline opens pinned or in its strip, never moving there.
+  useLayoutEffect(() => {
     const node = workspace.current;
     if (!node) return;
     const kind = embedded ? 'structured-embedded' : 'structured-shell';
@@ -2910,7 +2914,7 @@ function OpenPage({
     measure();
     return () => observer.disconnect();
   }, [embedded]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
     // The canvas does not shrink when the frame makes room for the outline.

@@ -43,8 +43,13 @@
 .tmt-data-table-row {
   align-items: start;
 }
-.tmt-data-table-body > .tmt-data-table-row + .tmt-data-table-row {
+.tmt-data-table-body > .tmt-data-table-row + .tmt-data-table-row,
+.tmt-data-table-body > .tmt-data-table-space + .tmt-data-table-row {
   border-top: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-border);
+}
+/* A windowed table's undrawn rows: their height, across every column. */
+.tmt-data-table-space {
+  grid-column: 1 / -1;
 }
 .tmt-data-table-body > .tmt-data-table-row:hover,
 .tmt-data-table-body > .tmt-data-table-row:focus-within {

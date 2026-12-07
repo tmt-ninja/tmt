@@ -279,7 +279,8 @@ export function MobileWorkTitle({
   children?: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // Before the first paint: the page below opens at its place, not after the band measures.
+  useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
     const measure = () => onSize(node.getBoundingClientRect().height);

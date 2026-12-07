@@ -55,9 +55,12 @@ test('overflow opens image six, navigates all images, and Escape restores the or
   await expect(page.locator('.attachment-thumbnail img')).toHaveCount(5);
   const more = page.getByRole('button', { name: 'Show 2 more images' });
   await more.click();
+  // The design system's image viewer, the one image blocks open in.
   const viewer = page.getByRole('dialog');
+  await expect(viewer).toHaveClass(/tmt-block-image-viewer/);
   await expect(viewer).toContainText('6 / 7');
-  await expect(viewer.getByRole('button', { name: 'Close preview' })).toBeFocused();
+  await expect(viewer.getByRole('heading', { name: 'image-6.png', exact: true })).toBeVisible();
+  expect(await viewer.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await expect(viewer.locator('img')).toHaveAttribute('alt', 'image-6.png');
   await page.keyboard.press('ArrowRight');
   await expect(viewer.locator('img')).toHaveAttribute('alt', 'image-7.png');
@@ -68,6 +71,23 @@ test('overflow opens image six, navigates all images, and Escape restores the or
   await expect(viewer).toHaveCount(0);
   await expect(more).toBeFocused();
   expect((await proof(page)).reads).toHaveLength(7);
+});
+test("the viewer's Download saves through the attachment's verified read, not the drawn image", async ({
+  page,
+}) => {
+  await mount(page, { count: 1 });
+  await expect(page.locator('.attachment-thumbnail img')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Preview image-1.png' }).click();
+  const viewer = page.locator('.tmt-block-image-viewer');
+  await expect(viewer.locator('img')).toBeVisible();
+  const before = (await proof(page)).reads.length;
+  const download = page.waitForEvent('download');
+  await viewer.getByRole('button', { name: 'Download image-1.png', exact: true }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('image-1.png');
+  // A download reads the file again through the opener; the drawn copy is never the source.
+  expect((await proof(page)).reads).toHaveLength(before + 1);
+  await expect(viewer.getByRole('link')).toHaveCount(0);
 });
 test('scope replacement drops late reads and a new reference reads again', async ({ page }) => {
   await mount(page, { count: 1, held: true });
@@ -114,9 +134,9 @@ test('binding replacement rereads under a new lifetime and closes its viewer', a
   await mount(page, { count: 1 });
   await expect(page.locator('.attachment-thumbnail img')).toHaveCount(1);
   await page.getByRole('button', { name: 'Preview image-1.png' }).click();
-  await expect(page.locator('.attachment-viewer')).toBeVisible();
+  await expect(page.locator('.tmt-block-image-viewer')).toBeVisible();
   await invoke(page, 'replaceBinding');
-  await expect(page.locator('.attachment-viewer')).toHaveCount(0);
+  await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
   await expect.poll(async () => (await proof(page)).reads.length).toBe(2);
 });
 test('a denied thumbnail reports the admitted failure and never retries just from scrolling', async ({
@@ -129,7 +149,10 @@ test('a denied thumbnail reports the admitted failure and never retries just fro
   await page.locator('.attachment-images').scrollIntoViewIfNeeded();
   expect((await proof(page)).reads).toHaveLength(1);
   await page.getByRole('button', { name: 'Preview image-1.png' }).click();
-  await expect(page.locator('.attachment-viewer').getByRole('alert')).toBeVisible();
+  // The viewer's unavailable image names why, in the attachment's own words.
+  await expect(page.locator('.tmt-block-image-viewer .tmt-block-image-failed')).toHaveText(
+    'You can no longer open this file.',
+  );
   expect((await proof(page)).reads).toHaveLength(2);
 });
 // #5955: a failed image says so once, inside its own tile, with Retry there.
@@ -222,7 +245,10 @@ test('queued trusted download selects the current message revision without a sec
   let downloads = 0;
   page.on('download', () => downloads++);
   const pending = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Download image-1.png', exact: true })
+    .click();
   await invoke(page, 'revise');
   await invoke(page, 'advanceWithoutRender');
   await invoke(page, 'finish');
@@ -245,7 +271,10 @@ for (const change of ['removeAll', 'unavailable'])
     await mount(page, { count: 1, held: true });
     await expect.poll(async () => (await proof(page)).reads.length).toBe(1);
     await page.getByRole('button', { name: 'Preview image-1.png' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Download', exact: true }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Download image-1.png', exact: true })
+      .click();
     await invoke(page, change);
     await invoke(page, 'finish');
     await expect(page.getByRole('alert')).toHaveText(

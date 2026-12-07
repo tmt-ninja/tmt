@@ -3329,6 +3329,28 @@
               scheduleScheme();
               return;
             }
+            // A block preview's Auto stage turned on or off in place (#7354 follow-up): layout only,
+            // from the parent's private port; it grants nothing. The next height report says the
+            // width the page fits in, or stops saying it.
+            if (
+              inlinePreview &&
+              v &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              Object.keys(v).length === 3 &&
+              v.type === 'colab.render.fit' &&
+              v.renderId === renderId &&
+              typeof v.fit === 'boolean'
+            ) {
+              if (v.fit === mockupFit) return;
+              mockupFit = v.fit;
+              if (mockupFit) document.documentElement.dataset.colabMockupFit = '';
+              else delete document.documentElement.dataset.colabMockupFit;
+              fitWidth = -1;
+              fitGrowths = 0;
+              scheduleHeight();
+              return;
+            }
             // The visible band of a window-scrolled frame (#6090): cosmetic, it grants nothing.
             if (
               v &&

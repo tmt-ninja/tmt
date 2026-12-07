@@ -1,6 +1,6 @@
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
-import { Fragment, useMemo, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ConversationWindow } from './components/conversation-window.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 import { text } from './strings.js';
@@ -31,6 +31,9 @@ import { conversationAsks, type ThreadBinding } from './thread-store.js';
 import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
 /** All chat history is page-visible; only this device's designated thread receives its next turn. */
+/** Chat turns mounted on open, and in each batch as the reader scrolls up. */
+export const CHAT_TURN_BATCH = 200;
+
 export function ChatPanel({
   threads,
   asks,
@@ -157,6 +160,14 @@ export function ChatPanel({
   // A stable binding can advance disclosure: attachment readers must dispose and reread then.
   const attachmentScope = discussion?.attachments?.scope?.();
   const today = new Date().toDateString();
+  // Opening mounts the newest turns; older ones mount in batches as the reader scrolls up, and stay
+  // (gui-smooth). Every turn's ID still counts, so a batch is never taken for new messages.
+  const [mounted, setMounted] = useState(CHAT_TURN_BATCH);
+  const turnCount = useMemo(
+    () => chats.reduce((sum, thread) => sum + thread.comments.filter((c) => !held(c)).length, 0),
+    [chats, held],
+  );
+  const unmounted = Math.max(0, turnCount - mounted);
   const { history, legacyDays, messageIds } = useMemo(() => {
     // Descendant attachment readers consult the binding themselves; invalidate their cached JSX.
     void attachmentScope;
@@ -207,18 +218,24 @@ export function ChatPanel({
         </p>
       );
     };
-    const history = chats.map((thread) => (
-      <section
-        key={
-          thread === own ? `own:${discussion?.deviceId}` : `${thread.ref.writer}:${thread.threadId}`
-        }
-        data-testid="chat-thread"
-        data-thread-id={thread.threadId}
-        data-writer={thread.ref.writer}
-      >
-        {thread.comments
-          .filter((comment) => !held(comment))
-          .map((comment) => (
+    // The oldest `unmounted` turns, in history order, are not drawn yet.
+    let skip = unmounted;
+    const history = chats.map((thread) => {
+      const comments = thread.comments.filter((comment) => !held(comment));
+      const drawn = comments.slice(Math.min(skip, comments.length));
+      skip = Math.max(0, skip - comments.length);
+      return (
+        <section
+          key={
+            thread === own
+              ? `own:${discussion?.deviceId}`
+              : `${thread.ref.writer}:${thread.threadId}`
+          }
+          data-testid="chat-thread"
+          data-thread-id={thread.threadId}
+          data-writer={thread.ref.writer}
+        >
+          {drawn.map((comment) => (
             <Fragment key={`${comment.ref.writer}:${comment.messageId}`}>
               {dayHeading(comment.at)}
               {saidOn?.(comment)}
@@ -236,9 +253,10 @@ export function ChatPanel({
               />
             </Fragment>
           ))}
-        {thread === own && echoTurn()}
-      </section>
-    ));
+          {thread === own && echoTurn()}
+        </section>
+      );
+    });
     if (!own && visibleEchoes.length > 0)
       history.push(
         <section key={`own:${discussion?.deviceId}`} data-testid="chat-thread">
@@ -262,6 +280,7 @@ export function ChatPanel({
     attachmentScope,
     today,
     saidOn,
+    unmounted,
   ]);
   return (
     <ConversationPresentation value="chat">
@@ -277,6 +296,7 @@ export function ChatPanel({
         actions={null}
         messageIds={messageIds}
         ownWriter={discussion?.deviceId}
+        earlier={unmounted ? () => setMounted((count) => count + CHAT_TURN_BATCH) : undefined}
         historyClassName="chat-messages"
         notice={
           <>

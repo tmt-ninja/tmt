@@ -13,7 +13,7 @@ for (const width of [1440, 390]) {
       await page.goto('/test/command-browser.html?share-copy');
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       const dialog = page.getByRole('dialog', { name: 'Review notes', exact: true });
-      const body = dialog.locator('.management-dialog-body');
+      const body = dialog.locator('.tmt-ui-dialog-body');
       const capture = (name: string) => shoot(page, dialog, `share-${name}-${width}-${theme}.png`);
       async function cancel() {
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();

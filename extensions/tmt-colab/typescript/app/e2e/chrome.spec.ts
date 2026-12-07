@@ -298,7 +298,8 @@ for (const width of [1440, 390, 320])
                     : 'blocked';
             const color = await page.evaluate((role) => {
               const probe = document.createElement('span');
-              probe.style.color = `var(--c-${role})`;
+              probe.style.color =
+                role === 'muted' ? 'var(--tmt-ui-color-secondary)' : `var(--tmt-ui-color-${role})`;
               document.body.append(probe);
               const value = getComputedStyle(probe).color;
               probe.remove();

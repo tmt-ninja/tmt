@@ -1,19 +1,6 @@
 /* Colab owns viewport placement and metric inputs; browser-ui owns presentation. */
 :root,
 .inline-block-layer {
-  --c-text: var(--tmt-ui-color-text);
-  --c-muted: var(--tmt-ui-color-secondary);
-  --c-accent: var(--tmt-ui-color-link);
-  --c-accent-soft: var(--tmt-ui-surface-selection);
-  --c-working: var(--tmt-ui-color-working);
-  --c-waiting: var(--tmt-ui-color-waiting);
-  --c-blocked: var(--tmt-ui-color-blocked);
-  --c-paper: var(--tmt-ui-surface-paper);
-  --c-sheet: var(--tmt-ui-surface-sheet);
-  --c-rule: var(--tmt-ui-surface-rule);
-  --f-display: var(--tmt-ui-font-display);
-  --f-body: var(--tmt-ui-font-body);
-  --f-mono: var(--tmt-ui-font-mono);
   /* The update notice row sits under the header and pushes content down by its height. */
   --colab-update-height: 0px;
   --colab-header-height: calc(var(--tmt-ui-header-height) + var(--colab-update-height));
@@ -122,19 +109,19 @@ body:not(:has(.tmt-ui-shell)) {
 }
 .page-attribution {
   margin: 0 0 12px;
-  font: 12px/1.4 var(--f-body);
+  font: 12px/1.4 var(--tmt-ui-font-body);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .page-attribution dt {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .page-attribution dd {
   margin: 0 0 8px;
 }
 .page-attribution-note {
-  color: var(--c-muted);
-  font: 12px/1.4 var(--f-body);
+  color: var(--tmt-ui-color-secondary);
+  font: 12px/1.4 var(--tmt-ui-font-body);
   white-space: normal;
 }
 
@@ -203,7 +190,7 @@ button.colab-work-number:focus-visible {
 }
 .colab-title-divider {
   flex: none;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .tmt-ui-heading:has(> .colab-title-divider) .tmt-ui-caption {
   max-width: 22ch;
