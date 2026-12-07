@@ -54,6 +54,8 @@ import {
   type ThreadStatusOutcome,
 } from './thread-status-presentation.js';
 
+const answerTooltipPlacement = { side: 'start' } as const;
+
 /**
  * Host-owned echoes, in send order. A landed echo stays, and its verified record stays hidden,
  * until a mark that has shown has had its hold (`busyMarkHoldMs`); then the record takes its place.
@@ -274,6 +276,7 @@ export function DiscussionComment({
   const messageMenu = menu.length > 0 && !comment.deleted && !editing && (
     <BrowserMenu
       label="Message actions"
+      triggerTooltipPlacement={answerText === undefined ? undefined : answerTooltipPlacement}
       items={menu}
       onSelect={(key) => {
         if (key === 'edit') {
@@ -379,7 +382,7 @@ export function DiscussionComment({
             <>
               {answerText !== undefined ? (
                 <div className="question-answer">
-                  <p>{answerText}</p>
+                  <MarkdownText value={answerText} />
                   {attachments && (
                     <MessageAttachments comment={comment} binding={binding?.attachments} />
                   )}
