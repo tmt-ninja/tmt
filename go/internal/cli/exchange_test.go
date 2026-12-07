@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,6 +19,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -207,6 +210,51 @@ func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
 	t.Run("Go", func(t *testing.T) { check(t, "") })
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		t.Run("native", func(t *testing.T) { check(t, native) })
+	}
+}
+
+func TestExchangeListenInterruptDuringOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		openErr error
+		code    string
+		message string
+	}{
+		{"open succeeds", nil, "INTERRUPTED", "Interrupted while listening for incoming activity."},
+		{"open fails", errors.New("fixture storage error"), "X_ERROR", "Could not complete the exchange operation."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			parent, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			deadline, _ := parent.Deadline()
+			var interrupt context.CancelFunc
+			notify := func(ctx context.Context) (context.Context, context.CancelFunc) {
+				child, cancel := context.WithCancel(ctx)
+				interrupt = cancel
+				return child, cancel
+			}
+			open := func(ctx context.Context, root home.Root) (*storage.Storage, error) {
+				if got, ok := ctx.Deadline(); !ok || !got.Equal(deadline) {
+					t.Fatalf("storage open lost the caller deadline: %v", got)
+				}
+				// Model SIGINT at the opener barrier, before storage reports its result.
+				interrupt()
+				if tc.openErr != nil {
+					return nil, tc.openErr
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return storage.Open(ctx, root)
+			}
+			inv := invocation{path: []string{"x", "listen"}, options: map[string]string{"identity": "worker"}}
+			report := (application{}).runRequestWithOpen(parent, resolvedRoot(root), inv, io.Discard, open, notify)
+			failure, ok := report.(*output.Failure)
+			if !ok || failure.Code != tc.code || failure.Message != tc.message || failure.ExitStatus() != 1 {
+				t.Fatalf("listener result = %#v, want exit 1 %s: %s", report, tc.code, tc.message)
+			}
+		})
 	}
 }
 

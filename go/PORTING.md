@@ -6045,6 +6045,12 @@ both runtimes after receiving sync was added.
       context cancellation. The row passed on native and timed out before
       SIGINT on Go in 47784903310 and 47786165675. It remains unselected;
       the other three exchange-attention selections passed on both arms.
+    - [ ] Scope startup SIGINT parity for Go `talk` and `send-now`.
+      Both install cancellation before opening storage and can map an
+      interrupted open to the command's own error
+      (`request_dispatch.go`:33–48,103–109,167–173 at 1207j).
+      Native startup answers for these two commands still need review.
+      Owner: core-codex after the CI controls.
     - Harness self-tests, binary-neutral (6): smoke:143,
       multi-server:81, publication-race:390, binding-reconciliation:123,
       tmux-trace:7 and tmux-trace:58 exercise the E2E fixture (cleanup after a

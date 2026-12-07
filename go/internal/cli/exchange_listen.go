@@ -43,6 +43,12 @@ func listenDuration(inv invocation, option string, fallback time.Duration) time.
 }
 
 func (app application) listenX(ctx context.Context, inv invocation, selected identitySelection, started time.Time) output.Report {
+	interrupted := func() *output.Failure {
+		return bindingFailure("INTERRUPTED", "Interrupted while listening for incoming activity.", 1)
+	}
+	if ctx.Err() != nil {
+		return interrupted()
+	}
 	identity, _, failure := app.requestIdentities(ctx, selected, nil)
 	if failure != nil {
 		return failure
@@ -65,9 +71,6 @@ func (app application) listenX(ctx context.Context, inv invocation, selected ide
 	}
 	timing := listenTiming{
 		timeout: listenDuration(inv, "timeout", 15*time.Minute), debounce: listenDuration(inv, "debounce", 10*time.Second),
-	}
-	interrupted := func() *output.Failure {
-		return bindingFailure("INTERRUPTED", "Interrupted while listening for incoming activity.", 1)
 	}
 	for {
 		if ctx.Err() != nil {

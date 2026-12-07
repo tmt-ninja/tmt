@@ -18,8 +18,20 @@ type wallClock struct{}
 
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
-func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) (report output.Report) {
+func (app application) runRequest(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer) output.Report {
+	return app.runRequestWithOpen(ctx, source, inv, stderr, storage.Open, listenInterruptContext)
+}
+
+func listenInterruptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt)
+}
+
+func (app application) runRequestWithOpen(ctx context.Context, source commandRoot, inv invocation, stderr io.Writer,
+	open func(context.Context, home.Root) (*storage.Storage, error),
+	listenInterrupt func(context.Context) (context.Context, context.CancelFunc),
+) (report output.Report) {
 	app.requestDiagnostics = stderr
+	callerContext := ctx
 	var root home.Root
 	var selected identitySelection
 	var body string
@@ -68,7 +80,7 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 			case "listen":
 				listenStarted = time.Now()
 				var stop context.CancelFunc
-				ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+				ctx, stop = listenInterrupt(ctx)
 				defer stop()
 			}
 		}
@@ -101,7 +113,12 @@ func (app application) runRequest(ctx context.Context, source commandRoot, inv i
 	}
 
 	if app.requests == nil {
-		store, err := storage.Open(ctx, root)
+		openContext := ctx
+		if !listenStarted.IsZero() {
+			// Native latches SIGINT without cancelling the listener's storage open.
+			openContext = callerContext
+		}
+		store, err := open(openContext, root)
 		if err != nil {
 			if flow {
 				return exchangeFlowFailure(err)
