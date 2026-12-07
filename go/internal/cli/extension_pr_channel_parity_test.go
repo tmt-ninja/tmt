@@ -161,16 +161,12 @@ func TestExtensionPRChannelRefusalWithoutCredentials(t *testing.T) {
 				t.Errorf("the refused upgrade changed its prefix: %q, want %q", changed, want)
 			}
 
-			// Go refuses before any network use. Native's order is recorded,
-			// not required: its final document above is what is asserted.
-			if count := connections.Load(); !arm.native && count != 0 {
-				t.Errorf("Go opened %d connections before refusing", count)
-			} else if arm.native {
-				t.Logf("native opened %d connections before refusing without a token", count)
-				if count != 0 {
-					// Shown in a job that runs without -v.
-					fmt.Fprintf(os.Stdout, "EXTENSION_PR_CHANNEL native opened %d connections before the missing-authentication refusal\n", count)
-				}
+			// Neither arm uses the network before refusing: Go by refusing the
+			// channel, native because it builds its authenticated client, and
+			// finds no token, before its first request (observed in run
+			// 47833373260, then asserted here).
+			if count := connections.Load(); count != 0 {
+				t.Errorf("%s opened %d connections before refusing", arm.name, count)
 			}
 		})
 	}

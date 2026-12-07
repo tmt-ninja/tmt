@@ -4249,8 +4249,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     channel required.", `extension_install_entry.go`). Neither installs
     anything; the code and the text differ.
     `TestExtensionPRChannelRefusalWithoutCredentials` pins the tokenless half
-    on both arms, each arm's code, text and exit status, with the prefix
-    unchanged; the half with a token needs GitHub and is not paired.
+    on both arms: each arm's code, text and exit status, and no connection
+    opened by either before it refuses (observed on the native arm in run
+    47833373260, not only read). A refused install creates no prefix on
+    either arm. A refused upgrade leaves Go's prefix untouched; native has
+    inspected the installation by then and leaves its `install.lock`
+    behind, nothing else. The half with a token needs GitHub and is not
+    paired.
   - Divergence for the final gap review (Ben decides), on an input that
     cannot occur with any released native: a hand-made extension receipt
     with PR provenance. Native reads it (`receipt.rs:275-296`,
