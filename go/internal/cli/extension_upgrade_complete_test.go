@@ -749,15 +749,13 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 			}
 			before := snapshotInstallFixture(t, world)
 			var acquiring sync.Mutex
-			var started sync.WaitGroup
-			started.Add(2)
+			started := newDownloadBarrier(t, 2)
 			app := application{extensionAcquire: func(ctx context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 				observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 				if tc.name == "interrupted in acquisition" {
 					// Each download runs on its own goroutine: hold both until
 					// both have started, so the interrupt finds exactly two.
-					started.Done()
-					started.Wait()
+					started.arrive()
 				}
 				acquiring.Lock()
 				defer acquiring.Unlock()
@@ -1119,8 +1117,7 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 			defer input.Close()
 			var acquired []string
 			var acquiring sync.Mutex
-			var started sync.WaitGroup
-			started.Add(2)
+			started := newDownloadBarrier(t, 2)
 			ctx, interrupt := context.WithCancel(t.Context())
 			defer interrupt()
 			app := application{hookFlusherExecutable: launcher, stdin: input,
@@ -1132,8 +1129,7 @@ func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
 					// row Selected before the first Downloaded), so both downloads
 					// have started before either product is activated. The fake
 					// holds both until both started, then checks nothing changed.
-					started.Done()
-					started.Wait()
+					started.arrive()
 					acquiring.Lock()
 					defer acquiring.Unlock()
 					acquired = append(acquired, product)
@@ -1256,5 +1252,36 @@ func TestCompleteExtensionWorkerPlanReadFallback(t *testing.T) {
 		} else if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), tc.wantCode) {
 			t.Fatalf("apply = %s %s (status %d)", &stdout, &stderr, status)
 		}
+	}
+}
+
+// downloadBarrier holds concurrent fake downloads until all of them have
+// started. A regression that starts fewer fails the test with their number
+// instead of blocking until the package timeout.
+type downloadBarrier struct {
+	t       *testing.T
+	mu      sync.Mutex
+	want    int
+	arrived int
+	all     chan struct{}
+}
+
+func newDownloadBarrier(t *testing.T, want int) *downloadBarrier {
+	return &downloadBarrier{t: t, want: want, all: make(chan struct{})}
+}
+
+func (b *downloadBarrier) arrive() {
+	b.mu.Lock()
+	b.arrived++
+	if b.arrived == b.want {
+		close(b.all)
+	}
+	b.mu.Unlock()
+	select {
+	case <-b.all:
+	case <-time.After(30 * time.Second):
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.t.Errorf("only %d of %d downloads started", b.arrived, b.want)
 	}
 }
