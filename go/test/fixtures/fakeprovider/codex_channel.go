@@ -57,6 +57,11 @@ func runCodexChannel(dir, executable string) error {
 	if !privateReplyExecutable(executable) || !slices.Contains(os.Args, "--remote") || os.Getenv("TMT_CODEX_ENDPOINT_TOKEN") == "" {
 		return errors.New("fresh channel foreground expected")
 	}
+	// The channel foreground itself (never a probe or the app-server) exits
+	// at once, before its launch is admitted (exited-before-admission pair).
+	if os.Getenv("TMT_GO_CODEX_FOREGROUND_EXIT") == "1" {
+		os.Exit(0)
+	}
 	fmt.Println(composer)
 	fmt.Println("← for agents · ? for shortcuts")
 	if err := os.WriteFile(filepath.Join(dir, "foreground"), []byte("started"), 0600); err != nil {

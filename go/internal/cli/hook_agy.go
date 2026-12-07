@@ -94,7 +94,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if managedStop {
 				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
 			} else {
-				recordAgyPromptNote(ctx, root, *launch, true)
+				recordAgyMainEventNote(ctx, root, *launch, true)
 			}
 		}
 		return hookReport{}
@@ -116,7 +116,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
 	target, identity, err := readAgyHookTarget(ctx, store, endpoint)
 	if err != nil {
-		return hookReport{}
+		return app.agyCallerReadFailure(ctx, root, body, launch, isPrompt, err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
@@ -137,7 +137,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if managedStop {
 				app.recordAgyStopNote(ctx, root, *launch, stop.Named, "unbound_session")
 			} else {
-				recordAgyPromptNote(ctx, root, *launch, true)
+				recordAgyMainEventNote(ctx, root, *launch, true)
 			}
 		}
 		return hookReport{}
@@ -306,7 +306,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isPrompt {
 		if managedAgySessionMismatch(binding.Session, owner, incarnation, prompt.Session) {
-			recordAgyPromptNote(ctx, root, *launch, false)
+			recordAgyMainEventNote(ctx, root, *launch, false)
 			return hookReport{}
 		}
 		if owner != nil && binding.Session.ProviderSessionID == nil {
@@ -332,9 +332,13 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 				return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, evidence, prompt)
 			}
 		}
-		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
+		return publishAgyPrompt(ctx, root, store, *target, probe, launch, incarnation, prompt)
 	}
 	if isTool {
+		if tool.Form != nil && managedAgySessionMismatch(binding.Session, owner, incarnation, tool.Session) {
+			recordAgyMainEventNote(ctx, root, *launch, false)
+			return hookReport{}
+		}
 		recordAgyToolActivity(ctx, store, *target, owner, incarnation, tool)
 		return hookReport{}
 	}
@@ -951,8 +955,8 @@ func agyBindingRole(body []byte) bool {
 }
 
 // Native observe_main_event and observe_bound_main_event_with note Unbound or
-// NotCurrent directly. Prompt diagnostics use the ordinary hook wait.
-func recordAgyPromptNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
+// NotCurrent directly. Main-event diagnostics use the ordinary hook wait.
+func recordAgyMainEventNote(ctx context.Context, root home.Root, launch hookCoordinates, unbound bool) {
 	if !proveHookLearningOwner(ctx, launch.Owner) {
 		return
 	}
@@ -968,6 +972,29 @@ func recordAgyPromptNote(ctx context.Context, root home.Root, launch hookCoordin
 	_, _ = record(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, core.DriverAgy)
+}
+
+// Native observe_main_event notes a caller storage failure and returns Err.
+// The note is best effort and needs the same live callback owner as an
+// unbound prompt. A failed read never supplies admission authority.
+func (app application) agyCallerReadFailure(ctx context.Context, root home.Root, body []byte,
+	launch *hookCoordinates, isPrompt bool, err error,
+) output.Report {
+	if launch == nil || !isPrompt {
+		return hookReport{}
+	}
+	refusal := digestCallerStorageRefusal(ctx, err)
+	if proveAgyCallbackOwner(ctx, launch.Owner) {
+		writer, err := openExistingHookStore(ctx, root)
+		if err == nil && writer != nil {
+			defer writer.Close()
+			_, _ = writer.RecordHookNote(ctx, core.HookCaptureLaunch{
+				IdentityID: launch.IdentityID, BindingID: launch.BindingID,
+				OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
+			}, core.DriverAgy, "digest_stop:"+string(refusal))
+		}
+	}
+	return app.hookFailed("agy", body, refusal == "launch:deadline")
 }
 
 func recordAgyPromptWorkerFailure(ctx context.Context, root home.Root, binding core.Binding, owner core.ProcessIncarnation) {
@@ -1168,27 +1195,30 @@ func encodeAgyContext(kind string, value any, text string) string {
 }
 
 func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
+	probe core.EndpointProbe, launch *hookCoordinates, runtime core.ProcessIncarnation, event agy.PreInvocation,
 ) hookReport {
 	binding := target.Binding
 	state := binding.Session
+	var owner *core.ProcessIncarnation
+	if launch != nil {
+		owner = &launch.Owner
+	}
 	// An owner-scoped prompt needs its exact owner; an unscoped one is
 	// admitted with a retained owner, as native (CLI-29g).
 	if state.RuntimeState != "running" || owner != nil && !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}
-	var displayed *core.RuntimeDisplay
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		displayed, err = tx.Bindings().ReadRuntimeDisplay(binding.IdentityID)
-		return err
-	})
-	if err != nil || displayed == nil || displayed.Driver != "agy" || displayed.Mode != "default" || displayed.Session != event.Session {
+	snapshot, remembered, err := storage.ReadAgyPromptContext(ctx, root, binding.EndpointKey(), hookNowMs())
+	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}
-	snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), hookNowMs())
-	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
+	// Native observe_bound_main_event_with refuses mismatched remembered
+	// harnesses and sessions before rendering or admitting activity.
+	if remembered == nil || remembered.Driver != core.DriverAgy || remembered.ProviderSession != event.Session {
+		if launch != nil && event.Invocation > 1 {
+			recordAgyMainEventNote(ctx, root, *launch, false)
+		}
 		return hookReport{}
 	}
 	if current, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); current != core.BindingActive {

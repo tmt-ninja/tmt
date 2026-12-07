@@ -344,6 +344,48 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 	}
 }
 
+// Native workspace_restore_command/builtin.rs
+// members_not_reached_in_time_are_reported_with_their_retry_never_dropped: one
+// start that uses up the restore's time leaves the later members reported as
+// needing you, each with its own retry, and starts none of them.
+func TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry(t *testing.T) {
+	var snapshot BuiltinSnapshot
+	for _, id := range []string{"a", "b", "c"} {
+		cwd := "/work/" + id
+		snapshot.Members = append(snapshot.Members, BuiltinMember{Cwd: &cwd,
+			Identity: SnapshotIdentity{ID: id, Name: id}})
+	}
+	choice := BuiltinRestoreChoice{document: BuiltinDocument{snapshot: snapshot}}
+	// MINIMUM_START plus 200 ms, as native: enough for exactly one start.
+	deadline := time.Now().Add(time.Second + 200*time.Millisecond)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	var started []string
+	check := func(_ context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
+		return BuiltinMemberPreview{Name: member.Identity.ID, Action: "resumable"}, nil
+	}
+	start := func(startCtx context.Context, id core.IdentityID, _ string, fresh bool) BuiltinRestoreStart {
+		if until, ok := startCtx.Deadline(); !fresh || !ok || until.After(deadline) {
+			t.Fatalf("start(%q, fresh=%v) until %v, restore deadline %v", id, fresh, until, deadline)
+		}
+		started = append(started, string(id))
+		// The first start uses up the rest of the budget.
+		time.Sleep(time.Until(deadline))
+		return BuiltinRestoreStart{}
+	}
+	rows := choice.restoreBuiltin(ctx, true, check, start, nil)
+	if !slices.Equal(started, []string{"a"}) || len(rows) != 3 ||
+		rows[0].Status != "started" || rows[0].Reason != "fresh" {
+		t.Fatalf("started=%v rows=%+v", started, rows)
+	}
+	for _, row := range rows[1:] {
+		want := "cd '/work/" + row.Name + "' && " + flavor.Binary + " resume --host pty --new -- " + row.Name
+		if row.Status != "needs_you" || row.Reason != "budget" || row.Retry == nil || *row.Retry != want {
+			t.Fatalf("row = %+v, want needs_you/budget with retry %q", row, want)
+		}
+	}
+}
+
 func TestWorkspaceBuiltinRestorePinsAcceptanceAndReport(t *testing.T) {
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}

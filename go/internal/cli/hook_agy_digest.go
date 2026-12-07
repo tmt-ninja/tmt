@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -124,23 +125,44 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	if err != nil {
 		return err
 	}
-	// A built-in caller has its own verified member socket. Keep it off
-	// the tmux path, including when a PTY locator is only partially set.
+	// A built-in or approved external caller can be proved without tmux.
+	// Nested external locators need both observations, with no retry on failure.
 	ptyCaller := app.hasAgyDigestPTYLocator()
-	if !ptyCaller {
+	var approvals host.ExternalApprovals
+	var external, tmuxSocket, tmuxPane string
+	if !ptyCaller && app.caller.lookup != nil {
+		approvals = host.ReadExternalApprovals(root)
+		var unambiguous bool
+		external, unambiguous = approvals.HookCallerName(app.caller.lookup)
+		if !unambiguous {
+			return nil
+		}
+		if external != "" {
+			tmuxSocket, _ = app.caller.lookup("TMUX")
+			tmuxPane, _ = app.caller.lookup("TMUX_PANE")
+			app.caller.ancestry = runner
+		}
+	}
+	if !ptyCaller && (external == "" || tmuxSocket != "" || tmuxPane != "") {
 		if app.tmux == nil {
 			return nil
 		}
 		client, err := app.tmux()
 		if err != nil {
+			if external != "" {
+				return nil
+			}
 			return err
 		}
 		client.Process = runner
 		app.caller.probe = client.ProbeBinding
+		if external != "" {
+			app.caller.discover = client.DiscoverCaller
+		}
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
 	if err != nil {
-		if ptyCaller {
+		if ptyCaller || external != "" {
 			return nil // Native BeforeDigest treats unavailable capture context as quiet.
 		}
 		return digestWorkerStageFailure("open", err)
@@ -156,6 +178,13 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 		if err != nil {
 			return nil
 		}
+		capture, _ = proveAgyDigestLaunch(ctx, store, endpoint, probe, stop.Session, nil, nil, false, runner)
+	} else if external != "" {
+		claim, _, probe, failure := app.observeExternalHookCaller(ctx, root, approvals, external, tmuxSocket, tmuxPane)
+		if failure != nil {
+			return nil
+		}
+		endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 		capture, _ = proveAgyDigestLaunch(ctx, store, endpoint, probe, stop.Session, nil, nil, false, runner)
 	} else {
 		capture, _ = app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
@@ -533,6 +562,11 @@ func prepareAgyStopCapture(ctx context.Context, store ports.CaptureStore, eviden
 	final := stop.Final
 	if stop.Interrupted {
 		final = nil
+	}
+	// Native BeforeDigest has no learning scope. The external capture uses
+	// the unscoped Stop route; Expected still fences the exact retained owner.
+	if binding.Server.Host != "" && binding.Server.Host != "pty" && binding.Server.Host != "tmux" {
+		owner = core.ProcessIncarnation{}
 	}
 	return store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
 		Expected: binding, Owner: owner, Runtime: evidence.runtime, Driver: "agy", ProviderSession: stop.Session,
