@@ -54,7 +54,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - name: check
         if: runner.os == 'Linux'
         run: |
@@ -90,6 +90,8 @@ jobs:
         env:
           TAGS: ''
         run: |
+          start=$(date +%s)
+          trap 'echo "test (workspace budget): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
           env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
@@ -115,6 +117,8 @@ jobs:
         # completion of the nativecompat script in a private home.
         if: runner.os == 'Linux'
         run: |
+          start=$(date +%s)
+          trap 'echo "fixture and test (fish completion): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           sudo apt-get install -y fish >/dev/null
           w=$(mktemp -d)
           go build -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$w/bin/tmt" ./cmd/tmt-go
@@ -139,13 +143,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       # Fixture builds of cmd/tmt-go run without -race under this job's env;
       # -race test compiles never fill that cache, so warm it once here.
       - name: warm fixture build cache
-        run: go build ./... && go build -tags nativecompat ./...
+        run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (race job): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          go build ./... && go build -tags nativecompat ./...
       - name: race
         run: |
           start=$(date +%s)
@@ -157,6 +164,8 @@ jobs:
         env:
           TAGS: ''
         run: |
+          start=$(date +%s)
+          trap 'echo "test (race workspace budget): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
           env -u TMUX -u TMUX_PANE go test -race -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
@@ -175,7 +184,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
       - name: native oracle
@@ -219,6 +228,8 @@ jobs:
         env:
           TAGS: -tags nativecompat
         run: |
+          start=$(date +%s)
+          trap 'echo "test (native workspace budget pairs): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
           # Same version stamp as the parallel pairs step (native workspace version).
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
@@ -242,9 +253,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - name: cross-build
         run: |
+          start=$(date +%s)
+          trap 'echo "compile (dist): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           version="0.0.0-go.${GITHUB_RUN_NUMBER}+${GITHUB_SHA::10}"
           mkdir -p dist
           # Two flavors per target: isolated tmt-go, and the native-compatible
@@ -287,10 +300,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - *parity-workspace-version
       - name: Build the replacement CLI
         run: |
+          start=$(date +%s)
+          trap 'echo "compile (Go CLI and storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
           go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt-go
           test "$("$RUNNER_TEMP/tmt-go-parity/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
@@ -300,11 +315,15 @@ jobs:
       - name: Build the existing native E2E image
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "compile and fixture (native E2E image): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker build --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
       - name: Give the Go arm the native Ops companion
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "fixture (Ops companion): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Ops is a Rust extension that calls Core through the CLI and API. The E2E
           # Ops suites look for tmt-ops beside the selected CLI, so the Go arm gets
           # the same companion binary the native arm uses.
@@ -317,6 +336,8 @@ jobs:
         working-directory: .
         shell: bash
         run: |
+          start=$(date +%s)
+          trap 'echo "compile and test (mixed SQLite): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
           peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
@@ -391,6 +412,8 @@ jobs:
       - name: Build the native storage probe
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (native storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
           docker run --rm --network none \
             --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin" \
@@ -401,6 +424,8 @@ jobs:
       - name: Build native extension and Herdr fixtures
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (native extensions and Herdr): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
@@ -436,6 +461,8 @@ jobs:
       - name: Build the synthetic alpha CLI in the native test image
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (synthetic alpha CLI): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
@@ -466,6 +493,8 @@ jobs:
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "test (TypeScript both arms): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           python3 - <<'PY'
           import json
           import os
@@ -1430,7 +1459,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          cache: false
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/apt-install
         with:
@@ -1444,7 +1473,10 @@ jobs:
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - name: Build the app before embedding it
         working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+        run: |
+          start=$(date +%s)
+          trap 'echo "compile (Colab app): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          pnpm --filter @tmt/colab-app --fail-if-no-match build
       - name: Install pinned Rust toolchain
         working-directory: .
         run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
@@ -1457,12 +1489,16 @@ jobs:
       - name: Build the native executables and provider fixture
         working-directory: .
         run: |
+          start=$(date +%s)
+          trap 'echo "compile and fixture (Colab native arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
       - *parity-workspace-version
       - name: Assemble the Go arm beside the same native companions
         shell: bash
         run: |
+          start=$(date +%s)
+          trap 'echo "compile and fixture (Colab Go arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           native="$GITHUB_WORKSPACE/rust/target/debug"
           arm="$RUNNER_TEMP/colab-parity/go-bin"
@@ -1476,6 +1512,8 @@ jobs:
         working-directory: typescript
         shell: bash
         run: |
+          start=$(date +%s)
+          trap 'echo "test (Colab both arms): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Actions runs bash with -e: a failing arm must not end the step before
           # its evidence lines and the other arm run, so the arm's status is captured.
           set -uo pipefail
