@@ -7411,6 +7411,14 @@ both runtimes after receiving sync was added.
     holds both on temporary directories. OPEN proof: no hosted row races an
     uninstall with a setup; the uninstall rows are hosted and none holds
     the lock.
+  - OPEN, by reading (go-2's review): native maps EVERY error of the flock,
+    not only contention, to the same sentence with that errno as nix
+    prints it ("EINTR: Interrupted system call"). Go returns such an error
+    bare at the setup, setup-record and install locks and in
+    `removeSetupLock`, and the skill lock prints it through
+    `sys.IOErrorText`, which is Rust's io::Error form, not nix's. Not
+    ported: no row can force an flock error other than contention, and
+    nix's text needs its errno name table.
   - LABEL, Go only, for the final gap review: a lock that is not a regular
     file says "Publication lock is not a regular file owned by the current
     user." for `.tmt-setup.lock` and `install.lock`, where native says
