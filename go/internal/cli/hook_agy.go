@@ -1114,15 +1114,17 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 	if event.Form != nil {
 		kind = ports.AgyApprovalPrompt
 	}
-	var waitingSince *uint64
+	var outcome ports.AgyToolActivityOutcome
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
-		outcome, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+		var err error
+		outcome, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 			Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Kind: kind,
 			Model: event.Model, ObservedAtMs: hookNowMs(),
 		})
-		waitingSince = outcome.WaitingSinceMs
 		return err
 	})
+	noteAgyToolActivity(ctx, target.Binding.Server, outcome, err)
+	waitingSince := outcome.WaitingSinceMs
 	forms, canRecord := store.(ports.ProviderFormStore)
 	if err != nil || waitingSince == nil || event.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
 		return
@@ -1134,6 +1136,21 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 		BindingID: binding.ID, IdentityID: binding.IdentityID, Session: event.Session,
 		Form: *event.Form, ToolUseID: event.ToolUseID, WaitingSinceMs: *waitingSince, OpenedAtMs: hookNowMs(),
 	})
+}
+
+// noteAgyToolActivity is the end of native observe_bound_main_event_with for
+// a tool event (provider_hook_command.rs:2606-2663, 2755-2758, 2934-2936): an
+// admitted event names the binding's server whether or not it changed
+// anything; one that is not for the current session names none and is not a
+// failure; a write that did not commit is the hook's Err (worker exit 1, no
+// output).
+func noteAgyToolActivity(ctx context.Context, server core.ServerEvidence, outcome ports.AgyToolActivityOutcome, err error) {
+	switch {
+	case err != nil:
+		noteHookFailure(ctx)
+	case outcome.Admitted:
+		noteHookWorkspace(ctx, server)
+	}
 }
 
 func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {

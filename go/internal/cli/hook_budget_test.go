@@ -240,3 +240,36 @@ func TestUnboundCallerFailureOutputMatchesNative(t *testing.T) {
 		})
 	}
 }
+
+// Native observe_bound_main_event_with for an Agy tool event
+// (provider_hook_command.rs:2606-2663, 2755-2758, 2934-2936): admitted names
+// the server, not-current names none without failing, and a write that did not
+// commit is the hook's Err.
+func TestAgyToolActivityNamesItsServerOnlyWhenAdmittedLikeNative(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", ID: "server-1", Socket: "/private/socket", PID: 7, StartTime: "start"}
+	waiting := uint64(13_000)
+	for _, test := range []struct {
+		name    string
+		outcome ports.AgyToolActivityOutcome
+		err     error
+		named   bool
+		failed  bool
+	}{
+		{name: "committed without a waiting period", outcome: ports.AgyToolActivityOutcome{Admitted: true}, named: true},
+		{name: "committed or repeated approval prompt", outcome: ports.AgyToolActivityOutcome{Admitted: true, WaitingSinceMs: &waiting}, named: true},
+		{name: "not for the current session"},
+		{name: "write did not commit", err: errors.New("preferences changed during activity"), failed: true},
+		{name: "commit window closed", err: errHookCommitBudget, failed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, state := withHookBudget(t.Context())
+			noteAgyToolActivity(ctx, server, test.outcome, test.err)
+			if named := state.workspace != nil; named != test.named || state.failed != test.failed {
+				t.Fatalf("workspace named %t, failed %t; want %t, %t", named, state.failed, test.named, test.failed)
+			}
+			if test.named && *state.workspace != server {
+				t.Fatalf("workspace = %+v, want %+v", *state.workspace, server)
+			}
+		})
+	}
+}
