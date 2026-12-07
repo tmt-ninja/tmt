@@ -7094,6 +7094,28 @@ both runtimes after receiving sync was added.
   verifier. The paired probes compare resolved paths on both sides so macOS
   /var and /private/var aliases denote the same directory. The separate
   multi-directory layout fixture checks cwd selection.
+- [ ] JSON written from Go maps outside the CLI that a person or a script
+  can read (go-4). Read against native; three differed in member order and
+  are now structs in native's field order, each in its own package:
+  `tmt api` forms.answer (formId, delivered; `api/forms.rs` :177), `tmt
+  api` skills.remove (owner, removed, kept; `api/skills.rs` :128-132), and
+  `jobcalendar.Schedule`'s JSON (kind, zone, then the kind's members;
+  `orchestration/jobs.rs` `JobScheduleDocument` :14-30). Units:
+  `TestOpsResultsFollowNativeMemberOrder`,
+  `TestScheduleDocumentFollowsNativeMemberOrderAndOldFormParses` (the form
+  written before, members sorted, still parses to the same schedule).
+  Equal by reading: skills publish, terminal relaunch, retired usage, kept
+  reply removal, the kept replies page and its cursor
+  (`storage/requests/kept.rs` :126-147), the digest flush answer
+  (`api/digest.rs` :372-394).
+  Open: the stored job schedule text is written by
+  `storage/orchestration_job_write.go` `encodeJobWriteSchedule` from a map,
+  so a job Go stores has its schedule members sorted where native stores
+  kind, zone, …; both sides parse either. Storage is go-1's: not changed.
+  Unread, wires and stored state only a program reads: the api request
+  wire, exthooks collector, runtime usage state, resume state, the Codex
+  hook and model cache, skills inventory, the tmux publication option, the
+  TUI key help, and all of mcp and adapters/channel.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
