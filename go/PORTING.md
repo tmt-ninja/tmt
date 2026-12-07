@@ -1671,7 +1671,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   edited; each answer is an exact document with its hint, equal on both
   arms, and the prefix is unchanged after every answer.
   The default prefix has one owner, `install.DefaultInstallPrefix`, used by
-  the CLI and by `extensions.uses`, and its home is `invoke.HomeDir`: Rust's
+  every extension command (`extension ls` and its non-default test
+  included) and by `extensions.uses`, and its home is `invoke.HomeDir`: Rust's
   `std::env::home_dir` on Unix, which takes an EMPTY `HOME` as unset and
   reads the account's home (`library/std/src/sys/paths/unix.rs` at 1.97.0).
   Go took a present but empty `HOME` as the home, so an extension command
