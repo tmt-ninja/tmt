@@ -186,8 +186,10 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		if err == nil && text != "" {
 			probe, details = parseScopedBindingRows(text, recorded.Socket, scope, withPanes)
 			if probe.State != core.EndpointProbeLive {
-				if sentence := scopedBindingRejection(text, scope); observe && !withPanes && sentence != "" {
-					return core.EndpointProbe{}, details, &EvidenceError{sentence}
+				if observe && !withPanes {
+					if sentence := scopedBindingRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
 				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
@@ -199,15 +201,19 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		if err == nil {
 			row, valid := decodeRow(strings.TrimSuffix(text, "\n"), 4)
 			if !valid || !utf8.ValidString(text) {
-				if sentence := serverRowRejection(text); observe && sentence != "" {
-					return core.EndpointProbe{}, details, &EvidenceError{sentence}
+				if observe {
+					if sentence := serverRowRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
 				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
 			server, valid := parseBindingServer(row, recorded.Socket)
 			if !valid {
-				if sentence := serverRowRejection(text); observe && sentence != "" {
-					return core.EndpointProbe{}, details, &EvidenceError{sentence}
+				if observe {
+					if sentence := serverRowRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
 				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
@@ -457,34 +463,46 @@ const (
 )
 
 // scopedBindingRejection names, in native's order, why the rows of a scoped
-// listing that parseScopedBindingProbe refused are not evidence: the server
-// fields of the first row and their agreement on every row first, then each
-// row's shape, its pane, and a linked appearance that disagrees. It answers
-// "" for a refusal native's parser does not make: a row of another socket
-// or outside the scope (native compares those after parsing), or bytes
-// that are not UTF-8.
-func scopedBindingRejection(text string, scope map[string]bool) string {
+// listing that parseScopedBindingProbe refused are not evidence to native
+// either: the server fields of the first row and their agreement on every
+// row first, then each row's shape, its pane, and a linked appearance that
+// disagrees. It judges the decoded fields by what native accepts, not by
+// Go's own admission, and answers "" where native's parser would take the
+// rows: a server start that is not a number, a row of another socket or
+// outside the scope (native compares those after parsing), more fields
+// than the format has, an escape Go's format does not write, or bytes that
+// are not UTF-8. Admission itself is unchanged.
+func scopedBindingRejection(text string) string {
 	if !utf8.ValidString(text) {
 		return ""
 	}
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	first := strings.Split(lines[0], "\t")
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		fields, valid := decodeRow(line, strings.Count(line, "\t")+1)
+		if !valid {
+			return ""
+		}
+		rows = append(rows, fields)
+	}
+	first := rows[0]
 	if len(first) < 4 {
 		return evidenceServerEmpty
 	}
 	if sentence := serverFieldsRejection(first[:4]); sentence != "" {
 		return sentence
 	}
-	for _, line := range lines {
-		if fields := strings.Split(line, "\t"); len(fields) < 4 || !slices.Equal(fields[:4], first[:4]) {
+	for _, row := range rows {
+		if len(row) < 4 || !slices.Equal(row[:4], first[:4]) {
 			return evidenceInconsistentServer
 		}
 	}
-	seen := make(map[string][]string, len(scope))
-	for _, line := range lines {
-		row, valid := decodeRow(line, 7)
-		if !valid {
+	seen := make(map[string][]string, len(rows))
+	for _, row := range rows {
+		if len(row) < 7 {
 			return evidenceInconsistentServer
+		}
+		if len(row) > 7 {
+			return ""
 		}
 		pid, err := strconv.ParseUint(row[5], 10, 31)
 		if !validPane(row[4]) || !decimal(row[5]) || err != nil || pid == 0 {
@@ -499,31 +517,31 @@ func scopedBindingRejection(text string, scope map[string]bool) string {
 }
 
 // serverRowRejection is the same for the server row read when the scoped
-// listing was empty (native server_evidence -> parse_server).
+// listing was empty (native server_evidence -> parse_server, which reads
+// the first four fields and takes a row that has more).
 func serverRowRejection(text string) string {
 	if !utf8.ValidString(text) {
 		return ""
 	}
-	fields := strings.Split(strings.TrimSuffix(text, "\n"), "\t")
+	line := strings.TrimSuffix(text, "\n")
+	fields, valid := decodeRow(line, strings.Count(line, "\t")+1)
+	if !valid {
+		return ""
+	}
 	if len(fields) < 4 {
 		return evidenceServerEmpty
 	}
-	if sentence := serverFieldsRejection(fields[:4]); sentence != "" {
-		return sentence
-	}
-	if _, valid := decodeRow(strings.TrimSuffix(text, "\n"), 4); !valid {
-		return evidenceInconsistentServer
-	}
-	return ""
+	return serverFieldsRejection(fields[:4])
 }
 
-// serverFieldsRejection is native server (:71-97) on the four server
-// fields: the socket, the server id, its PID and its start time.
+// serverFieldsRejection is native server (tmux/evidence.rs :71-97) on the
+// four server fields, the socket, the server id, its PID and its start
+// time: a valid id and a positive PID, a socket and a start that are not
+// empty. Native takes any start text; a start Go's own parser refuses for
+// not being a number is therefore no native sentence.
 func serverFieldsRejection(fields []string) string {
-	pid, pidErr := strconv.ParseUint(fields[2], 10, 31)
-	start, startErr := strconv.ParseUint(fields[3], 10, 64)
-	if fields[0] == "" || !serverID(fields[1]) || !decimal(fields[2]) || pidErr != nil || pid == 0 ||
-		!decimal(fields[3]) || startErr != nil || start == 0 {
+	pid, err := strconv.ParseUint(fields[2], 10, 31)
+	if fields[0] == "" || !serverID(fields[1]) || !decimal(fields[2]) || err != nil || pid == 0 || fields[3] == "" {
 		return evidenceInconsistentServer
 	}
 	return ""

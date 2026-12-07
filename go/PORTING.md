@@ -2141,7 +2141,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   refusals of Go's parser that native's does not make keep Go's fixed
   sentence in `check` and are no error in talk's resolution: a row of
   another socket or outside the scope (native compares after parsing),
-  bytes that are not UTF-8, and Go's own row escapes; (b) Go only: with no
+  a server start that is not a number (native asks only that it is not
+  empty, :79-83), more fields than the format has, bytes that are not
+  UTF-8, and Go's own row escapes; the sentence is chosen from the decoded
+  fields by what native accepts, never by Go's own admission (core-codex's
+  read); (b) Go only: with no
   tmux client talk's resolution proves nothing and goes on
   (`TestTalkResolutionWithoutATmuxClientProvesNothing`); native has no such
   state; (c) native's window-index refusal (:125-127) has no counterpart
