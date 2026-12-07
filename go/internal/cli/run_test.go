@@ -280,7 +280,7 @@ func TestFreshExitPassesOnlyTheReapedDirectIncarnation(t *testing.T) {
 	intent := hookLaunchIntent{Driver: core.DriverClaude}
 	owned := core.ProcessIncarnation{PID: 121, StartIdentity: "owned-start"}
 	for _, pid := range []int{0, 120, 121} {
-		if _, err := settleFreshReapedLaunch(t.Context(), store, intent, owned, pid); err != nil {
+		if err := settleFreshReapedLaunch(t.Context(), store, intent, owned, pid); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -797,6 +797,50 @@ func TestResumeSettlementUsesNativeWaitStatus(t *testing.T) {
 	}
 }
 
+// A resume launched over a Running key whose process the CLI proved gone
+// (can_admit, run_command/resume.rs:66-89) and whose child exits before its
+// admission: native admit_foreground admits the exited child over that key
+// (admitted_key, client_exit). The settlement ends the row with the child,
+// the resumed session and the owner, clears pending and keeps the native
+// stale decision; a changed row or a key already on this child is refused.
+func TestResumeExitBeforeAdmissionReplacesAProvedGoneRunningKey(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name   string
+		status uint32
+		stale  bool
+	}{
+		{"trusted failure", 31, true},
+		{"clean", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			seedResumeFixture(t, store)
+			publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running', last_transition='started',
+				runtime_pid=500, runtime_start_identity='ps-v1:prior', observed_provider_session_id=? WHERE id=?`,
+				savedResumeSession, bindingID1)
+			intent := pendingResumeFixture(t, store, 601, 2500)
+			prior := intent.Expected
+			runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "resume-child"}
+			exit := ports.ResumeLaunchExit{Intent: intent, Runtime: runtime, ExitStatus: tc.status,
+				HooksInstalled: true, ObservedAtMs: 2650, BeforeAdmission: true}
+			// The exact claimed row only: a drifted one is refused unwritten.
+			drifted := exit
+			drifted.Intent.Expected.PanePID++
+			settleResumeFixture(t, store, drifted, false, true)
+			settleResumeFixture(t, store, exit, tc.stale, false)
+			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			if snapshot.Selected.PendingAtMs != nil || (snapshot.Selected.StaleAtMs != nil) != tc.stale ||
+				!recordedResumeExit(snapshot.PriorBinding, prior, exit) {
+				t.Fatalf("settled resume = %+v, binding = %+v", snapshot.Selected, snapshot.PriorBinding)
+			}
+			// The child's own key is settled: a replay writes nothing.
+			settleResumeFixture(t, store, exit, false, true)
+		})
+	}
+}
+
 func TestResumeSettlementRefusesUnprovedSupersededAndConfirmedExit(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
