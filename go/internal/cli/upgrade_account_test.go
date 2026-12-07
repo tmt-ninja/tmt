@@ -323,3 +323,25 @@ func TestUpgradeGuidanceNamesANonDefaultPrefix(t *testing.T) {
 		}
 	}
 }
+
+// install_guidance.rs command (:89-94) writes every word through core's
+// command_word (tmt-core names.rs:132-142; literals output.rs:46-48): only
+// ASCII letters, digits and "-._" stay bare, so a path is always quoted,
+// and a single quote is closed, escaped and reopened. The pinned pair found
+// Go printing the prefix bare (run 47798654307).
+func TestExtensionCommandQuotesWordsAsNativeCommandWord(t *testing.T) {
+	for _, tc := range []struct{ word, want string }{
+		{"request-id", "request-id"},
+		{"identity with space", "'identity with space'"},
+		{"owner's", `'owner'\''s'`},
+		{"/home/me/.local", "'/home/me/.local'"},
+		{"/home/me/my tools", "'/home/me/my tools'"},
+		{"/home/o'brien/.local", `'/home/o'\''brien/.local'`},
+		{"", "''"},
+	} {
+		got := extensionCommand([]string{"tmt", "extension", "install", "ops", "--yes", "--prefix", tc.word})
+		if want := "tmt extension install ops --yes --prefix " + tc.want; got != want {
+			t.Errorf("command for %q = %s, want %s", tc.word, got, want)
+		}
+	}
+}

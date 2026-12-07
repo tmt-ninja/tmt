@@ -3688,6 +3688,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (file:line beside each row); the pinned upgrade, which asks no server, is
     compared whole on both arms, human and JSON
     (`TestPinnedUpgradeRetiredSquadHintMatchesNative`).
+    That pair found two differences in the suggested installs, both fixed:
+    a prefix other than the default is named (`non_default(prefix)`,
+    `list_upgrade.rs:398`), and every word of a suggested command goes
+    through core's command word (`install_guidance.rs:89-94`,
+    `names.rs:132-142`), so a path is always quoted. The second applies to
+    every command the CLI prints through `extensionCommand` (guidance
+    actions, repair and listing hints), as native writes them all with that
+    function; the wider `ExtensionCommandWord` stays with the declared-use
+    lines (`uses.rs:211`).
   - An activated executable without whole-plan support whose older plan
     cannot be read, or names other targets, reports native's rows
     (`complete.rs:99-123`, `extensions.rs:85-93`): one failed `extensions`
