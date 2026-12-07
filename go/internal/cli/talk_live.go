@@ -790,6 +790,14 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 		if code := sendNowMemberRefusal(sendCtx, plan.root, target.Identity, binding); code != "" {
 			return ports.DeliveryNotStarted, hostTalkRefusal(report, target.Identity, binding, code)
 		}
+	} else if binding.Session.PlainProgram != nil && !plan.passthrough {
+		// Native rechecks status when it delivers and NotAgent is never
+		// delivered (delivery.rs :471-484). Preparation refuses only a
+		// presence it proved, so a plain program that it could not observe
+		// is stopped here, before the channel and before any host input.
+		// A person's own passthrough text also comes through here
+		// (talkPassthrough, deliverQueuedTalk) and is typed as written.
+		return ports.DeliveryNotStarted, hostTalkRefusal(report, target.Identity, binding, "RECIPIENT_NOT_AGENT")
 	}
 	delivered, handled, err := app.sendNowChannel(sendCtx, plan.root, runner, target, frame, plan.piRequest)
 	if !handled {
