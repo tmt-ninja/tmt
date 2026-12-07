@@ -2436,21 +2436,35 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   stored. Before this item it refused at send time. Ben decides
   absentRecordedServer's extra condition at the gap review.
   tmux call count for a named talk (owner: core-opus; native's counts
-  bind, Ben 12-05). Read from source, scoped `list-panes -a` at
-  preparation, native / Go: ready member 3 / 3 (2 without a recorded
-  runtime, 1 without a pane incarnation); pane gone 1 / up to 3; server
-  unreachable 2 / up to 3. Native: delivery::status probes twice when
-  present and target::resolve snapshots once; a failed list-panes in
-  status is Unknown or Dead, not an error, and the endpoint error comes
-  from resolve's snapshot. Go: recoverTalkRuntime, observeTalkRuntimeOffline
-  and one listing that resolution reuses.
+  bind, Ben 12-05). From source, unverified until the run of
+  `TestNamedTalkPreparationMatchesNative`, which logs each arm's whole
+  tmux command list for four cases; scoped `list-panes -a` at
+  preparation only, native / Go: present member with a recorded runtime
+  3 / 3; present member without one (a plain `add`) 3 / 2, a shortfall:
+  the second status probe is missing in observeTalkRuntimeOffline; pane
+  gone 1 / up to 3; server unreachable 2 / up to 3. Not yet counted: the
+  caller's own resolution and the delivery phase. Native: delivery::status
+  probes twice when present and target::resolve snapshots once; a failed
+  list-panes in status is Unknown or Dead, not an error, and the
+  endpoint error comes from resolve's snapshot. Go: recoverTalkRuntime,
+  observeTalkRuntimeOffline and one listing that resolution reuses.
   `Prepare` errors still use `talkFailure`'s generic sentence where
   native is state_error(error, false) (:332).
-- [ ] Named talk tmux calls above native (core-opus, open). Pane gone:
-  Go up to 3 scoped list-panes, native 1. Server unreachable: Go up to
-  3, native 2. Both come from recoverTalkRuntime and
-  observeTalkRuntimeOffline probing before the listing; one probe
-  serving all three steps is to be scoped with core-codex.
+- [ ] Named talk tmux calls differ from native (core-opus, open). Pane
+  gone: Go up to 3 scoped list-panes, native 1. Server unreachable: Go up
+  to 3, native 2. Present member without a recorded runtime: Go 2,
+  native 3. All three come from where recoverTalkRuntime and
+  observeTalkRuntimeOffline probe; one design that makes them exact is
+  to be scoped with core-codex.
+- [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
+  (core-opus, open). The pair logs both arms' lists and holds them to
+  list-panes, display-message and show-options; the commit after its
+  first run asserts each arm's exact list, every excess and shortfall
+  labelled.
+- [ ] One tmux trace wrapper (core-opus, open, after 1207i). The
+  workspace package's tmuxWrapper and traceCommands
+  (restore_e2e_parity_test.go) are replaced by test/tmuxtest
+  TraceWrapper and TraceCommands, no behaviour change; go-3 reviews.
 - [ ] Channel evidence detail edges (open, low). The details are native's
   texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
   native uses {:?}: they agree for ordinary paths and IDs, not for
