@@ -1172,6 +1172,54 @@ done
 	if state, _ := core.EvaluateBinding(stored.Identity, &stored.Binding, probe); state != core.BindingActive {
 		t.Fatalf("fixture caller binding is %v, want active", state)
 	}
+	// AwaitMemberLaunch returns on the published binding, but the launcher is
+	// not finished (#7400): it still admits its foreground, associates the
+	// launch preset (its last write) and then closes the launch store before
+	// waiting on the member (launchPlainForeground, native run.rs:954-965).
+	// That close checkpoints and truncates the WAL, so a byte snapshot taken
+	// earlier is compared across the launcher's own checkpoint. The launch
+	// store stays open from the bind to that close, so its writes keep the
+	// WAL non-empty until then: an empty WAL together with the admitted
+	// foreground is the state the launcher's last close produces. The WAL is
+	// read with stat alone until it is empty, so this wait is never the
+	// reader that makes that zero-wait checkpoint give up.
+	// The wait has waitForPrivateFake's bound and pace, with its own failure
+	// text: reaching the bound is a fixture readiness failure, not a product
+	// fault, and the text says what was still missing.
+	readiness, cancelReady := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelReady()
+	for {
+		walSize, session := int64(0), "not read (the WAL was not empty)"
+		info, err := os.Stat(root.Database + "-wal")
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err == nil {
+			walSize = info.Size()
+		}
+		if walSize == 0 {
+			settled, err := storage.ReadCallerContext(ctx, root, endpoint, hookNowMs())
+			if err != nil {
+				t.Fatal(err)
+			}
+			session = "no stored caller context"
+			if settled != nil {
+				state := settled.Binding.Session
+				session = fmt.Sprintf("state=%q runtime=%t plain=%t", state.RuntimeState, state.Runtime != nil, state.PlainProgram != nil)
+				if state.RuntimeState == "running" && state.Runtime != nil {
+					stored = settled
+					break
+				}
+			}
+		}
+		select {
+		case <-readiness.Done():
+			t.Fatalf("fixture readiness wait (#7400), not a product fault: the launcher's closing checkpoint did not leave "+
+				"an empty WAL with an admitted foreground within 5 s; WAL size %d bytes, session %s. "+
+				"Look for another reader of %s at the launcher's close; do not rerun.", walSize, session, root.Database)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 
 	for _, scenario := range []string{"marked", "stale", "tmux-only", "competing", "competing-stale", "unmarked"} {
 		t.Run(scenario, func(t *testing.T) {

@@ -2521,6 +2521,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (run.rs:900-918; evidence: run 47768850015's native arm): its two notes,
   no lease session, the enrolled channel remembered, Running or Ended.
   Open: the npm launcher and an Agy resume.
+  Open, held pair: a fresh `run --channel` Codex foreground that exits at
+  once (TestCodexChannelExitBeforeAdmissionMatchesNative, not in the tree).
+  Both runtimes end with the same row (ended, no session, owner kept) and
+  status 0, but native's lease proof fails at once (run 47784086527, 0.3 s;
+  an earlier native pane also has the readiness note, so native saw the
+  child Running) while Go polls an empty thread/loaded/list for the 5 s
+  discovery budget (codex_lease.go discoverThread; native
+  MAXIMUM_FRESH_DISCOVERY_DURATION, codex.rs:35) and so outlasts the pair's
+  wait. Excluded: the plain wrapper layout (native proves its lease on it,
+  the 'native talk' control in run 47789938721, so capability, connect and
+  initialize work), a liveness or exit check on native's path
+  (supervisor.rs:192-207, :381-413 observe no process), and a Go retry of a
+  failing step (only a well-formed empty list polls). Remaining candidates
+  for native's instant error: store.foreground (record.rs:429-442) or a
+  thread/loaded/list call that errors. No Go change until one is shown.
   Launch-pair audit (go-3, 12-07; driver x host, private pairs against
   native). tmux: Claude, Codex, Pi, Agy and plain/basic programs are paired
   (run-select, resume, run_pi_*, run_agy_managed, run_plain). Built-in

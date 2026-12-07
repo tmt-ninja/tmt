@@ -241,3 +241,25 @@ func TestCallerSessionWorkerSpawnsOnlyFromTheProcessEntry(t *testing.T) {
 		t.Fatalf("in-process discovery = %q after %d runs", layer, runner.runs)
 	}
 }
+
+// Native binding_command/session.rs complete: after the bind's own caller
+// admission, the same binding is read back whatever context the bind ran
+// under. A bind command's context has no deadline; the reread must still
+// find the row, or the bind reports session.unbound null for a session it
+// just recorded (hand-resume.e2e 'completes its own session before any hook').
+func TestBindCompletionRereadsWithoutACallerDeadline(t *testing.T) {
+	root := callerSessionRoot(t)
+	binding := mustCallerSessionBinding(t, root)
+	if _, bounded := t.Context().Deadline(); bounded {
+		t.Fatal("the fixture context must have no deadline")
+	}
+	current := (application{}).readBoundResume(t.Context(), root, binding)
+	if current == nil || current.PriorBinding == nil || current.PriorBinding.ID != binding.ID {
+		t.Fatalf("reread of the bound row = %+v", current)
+	}
+	other := binding
+	other.ID = "7c57fcc9-96b1-4022-b071-870b81288814"
+	if current := (application{}).readBoundResume(t.Context(), root, other); current != nil {
+		t.Fatalf("another binding was read back: %+v", current.PriorBinding)
+	}
+}
