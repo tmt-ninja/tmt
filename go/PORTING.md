@@ -4542,9 +4542,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     - [ ] plain frames of one product's successful step sequence (both
       sides hold the same bounds, neither the bytes);
     - [ ] ranked blocks for several products (the worker runs only inside
-      an upgrade that reached the release host);
-    - [ ] a note printed above running blocks (same reason; native tests
-      it through its Screen alone);
+      an upgrade that reached the release host). The rule itself, plan
+      order and the three layouts, is ported on go-4/progress-layout with
+      rows mirroring native's screen tests; what stays open is a pair;
+    - [x] ~~a note printed above running blocks~~: struck, not a reachable
+      state. `Screen::note` (`native_progress.rs` :229-235) is
+      `#[allow(dead_code)]` with no production caller; only native's own
+      tests call it.
     - [ ] settle without a warning, and with one (the warning comes from
       a real skills settlement after a real release);
     - [ ] a failure shown on its step (a failed step needs a release that
