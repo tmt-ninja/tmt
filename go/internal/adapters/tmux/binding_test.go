@@ -385,8 +385,9 @@ func TestFormatEqualEncodesLiteralHashes(t *testing.T) {
 func TestScopedBindingRowsCarryPaneDetails(t *testing.T) {
 	const socket, server = "/tmp/tmt-test/default", "11111111-1111-4111-8111-111111111111"
 	row := func(pane, pid, session, window, attached, active string) string {
-		return encodeRow([]string{socket, server, "42", "1700000000", pane, pid, ""}) + "\t" +
-			encodeRow([]string{session, window, "claude", "/work\tspace", active, attached, "0"})
+		// Plain values need no escaping in the tab-separated fields form.
+		return strings.Join([]string{socket, server, "42", "1700000000", pane, pid, "",
+			session, window, "claude", "/work space", active, attached, "0"}, "\t")
 	}
 	scope := map[string]bool{"%1": true, "%2": true}
 	text := row("%1", "100", "linked", "3", "0", "0") + "\n" + row("%1", "100", "main", "1", "1", "1") + "\n" +
@@ -395,7 +396,7 @@ func TestScopedBindingRowsCarryPaneDetails(t *testing.T) {
 	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 2 || len(details) != 2 {
 		t.Fatalf("probe %+v details %+v", probe, details)
 	}
-	if got := details["%1"]; got.Session != "main" || got.Window != "1" || !got.Active || got.CurrentDir != "/work\tspace" ||
+	if got := details["%1"]; got.Session != "main" || got.Window != "1" || !got.Active || got.CurrentDir != "/work space" ||
 		got.Command != "claude" || got.PID != 100 || got.Pane.Server != socket {
 		t.Fatalf("linked pane details = %+v, want the attached main appearance", got)
 	}

@@ -3844,6 +3844,12 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   completion with private argv fixtures. Generated Bash, Zsh and Fish script
   bytes differ from native: native embeds Clap's static tree, while Go asks
   its existing grammar renderer through `__complete --literal`.
+  - [ ] Divergence for the final gap review (Ben decides): the unchanged
+    `cli.test.ts` case 'generates valid shells without offering rejected or
+    unrelated options' reads the script text for option names (`--save`,
+    `marked`), which only native's static tree contains; it is Go-red in run
+    47738571212 and stays unselected. Candidates are paired by
+    `TestGeneratedCompletionMatchesNativeShellCandidates`.
   `TestGeneratedCompletionMatchesNativeShellCandidates` sources both scripts
   in private Bash and Zsh and compares ordered Core and extension root words,
   run flags, inline identities, extension tails and file fallback candidates.

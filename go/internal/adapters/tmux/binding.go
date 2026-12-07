@@ -301,7 +301,7 @@ func parseScopedBindingRows(text, socket string, scope map[string]bool, withPane
 	if !utf8.ValidString(text) {
 		return core.EndpointProbe{}, nil
 	}
-	var binding []string
+	var binding [][]string
 	type detail struct {
 		pane     ports.PaneEvidence
 		attached bool
@@ -313,8 +313,7 @@ func parseScopedBindingRows(text, socket string, scope map[string]bool, withPane
 		if !valid {
 			return core.EndpointProbe{}, nil
 		}
-		// The binding half re-encoded exactly as bindingFormat prints it.
-		binding = append(binding, encodeRow(row[:7]))
+		binding = append(binding, row[:7])
 		paneID, pid := row[4], row[5]
 		values := row[7:]
 		paneIndex := values[6]
@@ -335,7 +334,7 @@ func parseScopedBindingRows(text, socket string, scope map[string]bool, withPane
 			details[paneID] = detail{pane, attached}
 		}
 	}
-	probe := parseScopedBindingProbe(strings.Join(binding, "\n")+"\n", socket, scope)
+	probe := scopedBindingProbe(binding, socket, scope)
 	if probe.State != core.EndpointProbeLive || !validDetails {
 		return probe, nil
 	}
@@ -350,11 +349,25 @@ func parseScopedBindingProbe(text, socket string, scope map[string]bool) core.En
 	if !utf8.ValidString(text) {
 		return core.EndpointProbe{}
 	}
-	probe := core.EndpointProbe{State: core.EndpointProbeLive}
-	rows := make(map[string]string, len(scope))
+	var rows [][]string
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
 		row, valid := decodeRow(line, 7)
-		if !valid || !scope[row[4]] {
+		if !valid {
+			return core.EndpointProbe{}
+		}
+		rows = append(rows, row)
+	}
+	return scopedBindingProbe(rows, socket, scope)
+}
+
+// scopedBindingProbe is the row-level core of a scoped binding probe: each
+// decoded row is the seven bindingFormat fields; linked appearances of one
+// pane must agree exactly, and every row must be in scope on one server.
+func scopedBindingProbe(rows [][]string, socket string, scope map[string]bool) core.EndpointProbe {
+	probe := core.EndpointProbe{State: core.EndpointProbeLive}
+	seen := make(map[string][]string, len(scope))
+	for _, row := range rows {
+		if len(row) != 7 || !scope[row[4]] {
 			return core.EndpointProbe{}
 		}
 		server, pane, valid := parseBindingRow(row, socket)
@@ -362,13 +375,13 @@ func parseScopedBindingProbe(text, socket string, scope map[string]bool) core.En
 			return core.EndpointProbe{}
 		}
 		probe.Server = server
-		if last, found := rows[pane.ID]; found {
-			if last != line {
+		if last, found := seen[pane.ID]; found {
+			if !slices.Equal(last, row) {
 				return core.EndpointProbe{}
 			}
 			continue
 		}
-		rows[pane.ID] = line
+		seen[pane.ID] = row
 		probe.Panes = append(probe.Panes, pane)
 	}
 	return probe
@@ -481,15 +494,4 @@ func uniqueObject(data []byte) map[string]json.RawMessage {
 		return nil
 	}
 	return object
-}
-
-// encodeRow is the inverse of decodeRow: the escaped, tab-joined form fields
-// prints for these values.
-func encodeRow(values []string) string {
-	escape := strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\t", `\t`, "\r", `\r`)
-	encoded := make([]string, len(values))
-	for i, value := range values {
-		encoded[i] = escape.Replace(value)
-	}
-	return strings.Join(encoded, "\t")
 }
