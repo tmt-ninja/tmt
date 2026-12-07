@@ -1,0 +1,111 @@
+package storage
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// Native tmt-core binding/session/activity.rs Activity::observe (:84-124,
+// :344-369) for Claude's approval prompt and tool finish, and the form
+// period of provider_hook_command.rs :2917-2934.
+func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	if _, err := store.db.ExecContext(ctx, `UPDATE bindings SET runtime_state='running',last_transition='started',
+		runtime_pid=120,runtime_start_identity='old-start',observed_provider_session_id='old-session',
+		launch_owner_pid=119,launch_owner_start_identity='owner-start' WHERE id=?`, binding.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+		runtime_mode,provider_session_id,driver_state,driver_state_version) VALUES (?,'claude','claude','default','old-session',NULL,NULL)`,
+		bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	stored := func(state string, turn string, since, last uint64) {
+		t.Helper()
+		document := fmt.Sprintf(`{"activity":{"session":"old-session","pid":120,"start":"old-start","turn":%s,"state":%q,"sinceMs":%d,"lastActivityMs":%d}}`,
+			turn, state, since, last)
+		if _, err := store.db.ExecContext(ctx, "UPDATE identity_session_preferences SET driver_state=?,driver_state_version=3 WHERE identity_id=?",
+			document, bindingOwnerID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activity := func() string {
+		t.Helper()
+		var text string
+		if err := store.db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(driver_state,'$.activity.state') || ' ' ||
+			json_extract(driver_state,'$.activity.sinceMs') || ' ' || json_extract(driver_state,'$.activity.lastActivityMs'),'none')
+			FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	current := currentDigestBinding(t, store)
+	event := func(kind ports.ClaudeActivityKind, now uint64) ports.ClaudeActivityObservation {
+		return ports.ClaudeActivityObservation{Expected: current, Owner: *current.Session.LaunchOwner, Runtime: *current.Session.Runtime,
+			ProviderSession: "old-session", Kind: kind, ObservedAtMs: now}
+	}
+	observe := func(what string, observation ports.ClaudeActivityObservation, period uint64, after string) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			since, err := tx.Bindings().ObserveClaudeActivity(observation)
+			if err != nil || period == 0 && since != nil || period != 0 && (since == nil || *since != period) {
+				t.Errorf("%s: period = %v, %v, want %d", what, since, err, period)
+			}
+			return nil
+		})
+		if got := activity(); got != after {
+			t.Errorf("%s: activity = %q, want %q", what, got, after)
+		}
+	}
+
+	// No activity yet: nothing is admitted and no period exists.
+	observe("approval without activity", event(ports.ClaudeApprovalPrompt, 9500), 0, "none")
+	stored("idle", "null", 9000, 9000)
+	observe("approval while idle", event(ports.ClaudeApprovalPrompt, 9500), 0, "idle 9000 9000")
+	observe("tool finish while idle", event(ports.ClaudeToolFinished, 9500), 0, "idle 9000 9000")
+
+	// Working to Waiting sets both timestamps and is the form's period.
+	stored("working", "null", 9000, 9100)
+	observe("tool finish while working", event(ports.ClaudeToolFinished, 9500), 0, "working 9000 9100")
+	observe("approval behind the clock", event(ports.ClaudeApprovalPrompt, 9099), 0, "working 9000 9100")
+	observe("approval", event(ports.ClaudeApprovalPrompt, 9500), 9500, "waiting 9500 9500")
+	// A second form in the same period: no write, the same period.
+	observe("repeated approval", event(ports.ClaudeApprovalPrompt, 9600), 9500, "waiting 9500 9500")
+	// The period is attribution by phase alone, also when the transition
+	// would decline for the clock.
+	observe("repeated approval behind the clock", event(ports.ClaudeApprovalPrompt, 9400), 9500, "waiting 9500 9500")
+	observe("tool finish behind the clock", event(ports.ClaudeToolFinished, 9400), 0, "waiting 9500 9500")
+	// Waiting to Working; a tool finish never returns a period.
+	observe("tool finish", event(ports.ClaudeToolFinished, 9700), 0, "working 9700 9700")
+	observe("repeated tool finish", event(ports.ClaudeToolFinished, 9800), 0, "working 9700 9700")
+
+	// A stored turn is never changed by an event that names none; a stored
+	// Waiting period is still the form's.
+	stored("working", `"live-turn"`, 9000, 9000)
+	observe("approval against a stored turn", event(ports.ClaudeApprovalPrompt, 9900), 0, "working 9000 9000")
+	stored("waiting", `"live-turn"`, 9000, 9000)
+	observe("approval against a waiting stored turn", event(ports.ClaudeApprovalPrompt, 9900), 9000, "waiting 9000 9000")
+	observe("tool finish against a stored turn", event(ports.ClaudeToolFinished, 9900), 0, "waiting 9000 9000")
+
+	// The caller gate comes before either: another binding, session,
+	// process or owner admits nothing and attributes nothing.
+	stored("waiting", "null", 9000, 9000)
+	for what, change := range map[string]func(*ports.ClaudeActivityObservation){
+		"another binding": func(o *ports.ClaudeActivityObservation) { o.Expected.ID = bindingID2 },
+		"another session": func(o *ports.ClaudeActivityObservation) { o.ProviderSession = "different-session" },
+		"another process": func(o *ports.ClaudeActivityObservation) { o.Runtime.PID++ },
+		"another owner":   func(o *ports.ClaudeActivityObservation) { o.Owner.PID++ },
+		"no owner":        func(o *ports.ClaudeActivityObservation) { o.Owner.PID, o.Owner.StartIdentity = 0, "" },
+		"an unknown kind": func(o *ports.ClaudeActivityObservation) { o.Kind = "turnEnded" },
+	} {
+		wrong := event(ports.ClaudeApprovalPrompt, 9950)
+		change(&wrong)
+		observe(what, wrong, 0, "waiting 9000 9000")
+	}
+	observe("the exact caller", event(ports.ClaudeApprovalPrompt, 9950), 9000, "waiting 9000 9000")
+}

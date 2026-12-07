@@ -3080,6 +3080,35 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   unbound caller-pane path instead. The Codex e2e row "maps independent Codex
   then shared exact-thread hooks without using the server pane" is outside
   Go's selection until this path is paired (run 47791609483, line 216).
+- [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
+  session's approval prompt (a `Notification` of a permission prompt, a
+  `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`
+  for any other tool) and finished tool (`PostToolUse`, `PostToolUseFailure`)
+  were silent in Go. Native `runtime/hook_protocol.rs:152-175` names them,
+  `runtime/provider_form.rs` decode_claude builds the form,
+  `provider_hook_command.rs` observe_activity_event `:2473-2512` observes
+  them for a verified caller whose session is admitted, and `:2917-2980`
+  keeps the form for the waiting period it shows in. Go:
+  `drivers/claude/activity.go` (`DecodeActivity`, `DecodeForm`),
+  `storage/claude_activity.go` (`ObserveClaudeActivity`: Working to Waiting
+  and back, per tmt-core `activity.rs` Activity::observe; the returned
+  period is attribution by phase, not admission) and
+  `cli/hook_claude_activity.go` for a launched and an independent caller,
+  then the existing `RecordProviderForm`. Units from native's tests;
+  `TestClaudeActivityEventsStoreFormsLikeNative` pairs the stored activity
+  and `provider_forms` rows after each hook; the TypeScript case "Claude
+  form hooks record forms that close with waiting and refuse every answer"
+  is selected.
+  - [ ] Open: native's read-only shortcut for a finished tool (`:2484-2507`,
+    nothing is verified unless the stored state is Waiting) is not ported;
+    Go verifies the caller and the storage method declines. Same stored
+    result, more work per `PostToolUse`.
+  - [ ] Open: a committed activity change does not refresh the pane badge or
+    note the workspace in Go; what native does after this commit is not read.
+  - [ ] Open: a repeated envelope member outside the eight the typed decoder
+    knows is accepted by both; a repeated one of the eight is refused by
+    both; inside `tool_input` the last wins for the form, but the permission
+    summary writes a repeated key twice where serde keeps one.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended

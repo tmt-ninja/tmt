@@ -1524,6 +1524,7 @@ jobs:
                   ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
                   ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
                   ("test/e2e/activity-hooks.e2e.test.ts", "a Stop returns while Core is locked and its queued activity commits after release"),
+                  ("test/e2e/activity-hooks.e2e.test.ts", "Claude form hooks record forms that close with waiting and refuse every answer (#6424)"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "requires the hook runtime to exit and be reaped after publishing its report"),
                   ("test/e2e/completion.e2e.test.ts", "bash completes identities and delegates command arguments on real Tab input"),
                   ("test/e2e/completion.e2e.test.ts", "fish completes identities and delegates command arguments on real Tab input"),
