@@ -65,6 +65,7 @@ jobs:
           # The trial binary Ben runs against his native root before merge.
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
+          node --test scripts/colab-parity-identities.test.mjs
           echo "check: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: tmux
         run: |
@@ -1541,6 +1542,7 @@ jobs:
             private="$base/$arm/colab-acceptance-private"
             mkdir -p "$private"
             echo "Running the $arm arm from $dir"
+            rm -f "$private/results.json" || exit 1
             printf '{"state":"running"}\n' > "$private/execution.json" || exit 1
             # Browser stderr (DEBUG=pw:browser) can carry capability URLs, so it
             # stays in the private file; the public log gets the other URL-free stderr lines

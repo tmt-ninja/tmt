@@ -29,7 +29,7 @@ function read(file, label) {
   }
 }
 
-function identities(report, execution) {
+export function identities(report, execution) {
   const root = report.config?.rootDir;
   requireShape(typeof root === 'string' && isAbsolute(root), 'Missing Playwright root directory');
   requireShape(Array.isArray(report.errors) && !report.errors.length, 'Playwright reported run errors');
@@ -68,7 +68,11 @@ function identities(report, execution) {
   }
 
   // The first suite title is the file label, already captured in the path.
-  for (const suite of report.suites) visit(suite, []);
+  for (const suite of report.suites) {
+    const before = cases.size;
+    visit(suite, []);
+    requireShape(cases.size > before, 'Playwright listed a zero-case spec file');
+  }
   return { cases, files };
 }
 
@@ -100,7 +104,7 @@ function plan(discovery, shard) {
   return selected[shard - 1];
 }
 
-function verify(expected, report, receipt) {
+export function verify(expected, report, receipt) {
   requireShape(receipt.state === 'completed' && receipt.exitCode === 0, 'Acceptance child did not complete successfully');
   requireShape(Array.isArray(expected) && expected.length > 0, 'Missing or empty identity plan');
   const selected = new Set(expected);
@@ -122,17 +126,19 @@ function verify(expected, report, receipt) {
   };
 }
 
-try {
-  const [command, file, report, receipt] = process.argv.slice(2);
-  if (command === 'plan') {
-    console.log(JSON.stringify(plan(read(file, 'discovery report'), Number(report))));
-  } else if (command === 'verify') {
-    console.log(JSON.stringify(verify(read(file, 'identity plan'), read(report, 'test report'), read(receipt, 'execution receipt'))));
-  } else {
-    throw new Error('Expected plan or verify');
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  try {
+    const [command, file, report, receipt] = process.argv.slice(2);
+    if (command === 'plan') {
+      console.log(JSON.stringify(plan(read(file, 'discovery report'), Number(report))));
+    } else if (command === 'verify') {
+      console.log(JSON.stringify(verify(read(file, 'identity plan'), read(report, 'test report'), read(receipt, 'execution receipt'))));
+    } else {
+      throw new Error('Expected plan or verify');
+    }
+  } catch (error) {
+    // Raw report excerpts and attachment paths remain private.
+    console.error(error.message);
+    process.exitCode = 1;
   }
-} catch (error) {
-  // Raw report excerpts and attachment paths remain private.
-  console.error(error.message);
-  process.exitCode = 1;
 }
