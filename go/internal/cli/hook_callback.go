@@ -329,7 +329,8 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		if decoded && lifecycle.Starting {
 			session = lifecycle.Session
 		}
-		context, failed, rebound := app.unboundStartContext(ctx, root, "claude", nil, session)
+		ordinaryStartup := decoded && lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted
+		context, failed, rebound := app.unboundStartContext(ctx, root, "claude", nil, session, ordinaryStartup)
 		if failed {
 			return app.hookFailed("claude", body, false)
 		}
