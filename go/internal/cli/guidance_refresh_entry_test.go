@@ -128,7 +128,7 @@ func TestUpgradeSkillsValidatesTheBoundedActivatedWorker(t *testing.T) {
 	}
 }
 
-func TestGuidanceRefreshWorkerRefusesLinkedProviderPaths(t *testing.T) {
+func TestGuidanceRefreshWorkerLinkedProviderPathFollowsTheFlavor(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation workers require the merged nativecompat build")
 	}
@@ -157,13 +157,24 @@ func TestGuidanceRefreshWorkerRefusesLinkedProviderPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := runSetupFixtureCommand(t, world, env, "", 1, "__native-refresh-skills", "--json")
-	if !bytes.Contains(result, []byte(`"code":"SKILL_REFRESH_FAILED"`)) ||
-		!bytes.Contains(result, []byte(filepath.Join(parent, "tmt"))) {
-		t.Fatalf("linked path refusal = %s", result)
+	if !flavor.Trial {
+		// The merged build resolves the recorded parent like native
+		// entry_location: the current links are confirmed, not refused.
+		result := runSetupFixtureCommand(t, world, env, "", 0, "__native-refresh-skills", "--json")
+		want := fmt.Sprintf(`{"refreshed":[{"target":%q,"changed":false},{"target":%q,"changed":false}],"skipped":[],"conflicts":[]}`,
+			filepath.Join(parent, "tmt"), filepath.Join(parent, "tmt-inbox"))
+		if string(result) != want+"\n" {
+			t.Fatalf("refresh through a linked parent = %s, want %s", result, want)
+		}
+	} else {
+		result := runSetupFixtureCommand(t, world, env, "", 1, "__native-refresh-skills", "--json")
+		if !bytes.Contains(result, []byte(`"code":"SKILL_REFRESH_FAILED"`)) ||
+			!bytes.Contains(result, []byte(filepath.Join(parent, "tmt"))) {
+			t.Fatalf("linked path refusal = %s", result)
+		}
 	}
 	if after, err := os.Readlink(target); err != nil || after != before {
-		t.Fatalf("refusal changed the linked provider: %q %v", after, err)
+		t.Fatalf("refresh changed the linked provider: %q %v", after, err)
 	}
 }
 
@@ -437,5 +448,105 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative pairs native
+// refresh.rs over recorded targets that hold something else: a regular file,
+// a directory of the user, a link to a foreign directory, a link to an
+// earlier generation, a target under a linked parent, two spellings of one
+// entry and a missing target are refreshed, dropped or skipped with status
+// 0; a recorded name outside the current bundle is then the one conflict.
+// Each worker document and the tree it leaves are compared.
+func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("only the merged build publishes over an occupied skill target")
+	}
+	runFixture := func(t *testing.T, native string) []string {
+		t.Helper()
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := installProviderFixture(t, world)
+		root := env["TMT_HOME"]
+		setPairedInstallFixtureRoot(env, root, native != "")
+		if native == "" {
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+		}
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		write := func(path, body string) {
+			t.Helper()
+			must(os.MkdirAll(filepath.Dir(path), 0700))
+			must(os.WriteFile(path, []byte(body), 0600))
+		}
+		old := "private earlier guide"
+		earlier := filepath.Join(root, "skill-assets", fmt.Sprintf("%x", sha256.Sum256([]byte(old))), "tmt")
+		write(filepath.Join(earlier, "SKILL.md"), old)
+		target := func(name string) string { return filepath.Join(world, name, "tmt") }
+		write(target("a-file"), "a file of the user")
+		write(filepath.Join(target("b-directory"), "SKILL.md"), "a skill of the user")
+		write(filepath.Join(world, "foreign", "SKILL.md"), "a foreign skill")
+		must(os.Mkdir(filepath.Dir(target("c-foreign-link")), 0700))
+		must(os.Symlink(filepath.Join(world, "foreign"), target("c-foreign-link")))
+		must(os.Mkdir(filepath.Dir(target("d-earlier-link")), 0700))
+		must(os.Symlink(earlier, target("d-earlier-link")))
+		must(os.Mkdir(filepath.Join(world, "linked-to"), 0700))
+		must(os.Symlink(earlier, filepath.Join(world, "linked-to", "tmt")))
+		must(os.Symlink(filepath.Join(world, "linked-to"), filepath.Join(world, "e-linked-parent")))
+		// linked-to/tmt is the same entry as e-linked-parent/tmt: the second
+		// recorded spelling is dropped.
+		targets := []string{
+			target("a-file"), target("b-directory"), target("c-foreign-link"), target("d-earlier-link"),
+			target("e-linked-parent"), target("g-missing"), target("linked-to"),
+		}
+		registry := filepath.Join(root, "skill-installations.json")
+		record := func() {
+			t.Helper()
+			quoted := make([]string, len(targets))
+			for i, path := range targets {
+				quoted[i] = fmt.Sprintf("%q", path)
+			}
+			must(os.WriteFile(registry, []byte(`{"version":1,"targets":[`+strings.Join(quoted, ",")+`]}`), 0600))
+		}
+		record()
+		run := func(want int) string {
+			t.Helper()
+			body := runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+			return strings.ReplaceAll(string(body), world, "<fixture>") + installMatrixTree(t, world)
+		}
+		reports := []string{run(0), run(0)}
+		if body, err := os.ReadFile(filepath.Join(world, "foreign", "SKILL.md")); err != nil || string(body) != "a foreign skill" {
+			t.Fatalf("a link's destination was written through: %q (%v)", body, err)
+		}
+		write(filepath.Join(world, "h-other-name", "not-bundled", "SKILL.md"), "another skill")
+		targets = append(targets, filepath.Join(world, "h-other-name", "not-bundled"))
+		record()
+		return append(reports, run(1))
+	}
+	got := runFixture(t, "")
+	for _, want := range []string{`"conflicts":[]`, `<fixture>/a-file/tmt","changed":true`, `<fixture>/b-directory/tmt","changed":true`,
+		`<fixture>/e-linked-parent/tmt","changed":true}],"skipped":["<fixture>/g-missing/tmt"]`} {
+		if !strings.Contains(got[0], want) {
+			t.Fatalf("first refresh lacks %s: %s", want, got[0])
+		}
+	}
+	if !strings.Contains(got[2], `"conflicts":["<fixture>/h-other-name/not-bundled"]`) {
+		t.Fatalf("a name outside the bundle was not the conflict: %s", got[2])
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Logf("go: %q", got)
+		return
+	}
+	if want := runFixture(t, native); !slices.Equal(got, want) {
+		t.Fatalf("worker documents or trees differ\n    go: %q\nnative: %q", got, want)
 	}
 }

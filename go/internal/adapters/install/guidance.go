@@ -352,12 +352,19 @@ func containsPath(parent, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// replacesOccupiedSkillTargets is the one seam for a skill target that holds
+// something else. The merged build publishes over it like native files.rs
+// replace_link, in install and in refresh (owner decision 2026-12-05, merged
+// build only). The standalone flavor and the trial, which runs on the real
+// root before the merge, preserve it and report it (PORTING CLI-37).
+func replacesOccupiedSkillTargets() bool {
+	return flavor.NativeCompatible && !flavor.Trial
+}
+
 // installFileLeaf is install's rule for a regular file, or a link to one, at
-// a skill target: the merged build publishes over it like native files.rs
-// replace_link (owner decision 2026-12-05, PORTING CLI-37), and the
-// standalone flavor refuses it.
+// a skill target.
 func installFileLeaf(target string) error {
-	if flavor.NativeCompatible {
+	if replacesOccupiedSkillTargets() {
 		return nil
 	}
 	return rejectExecutableTarget(target)

@@ -23,8 +23,8 @@ import (
 // (native files.rs replace_link). Every row compares the status, stdout,
 // stderr and the tree written; only the world root is masked.
 func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
-	if !flavor.NativeCompatible {
-		t.Skip("shared installation targets require merged nativecompat")
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("only the merged build publishes over an occupied skill target")
 	}
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	type row struct{ status, stdout, stderr, tree string }

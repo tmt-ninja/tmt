@@ -56,12 +56,15 @@ func TestHeldSkillInstallLockMatchesNative(t *testing.T) {
 			"TMT_GO_HOME=" + filepath.Join(world, "unused-go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
 	})
 	var answer struct {
-		Error struct{ Code, Message string }
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if runErr != nil || out.ExitCode != 1 || json.Unmarshal(out.Stdout, &answer) != nil {
 		t.Fatalf("native held lock: %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, runErr)
 	}
 	if answer.Error.Code != "ERROR" || answer.Error.Message != err.Error() {
-		t.Fatalf("held lock refusal differs\n    go: %v\nnative: %s", err, answer.Error.Message)
+		t.Fatalf("held lock refusal differs\n    go: %v\nnative: %s", err, out.Stdout)
 	}
 }

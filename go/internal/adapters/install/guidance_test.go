@@ -87,7 +87,7 @@ func TestInstallGuidanceFileLeafFollowsTheFlavor(t *testing.T) {
 			}
 		}
 		_, err := InstallGuidance(root, target)
-		if flavor.NativeCompatible {
+		if replacesOccupiedSkillTargets() {
 			// The merged build publishes over the leaf like native replace_link;
 			// a link's destination is never written through.
 			source, linkErr := os.Readlink(leaf)
@@ -237,7 +237,16 @@ func TestRefreshGuidanceOnlyPublishesExistingRecordedTargets(t *testing.T) {
 	}
 }
 
-func TestRefreshGuidanceRefusesUnmarkedAndLinkedPaths(t *testing.T) {
+// The seam is pinned per flavor: the standalone flavor and the trial keep an
+// occupied skill target, and only the merged build replaces it.
+func TestOccupiedSkillTargetSeamByFlavor(t *testing.T) {
+	want := map[[2]bool]bool{{false, false}: false, {true, false}: true, {true, true}: false}
+	if got, known := replacesOccupiedSkillTargets(), want[[2]bool{flavor.NativeCompatible, flavor.Trial}]; got != known {
+		t.Fatalf("nativecompat=%t trial=%t replaces occupied skill targets = %t", flavor.NativeCompatible, flavor.Trial, got)
+	}
+}
+
+func TestRefreshGuidanceOccupiedAndLinkedPathsFollowTheFlavor(t *testing.T) {
 	for _, scenario := range []string{"unmarked directory", "foreign link", "linked parent", "edited generation", "broken link"} {
 		t.Run(scenario, func(t *testing.T) {
 			base, err := filepath.EvalSymlinks(t.TempDir())
@@ -291,6 +300,26 @@ func TestRefreshGuidanceRefusesUnmarkedAndLinkedPaths(t *testing.T) {
 				}
 			}
 			report, err := RefreshGuidance(root, "", false)
+			if replacesOccupiedSkillTargets() {
+				// The merged build republishes the bundled name over whatever is
+				// there, like native refresh.rs; nothing is written through a link.
+				got, linkErr := os.Readlink(check)
+				if scenario == "edited generation" {
+					// Both runtimes refuse to materialize over an edited current
+					// generation (native assets.rs), so nothing is published.
+					if err == nil || !strings.Contains(err.Error(), "has been modified or is invalid") ||
+						len(report.Conflicts) != 0 || linkErr != nil || got != before {
+						t.Fatalf("edited generation = %+v, %v; link %q (%v)", report, err, got, linkErr)
+					}
+					return
+				}
+				if err != nil || len(report.Conflicts) != 0 || linkErr != nil || filepath.Base(got) != "tmt" ||
+					filepath.Base(filepath.Dir(filepath.Dir(got))) != "skill-assets" ||
+					!slices.ContainsFunc(report.Refreshed, func(item RefreshedGuidance) bool { return item.Target == target }) {
+					t.Fatalf("merged refresh = %+v, %v; link %q (%v)", report, err, got, linkErr)
+				}
+				return
+			}
 			if err == nil || !slices.Contains(report.Conflicts, target) {
 				t.Fatalf("unsafe refresh = %+v, %v", report, err)
 			}

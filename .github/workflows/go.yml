@@ -689,6 +689,7 @@ jobs:
                   ("test/native/installation.test.ts", "rejects unknown providers and --dir conflicts before filesystem effects"),
                   ("test/native/extension-command.test.ts", "keeps hidden suggestions out of human and JSON errors while preserving public suggestions"),
                   ("test/native/skill-refresh.test.ts", "keeps a never-installed home unchanged and hides internal grammar"),
+                  ("test/native/skill-refresh.test.ts", "refreshes bundled names over occupied entries and preserves missing recorded targets"),
                   ("test/native/database-rename.test.ts", "keeps a former-name store working, renames it only when nothing holds it, and leaves a link"),
                   ("test/native/setup.test.ts", "applies and removes agy hooks through a symlinked hooks.json while preserving the symlink and gemini-cli hooks"),
                   ("test/native/setup.test.ts", "stops before changing settings when the setup record is invalid"),
