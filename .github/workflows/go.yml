@@ -269,8 +269,16 @@ jobs:
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          # pair-skips.py prints what a plain run prints and then lists every
+          # paired test that ended as SKIP: a skipped arm is silent otherwise.
+          # It only reports; the step's status is go test's.
+          set -o pipefail
+          status=0
+          env -u TMUX -u TMUX_PANE go test -json -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./... \
+            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" || status=$?
+          cat "$RUNNER_TEMP/pair-skips.txt" >> "$GITHUB_STEP_SUMMARY" || :
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: pair evidence
         # A passing pair prints nothing without -v, so the rows it logs (tmux
         # command lists, timings, both arms' documents) are missing from a green
