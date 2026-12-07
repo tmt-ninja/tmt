@@ -460,6 +460,10 @@ func (r talkReport) interrupted() *output.Failure {
 }
 
 func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
+	return app.talkWithInterrupt(ctx, ctx, plan)
+}
+
+func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan talkPlan) output.Report {
 	var recipient *core.Identity
 	var binding *core.Binding
 	var directPane bool
@@ -601,11 +605,13 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		roomID = &room.ID
 	}
 
-	if !waitForTalkTimer(ctx, plan.delay) {
-		// Native talk_command/preparation.rs :202-208.
+	// Native preparation lets errors win over a pending SIGINT, then
+	// checks the interrupt before the first send (preparation.rs:189-208).
+	if !waitForTalkTimer(interrupt, plan.delay) {
 		return &output.Failure{Code: "INTERRUPTED", Message: "Interrupted before sending; no message was sent.", Status: 1,
 			Suggestion: "It is safe to run the command again when ready."}
 	}
+	ctx = interrupt
 	kind := plan.digestKind
 	if kind == "" {
 		kind = core.DigestKindFyi
