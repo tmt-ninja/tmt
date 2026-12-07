@@ -198,9 +198,14 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	const session = "11111111-1111-4111-8111-111111111111"
 	const foreign = "22222222-2222-4222-8222-222222222222"
 	world := t.TempDir()
-	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	nativeRoot, isolatedRoot := filepath.Join(world, "native"), filepath.Join(world, "go")
+	dataRoot := isolatedRoot
+	if flavor.NativeCompatible {
+		dataRoot = nativeRoot
+	}
+	root := storagetest.Seed(t, dataRoot)
 	server := tmuxtest.Start(t)
-	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, "TMT_GO_HOME="+root.Dir,
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot, "TMT_GO_HOME="+isolatedRoot,
 		"CODEX_HOME="+filepath.Join(world, "codex-home"), "TMT_HOOK_CALLER_DIR="+world, "TMT_EXECUTABLE="+executable)
 	bind := func(name string) string {
 		t.Helper()
