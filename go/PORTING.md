@@ -7285,7 +7285,11 @@ both runtimes after receiving sync was added.
   spaces, at most 256 bytes, trimmed. The invalid-JSON detail is Go's
   decoder wording, not serde's (native's test holds only the prefix); Go's
   runner cannot tell native's Io from an unknown failure, so every other
-  failure says Io. Exit 0 with neither report nor error says "Candidate
+  failure says Io. Two more text edges (go-2): an invalid multi-byte
+  sequence becomes one replacement character per byte where Rust writes one
+  per sequence, and a mismatching probe value is printed in the candidate's
+  own spelling (1e0) where serde prints its re-serialization (1.0); the
+  refusal is the same. Exit 0 with neither report nor error says "Candidate
   installer omitted its installation report."; a staging directory that
   cannot be removed says "Native installation completed, but owned
   staging cleanup failed: <cause>" or "<error>; owned staging cleanup
