@@ -52,7 +52,7 @@ test("the owner browser combines its own stream's changes into one checkpoint an
     expect(before.otherDeviceUpdates).toBeGreaterThanOrEqual(questions.length);
 
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await (await pageAction(page, 'About this page')).click();

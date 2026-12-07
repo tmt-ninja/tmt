@@ -84,8 +84,11 @@ export async function mount(
       return { ...row, source: '<p>Page content</p><input aria-label="Author link editor">' };
     },
   };
+  // These modes start on the page list, which a bare address no longer opens (#7113).
   location.hash =
-    mode === 'home' || mode === 'empty' || mode === 'navigation-rejected' ? '/' : `/pages/${id(1)}`;
+    mode === 'home' || mode === 'empty' || mode === 'navigation-rejected'
+      ? '/work/list'
+      : `/pages/${id(1)}`;
   const router = createAppRouter(transport);
   if (mode === 'navigation-rejected')
     router.navigate = async () => {

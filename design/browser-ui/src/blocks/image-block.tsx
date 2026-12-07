@@ -11,7 +11,8 @@ export interface BlockImage {
   /** `loading` is the grey tile; `error` a read that failed (with Retry when `onRetry` is given);
    * `not-found` a file the host does not show, with `notice` as its honest copy and no Retry. */
   status?: 'loading' | 'ready' | 'error' | 'not-found';
-  /** The `not-found` tile's text (default "File not found"). */
+  /** The `not-found` tile's text (default "File not found"); in the viewer, also why an `error`
+   * image is unavailable (default "× Failed to load"). */
   notice?: string;
   filename?: string;
   /** The host swaps this source in place (an attachment it resolves), so a load error before the

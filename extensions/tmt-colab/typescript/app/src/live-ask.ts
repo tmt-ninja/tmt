@@ -257,6 +257,7 @@ export class LiveAsk implements AskBinding {
         url: captured.url,
         shortId: this.options.shortId,
         ...(todo?.text ? { todo } : {}),
+        ...(origin && 'from' in origin && origin.from ? { from: origin.from } : {}),
       };
       return controller.prepare(
         captured.destination,

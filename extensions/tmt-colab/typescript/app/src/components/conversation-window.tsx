@@ -51,6 +51,7 @@ export function ConversationWindow({
   overlay,
   notificationDestination,
   waitForFonts = false,
+  earlier,
   children,
   className = '',
   ...attributes
@@ -71,6 +72,9 @@ export function ConversationWindow({
   notificationDestination?: string;
   /** Let fonts settle briefly before the initial history layout. */
   waitForFonts?: boolean;
+  /** Older turns are not mounted yet: called as the reader nears the top (or a requested reply is
+   * not found), and the host mounts the next batch. The reading position stays where it was. */
+  earlier?: () => void;
 }) {
   if (hideHeader && !historyLabel)
     throw new Error('A headerless conversation requires a history label');
@@ -88,6 +92,11 @@ export function ConversationWindow({
   const notificationRef = useRef(notification);
   const revealFrame = useRef<number>(undefined);
   notificationRef.current = notification;
+  const earlierRef = useRef(earlier);
+  earlierRef.current = earlier;
+  const top = useRef<HTMLDivElement>(null);
+  // The distance from the reading position to the end, kept while older turns mount above it.
+  const anchor = useRef<number>(undefined);
   const clearPending = useCallback(() => {
     // Removing a focused action must not drop keyboard focus to the document.
     if (arrivals.current?.contains(document.activeElement))
@@ -112,7 +121,11 @@ export function ConversationWindow({
     const record = [...node.querySelectorAll<HTMLElement>('[data-conversation-record]')].find(
       (element) => element.dataset.conversationRecord === request.recordKey,
     );
-    if (!record) return;
+    if (!record) {
+      // A reply older than the mounted turns: mount the next batch, and look again after it.
+      earlierRef.current?.();
+      return;
+    }
     const scroller = scrollerOf(node);
     scroller.scrollTop += record.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     position.current = scrollPosition(scroller);
@@ -241,6 +254,37 @@ export function ConversationWindow({
       removeVisibilityListener(reportReading);
     };
   }, [latest, requestReveal, reportReading]);
+  // Older turns mount above the reader without moving what they read: the distance to the end is
+  // kept across the commit that adds them, before it paints.
+  useLayoutEffect(() => {
+    const distance = anchor.current;
+    // Only a commit that mounted a batch reads the scroller: reading styles here forces a style
+    // recalculation in every other commit of the panel.
+    if (distance === undefined || !history.current) return;
+    const node = scrollerOf(history.current);
+    anchor.current = undefined;
+    node.scrollTop = node.scrollHeight - distance;
+    position.current = scrollPosition(node);
+    requestReveal();
+  });
+  // The top edge mounts the next batch while it is within a screen of the reader. The observer is
+  // made anew after each batch, so a short history keeps mounting until it scrolls or is whole.
+  useLayoutEffect(() => {
+    const node = history.current;
+    const edge = top.current;
+    if (!earlier || !node || !edge) return;
+    const scroller = scrollerOf(node);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting) || anchor.current !== undefined) return;
+        anchor.current = scroller.scrollHeight - scroller.scrollTop;
+        earlierRef.current?.();
+      },
+      { root: scroller, rootMargin: '100% 0px 0px 0px' },
+    );
+    observer.observe(edge);
+    return () => observer.disconnect();
+  }, [earlier]);
   // A history with no scroll of its own (the Comments panel's) reads and follows in the ancestor
   // that scrolls; the history's own scroll event never fires there.
   useLayoutEffect(() => {
@@ -276,6 +320,7 @@ export function ConversationWindow({
             onScroll={scrolled}
           >
             <div className="conversation-message-content" ref={content}>
+              {earlier && <div className="conversation-earlier" ref={top} aria-hidden="true" />}
               {children}
             </div>
           </div>

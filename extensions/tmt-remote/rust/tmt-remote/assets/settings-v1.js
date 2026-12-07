@@ -1696,6 +1696,107 @@ function createPageSubheader(options) {
 	}
 	return root;
 }
+//#endregion
+//#region src/registry-catalog.ts
+var RemoteRegistryError = class extends Error {
+	code;
+	constructor(code, message) {
+		super(message);
+		this.code = code;
+	}
+};
+var LIMIT = 8192;
+var encoder$2 = new TextEncoder();
+function valid(condition, message = "The remote name or link is invalid") {
+	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
+}
+function fields(value, keys) {
+	valid(typeof value === "object" && value !== null && !Array.isArray(value));
+	const object = value;
+	valid(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
+	return object;
+}
+function name(value) {
+	valid(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
+}
+function target(entry) {
+	return new URL(entry.url).href;
+}
+async function reference(alias, address) {
+	name(alias);
+	valid(typeof address === "string" && address.length <= 8192);
+	let url;
+	try {
+		url = new URL(address);
+	} catch {
+		valid(false);
+	}
+	valid(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
+	return {
+		name: alias,
+		kind: "local",
+		url: address,
+		project: null
+	};
+}
+async function parseCatalog(value) {
+	const row = fields(value, ["version", "entries"]);
+	valid(row.version === 1 && Array.isArray(row.entries));
+	valid(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
+	const entries = [];
+	for (const raw of row.entries) {
+		const r = fields(raw, [
+			"name",
+			"kind",
+			"url",
+			"project"
+		]);
+		const entry = await reference(r.name, r.url);
+		valid(entry.kind === r.kind && entry.project === r.project);
+		valid(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
+		entries.push(Object.freeze(entry));
+	}
+	const catalog = {
+		version: 1,
+		entries: Object.freeze(entries)
+	};
+	valid(encoder$2.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
+	return Object.freeze(catalog);
+}
+function json(catalog) {
+	return JSON.stringify(catalog);
+}
+/** The catalog a stored registry value holds; `undefined` (nothing saved) is the empty catalog. */
+async function storedCatalog(raw) {
+	valid(raw === void 0 || typeof raw === "string" && raw.length <= 8192 && encoder$2.encode(raw).length <= 8192);
+	if (raw === void 0) return {
+		version: 1,
+		entries: []
+	};
+	const saved = fields(JSON.parse(raw), ["version", "entries"]);
+	valid(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
+	const entries = saved.entries.filter((entry) => {
+		return fields(entry, [
+			"name",
+			"kind",
+			"url",
+			"project"
+		]).kind !== "firestore";
+	});
+	valid(raw === JSON.stringify({
+		version: 1,
+		entries: saved.entries
+	}));
+	const catalog = await parseCatalog({
+		version: 1,
+		entries
+	});
+	valid(JSON.stringify({
+		version: 1,
+		entries
+	}) === json(catalog));
+	return catalog;
+}
 new TextEncoder();
 function requireValue(condition, label) {
 	if (!condition) throw new Error(`Invalid ${label}.`);
@@ -1779,79 +1880,8 @@ function registryView(catalog, observed) {
 		address: observed.address
 	};
 }
-var RemoteRegistryError = class extends Error {
-	code;
-	constructor(code, message) {
-		super(message);
-		this.code = code;
-	}
-};
-var LIMIT = 8192;
 var encoder = new TextEncoder();
 var decoder = new TextDecoder("utf-8", { fatal: true });
-var empty = {
-	version: 1,
-	entries: []
-};
-function valid(condition, message = "The remote name or link is invalid") {
-	if (!condition) throw new RemoteRegistryError("REMOTE_SELECTOR_INVALID", message);
-}
-function fields(value, keys) {
-	valid(typeof value === "object" && value !== null && !Array.isArray(value));
-	const object = value;
-	valid(Object.keys(object).sort().join(",") === [...keys].sort().join(","));
-	return object;
-}
-function name(value) {
-	valid(typeof value === "string" && /^[a-z0-9-]{1,63}$/.test(value) && value !== "local");
-}
-function target(entry) {
-	return new URL(entry.url).href;
-}
-async function reference(alias, address) {
-	name(alias);
-	valid(typeof address === "string" && address.length <= LIMIT);
-	let url;
-	try {
-		url = new URL(address);
-	} catch {
-		valid(false);
-	}
-	valid(address.length <= 2048 && /^https?:\/\/[A-Za-z0-9.:-]+\/[A-Za-z0-9/_-]*$/.test(address) && address.endsWith("/") && !url.search && !url.hash && !url.username && !url.password);
-	return {
-		name: alias,
-		kind: "local",
-		url: address,
-		project: null
-	};
-}
-async function parseCatalog(value) {
-	const row = fields(value, ["version", "entries"]);
-	valid(row.version === 1 && Array.isArray(row.entries));
-	valid(row.entries.length <= 16, "This browser can store at most 16 remotes. Remove one before adding another.");
-	const entries = [];
-	for (const raw of row.entries) {
-		const r = fields(raw, [
-			"name",
-			"kind",
-			"url",
-			"project"
-		]);
-		const entry = await reference(r.name, r.url);
-		valid(entry.kind === r.kind && entry.project === r.project);
-		valid(!entries.some((old) => old.name === entry.name || target(old) === target(entry)));
-		entries.push(Object.freeze(entry));
-	}
-	const catalog = {
-		version: 1,
-		entries: Object.freeze(entries)
-	};
-	valid(encoder.encode(json(catalog)).length <= LIMIT, "The remote list is too large to store in this browser. Remove one before adding another.");
-	return Object.freeze(catalog);
-}
-function json(catalog) {
-	return JSON.stringify(catalog);
-}
 function decode(value) {
 	valid(/^[A-Za-z0-9_-]+$/.test(value));
 	try {
@@ -1872,7 +1902,7 @@ function hint(value) {
 	};
 }
 async function parseHandoff(fragment) {
-	valid(fragment.startsWith("#") && encoder.encode(fragment).length <= LIMIT);
+	valid(fragment.startsWith("#") && encoder.encode(fragment).length <= 8192);
 	const params = new URLSearchParams(fragment.slice(1));
 	const keys = [...params.keys()];
 	valid(keys.length === new Set(keys).size && keys.every((key) => ["tmt-remotes", "tmt-page"].includes(key)));
@@ -1953,36 +1983,9 @@ async function mergeImport(plan, choices) {
 async function snapshot() {
 	try {
 		const raw = await readRegistry();
-		valid(raw === void 0 || typeof raw === "string" && raw.length <= LIMIT && encoder.encode(raw).length <= LIMIT);
-		if (raw === void 0) return {
-			raw,
-			catalog: empty
-		};
-		const saved = fields(JSON.parse(raw), ["version", "entries"]);
-		valid(saved.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= 16);
-		const entries = saved.entries.filter((entry) => {
-			return fields(entry, [
-				"name",
-				"kind",
-				"url",
-				"project"
-			]).kind !== "firestore";
-		});
-		valid(raw === JSON.stringify({
-			version: 1,
-			entries: saved.entries
-		}));
-		const catalog = await parseCatalog({
-			version: 1,
-			entries
-		});
-		valid(JSON.stringify({
-			version: 1,
-			entries
-		}) === json(catalog));
 		return {
 			raw,
-			catalog
+			catalog: await storedCatalog(raw)
 		};
 	} catch {
 		throw new RemoteRegistryError("REMOTE_SELECTOR_UNAVAILABLE", "The remotes could not be read");

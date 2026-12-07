@@ -3432,6 +3432,8 @@ test('a mockup renders only in an opaque sandboxed frame, never in the page', as
   await servePageRuntime(page);
   const host = await mountFixture(page, 'spec');
   const mock = host.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   const frame = mock.locator('iframe');
   await expect(frame).toHaveCount(1);
   // The frame is the renderer's: sandboxed without same-origin, so the markup has no parent access.
@@ -3489,6 +3491,8 @@ for (const width of [1440, 390])
       await servePageRuntime(page);
       const host = await mountFixture(page, 'spec');
       const mock = host.locator('[data-block-id="mock"]');
+      // A mockup starts once it is near the view (the start queue, gui-smooth).
+      await mock.first().scrollIntoViewIfNeeded();
       const heading = (frame: import('@playwright/test').Locator) =>
         frame.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' });
       await expect(heading(mock)).toBeVisible();
@@ -3629,6 +3633,8 @@ test('a stored mockup with no preset draws Auto: its markup at its natural size,
     });
   });
   const mock = page.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   const frame = mock.frameLocator('iframe');
   await expect(frame.locator('#card')).toBeVisible();
   await expect(mock.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true');
@@ -3681,6 +3687,8 @@ for (const [name, markup, widths] of [
       });
     }, markup);
     const mock = page.locator('[data-block-id="mock"]');
+    // A mockup starts once it is near the view (the start queue, gui-smooth).
+    await mock.first().scrollIntoViewIfNeeded();
     const frame = mock.frameLocator('iframe');
     await expect(frame.locator('#wide')).toBeVisible();
     // The stage lays the page out at its 700px and scales it to the well, aspect kept.
@@ -3724,6 +3732,8 @@ test('markup that paints its own colours draws once, with the themes off (#7244)
     });
   });
   const mock = page.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   await expect(
     mock.frameLocator('iframe').getByRole('heading', { name: 'Own colours' }),
   ).toBeVisible();
@@ -3765,6 +3775,8 @@ test('an open fixed dialog draws whole, at its own height (#7244)', async ({ pag
     });
   });
   const mock = page.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   const frame = mock.frameLocator('iframe');
   await expect(frame.getByText('Dialog line 1', { exact: true })).toBeVisible();
   expect(
@@ -3805,6 +3817,8 @@ test('Auto keeps a page sized by the viewport at scale 1 (#7244)', async ({ page
     });
   });
   const mock = page.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   await expect(mock.frameLocator('iframe').locator('#bar')).toBeVisible();
   // The first report carries the fit width with the height: once the frame is the header's height
   // (plus the body's margins), its width has been applied too.
@@ -3837,6 +3851,8 @@ test('a design-system stage with no height draws its content, and the frame name
     });
   });
   const mock = page.locator('[data-block-id="mock"]');
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.first().scrollIntoViewIfNeeded();
   const frame = mock.frameLocator('iframe');
   await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
   await expect(frame.locator('#stage')).toHaveAttribute('data-colab-scope-fallback', '');
@@ -3863,6 +3879,8 @@ test('an outline badge reads in a light stage and in a dark one (#7244)', async 
       mockup: { preset: '390', markup: stage('light') + stage('dark') },
     });
   });
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await page.locator('[data-block-id="mock"]').first().scrollIntoViewIfNeeded();
   const frame = page.locator('[data-block-id="mock"]').frameLocator('iframe');
   await expect(frame.locator('[data-slot="badge"]')).toHaveCount(2);
   const contrast = await frame.locator('.stage').evaluateAll((stages) => {
@@ -3903,6 +3921,8 @@ test('a mockup shows loading until its design system draws', async ({ page }) =>
         (await import(path)).mount('spec', { slowMockup: true });
       });
       const mock = page.locator('[data-block-id="mock"]');
+      // A mockup starts once it is near the view (the start queue, gui-smooth).
+      await mock.first().scrollIntoViewIfNeeded();
       await expect(mock.getByRole('status')).toHaveText('Loading…');
       await expect(mock.locator('.tmt-block-mockup-frame')).toHaveAttribute('aria-busy', 'true');
       const dir = process.env.COLAB_MOCKUP_CAPTURE_DIR;
@@ -3924,6 +3944,210 @@ test('a mockup shows loading until its design system draws', async ({ page }) =>
       }
     }
   }
+});
+
+test('a stored height reserves exactly that height before the first draw, and a matching one moves nothing', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const markup = '<main style="height:480px"><h1>Reserved</h1></main>';
+  const mount = (mockup: Record<string, unknown>) =>
+    page.evaluate(async (mockup) => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', { slowMockup: true, mockup });
+    }, mockup);
+  const mock = page.locator('[data-block-id="mock"]').first();
+  const frame = mock.locator('.tmt-block-mockup-frame');
+  const viewport = mock.locator('.tmt-block-mockup-viewport');
+  const height = () => viewport.evaluate((node) => node.getBoundingClientRect().height);
+  // The block after the mockup: where the page's text resumes.
+  const below = () =>
+    mock.evaluate((node) => {
+      const bottom = node.getBoundingClientRect().bottom;
+      const next = [...document.querySelectorAll('[data-block-id]')].find(
+        (other) =>
+          !node.contains(other) &&
+          !other.contains(node) &&
+          other.getBoundingClientRect().top >= bottom - 1,
+      )!;
+      return next.getBoundingClientRect().top;
+    });
+  // The height this stage draws at, on a first page. The mockup starts once it is near the view.
+  await page.goto('/');
+  await mount({ preset: '390', theme: 'light', markup });
+  await mock.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.releaseMockup());
+  await expect(frame).not.toHaveAttribute('aria-busy');
+  await expect.poll(height).toBeGreaterThan(400);
+  const drawn = await height();
+  // A fresh page that remembers nothing, with that height stored: reserved before the draw, and
+  // the draw moves nothing below it, at any point while it draws.
+  await page.goto('/');
+  await mount({ preset: '390', theme: 'light', markup, height: drawn });
+  await mock.scrollIntoViewIfNeeded();
+  await expect(frame).toHaveAttribute('aria-busy', 'true');
+  expect(await height()).toBe(drawn);
+  const before = await below();
+  await viewport.evaluate((node) => {
+    const seen = new Set<number>();
+    new ResizeObserver(() => seen.add(node.getBoundingClientRect().height)).observe(node);
+    (window as unknown as { reservedSeen: Set<number> }).reservedSeen = seen;
+  });
+  await page.evaluate(() => window.releaseMockup());
+  await expect(frame).not.toHaveAttribute('aria-busy');
+  await expect(
+    mock.frameLocator('iframe').getByRole('heading', { name: 'Reserved' }),
+  ).toBeVisible();
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(
+    await page.evaluate(() => [
+      ...(window as unknown as { reservedSeen: Set<number> }).reservedSeen,
+    ]),
+  ).toEqual([drawn]);
+  expect(await below()).toBe(before);
+});
+
+test('mockups start near the view a few at a time, and a far one only once it is scrolled to', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    // Each stage is 700px tall, drawn or waiting (its stored height), so the page does not move.
+    const markup = (n: number) =>
+      `<main style="min-height:700px"><h1>Mockup ${n}</h1><tmt-ui-button>Act</tmt-ui-button></main>`;
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockupsFirst: true,
+      mockup: { preset: '390', theme: 'light', height: 700, markup: markup(1) },
+      mockups: Array.from({ length: 19 }, (_, index) => ({
+        id: `mock-${index + 2}`,
+        props: { preset: '390', theme: 'light', height: 700, markup: markup(index + 2) },
+      })),
+    });
+  });
+  const stage = (id: string) => page.locator(`[data-block-id="${id}"]`).first();
+  const far = stage('mock-20');
+  // The two stages in the first view start and draw.
+  for (const id of ['mock', 'mock-2'])
+    await expect(stage(id).locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+  // Two frames: a start the last draw freed a place for has committed by then.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  // The third is past the 600px margin, so it waits though a place is free. A root that only
+  // scrolled sideways once held every stage near, and the third started as the first drew.
+  expect(
+    await stage('mock-3').evaluate((node) => node.getBoundingClientRect().top - innerHeight),
+  ).toBeGreaterThan(600);
+  await expect(stage('mock-3').locator('iframe')).toHaveCount(0);
+  await expect(far.locator('iframe')).toHaveCount(0);
+  await far.scrollIntoViewIfNeeded();
+  await expect(
+    far.frameLocator('iframe').getByRole('heading', { name: 'Mockup 20' }),
+  ).toBeVisible();
+});
+
+test('a mockup keeps one frame through size changes, and drawn again reserves its height', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec');
+  });
+  const mock = page.locator('[data-block-id="mock"]').first();
+  // A mockup starts once it is near the view (the start queue, gui-smooth).
+  await mock.scrollIntoViewIfNeeded();
+  const heading = (name: string) => mock.frameLocator('iframe').getByRole('heading', { name });
+  await expect(heading('手機上的區塊選單')).toBeVisible();
+  await expect(mock.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+  // One frame: a size goes into it, never a fresh sandbox.
+  await mock.locator('iframe').evaluate((frame) => (frame.dataset.kept = 'yes'));
+  for (const size of ['Auto', '1440', '390'])
+    await mock.getByRole('group', { name: 'Size' }).getByRole('button', { name: size }).click();
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(mock.locator('iframe')).toHaveAttribute('data-kept', 'yes');
+  // New markup draws in a fresh frame: a pinned design-system page's frame follows its source
+  // (renderer.ts `update`), since its runtime owns the frame's document.
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'props',
+        id: 'mock',
+        set: { markup: '<main><h1>同一個框</h1><tmt-ui-button>新增區塊</tmt-ui-button></main>' },
+        unset: [],
+      },
+    ]),
+  );
+  await expect(heading('同一個框')).toBeVisible();
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  const viewport = mock.locator('.tmt-block-mockup-viewport');
+  await expect
+    .poll(() => viewport.evaluate((node) => node.getBoundingClientRect().height))
+    .toBeGreaterThan(40);
+  const drawn = await viewport.evaluate((node) => node.getBoundingClientRect().height);
+  // The same block drawn again in this session, its design system still loading: the stage
+  // already stands at the height it drew, so nothing below it moves when it draws.
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { slowMockup: true });
+  });
+  const again = page.locator('[data-block-id="mock"]').nth(1);
+  await expect(again.locator('.tmt-block-mockup-frame')).toHaveAttribute('aria-busy', 'true');
+  expect(
+    await again
+      .locator('.tmt-block-mockup-viewport')
+      .evaluate((node) => node.getBoundingClientRect().height),
+  ).toBe(drawn);
+});
+
+test('a diagram redrawn for new source keeps its last drawing and height until the new one draws', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const host = await mountFixture(page, 'diagrams');
+  const flow = host.locator('[data-block-id="flow"] .structured-diagram');
+  await expect(flow).toHaveAttribute('data-state', 'drawn', { timeout: 30_000 });
+  const before = await flow.evaluate((node) => node.getBoundingClientRect().height);
+  // Record every height the figure takes and whether "Drawing…" ever replaces the drawing.
+  await flow.evaluate((node) => {
+    const seen = { pending: false, heights: [] as number[] };
+    Object.assign(globalThis, { diagramSeen: seen });
+    new MutationObserver(() => {
+      seen.pending ||= node.querySelector('[data-pending]') !== null;
+      seen.heights.push(node.getBoundingClientRect().height);
+    }).observe(node, { childList: true, subtree: true, attributes: true });
+  });
+  await page.evaluate(() =>
+    window.agentBatch([
+      {
+        op: 'text',
+        id: 'flow',
+        set: 'flowchart TD\n  A[開始] --> B[完成]',
+        base: window.serveText('flow') ?? '',
+        overlap: 'both',
+      },
+    ]),
+  );
+  await expect(flow.locator('svg text', { hasText: '完成' }).first()).toBeAttached({
+    timeout: 30_000,
+  });
+  await expect(flow).toHaveAttribute('data-state', 'drawn');
+  const seen = await page.evaluate(
+    () => (globalThis as { diagramSeen?: { pending: boolean; heights: number[] } }).diagramSeen!,
+  );
+  expect(seen.pending).toBe(false);
+  // Until the new drawing lands the figure never drops below the old one's height.
+  const landed = await flow.evaluate((node) => node.getBoundingClientRect().height);
+  for (const height of seen.heights)
+    expect(height).toBeGreaterThanOrEqual(Math.min(before, landed) - 1);
 });
 
 test('a table cell edits in place, Tab walks the cells and adds a row, and the table duplicates', async ({
@@ -4455,6 +4679,8 @@ for (const width of [1440, 390])
       const host = await mountFixture(page, 'spec');
       await expect(host.locator('[data-block-id]')).toHaveCount(24);
       await expect(host.getByRole('table')).toContainText('唯一能放其他區塊的區塊');
+      // A mockup starts once it is near the view (the start queue, gui-smooth).
+      await host.locator('[data-block-id="mock"]').scrollIntoViewIfNeeded();
       // The mockup's frame has drawn its page.
       await expect(
         host

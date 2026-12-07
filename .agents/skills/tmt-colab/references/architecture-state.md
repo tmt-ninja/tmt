@@ -246,6 +246,12 @@ Chat follows the same model with its one composer: the panel stays mounted while
 closes during a send (×, Escape or another panel) and the send keeps running. The composer
 reports whether it holds a failed row (`onUnsent`), and the page lists a closed Chat's failed
 send in the same alert row, whose Open reopens Chat on that row.
+Chat's history mounts its newest `CHAT_TURN_BATCH` (200) turns; `ConversationWindow`'s `earlier`
+mounts the next batch as the reader nears the top (or a notification names an unmounted reply) and
+keeps the distance to the end across that commit. Mounted turns stay; every turn's ID still counts,
+so a batch is never taken for new messages. Turns are fully laid out: `content-visibility: auto`
+changed their heights as they neared the view, which moved Chat off its end on open and the reader
+off their turn when a batch mounted.
 The 64-entry paint cap prioritizes failed then oldest windows without dropping any composer or
 notice. Recording removes temporary paint before delivery settles. No comment text, send handle
 or annotation key crosses the frame port. Only a status change fences opening,
@@ -855,9 +861,11 @@ Wide rows have Title, Project, Stage, Updated, Author and Access columns, with c
 flat tabs show separate numeric counts and wrap on compact screens, without a horizontal scroller. The `New page` action (`new-page-dialog.tsx`) still gives the
 `tmt colab page create` command with `CopyCommand`; the browser creates no page.
 The list fills the shell content pane using the shared `tmt-ui-page` insets. Home is its one vertical viewport: hero, pins, controls, rows and footer scroll together; `.page-list-scroll` adds no nested scroller. Successful action feedback stays in a visually hidden live region; refusals remain visible.
-`useShownRows` (`page-list-rows.ts`) draws 50 rows and 50 more each time the count line
-(`Showing N of M`) comes within a screen of Home's end. Home passes the count line explicitly as the observer sentinel; changing a filter/view/sort resets drawing and Home scroll to the top. Selection and its header checkbox
-operate on the current matching pages, including rows not yet drawn.
+Home passes every matching page to a `windowed` DataTable, which draws only the rows near Home's
+viewport (`@tmt/browser-ui/windowed-list`): spacers keep the undrawn rows' height, the focused row
+stays drawn, and the keyboard reaches undrawn rows. `useListTop` (`page-list-rows.ts`) returns Home
+to the top when the filter, view or sort changes. Selection and its header checkbox operate on the
+current matching pages, including rows not drawn.
 
 `NewPageDialog` adds Close through the shared dialog footer; it offers the literal machine command,
 not a browser-side create operation. `CopyCommand` owns the native copy button and its decorative

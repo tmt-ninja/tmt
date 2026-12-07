@@ -738,12 +738,17 @@ export function colabAppLockfilesDiffer(...texts) {
   return compareColabAppLockfiles(texts, () => {});
 }
 
-const COLAB_APP_OWNERS = new Set(['colab-app', 'colab-client', 'browser-ui']);
+const COLAB_APP_OWNERS = new Set(['colab-app', 'colab-client', 'browser-ui', 'remote-client']);
 
 const COLAB_APP_ROOTS = [
   'extensions/tmt-colab/typescript/app',
   'extensions/tmt-colab/typescript/colab-client',
   'design/browser-ui',
+  // The files of remote-client the Colab bundle compiles (#7354): `registered-doors` and what it
+  // imports, kept in step by ci-scope.test.ts. The rest of remote-client is Remote's own page.
+  'extensions/tmt-remote/typescript/remote-client/src/registered-doors.ts',
+  'extensions/tmt-remote/typescript/remote-client/src/browser-store.ts',
+  'extensions/tmt-remote/typescript/remote-client/src/registry-catalog.ts',
 ];
 
 const COLAB_APP_INPUTS = new Set([

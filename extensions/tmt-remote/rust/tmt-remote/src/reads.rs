@@ -82,27 +82,26 @@ impl Interval {
 pub(crate) enum Target {
     Limits,
     Digest(Range),
-    /// What the delivered digests saved: `digest decisions --report` (#6752).
-    Savings(Range),
-    /// The same report with another interval recomputed: an estimate (#7347).
+    /// What the delivered digests saved, `digest decisions --report` (#6752), with the arrivals
+    /// recomputed at an interval: an estimate beside the measured figures (#7347).
     Simulation(Range, Interval),
 }
 impl Target {
-    /// `rest` is the path after `<prefix>/x/-/`: `limits`, `digest/<range>`,
-    /// `digest/savings/<range>` or `digest/savings/<range>/<interval>`, with `<range>` `24h`, `7d`
-    /// or `30d` and `<interval>` one of [`Interval`]. Both are path segments because the edge
-    /// refuses every query string outside its two fixed forms; any other path is not a read route.
+    /// `rest` is the path after `<prefix>/x/-/`: `limits`, `digest/<range>` or
+    /// `digest/savings/<range>/<interval>`, with `<range>` `24h`, `7d` or `30d` and `<interval>`
+    /// one of [`Interval`]. Both are path segments because the edge refuses every query string
+    /// outside its two fixed forms; any other path is not a read route.
     pub(crate) fn route(rest: &str) -> Option<Self> {
         match rest {
             "limits" => Some(Self::Limits),
             _ => match rest.strip_prefix("digest/savings/") {
-                Some(rest) => match rest.split_once('/') {
-                    Some((range, interval)) => Some(Self::Simulation(
+                Some(rest) => {
+                    let (range, interval) = rest.split_once('/')?;
+                    Some(Self::Simulation(
                         Range::parse(range)?,
                         Interval::parse(interval)?,
-                    )),
-                    None => Range::parse(rest).map(Self::Savings),
-                },
+                    ))
+                }
                 None => rest
                     .strip_prefix("digest/")
                     .and_then(Range::parse)
@@ -113,7 +112,7 @@ impl Target {
     fn cap(self) -> usize {
         match self {
             Self::Limits => limits::READ_LIMITS_BYTES,
-            Self::Digest(_) | Self::Savings(_) | Self::Simulation(..) => limits::READ_DIGEST_BYTES,
+            Self::Digest(_) | Self::Simulation(..) => limits::READ_DIGEST_BYTES,
         }
     }
 }
@@ -274,28 +273,6 @@ impl Reads {
                     deadline,
                 )?;
                 if report["version"] != 1 || report["since"] != range.text() {
-                    return Err(Reason::ReadFailed);
-                }
-                let Value::Object(payload) = json!({"since": range.text(), "report": report})
-                else {
-                    unreachable!("object literal")
-                };
-                Ok(payload)
-            }
-            Target::Savings(range) => {
-                // Never --recompute: the browser reads what was measured, not an estimate.
-                let report = self.json(
-                    &[
-                        "digest",
-                        "decisions",
-                        "--report",
-                        "--since",
-                        range.text(),
-                        "--json",
-                    ],
-                    deadline,
-                )?;
-                if !delivery_report(&report, range) {
                     return Err(Reason::ReadFailed);
                 }
                 let Value::Object(payload) = json!({"since": range.text(), "report": report})

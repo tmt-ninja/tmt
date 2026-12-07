@@ -644,6 +644,8 @@ export function mount(
     mockup?: Record<string, unknown>;
     /** Mockups drawn after the spec page's own, with their stored props (a board's, #7244). */
     mockups?: { id: string; props: Record<string, unknown> }[];
+    /** The spec page's mockup, and the mockups after it, open the page (the perf table's open). */
+    mockupsFirst?: boolean;
     copyBlockLink?: boolean;
   } = {},
 ) {
@@ -674,6 +676,11 @@ export function mount(
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
+  }
+  if (options.mockupsFirst) {
+    // Before the first block ('B'), so the first view holds a mockup.
+    const mock = blocks.find((b) => b.id === 'mock')!;
+    blocks = [{ ...mock, pos: 'A' }, ...blocks.filter((b) => b !== mock)];
   }
   if (options.mockups) {
     // Right after the page's own mockup: its position, then one more character each.
@@ -1034,7 +1041,8 @@ export function mount(
       designSystem,
       fitContent: true,
       inlinePreview: true,
-      ...(fit ? { mockupFit: true, onFitWidth } : {}),
+      mockupFit: fit === true,
+      ...(onFitWidth ? { onFitWidth } : {}),
       theme,
     });
   const pageViewSource: ParentPageViewSource = (publish, failed) => {

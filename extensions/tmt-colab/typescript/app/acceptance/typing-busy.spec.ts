@@ -144,7 +144,7 @@ for (const [size, rows] of [
       await openChat(page);
       await typeMeasured(page, `${size} idle`);
       await page
-        .locator('.tmt-side-panel')
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
         .getByRole('button', { name: 'Close (Esc)', exact: true })
         .click();
       // A held annotation send, then Resolve all while it is held; it is released mid-typing.

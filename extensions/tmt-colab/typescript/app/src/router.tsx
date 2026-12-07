@@ -36,12 +36,22 @@ import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js'
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
-import { usePageLinks } from './page-link-bar.js';
+import { nearestWorkPage, type WorkPageRef } from './team-work-model.js';
+import { useWorkChat } from './work-chat.js';
+import { subpages } from './work.js';
+import type { CommentView } from './thread-records.js';
+import { useLinkedPages } from './work-stages.js';
+import { PageMyTeam } from './team-work.js';
+import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
-import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references.js';
+import {
+  blockLabel,
+  ReplyBlockReferenceContext,
+  ReplyPageReferenceContext,
+} from './reply-block-references.js';
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
@@ -59,7 +69,8 @@ import {
   HostedShell,
 } from '@tmt/browser-ui/react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
-import { shortPageId, validPagePrefix } from './short-links.js';
+import { registeredDoors } from '@tmt/remote-client/registered-doors';
+import { shortLocation, shortPageId, validPagePrefix } from './short-links.js';
 import {
   hintFragment,
   hintSearch,
@@ -83,6 +94,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
+  Library,
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
@@ -137,7 +149,12 @@ import {
   type ShippedPage,
 } from './embedded-page.js';
 import { AnnotationInput } from './annotation-input.js';
-import { rememberPages, SwitcherSourceStore } from './quick-switcher-source.js';
+import {
+  onRememberedPages,
+  rememberedPages,
+  rememberPages,
+  SwitcherSourceStore,
+} from './quick-switcher-source.js';
 import { noteOpened } from './recently-opened.js';
 import { QuickSwitcherHost, QuickSwitcherModalPresence } from './quick-switcher-dialog.js';
 import {
@@ -162,7 +179,12 @@ import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
-import { pendingNeedsYou, type NeedsYouCandidate } from './needs-you.js';
+import {
+  focusNeedsYouTarget,
+  pendingNeedsYou,
+  workQuestionAttention,
+  type NeedsYouCandidate,
+} from './needs-you.js';
 import { needsYouTarget, readNeedsYouAcknowledgements } from './needs-you-acknowledgement.js';
 import { REPLY_REVEAL_WAIT_MS, useReplyNotifications } from './use-reply-notifications.js';
 import { ReplyNotificationObserver } from './reply-notifications.js';
@@ -172,7 +194,7 @@ import {
   type ReplyReveal,
 } from './reply-notification-context.js';
 import type { ResourceOccurrence } from './page-resources.js';
-import { ResourcesPanel } from './resources-panel.js';
+import { ResourcesPanel, usePageResources } from './resources-panel.js';
 import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js';
 import { ResolveAllThreads } from './resolve-all-threads.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
@@ -181,6 +203,7 @@ import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
+import { HomeOverviewRoute } from './home-overview.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
@@ -256,11 +279,11 @@ function PageFloatingActions({
   unseen,
   commentsButton,
   toggleComments,
+  resources,
   tidy,
   canSelect,
   selectPending,
   selectQueued,
-  backToPage,
   usable,
   scope,
   end,
@@ -286,6 +309,12 @@ function PageFloatingActions({
   unseen: boolean;
   commentsButton: Ref<HTMLButtonElement>;
   toggleComments(): void;
+  resources: {
+    panelId: string;
+    count?: number;
+    button: Ref<HTMLButtonElement>;
+    toggle(): void;
+  };
   /** The To-dos tab's opener (#7157): it opens and closes the tab and never sends. */
   tidy?: { toggle(): void; button: Ref<HTMLButtonElement> };
   canSelect: boolean;
@@ -293,8 +322,6 @@ function PageFloatingActions({
   selectPending: boolean;
   /** A press already requested Selection mode and is waiting for verification. */
   selectQueued: boolean;
-  /** Shift+Tab from the Selection mode button: focus the page's last block; false when none. */
-  backToPage?(): boolean;
 }) {
   // Chat and Comments each open in one action, and opening either leaves Selection mode (#6725).
   // A selection's thread window opens in Comments (#7026), so both stay on the rail throughout.
@@ -309,12 +336,6 @@ function PageFloatingActions({
       expanded: panel === 'chat',
       disabled: !usable,
       buttonRef: chatButton,
-      // In Selection mode the page's blocks come right before the rail (#6675, #7026): back from
-      // its first tool is the last block.
-      onKeyDown: (event) => {
-        if (enabled && event.key === 'Tab' && event.shiftKey && backToPage?.())
-          event.preventDefault();
-      },
       onActivate: (event) => {
         if (event.isTrusted) toggleChat();
       },
@@ -364,6 +385,20 @@ function PageFloatingActions({
         if (event.isTrusted) tidy.toggle();
       },
     });
+  items.push({
+    id: 'resources',
+    label: `${text.resources.tab}${resources.count === undefined ? '' : ` (${resources.count})`}`,
+    shortLabel: text.resources.tab,
+    icon: <Library />,
+    count: resources.count,
+    controls: resources.panelId,
+    expanded: panel === 'resources',
+    disabled: !usable,
+    buttonRef: resources.button,
+    onActivate: (event) => {
+      if (event.isTrusted) resources.toggle();
+    },
+  });
   return (
     <BrowserSideRail
       label={text.pageTools}
@@ -487,7 +522,7 @@ function SelectionAnnotation({
           variant="primary"
           label={text.annotationTitle}
           icon={<MessageSquarePlus aria-hidden />}
-          ariaKeyShortcuts="c Alt+Enter"
+          ariaKeyShortcuts={structured ? undefined : 'c Alt+Enter'}
           onActivate={(event) => {
             if (event.isTrusted) open();
           }}
@@ -963,9 +998,10 @@ async function loadSpaceHome({ context }: { context: AppContext }) {
   context.rememberPages?.(
     home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false })),
   );
-  // A quick switcher opened later shows this list at once and refreshes it.
+  // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
+  // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
-  return home;
+  return { ...home, pages: rememberedPages(context.transport, context.space) ?? home.pages };
 }
 function HomePending() {
   const workView = useRouterState({
@@ -1039,16 +1075,13 @@ const workList = createRoute({
   pendingMs: 150,
   pendingMinMs: 300,
 });
+// Home (n3, #7113): what needs the reader and what changed lately. Colab claims it as the shell's Home.
 const home = createRoute({
   getParentRoute: () => root,
   path: '/',
-  validateSearch: validateHomeSearch,
-  loader: loadSpaceHome,
-  component: () => (
-    <WorkTabLayout selected="list">
-      <Home routeId="/" />
-    </WorkTabLayout>
-  ),
+  // Times are measured from when this list was read, so a render stays pure.
+  loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
+  component: HomeOverviewRoute,
   pendingComponent: HomePending,
   pendingMs: 150,
   pendingMinMs: 300,
@@ -1184,7 +1217,7 @@ function ShortPageChoice() {
       testId="short-page-choice"
       actions={
         deleted ? (
-          <Link className={ui.action} data-variant="text" to="/">
+          <Link className={ui.action} data-variant="text" to={WORK_LIST_PATH}>
             Back to pages
           </Link>
         ) : undefined
@@ -1279,7 +1312,8 @@ function Shell() {
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
   });
   const isPage = pathname.startsWith('/pages/');
-  const isWork = pathname === '/work' || isListPath(pathname);
+  // Home, Work home and the list draw their own headers.
+  const isWork = pathname === '/' || pathname === '/work' || isListPath(pathname);
   // Colab's own shell has the shared bar's Search on every route, and the bar owns the one shortcut.
   const hostSlot = useContext(ShellHostSlot);
   const ownShell = hostSlot === null;
@@ -1565,6 +1599,7 @@ function OpenPage({
   const snapshot = reopened?.from === loaded ? reopened.next : loaded;
   const replyObserver = useMemo(() => new ReplyNotificationObserver(snapshot), [snapshot]);
   const toolbar = useRef<HTMLElement>(null);
+  const linkCanvas = useRef<HTMLDivElement>(null);
   const [workBandSize, setWorkBandSize] = useState(0);
   const [barLabels, setBarLabels] = useState<readonly string[]>([]);
   const [addingSubpage, setAddingSubpage] = useState(false);
@@ -1582,16 +1617,19 @@ function OpenPage({
   const {
     reset: resetPageLinks,
     request: requestPageLink,
+    outside: requestOutsideLink,
     bar: pageLinkBar,
   } = usePageLinks({
     base: () => (publicEntry() ? entryMount().href : location.href),
     space,
     inset: () => toolbar.current?.getBoundingClientRect().bottom ?? 0,
     navigate: routing.open,
+    pageSurface: () => linkCanvas.current,
   });
   const needsYouMenuFocus = useRef(false);
   const panels = usePagePanels(snapshot.id, snapshot.binding);
   const sidePanelId = useId();
+  const resourcesPanelId = useId();
   // While Comments is open, a selection's new thread and its window sit at the top of the tab
   // instead of floating over the page (#7026, m3).
   const [annotationSlot, setAnnotationSlot] = useState<HTMLDivElement | null>(null);
@@ -1622,6 +1660,7 @@ function OpenPage({
   }, [panel]);
   const floatingComments = useRef<HTMLButtonElement>(null);
   const floatingTidy = useRef<HTMLButtonElement>(null);
+  const floatingResources = useRef<HTMLButtonElement>(null);
   const discussionMarkerOpener = useRef<string | null>(null);
   useEffect(() => {
     if (panel !== 'comments') discussionMarkerOpener.current = null;
@@ -1985,18 +2024,13 @@ function OpenPage({
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
-  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks';
+  const blockPage = view.pageType === 'blocks';
+  const mountedBlockPage = !design && !embedded && blockPage;
   // A mounted page of either kind draws one page head (n1, #7305): its title row is the head row,
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
   const selectionLayer = useRef<HTMLDivElement>(null);
-  /** The blocks Selection mode reaches by Tab, in page order. */
-  const annotationBlocks = () => [
-    ...(structuredStage.current?.querySelectorAll<HTMLElement>(
-      '[data-slot="block"][tabindex="0"]',
-    ) ?? []),
-  ];
   useLayoutEffect(() => {
     if (!design) return;
     const bar = host.current
@@ -2292,7 +2326,11 @@ function OpenPage({
     (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
     state === 'ready';
   const canSelect = selectable && !discussionBlocked;
-  const selectionMode = canSelect && selectionRequested;
+  const canPickElement = !blockPage && canSelect;
+  const selectionMode = canPickElement && selectionRequested;
+  useEffect(() => {
+    if (blockPage) setSelectionMode(false);
+  }, [blockPage, setSelectionMode]);
   // The Annotate control shows for a selection when no window is open.
   const annotationControl =
     !annotation && !!snapshot.binding?.ask && !selectionMode && !liveError && state === 'ready';
@@ -2390,7 +2428,7 @@ function OpenPage({
     openChat();
   };
   // Selecting is offered once the threads are verified; until then its button holds its place.
-  const selectPending = selectable && discussionPending && !archived && !liveError;
+  const selectPending = !blockPage && selectable && discussionPending && !archived && !liveError;
   activateChat.current = () => {
     // Chat and Comments are one panel's tabs (#7026): from Comments, @ moves to Chat.
     if (
@@ -2420,6 +2458,7 @@ function OpenPage({
     // Chat closes during a send like an anchored window: its composer stays mounted and keeps the
     // send (#5870).
     if (panel === 'chat') closeChat();
+    else if (panel === 'resources') close();
     // A selection's window leads Comments (#7026): Escape anywhere in it puts it away and returns to
     // the page first; the next one closes the panel.
     else if (annotationRef.current) closeRef.current(true);
@@ -2431,7 +2470,7 @@ function OpenPage({
     } else if (selectionRequested) setSelectionMode(false);
   };
   toggleSelectionMode.current = () => {
-    if (!canSelect) return;
+    if (!canPickElement) return;
     // A Design page with no discussion page yet makes it first; select again once it opens.
     if (ensureDiscussion && !snapshot.binding?.discussion) void ensureDiscussion();
     else setSelectionMode((enabled) => !enabled);
@@ -2459,16 +2498,15 @@ function OpenPage({
   };
   const selectBlockRef = useRef(selectBlock);
   selectBlockRef.current = selectBlock;
-  // The text a block selection quotes, and the whole-block annotations from Selection mode, which
+  // The text a block selection quotes, and the whole-block annotations from Comment actions, which
   // title their window "Annotate the block"; a text selection's says "Annotate the selection".
   const blockQuote = useRef<Range | null>(null);
   const wholeBlocks = useRef(new Set<string>());
   // A block page's text is its editor, in the parent document: a text selection in one block
   // offers the same Annotate control an HTML page's selection does, without Selection mode (#6611).
-  const blockPage = view.pageType === 'blocks';
   const workspace = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!blockPage || !canSelect || selectionMode) return;
+    if (!blockPage || !canSelect) return;
     let reported = false;
     blockQuote.current = null;
     const change = () => {
@@ -2499,7 +2537,7 @@ function OpenPage({
       if (reported) onSelection(null, null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onSelection only sets state
-  }, [blockPage, canSelect, selectionMode, annotationRef]);
+  }, [blockPage, canSelect, annotationRef]);
   // A block page's window closing (sent, or dismissed) leaves no text selected: the Annotate control
   // leaves with it instead of staying over the page where the selection was (#6636).
   const annotating = !!annotation;
@@ -2542,7 +2580,7 @@ function OpenPage({
         event.ctrlKey ||
         event.metaKey ||
         (event.shiftKey && event.key !== '@') ||
-        (event.code === 'KeyC' && !canSelect)
+        (event.code === 'KeyC' && !canPickElement)
       )
         return;
       if (event.key === '@') {
@@ -2564,7 +2602,7 @@ function OpenPage({
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [
-    canSelect,
+    canPickElement,
     selectionMode,
     selectionRequested,
     annotate,
@@ -2689,7 +2727,10 @@ function OpenPage({
         fitContent: true,
         // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
         inlinePreview: true,
-        ...(fit ? { mockupFit: true, onFitWidth } : {}),
+        // The stage's Auto turns on and off in the open frame (`setFit`), so the width it fits in
+        // is always reported back.
+        mockupFit: fit === true,
+        ...(onFitWidth ? { onFitWidth } : {}),
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
@@ -2862,7 +2903,8 @@ function OpenPage({
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
   const [htmlStripFits, setHtmlStripFits] = useState(false);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
-  useEffect(() => {
+  // Measured before the first paint: the outline opens pinned or in its strip, never moving there.
+  useLayoutEffect(() => {
     const node = workspace.current;
     if (!node) return;
     const kind = embedded ? 'structured-embedded' : 'structured-shell';
@@ -2872,7 +2914,7 @@ function OpenPage({
     measure();
     return () => observer.disconnect();
   }, [embedded]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
     // The canvas does not shrink when the frame makes room for the outline.
@@ -2940,7 +2982,8 @@ function OpenPage({
   );
   // A question block waits while its registered question has no answer (#6997). Keyed by the IDs, so
   // the set (and the sections counted from it) changes only when an answer does.
-  const waitingKey = (verifiedQuestionStates(view) ?? [])
+  const verifiedQuestions = verifiedQuestionStates(view);
+  const waitingKey = (verifiedQuestions ?? [])
     .filter((question) => question.state === 'open')
     .map((question) => question.id)
     .join('\n');
@@ -3073,6 +3116,57 @@ function OpenPage({
         : undefined,
     [snapshot.id, structuredBlocks, view.pageType, view.blocks, blockDeepLink],
   );
+  // #7354: the pages a Chat or comment citation may name, on every page kind: the list the space
+  // home last loaded, and this page by its current title and icon. Any other ID stays text.
+  const listedPages = useSyncExternalStore(onRememberedPages, () =>
+    rememberedPages(transport, space),
+  );
+  // The remotes this browser registered in Remote, read without creating or changing that store:
+  // their Colab links become chips named by alias, opened through the bar (#7354).
+  const [registeredRemotes, setRegisteredRemotes] = useState<ReadonlyMap<string, string>>();
+  useEffect(() => {
+    let current = true;
+    void registeredDoors().then((doors) => {
+      const remotes = new Map<string, string>();
+      for (const { alias, origin } of doors)
+        if (origin !== location.origin && !remotes.has(origin)) remotes.set(origin, alias);
+      if (current) setRegisteredRemotes(remotes);
+    });
+    return () => {
+      current = false;
+    };
+  }, [snapshot.id]);
+  const replyPageScope = useMemo(() => {
+    const pages = new Map<string, { title: string; icon?: string }>();
+    for (const page of listedPages ?? [])
+      pages.set(page.id, {
+        title: page.titleMissing ? text.unknownPageTitle : page.title,
+        ...(page.summary?.icon ? { icon: page.summary.icon } : {}),
+      });
+    pages.set(snapshot.id, {
+      title: view.title || snapshot.title || text.unknownPageTitle,
+      ...(view.icon ? { icon: view.icon } : {}),
+    });
+    return {
+      pages,
+      hrefForPage: (id: string) => shortLocation(id, inShell()),
+      remotes: registeredRemotes,
+      openOutside: (href: string, trigger: HTMLElement) =>
+        requestPageLink(
+          { type: 'colab.render.link', renderId: crypto.randomUUID(), href, newTab: true },
+          true,
+          trigger,
+        ),
+    };
+  }, [
+    listedPages,
+    snapshot.id,
+    snapshot.title,
+    view.title,
+    view.icon,
+    registeredRemotes,
+    requestPageLink,
+  ]);
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
     view.pageType === 'blocks' && 'block' in anchor && !!view.blocks?.[anchor.block]?.deleted;
@@ -3274,6 +3368,7 @@ function OpenPage({
     }),
     [space, snapshot.id, replyBlockScope, routing],
   );
+  const pageResources = usePageResources(view, resourceContext);
   const openResourceSource = (source: ResourceOccurrence) => {
     if (statusBusy.current) return;
     let destination: string;
@@ -3327,6 +3422,7 @@ function OpenPage({
   );
   const attentionBinding = snapshot.binding?.discussion;
   const attentionScope = attentionBinding?.scope;
+  const workBlocks = blockPage && view.team;
   const attentionVersions = useNeedsYouVersions(view.source, [
     ...readingLayer.items
       .filter((item) => inlineSlots.readingIds.has(item.id))
@@ -3335,18 +3431,20 @@ function OpenPage({
         kind: 'reading' as const,
         agents: [readings.find((reading) => reading.id === item.id)?.agent ?? ''].filter(Boolean),
       })),
-    ...(view.questions === undefined
-      ? questionLayer.navigation
-      : (verifiedQuestionStates(view) ?? [])
-          .filter((question) => question.state === 'open' && questionLayer.attached(question.id))
-          .map((question) => ({
-            kind: 'answer' as const,
-            version: JSON.stringify([question, questionLayer.version(question.id)]),
-            state: 'unanswered' as const,
-            id: question.id,
-            title: question.title ?? question.id,
-            agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
-          }))),
+    ...(workBlocks
+      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.creator?.agent.name)
+      : view.questions === undefined
+        ? questionLayer.navigation
+        : (verifiedQuestions ?? [])
+            .filter((question) => question.state === 'open' && questionLayer.attached(question.id))
+            .map((question) => ({
+              kind: 'answer' as const,
+              version: JSON.stringify([question, questionLayer.version(question.id)]),
+              state: 'unanswered' as const,
+              id: question.id,
+              title: question.title ?? question.id,
+              agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
+            }))),
     ...reviewLayer.navigation,
   ]);
   const needsYouItems: NeedsYouCandidate[] = pendingNeedsYou(
@@ -3363,6 +3461,66 @@ function OpenPage({
     work: view.work,
     pageHref: (pageId) => routing.pageHref(pageId),
   });
+  // A page under a team's Work page joins that page's one Chat (#7314). Its binding opens with the
+  // Chat window and closes with it or the route; its unread stays the Work page's own.
+  const { pages: linkedPages } = useLinkedPages(transport, space, view.work, panel === 'chat');
+  const teamChat = useMemo(
+    () => (linkedPages ? nearestWorkPage(snapshot.id, linkedPages) : undefined),
+    [linkedPages, snapshot.id],
+  );
+  const workChat = useWorkChat(transport, panel === 'chat' ? teamChat?.pageId : undefined);
+  const onWorkChat = workChat?.state === 'ready' ? workChat : undefined;
+  // The Work page whose Chat is shown: the one this page joined, or this page itself, as read.
+  const shownWork = useMemo<WorkPageRef | undefined>(
+    () =>
+      onWorkChat
+        ? teamChat
+        : view.team
+          ? { pageId: snapshot.id, team: view.team, title: view.title || snapshot.title }
+          : undefined,
+    [onWorkChat, teamChat, view.team, view.title, snapshot.id, snapshot.title],
+  );
+  const ownDevice = (onWorkChat?.discussion ?? snapshot.binding?.discussion)?.deviceId;
+  const saidOn = useCallback(
+    (comment: CommentView) => {
+      const from = comment.fromPage;
+      if (!shownWork || !from) return null;
+      // Only a page still under this Work page names where it was said; fromPage is a hint. The
+      // live page answers first: the Work page on screen lists its own sub-pages, and the page on
+      // screen is under the Work page it joined. The owner list answers for deeper pages; it may
+      // not have summarised a page yet (a fresh tab keeps nothing from before).
+      const under =
+        (shownWork.pageId === snapshot.id && subpages(view.work).includes(from.pageId)) ||
+        (shownWork !== undefined && onWorkChat !== undefined && from.pageId === snapshot.id) ||
+        (linkedPages !== undefined &&
+          nearestWorkPage(from.pageId, linkedPages, shownWork) === shownWork);
+      if (!under) return null;
+      const said = linkedPages?.find((item) => item.id === from.pageId);
+      const title = from.pageId === snapshot.id ? view.title || snapshot.title : said?.title;
+      return (
+        <p
+          className="chat-said-on"
+          data-said-on={from.pageId}
+          data-own={comment.ref.writer === ownDevice || undefined}
+        >
+          {text.teamChat.saidOn}{' '}
+          <a href={routing.pageHref(from.pageId)}>{title || from.pageId.slice(0, 8)}</a>
+        </p>
+      );
+    },
+    [
+      shownWork,
+      ownDevice,
+      linkedPages,
+      routing,
+      snapshot.id,
+      snapshot.title,
+      view.work,
+      view.title,
+      onWorkChat,
+    ],
+  );
+
   // The parent link and sub-pages toggle, drawn in the bar's status details (#6652); the same
   // owner draws the Add window outside them, so the page menu's Add sub-page works while closed.
   const workBand = (dialogOnly: boolean, close?: () => void, viewer?: { defaultOpen: boolean }) => (
@@ -3455,6 +3613,10 @@ function OpenPage({
     />
   );
   // The rail's Chat and Comments buttons, and the panel's tabs, open the same way (#7026).
+  const toggleResources = () => {
+    if (selectionRequested) setSelectionMode(false);
+    toggle('resources');
+  };
   const toggleTidy = () => {
     if (selectionRequested) setSelectionMode(false);
     toggle('tidy');
@@ -3485,7 +3647,8 @@ function OpenPage({
     // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
     // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
     // notification or a kept draft's Open goes to a thread instead.
-    if (panel === 'chat' || (panel !== 'comments' && annotation)) showComments(!!annotation);
+    if (panel === 'chat' || panel === 'resources' || (panel !== 'comments' && annotation))
+      showComments(!!annotation);
     else if (panel === 'comments') toggle('comments');
     else showList();
   };
@@ -3569,16 +3732,20 @@ function OpenPage({
               <NeedsYouHeader
                 ready={
                   !discussionPending &&
-                  questionLayer.ready &&
-                  reviewLayer.ready &&
-                  readingLayer.ready &&
+                  (workBlocks
+                    ? verifiedQuestions !== undefined
+                    : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
                   attentionVersions.ready
                 }
                 menuFocus={needsYouMenuFocus}
                 href={(item) =>
                   routing.pageHref(
                     snapshot.id,
-                    item.kind === 'reading' ? { read: item.id } : undefined,
+                    item.blockId
+                      ? { anchor: `block-${item.blockId}` }
+                      : item.kind === 'reading'
+                        ? { read: item.id }
+                        : undefined,
                   )
                 }
                 items={needsYouItems}
@@ -3602,8 +3769,13 @@ function OpenPage({
                 onPick={(item) => {
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
-                    if (!questionLayer.open(item.targetId ?? item.id))
-                      setMetadataDialog('questions');
+                    if (item.blockId) {
+                      const target = structuredStage.current?.querySelector<HTMLElement>(
+                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
+                      );
+                      if (focusNeedsYouTarget(target ?? undefined)) return;
+                    } else if (questionLayer.open(item.targetId ?? item.id)) return;
+                    setMetadataDialog('questions');
                   } else if (item.kind === 'review') reviewLayer.jump(item.id);
                 }}
               />
@@ -3941,17 +4113,21 @@ function OpenPage({
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
-                status: pageHead && (barStatus || barLabels.length > 0) && (
-                  <PageBarSummary
-                    placement="meta"
-                    facts={ownFacts}
-                    todos={pageTodos}
-                    status={barStatus}
-                    labels={barLabels}
-                    details={barDetails}
-                    onLabels={openProjects}
-                  />
-                ),
+                summary:
+                  pageHead && (barStatus || barLabels.length > 0)
+                    ? (attribution) => (
+                        <PageBarSummary
+                          placement="meta"
+                          attribution={attribution}
+                          facts={ownFacts}
+                          todos={pageTodos}
+                          status={barStatus}
+                          labels={barLabels}
+                          details={barDetails}
+                          onLabels={openProjects}
+                        />
+                      )
+                    : undefined,
               }}
             />
             {/* The project picker and the Add sub-page window, opened from the bar, its sheet and
@@ -3975,6 +4151,7 @@ function OpenPage({
         {!design && pageLinkBar}
         {attachmentDownload.bar}
         <div
+          ref={linkCanvas}
           className={view.pageType === 'blocks' ? 'canvas canvas-structured' : 'canvas'}
           data-layout={framedLayout(view.layout) ? view.layout : undefined}
           style={{ '--html-outline-height': `${htmlOutlineHeight}px` } as React.CSSProperties}
@@ -4094,33 +4271,6 @@ function OpenPage({
                   data-shell-content-column={!embedded || undefined}
                   ref={structuredStage}
                   onKeyDownCapture={(event) => {
-                    // Selection mode: Tab moves from block to block, never into a block's own
-                    // controls (a to-do's checkbox), and past the last block to the rail's first
-                    // tool (#6675, #7026).
-                    const target = event.target as HTMLElement;
-                    if (
-                      event.key === 'Tab' &&
-                      canSelect &&
-                      selectionMode &&
-                      target.matches('[data-slot="block"]')
-                    ) {
-                      const blocks = annotationBlocks();
-                      const next = blocks[blocks.indexOf(target) + (event.shiftKey ? -1 : 1)] as
-                        | HTMLElement
-                        | undefined;
-                      const to =
-                        next ??
-                        (event.shiftKey
-                          ? undefined
-                          : document.querySelector<HTMLElement>(
-                              '.tmt-side-rail button:not(:disabled)',
-                            ));
-                      if (to) {
-                        event.preventDefault();
-                        to.focus();
-                      }
-                      return;
-                    }
                     if (
                       event.key !== 'Tab' ||
                       event.shiftKey ||
@@ -4136,8 +4286,15 @@ function OpenPage({
                       button.focus();
                     }
                   }}
-                  data-annotation-mode={selectionMode || undefined}
                 >
+                  {view.team && (
+                    <PageMyTeam
+                      transport={transport}
+                      space={space}
+                      pageId={snapshot.id}
+                      work={view.work}
+                    />
+                  )}
                   <LazyStructuredPage
                     key={snapshot.id}
                     pageId={snapshot.id}
@@ -4147,7 +4304,6 @@ function OpenPage({
                     blocks={view.blocks}
                     todoNumbers={view.todoNumbers}
                     seq={view.seq}
-                    annotationMode={selectionMode}
                     sections={sectionsById}
                     annotations={blockAnchors}
                     onOpenAnnotation={(id) => {
@@ -4376,11 +4532,6 @@ function OpenPage({
         scope={environment.toolsScope}
         usable={canSelect || (state === 'ready' && !liveError)}
         enabled={selectionMode}
-        backToPage={() => {
-          const last = annotationBlocks().at(-1);
-          last?.focus();
-          return !!last;
-        }}
         panel={panel === 'reference' ? null : panel}
         toggle={() => {
           if (selectPending) setSelectionMode(true);
@@ -4393,8 +4544,14 @@ function OpenPage({
         unseen={unseenThreads}
         commentsButton={floatingComments}
         toggleComments={toggleComments}
+        resources={{
+          panelId: resourcesPanelId,
+          count: pageResources?.active?.length,
+          button: floatingResources,
+          toggle: toggleResources,
+        }}
         tidy={tidyOffered ? { toggle: toggleTidy, button: floatingTidy } : undefined}
-        canSelect={canSelect}
+        canSelect={canPickElement}
         selectPending={selectPending}
         selectQueued={selectPending && selectionRequested}
       />
@@ -4561,7 +4718,8 @@ function OpenPage({
       )}
       <BrowserSidePanel
         id={sidePanelId}
-        open={sidePanelOpen}
+        aboveRail
+        open={sidePanelOpen && panel !== 'resources'}
         label={text.tidy.panel}
         tabs={[
           {
@@ -4587,19 +4745,12 @@ function OpenPage({
                 },
               ]
             : []),
-          {
-            id: 'resources',
-            label: text.resources.tab,
-            tabId: `${sidePanelId}-resources`,
-            panelId: `${sidePanelId}-resources-panel`,
-          },
         ]}
-        current={panel === 'comments' || panel === 'tidy' || panel === 'resources' ? panel : 'chat'}
+        current={panel === 'comments' || panel === 'tidy' ? panel : 'chat'}
         onTab={(next) => {
           if (next === panel) return;
           if (next === 'chat') toggleChat();
           else if (next === 'tidy') toggleTidy();
-          else if (next === 'resources') show('resources');
           else toggleComments();
         }}
         closeLabel={text.discussionClose}
@@ -4612,49 +4763,13 @@ function OpenPage({
               : floatingChat.current) ?? environment.focusFallback()
         }
         onDismiss={(reason) => {
-          if (panel === 'tidy' || panel === 'resources') close();
+          if (panel === 'tidy') close();
           else if (reason === 'escape') escapeAnnotation.current();
           else if (panel === 'comments') closeComments();
           else closeChat();
         }}
       >
         {(tab) => {
-          if (tab.id === 'resources')
-            return {
-              body:
-                panel === 'resources' ? (
-                  <ResourcesPanel
-                    key={snapshot.id}
-                    context={resourceContext}
-                    view={view}
-                    binding={pageBinding}
-                    blocked={archived || !!liveError}
-                    openLink={(href) =>
-                      requestPageLink(
-                        {
-                          type: 'colab.render.link',
-                          renderId: crypto.randomUUID(),
-                          href,
-                          newTab: false,
-                        },
-                        true,
-                      )
-                    }
-                    openOriginal={openResourceSource}
-                  />
-                ) : null,
-              footer:
-                pageCreator && !archived ? (
-                  <PageAgentSend
-                    label={text.resources.askAgent}
-                    disabled={pageAgentSendBlocked !== undefined}
-                    reason={pageAgentSendBlocked}
-                    send={(button) =>
-                      sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
-                    }
-                  />
-                ) : undefined,
-            };
           return tab.id === 'tidy'
             ? {
                 body: <TidyTodos groups={todoGroups} counts={todoCounts} />,
@@ -4742,20 +4857,37 @@ function OpenPage({
                               ) : undefined
                             }
                             observationUnavailable={view.askUnavailable}
-                            threads={view.threads ?? []}
-                            asks={view.asks ?? []}
+                            threads={onWorkChat ? onWorkChat.threads : (view.threads ?? [])}
+                            asks={onWorkChat ? onWorkChat.asks : (view.asks ?? [])}
                             binding={
                               liveError?.message === managementChanged
                                 ? undefined
-                                : snapshot.binding?.ask
+                                : onWorkChat
+                                  ? onWorkChat.ask
+                                  : snapshot.binding?.ask
                             }
                             discussion={
                               liveError?.message === managementChanged
                                 ? undefined
-                                : snapshot.binding?.discussion
+                                : onWorkChat
+                                  ? onWorkChat.discussion
+                                  : snapshot.binding?.discussion
                             }
-                            title={view.title || snapshot.title}
-                            blocked={discussionBlocked}
+                            title={onWorkChat ? onWorkChat.title : view.title || snapshot.title}
+                            fromPage={onWorkChat ? { pageId: snapshot.id } : undefined}
+                            teamNotice={
+                              teamChat && workChat ? (
+                                <p aria-live="polite" className="annotation-hint" data-team-chat>
+                                  {workChat.state === 'ready'
+                                    ? text.teamChat.joined(teamChat.team, workChat.title)
+                                    : workChat.state === 'opening'
+                                      ? text.teamChat.opening(teamChat.team)
+                                      : text.teamChat.stayed(teamChat.team)}
+                                </p>
+                              ) : undefined
+                            }
+                            saidOn={saidOn}
+                            blocked={discussionBlocked || workChat?.state === 'opening'}
                             recoveryRequired={recoveryRequired}
                             close={closeChat}
                             escape={() => escapeAnnotation.current()}
@@ -4877,6 +5009,7 @@ function OpenPage({
                               archived={archived}
                               creationRecipient={creatorTarget(view)}
                               hideHeader
+                              blockPage={blockPage}
                               numbers={numbers}
                               key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
                               threads={(view.threads ?? []).filter(
@@ -4971,6 +5104,52 @@ function OpenPage({
                 };
         }}
       </BrowserSidePanel>
+      <BrowserSidePanel
+        id={resourcesPanelId}
+        aboveRail
+        open={panel === 'resources'}
+        label={text.resources.tab}
+        closeLabel={text.resources.close}
+        scope={environment.toolsScope}
+        focusFallback={() => floatingResources.current ?? environment.focusFallback()}
+        onDismiss={close}
+        region={{
+          body:
+            panel === 'resources' ? (
+              <ResourcesPanel
+                key={snapshot.id}
+                result={pageResources}
+                view={view}
+                binding={pageBinding}
+                blocked={archived || !!liveError}
+                openLink={(href, trigger) =>
+                  requestPageLink(
+                    {
+                      type: 'colab.render.link',
+                      renderId: crypto.randomUUID(),
+                      href,
+                      newTab: false,
+                    },
+                    true,
+                    trigger,
+                  )
+                }
+                openOriginal={openResourceSource}
+              />
+            ) : null,
+          footer:
+            panel === 'resources' && pageCreator && !archived ? (
+              <PageAgentSend
+                label={text.resources.askAgent}
+                disabled={pageAgentSendBlocked !== undefined}
+                reason={pageAgentSendBlocked}
+                send={(button) =>
+                  sendPageAgent(text.resources.updatePrompt, floatingChat.current ?? button)
+                }
+              />
+            ) : undefined,
+        }}
+      />
     </section>
   );
   const creatorScope = JSON.stringify([
@@ -5035,11 +5214,15 @@ function OpenPage({
                       : undefined
                   }
                 >
-                  <ReplyBlockReferenceContext value={replyBlockScope}>
-                    <ThreadSendFailureProvider key={snapshot.id}>
-                      {content}
-                    </ThreadSendFailureProvider>
-                  </ReplyBlockReferenceContext>
+                  <ReplyPageReferenceContext value={replyPageScope}>
+                    <ReplyBlockReferenceContext value={replyBlockScope}>
+                      <ThreadSendFailureProvider key={snapshot.id}>
+                        <OutsideLinkContext value={requestOutsideLink}>
+                          {content}
+                        </OutsideLinkContext>
+                      </ThreadSendFailureProvider>
+                    </ReplyBlockReferenceContext>
+                  </ReplyPageReferenceContext>
                 </PendingMessageContext>
               )}
             </AgentActivityProvider>
@@ -5137,15 +5320,24 @@ export function createAppRouter(
               try {
                 const target = entryOpenTarget();
                 const matches = knownPages.filter((row) => row.pageId.startsWith(prefix));
+                const work = new URLSearchParams(location.search).get('work');
                 path = !prefix
-                  ? new URLSearchParams(location.search).get('work') === 'home'
+                  ? work === 'home'
                     ? '/work'
-                    : WORK_LIST_PATH
+                    : work === 'list'
+                      ? WORK_LIST_PATH
+                      : '/'
                   : matches.length === 1 && !matches[0].deleted
                     ? `/pages/${matches[0].pageId}`
                     : `/short/${prefix}`;
                 // A thread names a place inside the page; a reading or shell anchor is a page hint.
-                if (target && !('thread' in target) && !isListPath(path) && path !== '/work')
+                if (
+                  target &&
+                  !('thread' in target) &&
+                  !isListPath(path) &&
+                  path !== '/work' &&
+                  path !== '/'
+                )
                   hint = target;
               } catch {
                 path = '/blocked';
@@ -5177,6 +5369,7 @@ export function createAppRouter(
             const path = isListPath(routerPath) ? WORK_LIST_PATH : routerPath;
             if (!publicEntry()) return ownerReadingHref(path, location.pathname, space);
             if (path === '/work' || path.startsWith('/work?')) return '/colab/?work=home';
+            if (path === WORK_LIST_PATH) return '/colab/?work=list';
             const { route, hint } = splitPageHint(path);
             const id = route.replace(/^\/(?:pages|short)\//, '');
             if (route === '/' || !validPagePrefix(id)) return '/colab/';

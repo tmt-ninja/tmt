@@ -72,9 +72,12 @@ test('Files is a peer panel: empty for a writer, then rows with a count after Ad
   ]);
   const png = rows.nth(1);
   await png.getByRole('button', { name: text.attachmentPreview }).click();
-  const image = page.getByTestId('file-preview').locator('img');
+  const image = page.locator('.tmt-block-image-viewer img');
   await expect(image).toHaveAttribute('src', /^data:image\/png;base64,/);
-  await page.getByRole('button', { name: text.filesClose, exact: true }).click();
+  await page
+    .locator('.tmt-block-image-viewer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await expect(image).toHaveCount(0);
   const download = page.waitForEvent('download');
   await rows.nth(0).getByRole('button', { name: text.attachmentDownload }).click();
@@ -181,18 +184,21 @@ test('an epoch or admission change disposes shown previews and failures, and a l
   const rows = panel.getByTestId('file-row');
   await expect(rows).toHaveCount(2);
   await rows.nth(0).getByRole('button', { name: text.attachmentPreview }).click();
-  await expect(page.getByTestId('file-preview').locator('img')).toBeVisible();
-  await page.getByRole('button', { name: text.filesClose, exact: true }).click();
+  await expect(page.locator('.tmt-block-image-viewer img')).toBeVisible();
+  await page
+    .locator('.tmt-block-image-viewer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await rows.nth(1).getByRole('button', { name: text.attachmentDownload }).click();
   await expect(rows.nth(1).getByRole('alert')).toHaveText(text.attachmentUnavailable);
 
   await page.evaluate(async (path) => (await import(path)).advanceDisclosure(), fixture);
-  await expect(page.getByTestId('file-preview')).toHaveCount(0);
+  await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
   await expect(rows.nth(1).getByRole('alert')).toHaveCount(0);
   // The preview is only a click away again, read afresh under the new disclosure.
   const opens = (await actions(page)).filter((a) => a.startsWith('attach:open')).length;
   await rows.nth(0).getByRole('button', { name: text.attachmentPreview }).click();
-  await expect(page.getByTestId('file-preview').locator('img')).toBeVisible();
+  await expect(page.locator('.tmt-block-image-viewer img')).toBeVisible();
   expect((await actions(page)).filter((a) => a.startsWith('attach:open')).length).toBe(opens + 1);
 });
 
@@ -213,9 +219,12 @@ test('a read that finishes after the disclosure changed drops bytes and shows re
   await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
     text.attachmentReason.changed,
   );
-  await page.getByRole('button', { name: text.filesClose, exact: true }).click();
+  await page
+    .locator('.tmt-block-image-viewer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await expect(row.getByRole('button', { name: text.attachmentPreview })).toBeEnabled();
-  await expect(page.getByTestId('file-preview')).toHaveCount(0);
+  await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
   await expect(row.getByRole('alert')).toHaveText(text.attachmentReason.changed);
 });
 
@@ -262,7 +271,7 @@ test('a slow Preview keeps its label, fences the row without greying it and show
   await expect(marks).toHaveCount(1);
   await expect(preview.locator('.tmt-ui-action-mark .tmt-ui-busy-mark')).toHaveCount(1);
   await page.evaluate(async (path) => (await import(path)).releaseOpen(), fixture);
-  await expect(page.getByTestId('file-preview').locator('img')).toBeVisible();
+  await expect(page.locator('.tmt-block-image-viewer img')).toBeVisible();
   await page.clock.runFor(1000);
   await expect(marks).toHaveCount(0);
 });
@@ -283,10 +292,13 @@ test('removing the last page file during a read preserves visible retry feedback
   await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
     text.attachmentReason.changed,
   );
-  await page.getByRole('button', { name: text.filesClose, exact: true }).click();
+  await page
+    .locator('.tmt-block-image-viewer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await expect(panel.getByTestId('file-row')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveText(text.attachmentReason.changed);
-  await expect(panel.getByTestId('file-preview')).toHaveCount(0);
+  await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
   expect((await actions(page)).filter((a) => a.startsWith('attach:open'))).toEqual([
     'attach:open:slow.png:document',
   ]);
@@ -350,11 +362,14 @@ test('a reader link lists files read-only and only when the page has files', asy
   await expect(page.getByRole('button', { name: text.attachFiles })).toHaveCount(0);
   expect(await rows.nth(0).locator('button').allTextContents()).toEqual([text.attachmentDownload]);
   await rows.nth(1).getByRole('button', { name: text.attachmentPreview }).click();
-  await expect(page.getByTestId('file-preview').locator('img')).toHaveAttribute(
+  await expect(page.locator('.tmt-block-image-viewer img')).toHaveAttribute(
     'src',
     /^data:image\/png;base64,/,
   );
-  await page.getByRole('button', { name: text.filesClose, exact: true }).click();
+  await page
+    .locator('.tmt-block-image-viewer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   const download = page.waitForEvent('download');
   await rows.nth(0).getByRole('button', { name: text.attachmentDownload }).click();
   expect((await download).suggestedFilename()).toBe('report.txt');
@@ -441,7 +456,7 @@ for (const width of [1440, 390])
       await expect(rows).toHaveCount(2);
       await shot('several');
       await rows.nth(1).getByRole('button', { name: text.attachmentPreview }).click();
-      await expect(page.getByTestId('file-preview').locator('img')).toBeVisible();
+      await expect(page.locator('.tmt-block-image-viewer img')).toBeVisible();
       await shot('preview');
       await mountReader(page, true);
       await (await pageAction(page, 'Files')).click();

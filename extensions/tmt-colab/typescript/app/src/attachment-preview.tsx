@@ -1,14 +1,18 @@
-import { BrowserIconAction } from '@tmt/browser-ui/react';
-import { ArrowLeft, ArrowRight, Download, X } from 'lucide-react';
-import { useLayoutEffect, useId, useRef } from 'react';
-import { useNotificationModalPresence } from './reply-notification-context.js';
-import { createPortal } from 'react-dom';
+import { ImageViewer, type BlockImage } from '@tmt/browser-ui/blocks';
+import { Dialog, UiTheme } from '@tmt/browser-ui/ui';
+import '@tmt/browser-ui/ui.css';
+import '@tmt/browser-ui/blocks.css';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { attachment } from '@tmt/colab-client';
-import { text } from './strings.js';
-import './attachment-preview.css';
+import { useNotificationModalPresence } from './reply-notification-context.js';
+import { getTheme, subscribeTheme } from './theme.js';
 
-/** Native modality owns tab containment. The original tile owns return focus, even when
- * navigation changes the viewed image. No URL or filename grants read authority. */
+/**
+ * A Chat, comment or Files-panel image opens in the design system's image viewer, the one image
+ * blocks open in (#6969). The viewer's title is the filename. Only the opener's verified object URL is drawn, and Download goes through the opener's
+ * verified download; a filename is text only, never a URL. The original tile owns return focus,
+ * even when the viewer moved to another image.
+ */
 export function AttachmentPreview({
   images,
   index,
@@ -19,7 +23,8 @@ export function AttachmentPreview({
   close,
   download,
 }: {
-  images: readonly attachment.AttachmentDescriptor[];
+  /** A file that left the page while it was opening still has its name. */
+  images: readonly Pick<attachment.AttachmentDescriptor, 'filename'>[];
   index: number;
   url?: string;
   error?: string;
@@ -28,113 +33,51 @@ export function AttachmentPreview({
   close(): void;
   download(): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const label = useId();
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const image = images[index];
   const reportModal = useNotificationModalPresence();
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  // Where focus goes back if the tile itself is gone by then (its turn was redrawn).
+  const conversation = useRef(trigger.closest<HTMLElement>('.conversation-turn'));
   useLayoutEffect(() => {
-    const node = dialog.current!;
-    const conversation = trigger.closest<HTMLElement>('.conversation-turn');
-    node.showModal();
-    reportModal(node.open);
-    closeButton.current?.focus();
-    return () => {
-      node.close();
-      reportModal(false);
-      if (trigger.isConnected && trigger.getClientRects().length)
-        trigger.focus({ preventScroll: true });
-      else if (conversation?.isConnected)
-        conversation
-          .querySelector<HTMLButtonElement>('button:not(:disabled)')
-          ?.focus({ preventScroll: true });
-      else document.querySelector<HTMLButtonElement>('.page-header-actions button')?.focus();
-    };
-  }, [trigger, reportModal]);
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="attachment-viewer"
-      aria-labelledby={label}
-      onClose={() => reportModal(false)}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      onKeyDown={(event) => {
-        if (!event.isTrusted) return;
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        }
-        if (event.key === 'ArrowLeft' && index > 0) {
-          event.preventDefault();
-          select(index - 1);
-        }
-        if (event.key === 'ArrowRight' && index < images.length - 1) {
-          event.preventDefault();
-          select(index + 1);
-        }
-      }}
-    >
-      <header className="attachment-viewer-header">
-        <div>
-          <h2 id={label}>{image.filename}</h2>
-          <span>
-            {text.attachmentSize(Number(image.plaintextBytes))} · {index + 1} / {images.length}
-          </span>
-        </div>
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label={text.attachmentDownload}
-          icon={<Download />}
-          onActivate={(event) => {
-            if (event.isTrusted) download();
+    reportModal(true);
+    return () => reportModal(false);
+  }, [reportModal]);
+  // The viewer draws the current image; the others are read when the person moves to them.
+  const shown = images.map((image, at): BlockImage => {
+    const base = { alt: image.filename, caption: image.filename, filename: image.filename };
+    if (at !== index) return { ...base, src: '', status: 'loading' };
+    if (url) return { ...base, src: url, status: 'ready' };
+    if (error) return { ...base, src: '', status: 'error', notice: error };
+    return { ...base, src: '', status: 'loading' };
+  });
+  return (
+    <UiTheme theme={theme}>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <ImageViewer
+          images={shown}
+          index={index}
+          failed={new Set()}
+          onMove={(delta) => {
+            const next = index + delta;
+            if (next >= 0 && next < images.length) select(next);
+          }}
+          onClose={close}
+          onDownload={download}
+          onCloseAutoFocus={() => {
+            if (trigger.isConnected && trigger.getClientRects().length)
+              trigger.focus({ preventScroll: true });
+            else if (conversation.current?.isConnected)
+              conversation.current
+                .querySelector<HTMLButtonElement>('button:not(:disabled)')
+                ?.focus({ preventScroll: true });
+            else document.querySelector<HTMLButtonElement>('.page-header-actions button')?.focus();
           }}
         />
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label="Close preview"
-          buttonRef={closeButton}
-          icon={<X />}
-          onActivate={(event) => {
-            if (event.isTrusted) close();
-          }}
-        />
-      </header>
-      <div className="attachment-viewer-image">
-        {url ? (
-          <img src={url} alt={image.filename} />
-        ) : (
-          <p role={error ? 'alert' : 'status'}>{error ?? text.attachmentOpening}</p>
-        )}
-      </div>
-      <footer>
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label="Previous image"
-          icon={<ArrowLeft />}
-          disabled={index === 0}
-          onActivate={(event) => {
-            if (event.isTrusted) select(index - 1);
-          }}
-        />
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label="Next image"
-          icon={<ArrowRight />}
-          disabled={index === images.length - 1}
-          onActivate={(event) => {
-            if (event.isTrusted) select(index + 1);
-          }}
-        />
-      </footer>
-    </dialog>,
-    document.body,
+      </Dialog>
+    </UiTheme>
   );
 }

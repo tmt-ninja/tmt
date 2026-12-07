@@ -1,4 +1,4 @@
-import { homeList } from '../test/home-list.js';
+import { homeList, openMountedList } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { openShellMenu } from '../test/shell-menu.js';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
@@ -29,6 +29,23 @@ async function choose(dialog: Locator, label: string, option: string) {
     .click();
 }
 
+async function expectMountedManagementWrite(
+  page: Page,
+  mount: string,
+  action: () => Promise<void>,
+) {
+  const [write] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.endsWith('/api/management'),
+    ),
+    action(),
+  ]);
+  expect(write.url()).toBe(new URL('api/management', mount).href);
+  expect(write.ok()).toBe(true);
+}
+
 test.afterEach(disposeActiveWorlds);
 test('native sharing and lifecycle verification preserve Ask, page recovery and last-page uncertainty', async () => {
   const testInfo = test.info();
@@ -42,7 +59,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await composeChat(page, recipient, 'Do not send this draft');
     // Narrow page actions must open outside the header menu and return focus there.
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -52,7 +69,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       'aria-expanded',
       'false',
     );
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused();
     await page.setViewportSize({ width: 1280, height: 900 });
     dialog = await manage(page);
@@ -82,8 +99,8 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     const scrollCaptures = process.env.COLAB_MANAGE_SCROLL_CAPTURE_DIR;
     if (scrollCaptures) {
       mkdirSync(scrollCaptures, { recursive: true });
-      const body = dialog.locator('.management-dialog-body');
-      const close = dialog.getByRole('button', { name: 'Close', exact: true });
+      const body = dialog.locator('.tmt-ui-dialog-body');
+      const close = dialog.getByRole('button', { name: /^Close / });
       for (const [width, theme] of [
         [1440, 'light'],
         [390, 'dark'],
@@ -113,7 +130,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     expect(forever.expiresAtMs).toBeNull();
     expect(forever.warnings).toEqual([]);
     await expect(page.getByTestId('ask-preview')).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.locator('iframe')).toBeVisible();
     expect(recipient.received()).toHaveLength(0);
 
@@ -178,7 +195,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await expect(dialog).toContainText('Existing links stop working on these pages');
     await dialog.getByRole('button', { name: 'Stop access through existing links' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await expect(page.locator('iframe')).toBeVisible();
     await page.reload();
     await expect(commentsAction(page)).toBeVisible();
@@ -192,13 +209,15 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     // Navigate explicitly: the archived page has no editing route.
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.goto(`${door.address}/x/colab/`);
+    await dialog.getByRole('button', { name: /^Close / }).click();
+    const mount = `${door.address}/x/colab/`;
+    await openMountedList(page, mount, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     await page.getByRole('tab', { name: /^Archived/ }).click();
     const row = page.locator(`.page-list-table [role="row"][data-page-id="${first.pageId}"]`);
-    await expect(row).toContainText('Archived');
     await row.getByRole('button', { name: /^More for/ }).click();
+    // The stage is a fact in the row menu (#7113).
+    await expect(page.getByRole('menu').locator('.tmt-page-list-stage')).toHaveText('Archived');
     await page.getByRole('menuitem', { name: 'Manage…', exact: true }).click();
     dialog = page.locator('dialog.management-dialog');
     await expect(
@@ -206,9 +225,11 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     ).toBeDisabled();
     await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
     await expect(dialog).toContainText('Copies already made cannot be taken back');
-    await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      dialog.getByRole('button', { name: 'Delete page', exact: true }).click(),
+    );
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
     const remaining = page.locator(
       `.page-list-table [role="row"][data-page-id="${second.pageId}"]`,
@@ -218,7 +239,9 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     dialog = page.locator('dialog.management-dialog');
     await expect(dialog.getByRole('button', { name: 'Delete page…', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      dialog.getByRole('button', { name: 'Delete page', exact: true }).click(),
+    );
     await expect(dialog.getByRole('alert')).toContainText(
       'Your machine accepted the deletion, but it is not confirmed yet',
     );
@@ -295,7 +318,7 @@ test('member roles, shared/current joins and epoch advance admit the same owner 
     await dialog.getByRole('button', { name: 'Start new history' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     expect(BigInt(detail().page.epoch)).toBe(beforeCurrent + 2n);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     await page.reload();
     await expect(
       page.frameLocator('iframe').getByText('Current baseline survives policy changes.'),
@@ -410,7 +433,7 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
     await dialog.getByRole('button', { name: 'Archive and stop edits…', exact: true }).click();
     await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Close / }).click();
     for (const tab of [page, second]) {
       await expect(tab.locator('.status')).toContainText('Archived · Read only');
       await expect(tab.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0);
@@ -445,7 +468,7 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
       await page.screenshot({ path: info.outputPath(`archived-draft-${width}-${theme}.png`) });
     }
     await page
-      .locator('.tmt-side-panel')
+      .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
     for (const [width, theme] of [
@@ -479,7 +502,7 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     const created = createPage(world, 'Shortcut source', '<p>Shortcut source.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${door.address}/x/colab/`);
+    await openMountedList(page, `${door.address}/x/colab/`, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     // The owner's real list carries no sample-preview notice (#6636).
     await expect(
@@ -537,11 +560,14 @@ test('a page-list Pin is confirmed by the real owner and survives a reload', asy
     const created = createPage(world, 'Pin target', '<p>Pin target.</p>');
     const page = await openPage(door, device, created);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${door.address}/x/colab/`);
+    const mount = `${door.address}/x/colab/`;
+    await openMountedList(page, mount, '/colab/work/list');
     await expect(homeList(page)).toBeVisible();
     const row = page.getByRole('row').filter({ hasText: 'Pin target' });
     await row.hover();
-    await row.getByRole('button', { name: /^Pin Pin target/ }).click();
+    await expectMountedManagementWrite(page, mount, () =>
+      row.getByRole('button', { name: /^Pin Pin target/ }).click(),
+    );
     await expect(page.getByText('Pinned “Pin target”.')).toBeVisible();
     await expect(page.getByText(/The result is unknown/)).toHaveCount(0);
     await expect(page.getByRole('list', { name: 'Pinned pages' })).toContainText('Pin target');

@@ -9,7 +9,7 @@
 .agent-status-checked,
 .agent-status-list p,
 .agent-status-list code {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .agent-status-health dd {
   margin: 4px 0 0;
@@ -21,7 +21,7 @@
   overflow-wrap: anywhere;
 }
 .agent-status-stale {
-  color: var(--c-waiting);
+  color: var(--tmt-ui-color-waiting);
 }
 .agent-status-list {
   margin: 16px 0;
@@ -44,7 +44,7 @@
 }
 .agent-status-list code {
   display: block;
-  font: var(--tmt-ui-caption-size) / var(--tmt-ui-caption-line-height) var(--f-mono);
+  font: var(--tmt-ui-caption-size) / var(--tmt-ui-caption-line-height) var(--tmt-ui-font-mono);
   overflow-wrap: anywhere;
 }
 .agent-status-presence {
@@ -58,15 +58,15 @@
   font-size: 10px;
 }
 [data-presence='active'] .agent-status-presence {
-  color: var(--c-working);
+  color: var(--tmt-ui-color-working);
 }
 [data-presence='offline'] .agent-status-presence {
   background: var(--tmt-ui-surface-paper);
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 [data-presence='unknown'] .agent-status-presence {
   background: var(--tmt-ui-surface-waiting-soft);
-  color: var(--c-waiting);
+  color: var(--tmt-ui-color-waiting);
 }
 .agent-status-note {
   position: relative;
@@ -81,7 +81,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 2px;
-  background: var(--c-working);
+  background: var(--tmt-ui-color-working);
 }
 
 .agent-status-health > div {
@@ -131,8 +131,8 @@
   height: 11px;
 }
 [data-presence='active'] .agent-status-observation-mark {
-  color: var(--c-working);
+  color: var(--tmt-ui-color-working);
 }
 [data-presence='unknown'] .agent-status-observation-mark {
-  color: var(--c-waiting);
+  color: var(--tmt-ui-color-waiting);
 }

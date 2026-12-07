@@ -226,7 +226,7 @@ skill and printed by `tmt ops skill show <name>`.
 - [cron](references/cron.md) (`tmt ops skill show cron`): Read when you list, schedule, pause, run or edit a recurring job, on the board or with `tmt ops sq cron`.
 - [checklists](references/checklists.md) (`tmt ops skill show checklists`): Read when you keep a member's conversation list or use the board's Checklist.
 - [conversations](references/conversations.md) (`tmt ops skill show conversations`): Read when you pick agents in a message or read, write or edit messages in a board conversation.
-- [keys](references/keys.md) (`tmt ops skill show keys`): Read when you need the terminal's return key, the tmux wheel, or the board's `?` and `,` settings panel.
+- [keys](references/keys.md) (`tmt ops skill show keys`): Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board's `?` and `,` settings panel.
 - [idle-alerts](references/idle-alerts.md) (`tmt ops skill show idle-alerts`): Read when the user asks you to turn the idle-member alert on or off or change its threshold.
 - [configuration](references/configuration.md) (`tmt ops skill show configuration`): Read when you set budgets or the user name, or Ops reports a config, cron or checklist storage migration.
 - [markup](references/markup.md) (`tmt ops skill show markup`): Read when you author or validate board markup offline.

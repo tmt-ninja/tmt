@@ -63,6 +63,40 @@ test('own replies notify once; foreign conversations and re-delivery do not noti
   expect(proof.sends).toEqual([]);
 });
 
+test('reply cards render inline Markdown at symmetric phone insets', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mount(page);
+  await run(page, 'arrive', {
+    destination: 'Chat',
+    body: '**Ready** to *review* `review_ready` and [read](https://example.com).\nSecond line',
+  });
+  await run(page, 'arrive', {
+    destination: 'Thread',
+    human: true,
+    body: '**Thread** with *context* and `status`.\nHidden detail',
+  });
+  const chat = page.getByRole('article', { name: 'Chat reply', exact: true });
+  const thread = page.getByRole('article', { name: 'Thread reply', exact: true });
+  const chatPreview = chat.locator('.tmt-ui-notification-line');
+  const threadPreview = thread.locator('.tmt-ui-notification-line');
+  await expect(chatPreview.locator('strong')).toHaveText('Ready');
+  await expect(chatPreview.locator('em')).toHaveText('review');
+  await expect(chatPreview.locator('code')).toHaveText('review_ready');
+  await expect(threadPreview.locator('strong')).toHaveText('Thread');
+  await expect(threadPreview.locator('em')).toHaveText('context');
+  await expect(threadPreview.locator('code')).toHaveText('status');
+  await expect(chatPreview).toHaveText(
+    'Ready to review review_ready and read (https://example.com).',
+  );
+  await expect(threadPreview).toHaveText('Thread with context and status.');
+  await expect(chatPreview.getByRole('link')).toHaveCount(0);
+  for (const card of [chat, thread]) {
+    const box = (await card.boundingBox())!;
+    expect(box.x).toBe(15);
+    expect(box.x + box.width).toBe(375);
+  }
+});
+
 test('Chat activation opens Chat and reveals the exact reply rather than the latest turn', async ({
   page,
 }) => {
@@ -294,7 +328,7 @@ test('Menu and Manage suspension recheck withdrawn records before display and an
   await expect(live(page)).toHaveText('');
   await page
     .locator('.management-dialog')
-    .getByRole('button', { name: 'Close', exact: true })
+    .getByRole('button', { name: /^Close / })
     .click();
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page)).toContainText('Queued behind a Menu');
@@ -311,11 +345,12 @@ test('a nested attachment modal cannot resume while Chat remains open', async ({
   const image = chat.getByRole('button', { name: 'Preview notification-preview.png', exact: true });
   await expect(image).toBeVisible();
   await image.click();
-  await expect(page.locator('.attachment-viewer')).toBeVisible();
+  const viewer = page.locator('.tmt-block-image-viewer');
+  await expect(viewer).toBeVisible();
   await run(page, 'arrive', { destination: 'Thread', body: 'Reply behind two modal owners' });
   await expect(live(page)).toHaveText('');
-  await page.getByRole('button', { name: 'Close preview', exact: true }).click();
-  await expect(page.locator('.attachment-viewer')).toHaveCount(0);
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(viewer).toHaveCount(0);
   await expect(chat).toBeVisible();
   await expect(page.locator('.tmt-ui-notifications')).not.toBeVisible();
   await expect(live(page)).toHaveText('');

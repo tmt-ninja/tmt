@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import type { PageAsk } from '../src/ask-panel.js';
 import type { CommentView, ThreadView } from '../src/thread-records.js';
+import { text } from '../src/strings.js';
 import {
   ReplyNotificationObserver,
   projectReplyNotifications,
@@ -92,6 +93,19 @@ describe('admitted Chat and Thread reply notification sources', () => {
     expect(
       values({ threads: [t, { ...t, ref: { writer: 'other', id: t.threadId } }], asks: [ask(t)] }),
     ).toEqual([]);
+  });
+  it('projects the first nonempty Markdown line of an agent reply and an incoming comment', () => {
+    const t = thread();
+    t.comments = [
+      comment(t),
+      { ...comment(t, 'other', 'incoming'), body: '\n- Try *this* `command`.\n- Later' },
+    ];
+    const a = { ...ask(t), reply: '\n**Saved** `draft`.\nSecond line' };
+    expect(values({ threads: [t], asks: [a] }).map((reply) => reply.firstLine)).toEqual([
+      'Saved draft.',
+      'Try this command.',
+    ]);
+    expect(values({ asks: [{ ...ask(), reply: ' \n ' }] })[0].firstLine).toBe(text.askEmptyReply);
   });
   it('uses authenticated Yours refs for participation and rejects own outgoing, other conversations and unavailable replies', () => {
     const t = thread('other');

@@ -186,10 +186,7 @@ for (const surface of ['annotation', 'reply', 'chat'])
     const focused = (await box.boundingBox())!;
     expect([focused.width, focused.height]).toEqual([resting.width, resting.height]);
     await expect(box).not.toHaveCSS('border-top-color', resting.edge);
-    // A thread's field adds a ring that takes no room; Chat's frame marks focus with its edge
-    // alone, as the design system's chat composer does.
-    const shadow = await box.evaluate((node) => getComputedStyle(node).boxShadow);
-    if (chat) expect(shadow).toBe('none');
-    else expect(shadow).toMatch(/0px 0px 0px 3px/);
+    // Both composers mark focus with their one-pixel edge.
+    await expect(box).toHaveCSS('box-shadow', 'none');
     await expect(box).toHaveCSS('border-top-width', '1px');
   });

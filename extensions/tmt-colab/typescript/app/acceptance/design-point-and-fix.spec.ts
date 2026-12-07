@@ -855,8 +855,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'home',
         path: '/colab/',
-        ready: page.locator('.colab-catalog-head'),
-        inner: '.home[data-page-list]',
+        ready: page.locator('[data-home]').getByRole('heading', { level: 1 }),
       },
       {
         name: 'all-pages',
@@ -940,16 +939,45 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             expect((await shellMain.boundingBox())?.y).toBe(0);
             const inner = 'inner' in route ? route.inner : undefined;
             if (inner) expect((await page.locator(inner).boundingBox())?.y).toBe(0);
+            const pillBox = (await pill.boundingBox())!;
+            const barBox = (await bar.boundingBox())!;
+            const shellTop =
+              width === 1440 ? pillBox.y + pillBox.height + 24 : barBox.y + barBox.height;
             if (width === 1440) {
-              const pillBox = (await pill.boundingBox())!;
-              await expect(shellMain).toHaveCSS(
-                'padding-block-start',
-                `${pillBox.y + pillBox.height + 24}px`,
-              );
+              await expect(shellMain).toHaveCSS('padding-block-start', `${shellTop}px`);
               await expect(shellMain).toHaveCSS('padding-block-start', '71px');
-              if (route.name === 'home') {
-                expect((await route.ready.boundingBox())!.y - pillBox.y - pillBox.height).toBe(24);
+              if (route.name === 'all-pages') {
+                const catalog = page.locator('.home[data-page-list] > .colab-catalog-head');
+                await expect(catalog).toBeVisible();
+                expect((await catalog.boundingBox())!.y - pillBox.y - pillBox.height).toBe(24);
               }
+            }
+            const homeTop =
+              route.name === 'home'
+                ? shellTop +
+                  (await route.ready.evaluate((heading) => {
+                    const style = getComputedStyle(heading);
+                    const pageInset = matchMedia('(max-width: 760px)').matches
+                      ? '--tmt-ui-page-compact-padding-block'
+                      : '--tmt-ui-page-padding-block';
+                    return (
+                      Number.parseFloat(style.getPropertyValue(pageInset)) +
+                      Number.parseFloat(style.getPropertyValue('--tmt-ui-space-l'))
+                    );
+                  }))
+                : undefined;
+            if (homeTop !== undefined) {
+              const greeting = (await route.ready.boundingBox())!;
+              expect(greeting.y).toBe(homeTop);
+              expect(greeting.y).toBeGreaterThanOrEqual(pillBox.y + pillBox.height);
+              expect(
+                await route.ready.evaluate((heading) => {
+                  const box = heading.getBoundingClientRect();
+                  return heading.contains(
+                    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+                  );
+                }),
+              ).toBe(true);
             }
             const capture = async (state: 'rest' | 'scrolled') => {
               if (!process.env.COLAB_CAPTURE_DIR) return;
@@ -1055,6 +1083,18 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 }, inner),
               )
               .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false });
+            if (homeTop !== undefined) {
+              const scrolledPill = (await pill.boundingBox())!;
+              expect(
+                await route.ready.evaluate((heading, pillTop) => {
+                  const greeting = heading.getBoundingClientRect();
+                  return { top: greeting.y, abovePill: greeting.bottom <= pillTop };
+                }, scrolledPill.y),
+              ).toEqual({
+                top: homeTop - scroll,
+                abovePill: true,
+              });
+            }
             await capture('scrolled');
             if (route.name === 'colab') {
               const title = pill.locator('.tmt-ui-shell-pill-title');

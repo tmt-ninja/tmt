@@ -56,6 +56,7 @@ export function PageBarSummary({
   facts,
   manual,
   placement = 'bar',
+  attribution,
   status,
   labels,
   details,
@@ -77,6 +78,8 @@ export function PageBarSummary({
   manual?: ManualStatus;
   /** The mounted structured page puts its state and count in its title metadata. */
   placement?: 'bar' | 'meta';
+  /** Title metadata after status and progress, before project labels. */
+  attribution?: ReactNode;
   /** What the status chip opens (#6652): a popover, or on a phone a sheet that also lists the
    * page's projects (`sheet` true). `close` shuts it, for a control inside that opens a window. */
   details?(sheet: boolean, close: () => void): ReactNode;
@@ -145,7 +148,7 @@ export function PageBarSummary({
       node
     );
   const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
-  if (!status && !viewerSubpages && shown.length === 0) return null;
+  if (!status && !viewerSubpages && shown.length === 0) return attribution ?? null;
   const shownState = inMeta ? (
     label
   ) : (
@@ -188,7 +191,7 @@ export function PageBarSummary({
   // A phone's bar has no room beside the title (#6997, Ben's D3): the status and the labels take a
   // second row under it, which scrolls with the bar.
   const summary = (
-    <span className={inMeta ? 'page-meta-summary' : 'page-bar-summary'}>
+    <>
       {/* The done share along the bar's bottom edge (#6997), drawn in the bar itself. Scrolled, the
           pill's meter carries it, so no line lies over the content under the bare bar. */}
       {!inMeta &&
@@ -256,6 +259,7 @@ export function PageBarSummary({
             {progress.done}/{progress.total}
           </span>,
         )}
+      {inMeta && attribution}
       {inMeta &&
         shown.length > 0 &&
         metaItem(
@@ -317,14 +321,16 @@ export function PageBarSummary({
           )}
         </Labels>
       )}
-    </span>
+    </>
   );
-  if (!inMeta && phone && topbar && (status || shown.length > 0))
+  if (inMeta) return summary;
+  const barSummary = <span className="page-bar-summary">{summary}</span>;
+  if (phone && topbar && (status || shown.length > 0))
     return createPortal(
       <div className="page-bar-subrow" data-away={away ? '' : undefined}>
-        {summary}
+        {barSummary}
       </div>,
       topbar,
     );
-  return summary;
+  return barSummary;
 }

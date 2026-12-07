@@ -221,7 +221,8 @@ draws at its natural size, centred, as tall as it is, and scaled down when wider
 Give a `data-tmt-ds-scope` stage its width with its height, so Auto scales the whole stage. Use `390` or `1440` only for a whole screen;
 it scales to the column and opens at full size. Set `theme` to `light`, `dark` or `both` (one of
 each, from one markup) rather than writing two blocks. Only markup that reads `--tmt-ui-*` tokens
-or uses design-system tags follows a theme. `height` is legacy and never read.
+or uses design-system tags follows a theme. A stored `height` only reserves space until the stage
+first draws; it never sizes the stage.
 
 ## Limits and deleting
 

@@ -11,6 +11,7 @@ import {
   PageListTabs,
 } from '../src/data-table/index.js';
 import { countText } from '../src/static.js';
+import { BrowserProgressBar } from '../src/design-components.js';
 import { Button, UiTheme } from '../src/ui/index.js';
 
 /** Page-list parts shown by the packaged GUI gallery in either theme. */
@@ -116,7 +117,9 @@ export function PageListFrame({ params }: { params: URLSearchParams }) {
               title: <a href="#one">Theme B review</a>,
               projects: ['design', 'spec'],
               stage: { id: 'needs', label: 'Needs you · 2' },
-              progress: '3 of 5 sub-pages done',
+              progress: <BrowserProgressBar size="s" share={7 / 11} label="7 of 11 to-dos done" />,
+              details: '3 of 5 sub-pages done',
+              waiting: 2,
               updated: '2 min ago',
               author: 'sample-2',
               access: 'Shared',

@@ -22,7 +22,7 @@
 }
 .error-details summary {
   cursor: pointer;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }
 .error-details pre {
   margin: 8px 0 0;
@@ -31,12 +31,12 @@
   font-family: var(--tmt-ui-font-mono, ui-monospace, monospace);
 }
 .failure-reference {
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
   font-size: 0.875em;
   overflow-wrap: anywhere;
 }
 
 .mount-recovery-status {
   align-self: center;
-  color: var(--c-muted);
+  color: var(--tmt-ui-color-secondary);
 }

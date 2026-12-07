@@ -328,9 +328,6 @@
   min-height: 1.5em;
 }
 
-.question-answer-record .question-answer p {
-  margin: 0;
-}
 .question-compact-controls .annotation-notice-slot:empty {
   display: none;
 }

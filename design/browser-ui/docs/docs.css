@@ -178,7 +178,8 @@ code {
 .docs-article {
   overflow-wrap: normal;
 }
-.docs-article p:where(:not(.layout-stage *)) {
+/* Prose paragraphs are spaced; a block part keeps its own spacing, as in the Chat examples. */
+.docs-article p:where(:not(.layout-stage *, .tmt-block-text)) {
   margin: 0 0 var(--tmt-ui-ref-space-4);
 }
 .docs-article :not(pre) > code {

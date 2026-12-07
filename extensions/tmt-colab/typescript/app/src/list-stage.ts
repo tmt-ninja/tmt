@@ -78,3 +78,17 @@ export function takeStage(q: string): { q: string; stage?: HomeStage } {
   }
   return { q: rest.join(' '), ...(stage ? { stage } : {}) };
 }
+
+/**
+ * What the list's Progress column draws for a page (#7113): its sub-pages done when it has any,
+ * else its to-dos done (#6997); none when it has neither, and the column shows a dash.
+ */
+export function listProgress(
+  page: PageSummary,
+): { kind: 'subpages' | 'todos'; done: number; total: number } | undefined {
+  const work = page.summary?.work;
+  if (work && work.total > 0) return { kind: 'subpages', done: work.done, total: work.total };
+  const todos = page.summary?.todoCount;
+  if (todos && todos.total > 0) return { kind: 'todos', done: todos.done, total: todos.total };
+  return undefined;
+}

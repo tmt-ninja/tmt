@@ -283,6 +283,14 @@ pub(super) fn measure<T, E>(
     measured(trace, stage, work, Instant::now)
 }
 
+/// One step of the board's exit, an infallible `exit.*` stage: a slow exit names its step.
+pub(super) fn exit<T>(trace: Option<&Load>, stage: &str, work: impl FnOnce() -> T) -> T {
+    match measure(trace, stage, || Ok::<T, std::convert::Infallible>(work())) {
+        Ok(value) => value,
+        Err(never) => match never {},
+    }
+}
+
 fn measured<T, E>(
     trace: Option<&Load>,
     stage: &str,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import { needsYou, pageStage } from '../src/list-stage.js';
+import { listProgress, needsYou, pageStage } from '../src/list-stage.js';
 import type { PageSummary } from '../src/transport.js';
 
 // The list shows a page's retained computed status (#6520); without one it keeps its stage.
@@ -30,4 +30,18 @@ it('maps every computed status to one list tab and keeps the stage without one',
   );
   expect(pageStage(page({}))).toBe('discussion');
   expect(pageStage(page())).toBeUndefined();
+});
+
+it('draws sub-pages done in Progress, else to-dos done, else nothing (#7113)', () => {
+  const work = { stage: 'in-progress' as const, done: 3, total: 4 };
+  const todoCount = { done: 7, total: 11 };
+  expect(listProgress(page({ work, todoCount }))).toEqual({ kind: 'subpages', done: 3, total: 4 });
+  expect(listProgress(page({ todoCount }))).toEqual({ kind: 'todos', done: 7, total: 11 });
+  expect(listProgress(page({ work: { ...work, done: 0, total: 0 }, todoCount }))).toEqual({
+    kind: 'todos',
+    done: 7,
+    total: 11,
+  });
+  expect(listProgress(page({ todoCount: { done: 0, total: 0 } }))).toBeUndefined();
+  expect(listProgress(page())).toBeUndefined();
 });

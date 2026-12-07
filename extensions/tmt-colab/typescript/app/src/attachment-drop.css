@@ -4,7 +4,7 @@
 }
 .attachment-drop-feedback {
   margin: 4px 14px;
-  color: var(--c-blocked);
+  color: var(--tmt-ui-color-blocked);
   font-size: 12px;
 }
 .attachment-drop-overlay {
@@ -13,8 +13,8 @@
   z-index: 1;
   display: grid;
   padding: 4px;
-  background: var(--c-sheet);
-  color: var(--c-text);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
   pointer-events: none;
 }
 
@@ -22,9 +22,9 @@
   display: grid;
   place-items: center;
   padding: 8px;
-  border: 2px dashed var(--c-rule);
+  border: 2px dashed var(--tmt-ui-surface-rule);
 }
 .attachment-drop-mark {
-  color: var(--c-blocked);
-  font-family: var(--f-mono);
+  color: var(--tmt-ui-color-blocked);
+  font-family: var(--tmt-ui-font-mono);
 }

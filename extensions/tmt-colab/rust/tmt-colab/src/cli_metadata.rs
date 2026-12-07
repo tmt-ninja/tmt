@@ -233,7 +233,7 @@ pub fn set_command() -> Command {
     )
     .arg(crate::cli_grammar::page())
     .arg(revision());
-    for name in ["owner", "priority", "next", "blocked"] {
+    for name in ["owner", "priority", "next", "blocked", "team"] {
         let mut arg = Arg::new(name).long(name).value_name("VALUE");
         if name == "priority" {
             arg = arg.value_parser(["high", "normal", "low"]);
@@ -244,6 +244,7 @@ pub fn set_command() -> Command {
         ("clear-owner", "owner"),
         ("clear-next", "next"),
         ("clear-blocked", "blocked"),
+        ("clear-team", "team"),
     ] {
         command = command.arg(
             Arg::new(name)
@@ -643,7 +644,7 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
         }
         (StructuredKind::Resources, "page.resource")
     } else if name == "set" {
-        for field in ["priority", "next", "blocked"] {
+        for field in ["priority", "next", "blocked", "team"] {
             if let Some(value) = args.get_one::<String>(field) {
                 body[field] = json!(value);
             }
@@ -652,6 +653,7 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
             ("clear-owner", "owner"),
             ("clear-next", "next"),
             ("clear-blocked", "blocked"),
+            ("clear-team", "team"),
         ] {
             if args.get_flag(flag) {
                 body[field] = Value::Null;
@@ -785,6 +787,10 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
         .get_one::<String>("expected-revision")
         .map(String::as_str)
         .unwrap_or(&current_revision);
+    // A team has one Work page (#7314), as the browser's `page.set` admits.
+    if let Some(team) = body.get("team").and_then(Value::as_str) {
+        tmt_colab::work_admission::admit_team(&layout, &store, &key, &mut decoder, &page_id, team)?;
+    }
     let prepared = page::prepare_structured_publication(
         &store,
         &key,

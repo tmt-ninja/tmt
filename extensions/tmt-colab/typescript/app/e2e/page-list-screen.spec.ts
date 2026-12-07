@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 
-/** Home is the one vertical viewport for the website hero, controls and lazy-drawn rows. */
+/** Home is the one vertical viewport for the website hero, controls and windowed rows. */
 async function mount(
   page: Page,
   width: number,
@@ -66,6 +66,11 @@ async function mount(
 }
 const app = (page: Page) => page.locator('#list-fixture');
 const rows = (page: Page) => app(page).locator('.page-list-table [data-page-id]');
+/** The list's grid counts every page and its header row, drawn or not (gui-smooth). */
+const grid = (page: Page) => app(page).locator('.page-list-table [role="grid"]');
+/** The row at `rowIndex` in the grid (the header is 1), once it is drawn. */
+const rowAt = (page: Page, rowIndex: number) =>
+  app(page).locator(`.page-list-table [role="row"][aria-rowindex="${rowIndex}"]`);
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
@@ -92,7 +97,11 @@ for (const width of [1440, 390])
       );
       await expect(app(page).getByRole('tablist', { name: 'Page views' })).toBeVisible();
       await expect(app(page).getByRole('button', { name: 'New page' })).toBeVisible();
-      await expect(rows(page)).toHaveCount(50);
+      // All 75 pages count; only the rows near the viewport are drawn.
+      await expect(grid(page)).toHaveAttribute('aria-rowcount', '76');
+      const drawn = await rows(page).count();
+      expect(drawn).toBeGreaterThan(width === 390 ? 5 : 10);
+      expect(drawn).toBeLessThan(40);
       await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
 
       const top = async () => {
@@ -184,7 +193,7 @@ for (const width of [1440, 390])
 
       const list = app(page).locator('[data-page-list]');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
-      await expect(rows(page)).toHaveCount(75);
+      await expect(rowAt(page, 76)).toBeVisible();
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
       expect((await top()).search.y).toBeLessThan(before.search.y);
       expect(
@@ -236,7 +245,8 @@ test('Needs you is a tab: it lists the pages waiting on you and leaves with anot
   await expect(rows(page).locator('.tmt-ui-list-title > a')).toHaveText('Review 2');
   expect(new URL(page.url()).hash).toContain('needs=true');
   await app(page).getByRole('tab', { name: 'Discussion, 25' }).click();
-  await expect(rows(page)).toHaveCount(25);
+  await expect(grid(page)).toHaveAttribute('aria-rowcount', '26');
+  expect(await rows(page).count()).toBeLessThanOrEqual(25);
   expect(new URL(page.url()).hash).not.toContain('needs');
 });
 
@@ -387,7 +397,9 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   await expect(dialog).toHaveCount(0);
   expect((await page.evaluate(() => window.__newPages))[1]!.creator).toBeUndefined(); // From a view of one project the page starts in it, and Blank page, the first card, makes a page
   // of blocks: no template (#6707).
-  await page.evaluate(() => (location.hash = `/?project=${encodeURIComponent('["blog"]')}`));
+  await page.evaluate(
+    () => (location.hash = `/work/list?project=${encodeURIComponent('["blog"]')}`),
+  );
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
   await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await opener.click();
@@ -488,11 +500,17 @@ for (const width of [1440, 390])
       const search = app(page).getByRole('combobox', { name: 'Search pages' });
       await expect(search).toHaveCSS('font-size', '14px');
       expect((await search.boundingBox())!.height).toBe(33);
-      const ordinary = rows(page)
-        .filter({ has: page.locator('.tmt-page-list-stage[data-stage=discussion]') })
-        .first();
-      await expect(ordinary.locator('.tmt-data-table-sub')).toContainText('sub-pages done');
-      await expect(rows(page).locator('.tmt-page-list-stage[data-stage=needs]')).toHaveCount(1);
+      // Sub-pages are the Progress column, not a second line; Needs you is its own column (#7113).
+      await expect(
+        rows(page)
+          .getByRole('img', { name: /^\d+ of \d+ sub-pages done$/ })
+          .first(),
+      ).toBeVisible();
+      await expect(
+        rows(page).locator('.tmt-data-table-sub').filter({ hasText: 'sub-pages' }),
+      ).toHaveCount(0);
+      await expect(rows(page).locator('.tmt-page-list-stage')).toHaveCount(0);
+      await expect(rows(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
       expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       if (width === 390) {
         const first = rows(page).first();
@@ -654,6 +672,26 @@ for (const width of [1440, 390])
     expect(box.x + box.width).toBeLessThanOrEqual(width);
   });
 
+// Locator.click can scroll the sticky toolbar across the compact boundary (#7307).
+async function clickCompactCreate(page: Page, home: Locator) {
+  const create = home
+    .locator('.page-list-compact-create')
+    .getByRole('button', { name: 'New page', exact: true });
+  await expect(home).toHaveAttribute('data-compact', '');
+  await expect(create).toBeInViewport();
+  const center = await create.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await expect
+    .poll(() =>
+      create.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), center),
+    )
+    .toBe(true);
+  await page.mouse.click(center.x, center.y);
+  expect(await home.evaluate((node) => node.scrollTop)).toBe(520);
+}
+
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     test(`sticky controls retain search and commands at ${width} ${theme}`, async ({ page }) => {
@@ -708,7 +746,7 @@ for (const width of [1440, 390])
       await search.focus();
       await expect(search).toBeFocused();
       const create = home.getByRole('button', { name: 'New page', exact: true });
-      await create.click();
+      await clickCompactCreate(page, home);
       const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
       await expect(dialog).toBeVisible();
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -829,12 +867,12 @@ test('compact list keeps row keys, bulk selection, lazy drawing and pin changes 
   await mount(page, 1440, 'light');
   const home = app(page).locator('[data-page-list]');
   await home.evaluate((node) => (node.scrollTop = node.scrollHeight));
-  await expect(rows(page)).toHaveCount(75);
+  await expect(rowAt(page, 76)).toBeVisible();
   await expect(home).toHaveAttribute('data-compact', '');
   const link = rows(page).last().locator('.tmt-ui-list-title > a');
   await link.focus();
   await page.keyboard.press('k');
-  await expect(rows(page).nth(73).locator('.tmt-ui-list-title > a')).toBeFocused();
+  await expect(rowAt(page, 75).locator('.tmt-ui-list-title > a')).toBeFocused();
   await page.keyboard.press('x');
   await expect(home.getByRole('region', { name: 'Bulk actions' })).toContainText('1');
   await page.keyboard.press('l');
@@ -955,7 +993,8 @@ test('a scroll transition never steals dialog focus and dismissal returns to the
   expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(create).toBeFocused();
-  await create.click();
+  await clickCompactCreate(page, home);
+  await expect(dialog).toBeVisible();
   await home.evaluate((node) => (node.scrollTop = 0));
   await expect(home).not.toHaveAttribute('data-compact');
   expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
@@ -1133,3 +1172,23 @@ for (const width of [1440, 390])
         true,
       );
     });
+
+// The phone card's meta line starts at the same place on every row (#7113): a page with no
+// project or nothing waiting leaves that value out rather than an empty slot.
+test('every phone card starts its meta line at the same place', async ({ page }) => {
+  await mount(page, 390, 'light');
+  await expect(rows(page).first()).toBeVisible();
+  // Each card's first drawn meta value starts where every other card's does.
+  const starts = await rows(page).evaluateAll((all) =>
+    all.map((row) => {
+      const first = [...row.querySelectorAll<HTMLElement>("[data-phone='meta']")].find(
+        (cell) =>
+          getComputedStyle(cell).display !== 'none' &&
+          !!cell.firstElementChild &&
+          getComputedStyle(cell.firstElementChild).opacity !== '0',
+      );
+      return first ? Math.round(first.getBoundingClientRect().left) : null;
+    }),
+  );
+  expect(new Set(starts.filter((start) => start !== null)).size).toBe(1);
+});

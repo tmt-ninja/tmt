@@ -4,9 +4,9 @@
 body {
   margin: 0;
   min-width: 320px;
-  background: var(--c-paper);
-  color: var(--c-text);
-  font: 16px/1.55 var(--f-body);
+  background: var(--tmt-ui-surface-paper);
+  color: var(--tmt-ui-color-text);
+  font: 16px/1.55 var(--tmt-ui-font-body);
 }
 #root {
   min-height: calc(100dvh - var(--colab-header-height));

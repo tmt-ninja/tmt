@@ -1,4 +1,4 @@
-import { backToPageList, homeList, showAllPages } from '../test/home-list.js';
+import { backToPageList, homeList, homeOverview, showAllPages } from '../test/home-list.js';
 import { pageAction } from '../test/page-actions.js';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { openColab, pairBrowser, startDoor } from './harness/browser.js';
@@ -77,6 +77,8 @@ test('native page titles fill missing visible home labels without opening the pa
     );
     const page = await openColab(door, browser);
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(homeOverview(page)).toBeVisible();
+    await backToPageList(page);
     await showAllPages(page);
     const row = () => page.locator(`[data-page-id="${created.pageId}"]`);
     await expect(row().getByRole('link')).toHaveText(title);
@@ -107,7 +109,7 @@ test('native page titles fill missing visible home labels without opening the pa
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.getByRole('button', { name: `Close ${title}`, exact: true }).click();
     await backToPageList(page);
     await showAllPages(page);
     await expect(row().getByRole('link')).toHaveText(title);
@@ -139,6 +141,8 @@ test('native page titles fill missing visible home labels without opening the pa
       .toBe(created.pageId);
     const other = await pairBrowser(world, 'other-title-browser');
     const otherPage = await openColab(door, other);
+    await expect(homeOverview(otherPage)).toBeVisible();
+    await backToPageList(otherPage);
     await showAllPages(otherPage);
     await expect(
       otherPage.locator(`[data-page-id="${created.pageId}"]`).getByRole('link'),
