@@ -4110,7 +4110,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     cannot occur with any released native: a hand-made extension receipt
     with PR provenance. Native reads it (`receipt.rs:275-296`,
     `pr_receipt.rs:70-100`, any product) and then refuses by its own rules:
-    repair without fallback (`repair.rs:208-209`, `:250-254`), no prefetch
+    repair without fallback (`tmt-adapters native_install/repair.rs:208-209`,
+    `:250-254`), no prefetch
     in a whole plan (`upgrade_all.rs:204-213`), and the published
     transition on the schema (`upgrade.rs:472-476`). Go calls the receipt
     invalid when it reads it ("Invalid native PR provenance.", "Native PR
