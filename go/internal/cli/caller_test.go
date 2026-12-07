@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,24 @@ import (
 type callerBindingRepo struct {
 	ports.BindingRepo
 	row core.Binding
+	// writes records the reconcile writes (native pane_presence) when set.
+	writes *[]string
+}
+
+func (r callerBindingRepo) Touch(binding core.Binding, _ uint64) (bool, error) {
+	return r.record("touch", binding)
+}
+
+func (r callerBindingRepo) Detach(binding core.Binding, _ uint64) (bool, error) {
+	return r.record("detach", binding)
+}
+
+func (r callerBindingRepo) record(action string, binding core.Binding) (bool, error) {
+	if r.writes == nil || binding != r.row {
+		return false, nil
+	}
+	*r.writes = append(*r.writes, action)
+	return true, nil
 }
 
 func (r callerBindingRepo) FindByEndpoint(key core.EndpointKey) (*core.Binding, error) {
@@ -48,6 +67,10 @@ type callerTestStore struct {
 }
 
 func (s callerTestStore) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(s.tx)
+}
+
+func (s callerTestStore) Write(_ context.Context, fn func(ports.StoreTx) error) error {
 	return fn(s.tx)
 }
 
@@ -104,9 +127,10 @@ func TestCallerSelectionWithPrivateTmuxEvidence(t *testing.T) {
 		"TMUX": server.Socket + "," + strconv.FormatUint(observed.Server.PID, 10) + ",0", "TMUX_PANE": pane.PaneID,
 	}
 	caller.lookup = func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+	var writes []string
 	app := application{
 		store: callerTestStore{tx: callerTestTx{
-			identityTxFake: identityTxFake{records: records.records}, bindings: callerBindingRepo{row: binding},
+			identityTxFake: identityTxFake{records: records.records}, bindings: callerBindingRepo{row: binding, writes: &writes},
 		}},
 		caller: caller,
 	}
@@ -135,8 +159,17 @@ func TestCallerSelectionWithPrivateTmuxEvidence(t *testing.T) {
 		"more":     false,
 	})
 
+	// Native pane_presence touched the verified binding before each use.
+	if len(writes) == 0 || slices.ContainsFunc(writes, func(w string) bool { return w != "touch" }) {
+		t.Fatalf("verified caller reconcile writes = %v", writes)
+	}
+	touched := len(writes)
 	setMarker("unrelated-binding")
 	verify(implicit, nil, "IDENTITY_REQUIRED")
+	// ...and detaches the marker-mismatched one even as the command refuses.
+	if !slices.Equal(writes[touched:], []string{"detach"}) {
+		t.Fatalf("mismatched caller reconcile writes = %v", writes)
+	}
 
 	env["TMUX"] = server.Socket + "," + strconv.FormatUint(observed.Server.PID+1, 10) + ",0"
 	verify(implicit, nil, "PANE_NOT_FOUND")
