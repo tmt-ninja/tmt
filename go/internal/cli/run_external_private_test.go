@@ -33,6 +33,17 @@ snapshot)
   sed "s|__MARKER__|$(cat "$d/marker")|" "$d/snapshot"
   exit ;;
 publish)
+  if [ -f "$d/legacy" ]; then
+    # CLI-29b1: a driver without conditionalPublish takes no expected
+    # binding and publishes unconditionally (native session.rs:675).
+    case "$request" in
+      *'"expectedBindingId"'*) printf '%s\n' '{"error":{"code":"invalid_request","message":"legacy fixture got an expected binding"}}'; exit ;;
+    esac
+    printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$d/marker"
+    test -s "$d/marker"
+    printf '%s\n' '{"ok":{}}'
+    exit
+  fi
   case "$request" in
     *'"expectedBindingId":""'*) ;;
     *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit ;;

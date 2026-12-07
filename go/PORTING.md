@@ -2515,8 +2515,9 @@ the job-style advisory wake in orch_job_wake.go; decide whether to keep it
   sends the expected binding, and reads Refused as not published, only for a
   conditional driver (:675, :692). The legacy variant of
   `TestAddExternalHostTargetMatchesNative` pairs guarded add, listing, an
-  occupied pane and the same name again. Remembered rebind shares
-  `OpenAdoption` and `publishReplacing`.
+  occupied pane and the same name again. The legacy variant of
+  `TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative` pairs the
+  remembered rebind itself in a herdr pane.
 - [x] `CLI-29b2`. Agy remembered rebind uses native
   `binding/operations.rs::reconcile_before_bind` before reservation.
   It reuses the binding presence writer to touch an active attachment or
