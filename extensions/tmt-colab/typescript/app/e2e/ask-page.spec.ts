@@ -1205,6 +1205,233 @@ for (const width of [900, 390])
     await expect(page.getByRole('navigation', { name: 'Page outline' })).toHaveCount(0);
   });
 
+// #7419. A jump from the outline is one scroll, and blocks above the heading can still change their
+// height after it: a mockup that draws late grows, a question that is handled or answered shrinks.
+// The block just above the heading is in view under the bar, where the browser keeps that block
+// still and lets the heading go, so the outline holds the heading until the person scrolls.
+const blockTop = (page: Page, block: number) =>
+  page
+    .locator(`.structured-page-stage [data-block-id="${id(block)}"]`)
+    .evaluate((node) => node.getBoundingClientRect().top);
+const blockHeight = (page: Page, block: number) =>
+  page
+    .locator(`.structured-page-stage [data-block-id="${id(block)}"]`)
+    .evaluate((node) => node.getBoundingClientRect().height);
+// Two frames: the layout that follows a change has been drawn.
+const drawn = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+async function chooseInOutline(page: Page, width: number, title: RegExp, keyboard = false) {
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  await expect(outline).toBeVisible();
+  if (width === 390) await outline.locator('.page-outline-toggle').click();
+  else await outline.locator('.page-outline-strip').hover();
+  // The phone bar's toggle names the current section too: the row is in the list.
+  const row = outline.locator('.page-outline-list').getByRole('button', { name: title });
+  if (keyboard) {
+    await row.focus();
+    await page.keyboard.press('Enter');
+  } else await row.click();
+}
+// The outline's mark for the current section: the phone bar names it, the strip marks its bar.
+async function expectCurrent(page: Page, width: number, title: string, index: number) {
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  if (width === 390) await expect(outline.locator('.page-outline-toggle')).toContainText(title);
+  else
+    await expect(outline.locator('.page-outline-bar[data-current]')).toHaveAttribute(
+      'data-outline-index',
+      String(index),
+    );
+}
+for (const width of [1440, 390])
+  test(`an outline jump holds its heading while the blocks above change height at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
+    // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
+    await chooseInOutline(page, width, /^Section 6/);
+    await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
+    // The pointer leaves the outline for the page, as it does to read.
+    await page.mouse.move(width - 5, 880);
+    await drawn(page);
+    const landed = await blockTop(page, 111);
+    // The heading is at the top of the view, under the bar, and the block above ends in view.
+    expect(landed).toBeGreaterThan(0);
+    expect((await blockTop(page, 110)) + (await blockHeight(page, 110))).toBeGreaterThan(0);
+    // Section 6 is the sixth heading, and the current one.
+    await expectCurrent(page, width, 'Section 6', 5);
+    const height = await blockHeight(page, 110);
+    await run(page, 'setStructuredProps', {
+      block: 110,
+      props: {},
+      text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+    });
+    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+    // The heading the person chose is still the current one, not the section whose block grew.
+    await expectCurrent(page, width, 'Section 6', 5);
+    await run(page, 'setStructuredProps', { block: 110, props: {}, text: 'Short.' });
+    await expect.poll(() => blockHeight(page, 110)).toBeLessThan(height - 100);
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+    await expectCurrent(page, width, 'Section 6', 5);
+    // Two blocks above (section 5's heading, block 109, out of view) the browser itself keeps the
+    // view still by scrolling the window. The hold follows that and adds nothing to it.
+    const anchored = await page.evaluate(() => scrollY);
+    const title = await blockHeight(page, 109);
+    await run(page, 'setStructuredProps', {
+      block: 109,
+      props: {},
+      text: 'Section 5 with a long title. '.repeat(60),
+    });
+    await expect.poll(() => blockHeight(page, 109)).toBeGreaterThan(title + 100);
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+    const grown = (await blockHeight(page, 109)) - title;
+    expect(Math.abs((await page.evaluate(() => scrollY)) - anchored - grown)).toBeLessThanOrEqual(
+      1,
+    );
+    // The hold is still there after it: the block just above grows again.
+    await run(page, 'setStructuredProps', {
+      block: 110,
+      props: {},
+      text: 'A late block grows again. '.repeat(200),
+    });
+    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(200);
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 111)) - landed)).toBeLessThanOrEqual(1);
+    await expectCurrent(page, width, 'Section 6', 5);
+    // The person's own scroll ends the hold: the heading goes with the page from then on.
+    await page.mouse.move(width / 2, 450);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => blockTop(page, 111)).toBeLessThan(landed - 250);
+    const scrolled = await page.evaluate(() => scrollY);
+    await run(page, 'setStructuredProps', {
+      block: 102,
+      props: {},
+      text: 'A block far above grows. '.repeat(400),
+    });
+    await drawn(page);
+    expect(await blockTop(page, 111)).toBeLessThan(landed - 250);
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThanOrEqual(scrolled);
+    // So does a scroll with no wheel, touch or key (the scrollbar), after a new jump.
+    await chooseInOutline(page, width, /^Section 6/);
+    await expect.poll(async () => Math.abs((await blockTop(page, 111)) - landed)).toBeLessThan(2);
+    await drawn(page);
+    await page.evaluate(() => scrollBy({ top: -120, behavior: 'instant' }));
+    await expect.poll(() => blockTop(page, 111)).toBeGreaterThan(landed + 100);
+    await drawn(page);
+    const dragged = await blockTop(page, 111);
+    const before = await blockHeight(page, 110);
+    await run(page, 'setStructuredProps', {
+      block: 110,
+      props: {},
+      text: 'After the scrollbar, the block above grows. '.repeat(300),
+    });
+    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(before + 200);
+    await drawn(page);
+    expect(await blockTop(page, 111)).toBeGreaterThan(dragged + 200);
+  });
+
+for (const width of [1440, 390])
+  test(`an outline jump holds its heading when the question above it is handled at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount', { structuredOutline: true, outlineSections: 10 });
+    // Section 4's heading is block 107; the waiting question, block 921, ends the section above it.
+    await chooseInOutline(page, width, /^Section 4/);
+    await expect.poll(() => blockTop(page, 107)).toBeLessThan(200);
+    await drawn(page);
+    const landed = await blockTop(page, 107);
+    const height = await blockHeight(page, 921);
+    await run(page, 'handleQuestions');
+    await expect.poll(() => blockHeight(page, 921)).toBeLessThan(height - 20);
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 107)) - landed)).toBeLessThanOrEqual(1);
+    // Section 4 is the fourth heading.
+    await expectCurrent(page, width, 'Section 4', 3);
+  });
+
+// #7419. Answering a question takes its focused control away, and the redraw that follows gives
+// focus back to the selected block, which can be far away: that focus must not scroll the page.
+for (const width of [1440, 390])
+  test(`answering a question keeps it in place while a far block is selected at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount', {
+      structuredOutline: true,
+      outlineSections: 8,
+      selectOutlineBlocks: true,
+      creator: true,
+    });
+    // A keyboard choice in the outline focuses Section 8's heading (block 115), which selects it.
+    await chooseInOutline(page, width, /^Section 8/, true);
+    const selected = page.locator(`.structured-page-stage [data-block-id="${id(115)}"]`);
+    await expect(selected).toHaveAttribute('data-selected', '');
+    const question = page.locator(`.structured-page-stage [data-block-id="${id(921)}"]`);
+    await question.evaluate((node) =>
+      node.scrollIntoView({ block: 'center', behavior: 'instant' }),
+    );
+    await expect(question).toBeInViewport();
+    const field = question.getByRole('textbox', { name: 'Your answer', exact: true });
+    await field.click();
+    await field.fill('Yes, this week.');
+    await drawn(page);
+    const before = await blockTop(page, 921);
+    const at = await page.evaluate(() => scrollY);
+    await question.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(question.locator('.tmt-block-question-answered')).toBeVisible();
+    await drawn(page);
+    expect(Math.abs((await blockTop(page, 921)) - before)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => scrollY)).toBe(at);
+    await expect(selected).not.toBeInViewport();
+    // Focus stays on the question: its answered strip, where the next key starts.
+    await expect(question.locator('.tmt-block-question-answered')).toBeFocused();
+  });
+
+// #7419. While the person types in a block, the page is theirs: a held jump lets go instead of
+// scrolling the page under the caret.
+for (const width of [1440, 390])
+  test(`an outline jump lets go while the person types in a block at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await run(page, 'mount', { structuredOutline: true, outlineSections: 10, creator: true });
+    // Section 6's heading is block 111; the block just above it is section 5's paragraph, 110.
+    await chooseInOutline(page, width, /^Section 6/);
+    await expect.poll(() => blockTop(page, 111)).toBeLessThan(200);
+    await drawn(page);
+    const landed = await blockTop(page, 111);
+    // The person's caret is in a block's field (the question's answer, block 921), put there
+    // without a key or a scroll.
+    const field = page
+      .locator(`.structured-page-stage [data-block-id="${id(921)}"]`)
+      .getByRole('textbox', { name: 'Your answer', exact: true });
+    await field.evaluate((node: HTMLElement) => node.focus({ preventScroll: true }));
+    await expect(field).toBeFocused();
+    const at = await page.evaluate(() => scrollY);
+    const height = await blockHeight(page, 110);
+    await run(page, 'setStructuredProps', {
+      block: 110,
+      props: {},
+      text: `${'Section 5 section. '.repeat(100)}${'A late block grows. '.repeat(300)}`,
+    });
+    await expect.poll(() => blockHeight(page, 110)).toBeGreaterThan(height + 500);
+    await drawn(page);
+    expect(await page.evaluate(() => scrollY)).toBe(at);
+    expect(await blockTop(page, 111)).toBeGreaterThan(landed + 500);
+  });
+
 // A page of blocks keeps its outline's place (#6951): one heading shows the outline, and a page with
 // no heading keeps the place empty, so the block column and the title start where they do on a page
 // of three sections, in the strip's lane of the always-collapsed side menu (#6997), whether the

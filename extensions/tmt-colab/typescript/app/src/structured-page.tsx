@@ -375,7 +375,8 @@ interface Pointer {
 
 /** A selected block focuses itself once, on the local selection, and again on a redraw only when
  * the person's focus was in the page's blocks just before it: a remounted block lost it under the
- * caret. Focus the person put anywhere else (Chat, a reply, the empty page) stays there. */
+ * caret. That second focus never scrolls the page. Focus the person put anywhere else (Chat, a
+ * reply, the empty page) stays there. */
 interface FocusRestore {
   /** The selected block that has already been focused. */
   applied?: string;
@@ -868,9 +869,13 @@ function Blocks({
           return;
         }
         const lost = !active || active === document.body;
-        if (pointer.focus.applied !== block.id || (lost && pointer.focus.inBlocks)) {
+        if (pointer.focus.applied !== block.id) {
           pointer.focus.applied = block.id;
           node.focus();
+        } else if (lost && pointer.focus.inBlocks) {
+          // Focus a redraw took comes back without moving the page: the person may be reading far
+          // from the selected block, answering a question there (#7419).
+          node.focus({ preventScroll: true });
         }
       }}
       readonly={rest.readonly}
