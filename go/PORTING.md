@@ -3237,8 +3237,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Pair for the launched Claude turn end, first run declared:
     `TestLaunchedClaudeStopRecordsUsageMatchesNative` (a Claude started
     through `run` with the compiled fake, consent and no consent, both arms).
-    The launched Codex turn end has no pair: the compiled Codex fake has no
-    step that sends a Stop with a transcript path of the test's choosing.
+    The launched Codex turn end: `TestLaunchedCodexStopRecordsUsageMatchesNative`,
+    first run declared, through a `payload <name>` stage added to the
+    compiled Codex fake's hook fixture (`test/fixtures/fakeprovider`).
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
