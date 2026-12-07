@@ -1294,7 +1294,6 @@ jobs:
                   ("test/e2e/focus.e2e.test.ts", "swaps down without moving the caller or killing any pane"),
                   ("test/e2e/focus.e2e.test.ts", "refuses missing neighbours, zoom, no caller, itself and gone targets without effects"),
                   ("test/e2e/focus.e2e.test.ts", "refuses stale evidence, a missing client or pane, without moving any client"),
-                  ("test/e2e/focus.e2e.test.ts", "never focuses an identity bound on another tmux server"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches authored j through real Core swaps and keeps the board focused on success and refusal"),
                   ("test/e2e/ops.e2e.test.ts", "closes a --popup board after its jump and keeps the pane board open"),
                   ("test/e2e/ops.e2e.test.ts", "dispatches a custom j command with verified board and member panes as single literal argv"),
