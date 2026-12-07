@@ -506,15 +506,26 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
 	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
 ) (output.Report, bool) {
-	binding := *current.PriorBinding
-	state := binding.Session
+	state := current.PriorBinding.Session
 	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
 		!matchesIndependentSession(current, runtime, driver, mode) {
 		return nil, false
 	}
-	next, ok := state.Admit(runtime, &session, core.LaunchTransitionStarted)
+	return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
+		core.LaunchTransitionStarted), true
+}
+
+// admitIndependentStart commits the admission of a proved start on an
+// ownerless binding with the event's own transition, remembers the session
+// in the same transaction and answers the start context.
+func (app application) admitIndependentStart(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string, transition core.LaunchTransition,
+) output.Report {
+	binding := *current.PriorBinding
+	next, ok := binding.Session.Admit(runtime, &session, transition)
 	if !ok {
-		return app.hookFailed(string(driver), nil, false), true
+		return app.hookFailed(string(driver), nil, false)
 	}
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
@@ -526,15 +537,37 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 		return err
 	})
 	if err != nil || !committed {
-		return app.hookFailed(string(driver), nil, false), true
+		return app.hookFailed(string(driver), nil, false)
 	}
 	text, available := hookStartContextTextWithSession(ctx, root, binding, session, probe, false, &next)
 	app.refreshHookPaneBadge(ctx, root, binding)
 	noteHookWorkspace(ctx, binding.Server)
 	if !available {
-		return hookReport{}, true
+		return hookReport{}
 	}
-	return hookReport{context: encodeHookContext(text)}, true
+	return hookReport{context: encodeHookContext(text)}
+}
+
+// independentResumedFirstKey is native's proposal for a start on a binding
+// with no key (ClaudeObservation::propose, drivers/claude.rs:60-139; the
+// Codex proposal, drivers/codex.rs:200-242): with nothing to compare it
+// against, the start is admitted with the event's own transition, so a
+// hand-started provider that was resumed is running and resumed, and
+// commit_session remembers it (provider_hook_command.rs:2360-2430). Any
+// binding that already has a key sets declined and is left to its own path.
+func (app application) independentResumedFirstKey(ctx context.Context, root home.Root, driver core.DriverName,
+	mode core.ResumeRuntimeMode, session string, model *string, declined *bool,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot,
+		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		if !unadmittedHookKey(current) {
+			*declined = true
+			return hookReport{}
+		}
+		return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
+			core.LaunchTransitionResumed)
+	}
 }
 
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
