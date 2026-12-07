@@ -829,6 +829,11 @@ func TestResumeExitBeforeAdmissionReplacesAProvedGoneRunningKey(t *testing.T) {
 			drifted := exit
 			drifted.Intent.Expected.PanePID++
 			settleResumeFixture(t, store, drifted, false, true)
+			// A key that changed after the proof (another runtime recorded on
+			// the row) makes the settlement a no-op; restore it to continue.
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_pid=501 WHERE id=?`, bindingID1)
+			settleResumeFixture(t, store, exit, false, true)
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_pid=500 WHERE id=?`, bindingID1)
 			settleResumeFixture(t, store, exit, tc.stale, false)
 			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			if snapshot.Selected.PendingAtMs != nil || (snapshot.Selected.StaleAtMs != nil) != tc.stale ||

@@ -608,7 +608,9 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 	if exit.BeforeAdmission {
 		// The exact row the launch claimed: a Running key there belongs to
 		// the prior process, which the CLI's can_admit proved gone before a
-		// resume launches (check_process, run_command/resume.rs:66-89), so
+		// resume launches (check_process, run_command/resume.rs:66-89; Go's
+		// foregroundLaunchAdmissionWith refuses a resume not proved gone,
+		// cli/launch_admission.go), so
 		// native admits the exited child over it (admit_foreground,
 		// client_exit). A key already on this child was admitted.
 		if !matchBinding(binding, &intent.Expected, false) ||
