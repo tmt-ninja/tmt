@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -37,9 +39,19 @@ func newApplyOrderFixture(t *testing.T, installed, missing string) *applyOrderFi
 	f := &applyOrderFixture{fail: map[string]error{}}
 	// An empty private prefix: every product is missing, as in native's tests.
 	f.run = (application{}).newCompleteApplyRun(ctx, cancel, home.Root{Dir: t.TempDir()}, t.TempDir(), t.TempDir(), plan, nil)
-	f.run.upgrade = func(row extensionUpgradePlanPending, _ prefetchedExtensionUpgrade, _ bool,
-		deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
+	// No item downloads ahead unless a test says so.
+	f.run.prefetch = func(completeApplyItem) (release.ExtensionArchiveRequest, *install.ExtensionUpgradePredecessor, bool) {
+		return release.ExtensionArchiveRequest{}, nil, false
+	}
+	f.run.upgrade = func(row extensionUpgradePlanPending, _ prefetchedExtensionUpgrade, buffered bool,
+		sender *extensionProgressSender, deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
 		f.log = append(f.log, row.Product)
+		// The activation replays its download; a shown one is not repeated.
+		observe := sender.filtered(buffered)
+		if observe != nil {
+			observe(release.NativeProgress{Kind: "selected", Version: row.Selected, ArchiveBytes: 4})
+			observe(release.NativeProgress{Kind: "activated"})
+		}
 		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "changed", Version: row.Selected,
 			Details: &localExtensionInstallReport{product: row.Product, version: row.Selected, upgrade: true, changed: true}}
 		if row.Product == "remote" {
@@ -51,14 +63,19 @@ func newApplyOrderFixture(t *testing.T, installed, missing string) *applyOrderFi
 		if err := f.fail[row.Product]; err != nil {
 			applied.Status, applied.Details = "failed", nil
 			applied.Error = extensionUpgradeApplyError(row.Product, err, "")
+			sender.settle(true, false)
 			return applied, nil, err
 		}
 		if row.Product == "remote" {
-			return applied, func() { f.log = append(f.log, "remote settled") }, nil
+			return applied, func() {
+				f.log = append(f.log, "remote settled")
+				sender.settle(false, false)
+			}, nil
 		}
+		sender.settle(false, false)
 		return applied, nil, nil
 	}
-	f.run.install = func(product, _ string, _ bool, _ install.ExtensionInstallation,
+	f.run.install = func(product, _ string, _ bool, _ install.ExtensionInstallation, _ prefetchedExtensionUpgrade, _ bool,
 		_ func(release.NativeProgress)) (map[string]any, bool, bool, error) {
 		f.log = append(f.log, product)
 		if err := f.fail[product]; err != nil {
@@ -184,5 +201,108 @@ func TestCompleteApplyInstallerInterruptStopsLaterItems(t *testing.T) {
 	}
 	if got, want := f.statuses(), []string{"ops changed", "remote failed", "colab failed", "digest failed"}; !f.run.interrupted || !slices.Equal(got, want) {
 		t.Fatalf("interrupted=%t rows = %v", f.run.interrupted, got)
+	}
+}
+
+// complete/tests.rs:544-597 (Staggered): every item downloads at once and
+// each activates when its own download is ready. Ops downloads last; Colab
+// finishes before Remote and still waits for it. The fake releases the
+// downloads in a fixed order through channels, as native's gates do: one
+// after the one before it, and the last only after every other activation.
+func TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady(t *testing.T) {
+	f := newApplyOrderFixture(t, applyOrderUpgrades, "")
+	var progress bytes.Buffer
+	output := &lockedProgressWriter{output: &progress}
+	for _, sender := range f.run.senders {
+		sender.output = output
+	}
+	f.run.prefetch = func(item completeApplyItem) (release.ExtensionArchiveRequest, *install.ExtensionUpgradePredecessor, bool) {
+		return release.ExtensionArchiveRequest{Product: item.product, Version: "0.1.0-alpha.2", Target: "aarch64-apple-darwin", Channel: release.NativeAlpha}, nil, true
+	}
+	order := []string{"colab", "remote", "digest", "ops"}
+	activated := make(chan struct{}, len(order))
+	upgrade := f.run.upgrade
+	f.run.upgrade = func(row extensionUpgradePlanPending, cached prefetchedExtensionUpgrade, buffered bool,
+		sender *extensionProgressSender, deferred *func() string) (extensionUpgradeApplyRow, func(), error) {
+		if !buffered || cached.archive.Err != nil {
+			t.Errorf("%s activated without its own download", row.Product)
+		}
+		applied, settle, err := upgrade(row, cached, buffered, sender, deferred)
+		activated <- struct{}{}
+		return applied, settle, err
+	}
+	f.run.download = func(requests []release.ExtensionArchiveRequest, observe func(int, release.NativeProgress),
+		ready func(int, release.PrefetchedExtensionArchive)) {
+		if len(requests) != len(order) {
+			t.Fatalf("requests = %v", requests)
+		}
+		var shown sync.WaitGroup
+		shown.Add(len(requests))
+		turn := make([]chan struct{}, len(order)+1)
+		for i := range turn {
+			turn[i] = make(chan struct{})
+		}
+		close(turn[0])
+		results := make(chan int, len(requests))
+		for index, request := range requests {
+			position := slices.Index(order, request.Product)
+			go func() {
+				observe(index, release.NativeProgress{Kind: "selected", Version: request.Version, ArchiveBytes: 4})
+				shown.Done()
+				// Every row is on screen before the first download finishes.
+				shown.Wait()
+				<-turn[position]
+				if position+1 == len(order) {
+					for range len(order) - 1 {
+						<-activated
+					}
+				}
+				observe(index, release.NativeProgress{Kind: "downloaded"})
+				results <- index
+				close(turn[position+1])
+			}()
+		}
+		for range requests {
+			ready(<-results, release.PrefetchedExtensionArchive{})
+		}
+	}
+	f.run.settle()
+	if want := []string{"remote", "colab", "digest", "ops", "remote restart", "remote settled"}; !slices.Equal(f.log, want) {
+		t.Fatalf("activations = %v, want %v", f.log, want)
+	}
+	if got, want := f.statuses(), []string{"ops changed", "remote changed", "colab changed", "digest changed"}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %v, want %v (plan order)", got, want)
+	}
+	if remote := completeUpgradeRow(f.run.rows[1]); !strings.Contains(string(remote), `"restartHint":"`+applyOrderRestartHint+`"`) {
+		t.Fatalf("Remote row = %s", remote)
+	}
+	var lines [][2]string
+	var decoder extensionProgressDecoder
+	decoder.feed(progress.Bytes(), func(record extensionProgressRecord) {
+		lines = append(lines, [2]string{record.Product, record.Event.Kind})
+	})
+	if !decoder.complete() || len(lines) != 16 {
+		t.Fatalf("progress = %v", lines)
+	}
+	for _, line := range lines[:4] {
+		if line[1] != "selected" {
+			t.Fatalf("a download finished before every row was shown: %v", lines)
+		}
+	}
+	for _, product := range order {
+		var own []string
+		for _, line := range lines {
+			if line[0] == product {
+				own = append(own, line[1])
+			}
+		}
+		// The activation's replay of the download is not shown again.
+		if want := []string{"selected", "downloaded", "activated", "settled"}; !slices.Equal(own, want) {
+			t.Fatalf("%s lines = %v, want %v", product, own, want)
+		}
+	}
+	// Remote's block stays open until the restart: its final line is the last one.
+	if last := lines[len(lines)-1]; last != [2]string{"remote", "settled"} {
+		t.Fatalf("last line = %v", last)
 	}
 }

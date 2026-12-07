@@ -408,7 +408,8 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	for _, row := range pending {
 		cached, buffered := prefetched[row.Product]
 		delete(prefetched, row.Product)
-		applied, _, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress, nil)
+		sender := &extensionProgressSender{output: progress, product: row.Product}
+		applied, _, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, sender, false, nil)
 		if err != nil {
 			status = 1
 		}
@@ -420,15 +421,12 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 // applyInstalledExtensionUpgrade upgrades one installed product. With a
 // deferred slot, an admitted Remote restart is stored there instead of run,
 // and a successful row's final progress line is returned unsent so it can
-// follow that restart (complete.rs held_settle).
+// follow that restart (complete.rs held_settle). streamed: the download was
+// shown while it ran, so its replay at activation is not.
 func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefix string, row extensionUpgradePlanPending,
-	cached prefetchedExtensionUpgrade, buffered bool, progress io.Writer, deferred *func() string,
+	cached prefetchedExtensionUpgrade, buffered bool, sender *extensionProgressSender, streamed bool, deferred *func() string,
 ) (extensionUpgradeApplyRow, func(), error) {
-	sender := extensionProgressSender{output: progress, product: row.Product}
-	var observe func(release.NativeProgress)
-	if progress != nil {
-		observe = sender.observe
-	}
+	observe := sender.filtered(streamed)
 	acquire := app.publishedExtensionAcquirer()
 	if buffered {
 		acquire = cached.archive.Acquire
