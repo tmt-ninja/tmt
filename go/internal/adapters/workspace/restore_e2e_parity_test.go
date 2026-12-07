@@ -1651,7 +1651,11 @@ func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
 					t.Fatalf("restore over %s = %d %s %s", row, res.ExitCode, res.Stdout, res.Stderr)
 				}
 				outcome := fmt.Sprintf("%d %s", res.ExitCode, body.Error.Code)
-				if row == "permission" || row == "datagram" {
+				// A regular file stays a refusal with the file untouched on both
+				// runtimes: tmux itself fails to connect, and neither runtime takes a
+				// non-socket inode as stale. The inode checks above and below fail this
+				// row if either ever unlinks or replaces the file.
+				if row == "permission" || row == "datagram" || row == "file" {
 					summary := "Could not execute tmux operation (tmux exit 1)"
 					if row == "permission" {
 						summary = "Could not access the tmux socket (tmux exit 1)"

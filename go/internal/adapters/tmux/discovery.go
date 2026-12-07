@@ -218,7 +218,7 @@ func decodeDiscoveryPane(line, socket string) (observedPane, error) {
 		row.Reason = "ownership_unknown"
 	}
 	if row.rawMarker != "" {
-		doc := uniqueObject([]byte(row.rawMarker))
+		doc := paneMetadata(row.rawMarker)
 		var version uint64
 		if json.Unmarshal(doc["version"], &version) != nil || version != 1 ||
 			(doc["globalIdentity"] != nil && row.Marker == nil) {

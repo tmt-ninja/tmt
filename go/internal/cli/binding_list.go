@@ -740,9 +740,17 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if b.host == nil {
 				return core.EndpointProbe{}, nil
 			}
-			probe, err := b.host.ProbeBindings(ctx, server, ids)
+			// One scoped list-panes per server, like native list_presence.
+			probe, details, err := b.host.ProbeBindingsWithPanes(ctx, server, ids)
+			if tmux.ProbeFailureIsUnknown(ctx, server.Socket, err) {
+				// Native list_presence: an unknown observation preserves
+				// its rows; it never fails the listing. A cancelled
+				// caller still fails it: observeListedBindings returns
+				// the caller's own context error after the probes.
+				return core.EndpointProbe{}, nil
+			}
 			if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
-				panes[server] = b.listPaneDetails(ctx, server.Socket)
+				panes[server] = details
 			}
 			return probe, err
 		})
@@ -840,21 +848,6 @@ func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocati
 		return false
 	}
 	return !inv.has("socket") || entry.binding == nil || entry.binding.Server.Socket == inv.options["socket"]
-}
-
-func (b bindingCLI) listPaneDetails(ctx context.Context, socket string) map[string]ports.PaneEvidence {
-	if b.host == nil {
-		return nil
-	}
-	panes, err := b.host.Panes(ctx, socket)
-	if err != nil {
-		return nil
-	}
-	details := make(map[string]ports.PaneEvidence, len(panes))
-	for _, pane := range panes {
-		details[pane.Pane.PaneID] = pane
-	}
-	return details
 }
 
 func (row listedBinding) paneDetails(inventory map[core.ServerEvidence]map[string]ports.PaneEvidence) *ports.PaneEvidence {
@@ -1041,10 +1034,12 @@ func (r bindingListReport) Human(w io.Writer) error {
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	mark := p.mark()
-	address, cwd := "-", ""
+	// Native binding_command/presentation.rs:418-422: a present address takes
+	// its driver's token, a missing one stays a dimmed "-".
+	address, cwd, addressToken := "-", "", clistyle.TokenDim
 	if p.address != nil && p.driver != nil {
 		_, id, _ := strings.Cut(*p.address, ":")
-		address = clistyle.Address(*p.driver, id)
+		address, addressToken = clistyle.Address(*p.driver, id), driverToken(string(*p.driver))
 	}
 	if p.pane != nil {
 		cwd = clistyle.HomePath(p.pane.CWD, userHome)
@@ -1052,7 +1047,7 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	cells := []clistyle.Cell{
 		{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()},
 		{Text: string(p.identity.Name)},
-		{Text: address, Token: clistyle.TokenDim},
+		{Text: address, Token: addressToken},
 		{Text: cwd},
 	}
 	switch {

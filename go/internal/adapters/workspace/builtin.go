@@ -46,6 +46,10 @@ func DecodeBuiltin(data []byte) (BuiltinSnapshot, error) {
 	if len(data) > maxDocumentBytes {
 		return BuiltinSnapshot{}, errSnapshot
 	}
+	data, err := editableDocument(data, errSnapshot)
+	if err != nil {
+		return BuiltinSnapshot{}, err
+	}
 	var decoder snapshotDecoder
 	document := decoder.object(data)
 	decoder.check(decoder.number(document["version"]) == 1 && decoder.text(document["host"]) == builtinStoreKey)

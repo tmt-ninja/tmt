@@ -529,6 +529,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			req.PreambleEvery = plan.preambleEvery
 		}
 	}
+	app.flushTalkRecipient(ctx, plan, *recipient, talkFlushBinding(binding, offline))
 	var prepared core.PreparedRequest
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
@@ -572,6 +573,35 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	return app.waitForTalk(ctx, plan, prepared, report)
 }
 
+// flushTalkRecipient is native preparation.rs:236-259: after the gates and
+// the reply-capture and preamble reads, and before its own request is
+// stored, talk gives an identified recipient's backlog one idle flush,
+// whether the recipient is live, offline or unbound and also for a
+// passthrough talk. That opportunity belongs to the recipient's existing
+// checklist: its failure is a warning and never refuses the sender's new
+// request. A raw pane with no identity has nothing to flush.
+func (app application) flushTalkRecipient(ctx context.Context, plan talkPlan, recipient core.Identity, binding *core.Binding) {
+	var pane ports.PaneRef
+	if binding != nil {
+		pane = ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	}
+	if err := app.flushIdleDigest(ctx, plan.root, recipient, binding, pane, plan.pasteDelay); err != nil && app.requestDiagnostics != nil {
+		_ = warn(app.requestDiagnostics, fmt.Sprintf("Could not flush Digest checklist for %s: %s.", recipient.ID, err))
+	}
+}
+
+// talkFlushBinding is the delivery target the idle flush may use. A recipient
+// talk already judged offline has none: native digest.rs:972-987 proves
+// availability before it claims, so the flush still does its identity-level
+// reads (and reports their errors) but must not claim a checklist against a
+// binding that is known to be lost.
+func talkFlushBinding(binding *core.Binding, offline bool) *core.Binding {
+	if offline {
+		return nil
+	}
+	return binding
+}
+
 // warnTalkOverlap matches the native human warning after preparation and before delivery.
 func (app application) warnTalkOverlap(plan talkPlan, prepared core.PreparedRequest) {
 	if plan.warnOverlap && !plan.detach && prepared.PreviousRequestID != nil && app.requestDiagnostics != nil {
@@ -588,7 +618,9 @@ func (app application) talkOriginator(ctx context.Context, explicit *string, dir
 	case sender == nil:
 		return originator, "unknown", nil
 	}
-	return originator, sender.CanonicalName, nil
+	// Native talk_command/preparation.rs:145-157 frames the request with
+	// the sender's display name.
+	return originator, string(sender.Name), nil
 }
 
 // talkSender is the confirmed sender, or nil with an unknown originator when

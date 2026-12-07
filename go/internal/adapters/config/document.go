@@ -6,9 +6,8 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"math"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/jsondocument"
 	"slices"
-	"strconv"
 )
 
 var errObjectRequired = errors.New("configuration value must be a non-null object")
@@ -110,7 +109,8 @@ func (d *Document) MarshalJSONTo(encoder *jsontext.Encoder) error {
 	return encoder.WriteToken(jsontext.EndObject)
 }
 
-// Follow native editable JSON's binary64 normalization without applying it to
+// Follow native editable JSON's binary64 normalization (the number rule is
+// jsondocument.Number, native json_document.rs) without applying it to
 // other JSON surfaces or to the stored bytes of a read-only config command.
 func writeEditableValue(encoder *jsontext.Encoder, decoder *jsontext.Decoder) error {
 	switch decoder.PeekKind() {
@@ -145,21 +145,11 @@ func writeEditableValue(encoder *jsontext.Encoder, decoder *jsontext.Decoder) er
 		if err != nil {
 			return err
 		}
-		number, err := strconv.ParseFloat(string(raw), 64)
-		if math.IsInf(number, 0) {
-			return encoder.WriteToken(jsontext.Null)
-		}
+		token, err := jsondocument.Number(raw)
 		if err != nil {
 			return err
 		}
-		switch {
-		case math.Trunc(number) == number && number >= 0 && number < float64(math.MaxUint64):
-			return encoder.WriteToken(jsontext.Uint(uint64(number)))
-		case math.Trunc(number) == number && number < 0 && number >= float64(math.MinInt64):
-			return encoder.WriteToken(jsontext.Int(int64(number)))
-		default:
-			return encoder.WriteToken(jsontext.Float(number))
-		}
+		return encoder.WriteToken(token)
 	default:
 		token, err := decoder.ReadToken()
 		if err != nil {
