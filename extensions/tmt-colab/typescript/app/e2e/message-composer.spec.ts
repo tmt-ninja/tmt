@@ -6,6 +6,106 @@ import { id } from '../test/ask-fixtures.js';
 import { capturePath } from './captures.js';
 
 const fixture = '/test/message-composer-browser.html';
+const longCitation =
+  'A long cited block title that must truncate before the trailing remove button even in a narrow conversation composer';
+const longDraft = Array.from(
+  { length: 12 },
+  (_, index) => `Draft line ${index + 1}: keep the first and last glyphs visible while scrolling.`,
+).join('\n');
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`Chat keeps a long citation removable and the scrolling draft square at ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.route('**/src/main.tsx', (route) =>
+        route.fulfill({ body: '', contentType: 'text/javascript' }),
+      );
+      await page.goto('/');
+      await page.evaluate(async (outlineFirstTitle) => {
+        const path = '/test/ask-page-browser.tsx';
+        await (
+          await import(path)
+        ).mount({ structuredOutline: true, creator: true, outlineFirstTitle });
+      }, longCitation);
+      await chatAction(page).click();
+      const chat = page.getByTestId('chat-panel');
+      const input = chat.getByRole('combobox', { name: 'Message', exact: true });
+      await input.focus();
+      const paste = (value: string) =>
+        input.evaluate((node, text) => {
+          const data = new DataTransfer();
+          data.setData('text/plain', text);
+          node.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+          );
+        }, value);
+      await paste(`colab://block/${id(1)}/${id(101)}`);
+      const remove = input.getByRole('button', {
+        name: `Remove block reference: ${longCitation}`,
+        exact: true,
+      });
+      const jump = input.getByRole('button', { name: `Jump to ${longCitation}`, exact: true });
+      await expect(jump).toBeVisible();
+      await paste(`\n${longDraft}`);
+      const chip = input.locator('.tmt-ui-chip').filter({ has: remove });
+      await expect(chip).toHaveCount(1);
+      await expect(
+        chip.getByRole('button', { name: `Jump to ${longCitation}`, exact: true }),
+      ).toHaveCount(1);
+      await expect(chip).toHaveCSS('border-top-right-radius', '999px');
+      const label = jump.locator('.reply-reference-label');
+      await expect(label).toHaveAttribute('title', longCitation);
+      await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+      expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await input.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      const outer = (await chip.boundingBox())!;
+      const hit = (await remove.boundingBox())!;
+      expect(hit.width).toBeGreaterThanOrEqual(24);
+      expect(hit.height).toBeGreaterThanOrEqual(24);
+      expect(hit.x).toBeGreaterThan(outer.x);
+      expect(hit.y).toBeGreaterThanOrEqual(outer.y);
+      expect(hit.y + hit.height).toBeLessThanOrEqual(outer.y + outer.height);
+      expect(outer.x + outer.width - hit.x - hit.width).toBe(1);
+      expect(
+        await remove.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return node.contains(
+            document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2),
+          );
+        }),
+      ).toBe(true);
+
+      for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right'])
+        await expect(input).toHaveCSS(`border-${corner}-radius`, '0px');
+      await expect(input).toHaveCSS('overflow-y', 'auto');
+      await expect(input).toContainText('Draft line 12');
+      expect(await input.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+      if (process.env.COLAB_CAPTURE_DIR) {
+        await page.mouse.move(0, 0);
+        await page.screenshot({
+          path: capturePath(`7413-filled-draft-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
+      }
+      await input.hover();
+      await page.mouse.wheel(0, 500);
+      await expect.poll(() => input.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      await input.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      await remove.click();
+      await expect(remove).toHaveCount(0);
+      await expect(input).toContainText('Draft line 12');
+    });
+
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`Chat and comment paste each produce one editable block citation at ${width} ${theme}`, async ({

@@ -393,6 +393,7 @@ export async function mount(
     ticketReferences?: 'owner' | 'reader';
     /** A long structured page with headings for the outline. */
     structuredOutline?: boolean;
+    outlineFirstTitle?: string;
     /** Its first heading, Overview, is a topic holding Details (#7243). */
     outlineTopic?: boolean;
     /** Enable the owner’s keyboard block selection without allowing a fixture write. */
@@ -465,7 +466,7 @@ export async function mount(
       blocks: options.structuredOutline
         ? Object.fromEntries(
             [
-              'Overview',
+              options.outlineFirstTitle ?? 'Overview',
               'Details',
               'Decisions',
               ...Array.from(

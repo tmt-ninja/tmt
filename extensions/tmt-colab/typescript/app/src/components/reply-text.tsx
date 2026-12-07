@@ -1,5 +1,6 @@
 import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
-import { useContext, useMemo, type ReactNode } from 'react';
+import { useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { BrowserChip } from '@tmt/browser-ui/react';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   projectReplyBlockReferences,
@@ -19,27 +20,46 @@ import { MarkdownText, PageLink } from './markdown-text.js';
 export function BlockReferenceChip({
   reference,
   scope,
+  remove,
+  removeDisabled,
 }: {
   reference: ReplyBlockReference;
   scope: ReplyBlockScope;
+  remove?(): void;
+  removeDisabled?: boolean;
 }) {
   const { blockId, label, state } = reference;
-  return (
-    <button
-      type="button"
-      className="reply-block-reference"
-      data-block-reference={blockId}
-      data-state={state}
-      disabled={state === 'deleted'}
-      aria-label={state === 'live' ? `Jump to ${label}` : undefined}
-      onClick={(event) => {
-        if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
-      }}
-    >
-      {state === 'live' && <CornerDownRight aria-hidden="true" />}
+  const jump = {
+    'data-block-reference': blockId,
+    'data-state': state,
+    disabled: state === 'deleted',
+    'aria-label': state === 'live' ? `Jump to ${label}` : undefined,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
+    },
+  };
+  const content = (
+    <>
+      {state === 'live' && <CornerDownRight aria-hidden="true" size="1em" />}
       <span className="reply-reference-label" title={label}>
         {label}
       </span>
+    </>
+  );
+  return remove ? (
+    <BrowserChip
+      label={label}
+      labelButton={jump}
+      content={content}
+      removeLabel={`Remove block reference: ${label}`}
+      disabled={removeDisabled}
+      onRemove={(event) => {
+        if (event.isTrusted) remove();
+      }}
+    />
+  ) : (
+    <button {...jump} type="button" className="reply-block-reference">
+      {content}
     </button>
   );
 }

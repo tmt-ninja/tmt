@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, ReactNode, Ref } from 'react';
+import type { ComponentPropsWithoutRef, KeyboardEvent, MouseEvent, ReactNode, Ref } from 'react';
 import { X } from 'lucide-react';
 import { BrowserIconAction } from './icon-action.js';
 import { admitsOverlayEscape, outsideOverlay, restoreOverlayFocus } from './overlay.js';
@@ -10,6 +10,8 @@ import type {
   BrowserChipItem as StaticChipItem,
   BrowserChipOption as StaticChipOption,
 } from './static.js';
+
+import './chips-action.css';
 
 /** A chip value. `content` replaces the label text on screen; `label` stays the fallback. */
 export interface BrowserChipItem extends StaticChipItem {
@@ -24,6 +26,8 @@ export interface BrowserChipProps {
   label: string;
   /** Shown instead of `label` when given, such as a host's agent mark and name. */
   content?: ReactNode;
+  /** An optional separate action on the label, before the remove control. */
+  labelButton?: Omit<ComponentPropsWithoutRef<'button'>, 'type' | 'className' | 'children'>;
   removeLabel: string;
   disabled?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -34,6 +38,7 @@ export interface BrowserChipProps {
 export function BrowserChip({
   label,
   content,
+  labelButton,
   removeLabel,
   disabled,
   buttonRef,
@@ -42,6 +47,7 @@ export function BrowserChip({
   return (
     <span
       className={c.chip}
+      data-action-label={labelButton ? '' : undefined}
       onKeyDownCapture={(event) => {
         // A rich editor may also own Enter/Space. Keep native remove activation
         // on this control, including when its decorator is a React portal.
@@ -53,7 +59,13 @@ export function BrowserChip({
           event.stopPropagation();
       }}
     >
-      <span className={c.chipLabel}>{content ?? label}</span>
+      {labelButton ? (
+        <button {...labelButton} type="button" className={c.chipLabel}>
+          {content ?? label}
+        </button>
+      ) : (
+        <span className={c.chipLabel}>{content ?? label}</span>
+      )}
       <BrowserIconAction
         type="button"
         variant="text"

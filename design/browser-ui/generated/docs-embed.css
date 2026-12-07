@@ -2891,6 +2891,9 @@ a.tmt-block-mention:focus-visible {
 .tmt-chat-composer-editor {
   min-inline-size: 0;
 }
+.tmt-chat-composer-editor .rich-input-field {
+  border-radius: 0;
+}
 
 .tmt-chat-composer-editor > .tmt-rich-input {
   border: 0;
