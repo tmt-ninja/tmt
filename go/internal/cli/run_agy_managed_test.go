@@ -82,6 +82,10 @@ func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 		"await stop interrupt", "await stop capture failure", "await stop direct failure", "await stop observer owns capture"})
 }
 
+func TestManagedAgyPTYBeforeDigestMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"digest capture"})
+}
+
 func TestManagedAgyPTYCleanupReapsLauncher(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"cleanup"})
 }
@@ -2582,6 +2586,47 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	evidence := first + "\n" + start + "\n"
 	private := filepath.Dir(root.Dir)
 	switch {
+	case scenario == "digest capture":
+		installManagedAgyStopObserver(t, private, executable)
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		seedPrivateDigestItem(t, ctx, store, db, identity.ID)
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		result := func() string {
+			return row(`SELECT json_array(
+				json((SELECT json_group_array(text) FROM recent_responses)),
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'),
+				(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL),
+				(SELECT count(*) FROM focus_items WHERE checklist_id IS NULL),
+				(SELECT count(*) FROM focus_checklists),
+				b.runtime_pid=? AND b.runtime_start_identity=?,
+				b.launch_owner_pid=? AND b.launch_owner_start_identity=?,
+				b.observed_provider_session_id,p.provider_session_id,
+				json_extract(p.driver_state,'$.activity.state'))
+				FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+				binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
+		}
+		check := func(stage, want string) string {
+			t.Helper()
+			out := callback(stage)
+			waitPrivateHookCaptures(t, ctx, root)
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+				return len(logs) == 0, err
+			})
+			if got := result(); out != "{}" || got != want {
+				t.Fatalf("PTY BeforeDigest %s = %q, rows %s, want {} and %s", stage, out, got, want)
+			}
+			return out + "\n" + want
+		}
+		return evidence + check("digest-pty-wrong-session", `[[],0,0,1,1,0,1,1,"agy-fixture-session","agy-fixture-session","working"]`) +
+			"\n" + check("digest-continue-discovered", `[["digest final evidence"],1,1,1,1,0,1,1,"agy-fixture-session","agy-fixture-session","idle"]`)
 	case scenario == "stop":
 		// The same held child may not publish a Stop through a drifted
 		// endpoint, absent launch scope, or mixed host claim.

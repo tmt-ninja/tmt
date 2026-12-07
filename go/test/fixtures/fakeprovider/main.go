@@ -358,6 +358,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "drift":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true}`
+		case "digest-pty-wrong-session":
+			args = []string{"__digest-hook", "agy", "--discover-launch"}
+			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true,"finalModelOutput":"wrong session final"}`
 		default:
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
 		}

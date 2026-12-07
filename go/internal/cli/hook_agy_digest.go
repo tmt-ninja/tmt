@@ -69,17 +69,30 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	if err != nil {
 		return err
 	}
-	if app.tmux == nil {
-		return nil
+	// A built-in caller has its own verified member socket. Keep it off
+	// the tmux path, including when a PTY locator is only partially set.
+	var ptyCaller bool
+	if app.caller.lookup != nil {
+		_, paneSet := app.caller.lookup("TMT_PTY_PANE")
+		_, socketSet := app.caller.lookup("TMT_PTY_SOCKET")
+		ptyCaller = paneSet || socketSet
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return err
+	if !ptyCaller {
+		if app.tmux == nil {
+			return nil
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return err
+		}
+		client.Process = runner
+		app.caller.probe = client.ProbeBinding
 	}
-	client.Process = runner
-	app.caller.probe = client.ProbeBinding
 	store, closeStore, err := app.openDigestStore(ctx, root)
 	if err != nil {
+		if ptyCaller {
+			return nil // Native BeforeDigest treats unavailable capture context as quiet.
+		}
 		return digestWorkerStageFailure("open", err)
 	}
 	if store == nil {
@@ -87,7 +100,17 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	}
 	defer closeStore()
 	// BeforeDigest capture does not use the supplied launch or record launch learning.
-	capture, _ := app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
+	var capture *agyDigestLaunchEvidence
+	if ptyCaller {
+		caller, probe, failure := app.observeAgyCaller(ctx, root, false, false, true)
+		if failure != nil || caller.member == nil || probe.Server.Host != "pty" {
+			return nil
+		}
+		endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: caller.pane.PaneID}
+		capture, _ = proveAgyDigestLaunch(ctx, store, endpoint, probe, stop.Session, nil, nil, false, runner)
+	} else {
+		capture, _ = app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
+	}
 	return app.captureAgyBeforeDigest(ctx, root, store, capture, stop, hookNowMs())
 }
 
