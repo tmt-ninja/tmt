@@ -27,3 +27,4 @@
 ./internal/cli TestLaunchedCodexStopRecordsUsageMatchesNative
 ./internal/cli TestGeneratedCompletionMatchesNativeShellCandidates
 ./internal/cli TestExtensionListJSONBytesMatchNative
+./internal/cli TestManagedExtensionInstallMovesTheDefaultRootFirst
