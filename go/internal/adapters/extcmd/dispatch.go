@@ -142,7 +142,7 @@ func childEnv(root home.Root) ([]string, error) {
 	if !filepath.IsAbs(core) {
 		return nil, fmt.Errorf("%s executable path must be absolute: %q", flavor.Binary, core)
 	}
-	return invoke.OverlayEnv(home.CompanionEnv(os.Environ(), root), []string{"TMT_EXECUTABLE=" + core}), nil
+	return invoke.OverlayEnv(home.ChildEnv(os.Environ(), root), []string{"TMT_EXECUTABLE=" + core}), nil
 }
 
 func absolute(path string) (string, error) {

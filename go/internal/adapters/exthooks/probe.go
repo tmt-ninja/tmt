@@ -96,7 +96,7 @@ func hookProcess(root home.Root, coreExecutable, path, operation string) (ports.
 	if !filepath.IsAbs(root.Dir) || !filepath.IsAbs(coreExecutable) || !filepath.IsAbs(path) {
 		return ports.ProcessSpec{}, errors.New("extension hook invocation requires absolute home and executable paths")
 	}
-	env := invoke.OverlayEnv(home.CompanionEnv(os.Environ(), root), []string{
+	env := invoke.OverlayEnv(home.ChildEnv(os.Environ(), root), []string{
 		"TMT_EXECUTABLE=" + coreExecutable, deliveryMarker + "=1",
 	})
 	return ports.ProcessSpec{Path: path, Args: []string{"__tmt-hooks", ProtocolVersion, operation}, Env: env}, nil

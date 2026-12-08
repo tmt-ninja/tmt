@@ -9054,6 +9054,20 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] The child's TMT_HOME in the native-compatible build (go-4, by the
+  lead's mandate in `internal/home`). `home.CompanionEnv` gave every child
+  `TMT_HOME=<root>`; native gives an extension command only TMT_EXECUTABLE
+  (`extension_command.rs` :69-78), a hook TMT_HOOK_DELIVERY and
+  TMT_EXECUTABLE (`extension_hooks.rs` :299-303) and tick's `api` child and
+  Digest the caller's environment unchanged (`tick/port.rs` :86-97,
+  `clock.rs` :25-32). `home.ChildEnv` now hands those three the caller's
+  environment in the native-compatible build, so TMT_HOME is the caller's
+  or absent; the isolated build still pins its own root. Units
+  `TestChildEnvIsTheCallersAsNative`, `TestChildEnvPinsTheIsolatedRoot`,
+  `TestChildKeepsTheCallersHomeAsNative` (extcmd, exthooks, tick). Not
+  traced and still on `CompanionEnv`: a host driver's call
+  (`host/external_driver.go` :553) and the trial build's activated
+  workers (`cli/upgrade_entry.go` :426). Open until a run is green.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.

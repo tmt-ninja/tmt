@@ -60,7 +60,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	if err != nil {
 		return false, err
 	}
-	env := home.CompanionEnv(os.Environ(), root)
+	env := childEnv(root)
 	jobs := ScheduledJobs{
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
 		Executable: options.Executable, Env: env,
@@ -116,3 +116,7 @@ func Failure(err error) (code, message string, status int) {
 		return "TICK_IO", fmt.Sprintf("Tick I/O failed: %v", err), 1
 	}
 }
+
+// childEnv is the environment of tick's own children, the core's api call
+// for a scheduled job and the Digest command.
+func childEnv(root home.Root) []string { return home.ChildEnv(os.Environ(), root) }
