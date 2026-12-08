@@ -83,18 +83,25 @@ type hookBudgetState struct {
 	refused      bool
 	failed       bool
 	workspace    *core.ServerEvidence
-	writeFailure *storage.HookWriteFailure
+	writeFailure string
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {
 	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
-	if ok && state.writeFailure == nil {
-		errors.As(err, &state.writeFailure)
+	if !ok || state.writeFailure != "" {
+		return
 	}
-}
-
-func writeHookStorageDiagnostic(w io.Writer, failure *storage.HookWriteFailure) {
-	if failure == nil {
+	const prefix = "tmt: hook storage failure session-start-transaction "
+	if errors.Is(err, claude.ErrLifecycleRefused) {
+		class := "refused"
+		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+			class = "deadline"
+		}
+		state.writeFailure = prefix + "- " + class + " - -\n"
+		return
+	}
+	var failure *storage.HookWriteFailure
+	if !errors.As(err, &failure) {
 		return
 	}
 	phase, class, code, spent := failure.Diagnostic()
@@ -105,9 +112,15 @@ func writeHookStorageDiagnostic(w io.Writer, failure *storage.HookWriteFailure) 
 	if spent {
 		allowance = "spent"
 	}
-	// Native forwards a single printable packet, built from fixed words and
-	// an optional SQLite number. It never forwards the underlying error.
-	_, _ = fmt.Fprintf(w, "tmt: hook storage failure session-start-transaction %s %s %s %s\n", phase, class, result, allowance)
+	// Native forwards only the first printable packet, built from fixed
+	// words and an optional SQLite number, without the underlying error.
+	state.writeFailure = fmt.Sprintf("%s%s %s %s %s\n", prefix, phase, class, result, allowance)
+}
+
+func writeHookStorageDiagnostic(w io.Writer, packet string) {
+	if packet != "" {
+		_, _ = io.WriteString(w, packet)
+	}
 }
 
 // noteHookWorkspace records the bound server of a committed, verified

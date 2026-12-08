@@ -252,7 +252,9 @@ func (app application) selectImplicitCaller(root home.Root) func(context.Context
 		claim := callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: selection.Caller.PaneID}}
 		probe, _, err := host.ProbeExternalServer(ctx, root, process.Runner{}, server, []string{selection.Caller.PaneID})
 		if err != nil {
-			return callerClaim{}, core.EndpointProbe{}, externalFocusFailure(err), true
+			// Native pane_presence through binding_failure's Endpoint arm
+			// (identity_context.rs selected :176-183): the driver's own text.
+			return callerClaim{}, core.EndpointProbe{}, externalFocusDriverFailure(err), true
 		}
 		if server.ID == "" {
 			probe = core.EndpointProbe{}

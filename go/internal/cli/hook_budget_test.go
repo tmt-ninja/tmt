@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -22,6 +23,30 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestClaudeStartupRefusalStorageDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name, class string
+		deadline    time.Time
+	}{
+		{"within budget", "refused", time.Now().Add(time.Minute)},
+		{"past deadline", "deadline", time.Now().Add(-time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(t.Context(), tc.deadline)
+			defer cancel()
+			ctx, state := withHookBudget(ctx)
+			noteHookWriteFailure(ctx, errors.New("must not disclose this error"))
+			noteHookWriteFailure(ctx, claude.ErrLifecycleRefused)
+			var stderr bytes.Buffer
+			writeHookStorageDiagnostic(&stderr, state.writeFailure)
+			want := "tmt: hook storage failure session-start-transaction - " + tc.class + " - -\n"
+			if stderr.String() != want {
+				t.Fatalf("diagnostic = %q, want %q", stderr.String(), want)
+			}
+		})
+	}
+}
 
 func TestHookStorageDiagnosticPrintsOnlyTheFirstFailure(t *testing.T) {
 	ctx, state := withHookBudget(t.Context())
@@ -36,7 +61,7 @@ func TestHookStorageDiagnosticPrintsOnlyTheFirstFailure(t *testing.T) {
 		noteHookWriteFailure(ctx, store.Write(ctx, func(ports.StoreTx) error { return err }))
 	}
 	fail(ctx, cause)
-	if state.writeFailure != nil {
+	if state.writeFailure != "" {
 		t.Fatal("a write without diagnostic opt-in captured a packet")
 	}
 	ctx = storage.WithHookWritePhase(ctx)

@@ -3154,13 +3154,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   terminalsLeft (native `pty/terminal.rs` list_owned :293-323 feeding
   close_all :801-837; Go `scanAuxiliaries`). A test that starts a real
   supervisor must end it itself.
-  - [ ] Open, one condition, not ported: inside the 3 s wait native
-    returns an error at once when the process cannot be observed
-    (`host/pty.rs` wait_for_supervisor_end :784-785, map_err ... ?); Go's
-    loop keeps polling to the deadline. The result is dropped by every
-    production caller, so only the time spent differs. No row: the wait
-    builds its own observer and has no seam (go-2 writes adapters/pty
-    under the lead's mandate while its owner is on hold).
+  - [ ] Divergence for the final gap review (Ben decides): inside the 3 s
+    wait native returns at once when the process cannot be observed
+    (`host/pty.rs` wait_for_supervisor_end :784-785); Go's loop polls to
+    the 3 s. The result is dropped by every production caller, so no
+    caller sees the difference: only the time spent differs. No seam is
+    added for it (lead).
 - [x] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
   "Could not tell which host this command runs in: a process started to
   look for the caller's pane could not be stopped. Nothing was changed;
@@ -3193,9 +3192,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     binding_failure's Endpoint arm; focus_command.rs :176-180,
     focus_external_pane through endpoint_failure); the row holds the
     function, not the two call sites, which no unit can drive without a
-    driver; open until a run is green. The other three sites (the
-    caller's observation before an identity focus, the selection's other
-    failures, the implicit caller's probe) are as before: Go
+    driver; green in run 48038955820. The caller's observation before
+    an identity focus (`host.ObserveExternalFocusCaller`) is a Go-only
+    check and STAYS: Divergence for the final gap review (Ben decides);
+    native's focus route asks the caller's pane only for a swap
+    (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
+    external identity focus goes straight to session.focus (:190-199).
+    Read to the end and settled: the selection's other failures do not
+    exist on either arm (native Host::for_caller, `host.rs` :684-695,
+    'only a failed cleanup is an error'; Go's `SelectFocus` returns an
+    error only for an unconfirmed cleanup, each of its six returns), so
+    `hostSelectionFailure`'s fall-through is not reached. The implicit
+    caller's probe is ported through the same function: native
+    `identity_context.rs` selected :176-183 maps resolve_servers with
+    endpoint_failure and pane_presence with binding_failure, so its one
+    error, a driver call whose cleanup is unconfirmed, reads
+    RECONCILIATION_FAILED "Driver <name>: External command failed: <kind>
+    (cleanup failed)" where Go said CLEANUP_ERROR "Could not clean up the
+    host driver...". NO row was red for that site: the probe runs a real
+    driver and has no seam; the function's row holds the text only. Open
+    until a run is green. For the one site not ported, Go
     answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
     before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
     "Could not verify the selected pane. Inspect the client before
@@ -3642,6 +3658,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   untagged ordinary, pending, and terminal callbacks. Pane-context, deferred
   startup, session open, close, preference, preset and refresh, and remaining
   provider paths stay open.
+  - [x] An exact admitted Claude startup whose write declines reports
+    `session-start-transaction - refused - -` with debug enabled. At the
+    hook deadline its class is `deadline` (native
+    `provider_hook_command.rs:1984–1989`, `session_learning.rs:115–137`).
+    The private pair induces a zero-row preference write with debug on
+    and off and checks output and the unchanged binding and preferences.
+  - [ ] Session-open diagnostics stay open. Native opens the writer after
+    caller proof (`provider_hook_command.rs:1844–1852`); Go's
+    `openExistingHookStore` also serves the earlier caller read.
+  - [ ] Session-refresh diagnostics stay open. Native distinguishes a
+    storage error from a missing context (`provider_hook_command.rs:1885–1900`);
+    Go's `claudeStartContext` currently returns the same unavailable result
+    for both.
 - [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
   Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
@@ -3909,18 +3938,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
-  - [ ] Stays open, proof (go-3, 12-08 review): an independent Claude on a
-    pure approved external host has its approval prompts and finished
-    tools observed (`ObserveClaudeActivity` takes `independentHookHost`),
-    proven by the storage unit
-    `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
-    drives a Claude form on an external host. Why open: the code is
-    written and no difference is known; the missing piece is a pair that
-    joins the external fixture driver of
-    `TestExternalIndependentCompactionAndRememberedRefusalMatchNative`
-    with the form payloads of
-    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
-    dispatch.
+  - [x] An independent Claude on a pure approved external host has its
+    approval prompts and finished tools observed (`ObserveClaudeActivity`
+    takes `independentHookHost`; go-3, 12-08). Hosted pair
+    `TestExternalIndependentClaudeFormsMatchNative`: the external
+    independent fixture's forms mode sends, after the eligible start, a
+    prompt, a question, a permission request and a finished tool; per
+    event the hook's output and diagnostic, the stored activity, the
+    stored forms and whether the host driver was asked to write are
+    compared whole with native, and Go is pinned to working, waiting
+    [question], waiting [question permission], working. Green on both arms
+    at its first run (48046936537); the storage unit
+    `TestClaudeActivityOfAnIndependentCallerOnItsHost` stays.
   - [x] A repeated envelope member (go-3, 12-08): the typed envelope
     refuses a repeat of a member it names and takes a repeat of one it
     does not, on both arms (serde: `duplicate field` for a struct field,
@@ -4972,12 +5001,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   form case and the two usage-hooks `samples ... before Stop` cases; the
   e2e legs were green in landing run 48002690628). The two claude-channel
   `a resumed channel=true|false Claude records activity and consumption
-  after an identity rename` cases have none. Their cause then, no
-  consumption row at :1927, is the first reading inside the prompt hook,
-  ported 12-08 (the `CLI-29` usage entry); whether they pass on Go now is
-  not known, because nothing runs them: a seat cannot run an unselected
-  case (the workflow takes no case input, and the selection is the
-  lead's file). Open with the lead: select the two for one run. Batch A (12-03):
+  after an identity rename` cases are selected too (b562c71022, 12-08)
+  and pass on both arms: their cause then, no consumption row at :1927,
+  was the first reading inside the prompt hook, ported 12-08 (the `CLI-29`
+  usage entry); the e2e legs that run them were green in the head's own
+  run and in landing run 48046483408. So all five run on both arms and
+  none is red. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
   manifest lacked pass as paired native/Go tests in
   `internal/adapters/api/api_native_parity_test.go` (outside `internal/cli`,

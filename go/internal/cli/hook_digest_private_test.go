@@ -510,6 +510,23 @@ IFS= read -r keep
 		}
 	}
 	execSQL("DROP TRIGGER deny_fixture_claude_start")
+	// Both writers treat zero affected preferences rows as a refusal.
+	execSQL(`CREATE TRIGGER refuse_fixture_claude_start BEFORE UPDATE OF driver_state ON identity_session_preferences
+		WHEN json_extract(NEW.driver_state,'$.model')='after-model'
+		BEGIN SELECT RAISE(IGNORE); END`)
+	const refusalPacket = "tmt: hook storage failure session-start-transaction - refused - -\n"
+	for _, stage := range []struct{ name, stderr string }{
+		{"startup-debug-refused", refusalPacket + warning},
+		{"startup-quiet-refused", warning},
+	} {
+		if stdout, stderr := run(stage.name); stdout != "" || stderr != stage.stderr {
+			t.Fatalf("%s stdout=%q stderr=%q, want only %q", stage.name, stdout, stderr, stage.stderr)
+		}
+		if binding, preference := snapshot(); binding != beforeBinding || preference != beforePreference {
+			t.Fatalf("%s changed the stored binding or preferences: %s %s", stage.name, binding, preference)
+		}
+	}
+	execSQL("DROP TRIGGER refuse_fixture_claude_start")
 	if stdout, stderr := run("startup-debug-success"); !strings.Contains(stdout, identity) || stderr != "" {
 		t.Fatalf("debug success stdout=%q stderr=%q", stdout, stderr)
 	}
