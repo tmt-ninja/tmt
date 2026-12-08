@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -32,6 +33,67 @@ func TestIndependentHookHostIsTmuxOrAnExternalPane(t *testing.T) {
 				t.Fatalf("independentHookHost = %t, want %t", got, row.want)
 			}
 		})
+	}
+}
+
+// A verified caller can compact a legacy external row without a stored pane
+// incarnation. Native's optional-start check leaves the PID and marker to
+// establish ownership (binding/observation.rs:61–76), then commit_session
+// fences the original binding and preferences (provider_hook_command.rs:2384–2416).
+func TestIndependentCompactKeepsLegacyExternalBinding(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		for _, row := range []struct {
+			name, host string
+			wrongKey   bool
+			commits    bool
+		}{
+			{name: "legacy external", host: "herdr", commits: true},
+			{name: "different runtime", host: "herdr", wrongKey: true},
+			{name: "built-in PTY", host: "pty"},
+		} {
+			t.Run(string(driver)+"/"+row.name, func(t *testing.T) {
+				parallelStorageFixture(t)
+				store := bindingFixture(t)
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), driver)
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().AdoptInitialSession(adoption)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+				editResumeFixture(t, store, "UPDATE bindings SET transport=?, pane_incarnation=NULL WHERE id=?", row.host, binding.ID)
+				editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=1, driver_state='{"model":"fixture-model"}'
+					WHERE identity_id=?`, binding.IdentityID)
+				before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				want := *before.PriorBinding
+				var ok bool
+				want.Session, ok = want.Session.Transition(adoption.Runtime, &adoption.ProviderSession, core.LaunchTransitionCompacted, nil)
+				if !ok {
+					t.Fatal("could not propose Compact on the exact fixture key")
+				}
+				next := want.Session
+				if row.wrongKey {
+					next.Runtime = &core.ProcessIncarnation{PID: adoption.Runtime.PID, StartIdentity: "reused-pid"}
+				}
+				event := ports.IndependentSessionCommit{
+					Expected: *before.PriorBinding, Fence: before.Fence, Next: next, Driver: driver,
+					Mode: before.Selected.Mode, ProviderSession: adoption.ProviderSession, ObservedAtMs: 2700,
+				}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CommitIndependentSession(event)
+					requireBindingChange(t, ok, err, row.commits)
+					return nil
+				})
+				after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				if !row.commits {
+					want = *before.PriorBinding
+				}
+				if !reflect.DeepEqual(after.PriorBinding, &want) || !reflect.DeepEqual(after.Selected, before.Selected) {
+					t.Fatalf("Compact binding = %+v, preference = %+v, want binding %+v and preference %+v",
+						after.PriorBinding, after.Selected, want, before.Selected)
+				}
+			})
+		}
 	}
 }
 

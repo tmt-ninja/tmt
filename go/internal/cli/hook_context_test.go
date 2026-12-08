@@ -1944,23 +1944,33 @@ IFS= read -r keep
 	// Compact must preserve both, clear the old usage and keep the model.
 	kept := fmt.Sprintf(`{"model":"fixture-model","activity":{"session":%q,"pid":%d,"start":%q,"state":"working","turn":"fixture-turn","sinceMs":1,"lastActivityMs":2},"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":2,"complete":true,"gap":false}}}`, session, key.runtime, key.start)
 	prior := strings.TrimSuffix(kept, "}") + `,"usage":{"tokens":1,"observedAtMs":2},"observed":{"model":"fixture-model","observedAtMs":1}}`
-	write("UPDATE identity_session_preferences SET driver_state_version=5, driver_state=? WHERE identity_id=?", prior, id)
-	marker, driverCalls := read("marker"), read("calls")
-	badge := func() string { return server.Run("show-options", "-pqv", "-t", pane.PaneID, tmux.BadgeOption) }
-	previousBadge := badge()
-	compacted := send(3, "compact", session)
-	key.transition = "compacted"
-	after := independentContextRow(t, ctx, root.Database, id, paneID)
-	document := value("SELECT driver_state FROM identity_session_preferences WHERE identity_id=?", id)
-	version := value("SELECT CAST(driver_state_version AS TEXT) FROM identity_session_preferences WHERE identity_id=?", id)
-	var gotState, wantState any
-	if json.Unmarshal([]byte(document), &gotState) != nil || json.Unmarshal([]byte(kept), &wantState) != nil ||
-		!reflect.DeepEqual(gotState, wantState) || version != "4" || after != key ||
-		!strings.Contains(compacted, readerID) || !strings.Contains(compacted, "Context was compacted.") ||
-		read("marker") != marker || ownerMarker() != originalMarker ||
-		badge() != previousBadge || driverMutated(driverCalls) {
-		t.Fatalf("external Compact = %q, binding = %+v, driver state = %s v%s", compacted, after, document, version)
+	compact := func(index int) string {
+		t.Helper()
+		write("UPDATE identity_session_preferences SET driver_state_version=5, driver_state=? WHERE identity_id=?", prior, id)
+		marker, driverCalls := read("marker"), read("calls")
+		badge := func() string { return server.Run("show-options", "-pqv", "-t", pane.PaneID, tmux.BadgeOption) }
+		previousBadge := badge()
+		compacted := send(index, "compact", session)
+		key.transition = "compacted"
+		after := independentContextRow(t, ctx, root.Database, id, paneID)
+		document := value("SELECT driver_state FROM identity_session_preferences WHERE identity_id=?", id)
+		version := value("SELECT CAST(driver_state_version AS TEXT) FROM identity_session_preferences WHERE identity_id=?", id)
+		var gotState, wantState any
+		if json.Unmarshal([]byte(document), &gotState) != nil || json.Unmarshal([]byte(kept), &wantState) != nil ||
+			!reflect.DeepEqual(gotState, wantState) || version != "4" || after != key ||
+			!strings.Contains(compacted, readerID) || !strings.Contains(compacted, "Context was compacted.") ||
+			read("marker") != marker || ownerMarker() != originalMarker ||
+			badge() != previousBadge || driverMutated(driverCalls) {
+			t.Fatalf("external Compact = %q, binding = %+v, driver state = %s v%s", compacted, after, document, version)
+		}
+		return compacted
+	}
+	current := compact(3)
+	write("UPDATE bindings SET pane_incarnation=NULL,last_transition='started' WHERE identity_id=?", id)
+	legacy := compact(4)
+	if got := value("SELECT CAST(pane_incarnation IS NULL AS TEXT) FROM bindings WHERE identity_id=?", id); got != "1" {
+		t.Fatalf("legacy Compact filled the saved pane incarnation: %q", got)
 	}
 	normalize := strings.NewReplacer(readerID, "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
-	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(compacted)
+	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(current) + "\n" + normalize.Replace(legacy)
 }
