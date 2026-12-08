@@ -560,7 +560,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - `TestReadSessionLearningUsesOnlyTheNewestUnexpiredLaunch` maps
     `storage/launch_observations.rs::latest`, including native tie breaks
     and suppression of older diagnostics by a newer diagnostic-free row.
-- [ ] GO1-15: Resume move, new and driver switching.
+- [x] GO1-15: Resume move, new and driver switching. (Closed at the 12-08 count, go-3 and go-2: every line of its "still reach Go's unported marker" list is ticked, and by Go's grammar and dispatch no command path reaches the marker; the 12-01 slice sentence "CLI selection, verified stop and handoff remain open" is answered by the later ticked steps. The count's table called it a real port in error.)
   - Landed (go-2, 12-01): the pure handoff pieces, in `cli/switch_driver.go`
     and `cli/notes.go`. `switchRerun`/`switchRetry`/`switchChannelRetry`/
     `switchChannelRefusal` are native switch_driver.rs rerun, retry,
