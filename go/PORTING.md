@@ -3064,8 +3064,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   value (`caller_split_test.go`, `talk_live_test.go`); they assert the
   pass-through, not the text, and are unchanged. Green in run
   48001142024; on poc/go.
-  - [ ] Open port (go-2), read in part: the failures AFTER the selection
-    (`externalFocusFailure`, six sites in `cli/focus_external.go`). Go
+  - [ ] Open port (go-2), ONE site ported, the rest read in part: the
+    failures AFTER the selection (`externalFocusFailure`, six sites in
+    `cli/focus_external.go`). Ported: the result of the driver's focus
+    itself (`externalFocusReport`) prints the driver failure's own text as
+    RECONCILIATION_FAILED, native `host/external/session.rs` focus
+    :805-807 (ActionError::Evidence); row
+    `TestExternalFocusFailureIsTheDriversOwnText`, red first in its own
+    commit; open until a run is green. The other five sites are as
+    before: Go
     answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
     before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
     "Could not verify the selected pane. Inspect the client before
