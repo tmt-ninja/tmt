@@ -857,7 +857,7 @@ test('the closed menu leaves Colab columns the whole width on wide routes and on
     const main = shell.locator('.tmt-ui-shell-main');
     for (const [route, column] of [
       [html.path, '.html-shell-column'],
-      ['/colab/work', '.work-home-body'],
+      ['/colab/', '.work-home-body'],
       ['/colab/work/list', 'section[data-page-list]'],
       ['/colab/templates', '.templates-page'],
       ['/colab/settings', '.colab-settings'],

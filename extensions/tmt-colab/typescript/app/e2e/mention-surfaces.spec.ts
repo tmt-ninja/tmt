@@ -62,7 +62,9 @@ async function appearance(composer: Locator) {
     };
     return {
       field: read(node.querySelector('.message-composer-field')!),
-      status: read(node.querySelector('.annotation-helper')!),
+      // The field's box: the shared chat composer's frame, or the card's own field surface.
+      box: read(node.querySelector('.tmt-chat-composer-field, .rich-input-surface')!),
+      status: read(node.querySelector('.annotation-hint[role="status"]')!),
       // Chat's Send is the shared chat composer's (#7026).
       send: read(
         node.querySelector(
@@ -93,7 +95,7 @@ for (const width of [1440, 390])
           : root;
         mkdirSync(directory, { recursive: true });
         const proof: Record<string, unknown> = {};
-        let baseline: Awaited<ReturnType<typeof appearance>> | undefined;
+        let chat: Awaited<ReturnType<typeof appearance>> | undefined;
         for (const surface of ['chat', 'annotate', 'thread']) {
           const window = await open(page, surface, state === 'checking');
           const composer = window.getByTestId('annotation-compose');
@@ -132,16 +134,36 @@ for (const width of [1440, 390])
             composer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
           ).toBeInViewport();
           await expect(composer.locator('.tmt-ui-field-label')).toHaveCSS('width', '1px');
+          // Three surfaces, two composers (#7415). Chat and a thread have the shared chat composer:
+          // its frame is the field's box, so the text has no corners of its own. The new thread's
+          // card is a form with its own field, which keeps the field radius.
+          const shared = surface !== 'annotate';
+          await expect(composer.locator('.tmt-chat-composer')).toHaveCount(shared ? 1 : 0);
           await expect(input).toHaveCSS(
             'border-radius',
-            surface === 'chat' ? '0px' : tokens.browser.metric['radius-field'],
+            shared ? '0px' : tokens.browser.metric['radius-field'],
           );
           await expect(input).toHaveCSS('box-shadow', 'none');
           const current = await appearance(composer);
-          if (surface === 'annotate') baseline = current;
-          // The Discussion view follows the v2 concept: a four-line visible field and the word Reply
-          // in place of the icon Send; its status line stays the shared one.
-          else if (surface === 'thread') expect(current.status).toEqual(baseline!.status);
+          if (surface === 'chat') chat = current;
+          // A thread's composer is Chat's: the same box, text and status line.
+          else if (surface === 'thread') {
+            // The frame's own look; its type is the panel's and reaches no text of its own.
+            const frame = (box: Record<string, string>) =>
+              Object.fromEntries(
+                Object.entries(box).filter(
+                  ([key]) => !['color', 'font-size', 'line-height'].includes(key),
+                ),
+              );
+            expect(frame(current.box)).toEqual(frame(chat!.box));
+            expect(current.field).toEqual(chat!.field);
+            // A thread's composer follows its turns, so its status line is rounded to a whole pixel
+            // (#7325); Chat's is anchored to the panel's end.
+            const { 'line-height': line, ...status } = current.status;
+            const { 'line-height': chatLine, ...chatStatus } = chat!.status;
+            expect(status).toEqual(chatStatus);
+            expect(Math.abs(parseFloat(line!) - parseFloat(chatLine!))).toBeLessThanOrEqual(0.5);
+          }
           const name = `${surface}-${width}-${theme}-${state}`;
           proof[name] = current;
           await page.screenshot({ path: `${directory}/${name}.png` });

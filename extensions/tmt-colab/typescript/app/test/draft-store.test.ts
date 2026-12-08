@@ -10,7 +10,7 @@ import {
 } from '../src/draft-store.js';
 import { draftKey, titleKey } from '../src/keyring.js';
 import { COMMENT_BYTES } from '../src/thread-records.js';
-import { savedDrafts, unconfirmedDrafts } from '../src/saved-drafts.js';
+import { listedDrafts, savedDrafts, unconfirmedDrafts } from '../src/saved-drafts.js';
 
 const stored = new Map<string, unknown>();
 const storageAccesses: string[] = [];
@@ -293,13 +293,22 @@ it('shows recovered chat and comment sends in their own surfaces without treatin
   expect(savedDrafts(drafts, [])).toEqual([]);
 });
 
-it('a selection’s draft returns to recovery only after its composer is closed', () => {
+it('no kept draft is listed under a composer; each returns to the list once it is closed', () => {
   const quote = JSON.stringify({ exact: 'Selected quote', prefix: '', suffix: '' });
-  const drafts = new Map([[quote, { value: 'Retained text', edited: true }]]);
-  expect(savedDrafts(drafts, [], quote)).toEqual([]);
-  expect(drafts.get(quote)?.value).toBe('Retained text');
-  expect(savedDrafts(drafts, [])).toEqual([
-    { key: quote, quote: 'Selected quote', text: 'Retained text' },
+  const other = JSON.stringify({ exact: 'Another quote', prefix: '', suffix: '' });
+  const drafts = new Map([
+    [quote, { value: 'Being typed', edited: true }],
+    [other, { value: 'Kept earlier', edited: true }],
+    ['unconfirmed:comment:two', { value: 'Interrupted', edited: true }],
+  ]);
+  const interrupted = { key: 'unconfirmed:comment:two', text: 'Interrupted', unconfirmed: true };
+  // A composer in view: neither its own draft nor another selection's sits under it.
+  expect(listedDrafts(drafts, [], true)).toEqual([interrupted]);
+  expect(drafts.get(quote)?.value).toBe('Being typed');
+  expect(listedDrafts(drafts, [], false)).toEqual([
+    { key: quote, quote: 'Selected quote', text: 'Being typed' },
+    { key: other, quote: 'Another quote', text: 'Kept earlier' },
+    interrupted,
   ]);
 });
 

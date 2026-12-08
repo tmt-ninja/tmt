@@ -1,21 +1,8 @@
-/* Colab's notices row is the shell bar's last line: in flow under the header, as wide as Colab's
-   column, sticky with the bar. The bar's own growth moves the page down. Empty, it draws nothing. */
-.tmt-ui-shell-bar:has(> .colab-shell-notices:not(:empty)) {
-  display: flex;
-  flex-direction: column;
-}
-.colab-shell-notices {
-  display: flex;
-  flex-direction: column;
-  order: 1;
-}
-.colab-shell-notices:empty {
-  display: none;
-}
-.colab-shell-notices > .update-notice {
+/* Colab's notices in the shell's notices row (design/browser-ui shell.css): the update row is in
+   flow there. An update row comes first; a refusal follows it. */
+.tmt-ui-shell-notices > .update-notice {
   position: static;
 }
-/* An update row comes first; a refusal follows it. */
-.colab-shell-notices > .page-pin-notice {
+.tmt-ui-shell-notices > .page-pin-notice {
   order: 1;
 }

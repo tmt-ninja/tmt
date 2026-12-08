@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { showWorkView } from '../test/home-list.js';
 
-// The multi-level team Work page (#7314): Work opens on the team tree, each row's numbers include
+// The multi-level team Work page (#7314): The Team view opens its tree, each row's numbers include
 // everyone below, and the open rows are part of the address.
 const lead = 'c0000101-1111-4111-8111-000000000001';
 const sub = 'c0000102-1111-4111-8111-000000000001';
 const longMember = 'accessibility-and-interaction-review-coordinator';
 
-async function mount(page: Page, width: number, theme: 'light' | 'dark', hash = '/work') {
+async function mount(page: Page, width: number, theme: 'light' | 'dark', hash = '/?view=team') {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: theme });
   await page.goto('/');
@@ -24,16 +25,13 @@ async function mount(page: Page, width: number, theme: 'light' | 'dark', hash = 
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`Work opens on the team tree and expands level by level at ${width} ${theme}`, async ({
+    test(`The Team view opens its tree and expands level by level at ${width} ${theme}`, async ({
       page,
     }) => {
       await mount(page, width, theme);
       const tree = page.locator('[data-team-tree]');
       await expect(tree).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Team', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
+      await expect(page).toHaveURL(/view=team/);
       // The tree spans every project, so the Team view shows no project filter and its counts.
       await expect(page.getByRole('group', { name: 'Project' })).toHaveCount(0);
       // The cards are the whole tree: 2 questions, 9 of 16 to-dos, and the pages updated today.
@@ -119,13 +117,13 @@ test('Work keeps its existing addresses and opens the rows a link names', async 
     page,
     1440,
     'light',
-    `/work?period=month&open=${encodeURIComponent(JSON.stringify([sub, lead, 'not-an-id']))}`,
+    `/?view=team&period=month&open=${encodeURIComponent(JSON.stringify([sub, lead, 'not-an-id']))}`,
   );
   const names = page.locator('[data-team-tree] .team-work-name > a');
   await expect(names).toHaveText(['tmt-gui', 'gui-4', 'gui-4a', 'gui-4b', longMember, 'tmt-core']);
   // The pages and To-dos views are still there, chosen explicitly.
-  await page.getByRole('button', { name: 'Pages only' }).click();
+  await showWorkView(page, 'pages');
   await expect(page.locator('[data-team-tree]')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Team', exact: true }).click();
+  await showWorkView(page, 'team');
   await expect(page.locator('[data-team-tree]')).toBeVisible();
 });

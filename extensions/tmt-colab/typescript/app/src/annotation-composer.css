@@ -1,5 +1,6 @@
-/* AnnotationInput is the single composer presentation for Chat, comment replies and the annotation
-   window: one field on the sheet surface with the toolbar inside it, and one helper line under it. */
+/* AnnotationInput is the single composer for Chat, comment replies and the annotation window. The
+   new thread's card is one field on the sheet surface with the toolbar inside it and one helper line
+   under it; Chat and a sent thread draw the field in the shared chat composer's frame. */
 .annotation-compose .rich-input-surface[data-accessory] {
   border: var(--tmt-ui-field-border-width) solid var(--tmt-ui-color-edge);
   border-radius: var(--tmt-ui-radius-card);

@@ -940,8 +940,8 @@ for (const width of [1440, 390])
       await expect(page.locator('.design-workspace')).toHaveCount(0);
       await expect(page).toHaveURL(/\/colab\/$/);
       await railMenu(page);
-      // Colab's bare address is its Home (#7113): no list row is current there.
-      await expect(page.locator('[data-home]')).toBeVisible();
+      // Colab's bare address is Work: no list row is current there.
+      await expect(page.locator('[data-work-home] .work-landing')).toBeVisible();
       await expect(page.locator('.tmt-ui-rail-leading a[data-id="all"]')).not.toHaveAttribute(
         'aria-current',
         'page',

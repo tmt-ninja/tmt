@@ -70,7 +70,8 @@ for (const surface of ['chat', 'thread'] as const)
         expect(await input.evaluate((node, original) => node === original, editor)).toBe(true);
         expect(await actions(page)).toEqual(before);
         const geometry = await row.evaluate((row) => {
-          // Chat's field is the shared chat composer's frame, with Send in its actions row (#7026).
+          // Chat's field and a sent thread's are the shared chat composer's frame, with Send in its
+          // actions row (#7026, #7415).
           const chat = !!row.closest('.tmt-chat-composer');
           const shell = row.closest(chat ? '.tmt-chat-composer-field' : '.rich-input-surface')!;
           const input = shell.querySelector('.rich-input-field')!;
@@ -97,8 +98,8 @@ for (const surface of ['chat', 'thread'] as const)
             rightToSend: Math.abs(
               shell.getBoundingClientRect().right - send.getBoundingClientRect().right,
             ),
-            // The annotation composer's toolbar holds Send 6px in from its 1px edge; Chat's frame
-            // holds it on its padding.
+            // The new thread's card holds Send 6px in from its toolbar's 1px edge; the shared
+            // composer's frame holds it on its padding.
             sendInset: chat
               ? parseFloat(frame.paddingRight) + parseFloat(frame.borderRightWidth)
               : 7,
@@ -111,10 +112,11 @@ for (const surface of ['chat', 'thread'] as const)
         expect(geometry.outsideText).toBe(true);
         expect(geometry.left).toBeLessThanOrEqual(1);
         expect(geometry.postedLeft).toBeLessThanOrEqual(1);
-        // A thread's field is a box on the message column, so its text sits in by the box's 1px edge
-        // and 12px padding. Chat's own message is a bubble at the panel's end, not on that column.
+        // A thread's field is the shared composer's box on the message column, so its text sits in by
+        // the box's 1px edge and 8px padding. Chat's own message is a bubble at the panel's end, not
+        // on that column.
         if (surface !== 'chat')
-          expect(Math.abs(geometry.inputToMessage - 13)).toBeLessThanOrEqual(1);
+          expect(Math.abs(geometry.inputToMessage - 9)).toBeLessThanOrEqual(1);
         // Send ends the field's toolbar or actions row, in from the box's edge.
         expect(Math.abs(geometry.rightToSend - geometry.sendInset)).toBeLessThanOrEqual(1);
         // #5955: a pending image is a 96px tile it fills inside the tile's 1px edge; a file is a

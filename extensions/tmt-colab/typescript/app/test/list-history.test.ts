@@ -16,7 +16,7 @@ function recorder() {
 
 describe('isListPath', () => {
   it('is the bare list and the list with a search, nothing else', () => {
-    // `/` is Home (#7113), not the list.
+    // `/` opens Work.
     expect(isListPath('/')).toBe(false);
     expect(isListPath('/?stage=all')).toBe(false);
     expect(isListPath('/work/list')).toBe(true);
