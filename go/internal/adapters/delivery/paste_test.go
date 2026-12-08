@@ -193,3 +193,34 @@ func TestGuardedPasteChecksExactUnboundEvidence(t *testing.T) {
 		})
 	}
 }
+
+// An unbound pane may retain an old marker. A marker newly attached or
+// replaced after target resolution must still prevent raw input.
+func TestGuardedPasteAcceptsTheResolvedUnboundMarker(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/tmp/fixture.sock", PID: 33, StartTime: "42"}
+	pane := ports.PaneRef{Server: server.Socket, PaneID: "%7"}
+	start := "ps-v1:Sat Jan 1 00:00:00 2000"
+	seen := core.BindingMarker{BindingID: "old", PanePID: 1233}
+	for _, tc := range []struct {
+		name      string
+		binding   core.BindingID
+		delivered bool
+	}{{"same marker", "old", true}, {"replaced marker", "new", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh := seen
+			fresh.BindingID = tc.binding
+			host := &pasteHost{probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
+				Panes: []core.PaneObservation{{ID: pane.PaneID, PID: 1234, Incarnation: &start, Marker: &fresh}}}}
+			target := PasteTarget{Pane: pane, Unbound: &UnboundPasteFence{Server: server,
+				Process: core.ProcessIncarnation{PID: 1234, StartIdentity: start}, Marker: &seen}}
+			outcome, _, err := GuardedPaste(t.Context(), host, stoppedProcess{}, home.Root{Dir: t.TempDir()}, target, ports.DeliveryInput{Text: "one"})
+			if tc.delivered {
+				if err != nil || outcome != ports.DeliveryDelivered || len(host.sent) != 1 {
+					t.Fatalf("unchanged resolved marker was refused: %v, %v, calls=%d", outcome, err, len(host.sent))
+				}
+			} else if err == nil || outcome != ports.DeliveryNotStarted || len(host.sent) != 0 {
+				t.Fatalf("replacement marker reached terminal: %v, %v, calls=%d", outcome, err, len(host.sent))
+			}
+		})
+	}
+}

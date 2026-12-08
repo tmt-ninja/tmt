@@ -2302,22 +2302,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   tmux client talk's resolution proves nothing and goes on
   (`TestTalkResolutionWithoutATmuxClientProvesNothing`); native has no such
   state; (c) native's window-index refusal (:125-127) has no counterpart
-  on this path, whose listing does not read the window; (d) native routes
-  a marked unbound raw pane as unbound up to the stored request
-  (`target.rs` resolve :94-112, pane_presence `observation.rs` :217-257,
-  `preparation.rs` :265); Go refuses first with its own sentence
-  (`talk_direct.go` resolveDirectTalkPane, five places, two of them a
-  marker without a binding row and a binding that is not active after the
-  reconcile). Divergence for the final gap review (Ben decides; asked on
-  his tracker 12-08): `TestTalkToAMarkedUnboundPaneMatchesNative` pins
-  each arm on three panes (unmarked, a stale marker after the pane's
-  process was replaced, a marker left without a binding). Both accept and
-  deliver to the unmarked pane with equal documents. For a marked pane
-  native reconciles the binding away, stores the request and types the
-  frame, which the pane answers (seat run 47968080149, the stale marker);
-  Go refuses with nothing stored, so it never types into a pane whose
-  marker says it belonged to an identity. Go keeps the refusal until the
-  answer; the pair's two rows carry the difference in their names;
+  on this path, whose listing does not read the window; (d) [x] marked raw-pane Talk, ported by Ben's decision 12-08.
+  Native routes a pane with no active binding as unbound regardless of its
+  marker (`target.rs` :95-113, `binding/observation.rs` :217-257,
+  `talk_command/preparation.rs` :262-266). Go reconciles a stale binding
+  and takes the raw route for either form of retained marker.
+  `TestTalkToAMarkedUnboundPaneMatchesNative` requires equal documents,
+  one durable pane request, removal of the stale binding, and the fake's
+  reply to the exact prompt on both arms. Go still fences the raw paste
+  against a change to the server, pane process or observed marker.
+  A bind can publish its marker before activation (`binding/operations.rs`
+  :728-756, :783-790). Both raw routes can therefore send if a binding
+  activates under the same observed marker after resolution. Native's
+  raw refresh finds the pane by ID (`target.rs` :199-208, :234-251), and
+  its raw send never reads storage (`talk_command.rs` :564-573,
+  `host.rs` :1276-1288).
   (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,

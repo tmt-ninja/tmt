@@ -66,9 +66,6 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	}
 
 	if first.Server.ID == "" {
-		if first.Marker != nil {
-			return result, directTalkEvidenceFailure()
-		}
 		if !allowUnbound {
 			result.snapshot = first
 			return result, nil
@@ -83,7 +80,8 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 		}
 		first.Server.ID = id
 		fresh := observed.Candidates[0]
-		if fresh.Pane != pane || fresh.Linked || fresh.Reason != "" || fresh.Marker != nil || fresh.Server != first.Server ||
+		sameMarker := fresh.Marker == first.Marker || fresh.Marker != nil && first.Marker != nil && *fresh.Marker == *first.Marker
+		if fresh.Pane != pane || fresh.Linked || fresh.Reason != "" || !sameMarker || fresh.Server != first.Server ||
 			fresh.ServerProcess != first.ServerProcess || fresh.Process != first.Process {
 			return result, directTalkEvidenceFailure()
 		}
@@ -121,10 +119,12 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 			return directTalkPane{}, talkFailure(err)
 		}
 	}
-	if result.binding == nil && first.Marker == nil {
+	// Native pane_presence returns an ordinary pane when reconciliation
+	// leaves no active binding, even if the pane still carries its old marker.
+	if result.binding == nil {
 		return result, nil
 	}
-	if result.binding == nil || result.recipient == nil {
+	if result.recipient == nil {
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
 	if state, _ := core.EvaluateBinding(*result.recipient, result.binding, probe); state != core.BindingActive {
