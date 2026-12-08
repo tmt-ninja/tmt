@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -109,5 +110,45 @@ func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
 		if native, paired := documents["Rust"]; paired && native[index] != documents["Go"][index] {
 			t.Errorf("%s --json differs:\n Go   %q\n Rust %q", kind, documents["Go"][index], native[index])
 		}
+	}
+}
+
+// Native appends a request's room after the literal (serde_json keeps the
+// written order): exchange_command/presentation.rs exchange_document :71-93
+// ends with retentionExpiresAtMs and then roomId; listen.rs item_document
+// :118-137 ends with ackCommand and then roomId. Go wrote roomId second.
+func TestRoomIDFollowsTheLiteralMembersAsNative(t *testing.T) {
+	room := core.RoomID("room-1")
+	for _, row := range []struct {
+		name     string
+		document any
+		want     string
+	}{
+		{"x item", exchangeItemDocument{RoomID: &room}, `"retentionExpiresAtMs":0,"roomId":"room-1"}`},
+		{"x show exchange", exchangeDetailDocument{exchangeItemDocument: exchangeItemDocument{RoomID: &room}},
+			`"retentionExpiresAtMs":0,"roomId":"room-1","prompt":{`},
+		{"x listen item", listenItem{RoomID: &room}, `"ackCommand":"","roomId":"room-1"}`},
+	} {
+		body, err := json.Marshal(row.document)
+		if err != nil || !strings.Contains(string(body), row.want) || strings.Count(string(body), `"roomId"`) != 1 {
+			t.Errorf("%s = %s (%v), want it to hold %s", row.name, body, err, row.want)
+		}
+	}
+}
+
+// Native presence_document (binding_command/presentation.rs :62-80) copies
+// target, cwd, location and agentName from the pane into an `ls` row; Go
+// dropped the agent name an external host reports.
+func TestListRowCarriesThePaneAgentNameAsNative(t *testing.T) {
+	name := "worker"
+	row := bindingPresence{identity: &core.Identity{}, pane: &bindingPaneDocument{ID: "p1", Command: "codex",
+		Location: &bindingLocationDocument{Host: "herdr"}, AgentName: &name}}.listed()
+	body, err := json.Marshal(row)
+	if err != nil || !strings.Contains(string(body), `"location":{"host":"herdr"},"agentName":"worker","session":{`) {
+		t.Fatalf("ls row = %s (%v)", body, err)
+	}
+	bare, err := json.Marshal(bindingPresence{identity: &core.Identity{}, pane: &bindingPaneDocument{ID: "p1"}}.listed())
+	if err != nil || strings.Contains(string(bare), "agentName") {
+		t.Fatalf("ls row without an agent name = %s (%v)", bare, err)
 	}
 }

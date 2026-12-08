@@ -352,7 +352,9 @@ type bindingListDocument struct {
 	Target   string                   `json:"target,omitempty"`
 	CWD      string                   `json:"cwd,omitempty"`
 	Location *bindingLocationDocument `json:"location,omitempty"`
-	Session  bindingSessionDocument   `json:"session"`
+	// Native presence_document copies the pane's agent name after location.
+	AgentName *string                `json:"agentName,omitempty"`
+	Session   bindingSessionDocument `json:"session"`
 	// Native Report::Listed adds these after session in this order, then
 	// with_address appends address and driver.
 	Resume        *bindingResumeDocument `json:"resume,omitempty"`
@@ -370,6 +372,7 @@ func (p bindingPresence) listed() bindingListDocument {
 	}
 	if p.pane != nil {
 		row.Pane, row.Command, row.Target, row.CWD, row.Location = &p.pane.ID, p.pane.Command, p.pane.Target, p.pane.CWD, p.pane.Location
+		row.AgentName = p.pane.AgentName
 	}
 	return row
 }

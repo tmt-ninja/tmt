@@ -7442,11 +7442,32 @@ both runtimes after receiving sync was added.
   `binding_command/presentation.rs` :150-164), unit
   `TestPartialDetectedListFollowsNativeMemberOrder`, no pair: a host scan
   would have to fail alike on both arms.
-  Unaudited: 26 structs with no native `json!` block the script could match
-  (native builds them from serde structs or appends members after the
-  literal: the binding mutation documents, `x show` detail, `x ack` all,
-  `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
-  nested order below the top level of the matched ones.
+  The 28 structs the script could not match were then read by hand
+  against native's lines (serde_json is built with `preserve_order`, so a
+  member assigned after a literal is written last). Two more differences,
+  fixed: a request's `roomId` is appended AFTER the literal in `x`, `x
+  show` (`exchange_command/presentation.rs` :71-93) and `x listen`
+  (`listen.rs` :118-137), where Go wrote it second; and an `ls` row
+  carries the pane's `agentName` after `location`
+  (`binding_command/presentation.rs` presence_document :62-80), which Go
+  dropped for an external host that reports one. Units
+  `TestRoomIDFollowsTheLiteralMembersAsNative` and
+  `TestListRowCarriesThePaneAgentNameAsNative`, red first; no pair (a room
+  or a naming external host on both arms). Equal by lines: learning,
+  runtime usage, whoami, the detected list, the four binding mutation
+  documents and the session warning, `x ack --all`, `inbox`'s top level,
+  identity create, `extension ls` with its guidance actions, the upgrade
+  skills report, guided setup's agentErrors and error, uninstall, the
+  complete extension plan and both results, the hook launch wire and
+  hook output, the schema export record. Members native writes and Go
+  does not, store-backed, not ported here: `parentRequestId` on an `x`
+  item and `thread` in `x show` for a thread reply
+  (`presentation.rs` :91-93, :131-134; `core.XItem`/`XDetail` carry no
+  thread root), and `roomId` on an `inbox` row (`answer_command.rs`
+  :246-248; `core.InboxItem` carries no room). Not read: nested order
+  below the top level of the 94 script-matched structs, the upgrade
+  report, the workspace restore reports, the discovery display, the
+  guarded add document, the native handoff result.
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
   One text differs: native `native_install/hosted_tree.rs` :22 refuses a
@@ -7662,11 +7683,6 @@ paired row or a port closes it.
   runtime capabilities: Go writes name, path, sha256, protocol,
   approvedAtMs; native's `record_json` always writes version, ops and
   callerEnv as well (null without them). As before; unobserved.
-- [ ] Struct-built `--json` reports: field order against native's is
-  unaudited. One difference seen while reading: a partial `ls --detected`
-  is error, status, identities, detected in native
-  (`binding_command/presentation.rs` :150-164) and identities, detected,
-  status, error in Go (`binding_list.go` :944).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
