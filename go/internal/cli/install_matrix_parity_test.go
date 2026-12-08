@@ -33,6 +33,12 @@ var installMatrixProviders = []string{"claude", "codex", "gemini", "agy", "pi", 
 // After each arm the real home's guidance targets must be unchanged: the
 // isolation is proved, not assumed.
 func TestInstallProviderMatrixMatchesNative(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}

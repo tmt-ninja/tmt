@@ -289,6 +289,12 @@ func cutoverLeftUnchanged(pane string) string {
 }
 
 func TestCompletedUpgradePublishesPaneCutoverHints(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	executable := buildExtensionPlanCore(t)
 	f := newPaneCutoverFixture(t, true)
 	selectPrivatePaneCutoverSocket(t, f.server)

@@ -269,14 +269,32 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 // Exercise the consented setup command and its native record on disposable
 // provider homes. Compare native setup/mod.rs and setup/record.rs publication.
 func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "codex")
 }
 
 func TestAgySetupKeepsItsNativeSettingsLink(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "agy")
 }
 
 func TestClaudeSetupPublishesOnlyOwnedAllowance(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "claude")
 }
 
@@ -677,6 +695,12 @@ func runSetupFixtureCommand(t *testing.T, world string, env map[string]string, n
 
 // Native setup_command.rs::run_per_launch owns only the consent record.
 func TestPiSetupOnlyPublishesPerLaunchConsent(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	runFixture := func(t *testing.T, native string) []string {
 		world := t.TempDir()
 		env := installProviderFixture(t, world)

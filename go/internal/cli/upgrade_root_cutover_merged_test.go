@@ -65,6 +65,12 @@ func TestActivatedWorkersRefuseUnmanagedRootCutoverBeforeEffects(t *testing.T) {
 // admits or refuses its paths before it records a hint (skill_reminder.rs
 // :175-180, config/paths.rs :127-145).
 func TestExtensionPostambleStaysSilentBeforeTheRootCutover(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade, extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
 	for key, value := range env {
