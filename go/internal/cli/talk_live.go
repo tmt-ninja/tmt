@@ -679,7 +679,14 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
 	}
-	if !handled && app.live.deliver != nil && (target.Binding == nil || errors.As(err, &staged)) {
+	if !handled && app.live.deliver != nil && (errors.As(err, &staged) || target.Binding == nil) {
+		// Native DeliveryError::socket_permission_denied examines the
+		// prepare failure's own cause, not an error deleting the buffer.
+		if staged != nil && staged.Stage == delivery.StagePrepare &&
+			tmux.SocketPermissionDeniedOn(ctx, target.Pane.Server, staged.Err) {
+			return delivered, report.failure("TMUX_PERMISSION_DENIED",
+				"TMT cannot access the tmux socket. An agent sandbox may be blocking it: allow the socket or use the provider's escalation to inspect the retained request. No message was sent; inspect before retrying.", 1)
+		}
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	var codexRefusal codexChannelRefusal
