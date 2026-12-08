@@ -758,19 +758,32 @@ func (f *DriverFailure) HostText() string {
 	}
 }
 
-// commandFailure is native process.rs CommandFailure Debug for a driver
-// run's error.
-func commandFailure(err error) string {
-	switch {
-	case errors.Is(err, process.ErrChildNotStarted):
-		return "Spawn"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "Timeout"
-	case errors.Is(err, process.ErrOutputLimit):
-		return "OutputLimit"
-	default:
-		return "Io"
+// driverRunFailure is a driver call whose child did not finish: native
+// process.rs CommandError through the shared process.RunFailure. An error
+// that is not the runner's own (a cancelled caller, which native's call
+// cannot be) keeps the Io kind this package has always given it.
+func driverRunFailure(driver string, op driverprotocol.Op, err error) *DriverFailure {
+	failure := &DriverFailure{Driver: driver, Kind: DriverProcess, Command: "Io",
+		cleanup: errors.Is(err, process.ErrChildCleanupUnconfirmed), cause: fmt.Errorf("driver %s %s: %w", driver, op, err)}
+	if native := process.RunFailure(err); native != nil {
+		failure.Command, failure.cleanup = native.Kind, native.Cleanup
 	}
+	return failure
+}
+
+// driverExitFailure is a driver call whose child finished without a usable
+// answer: output past the bound, or native CommandFailure::Exit through the
+// shared process.ExitFailure. A status that is neither a signal nor a
+// positive code has no native text.
+func driverExitFailure(driver string, op driverprotocol.Op, got ports.Bounded) *DriverFailure {
+	failure := &DriverFailure{Driver: driver, Kind: DriverProcess, cause: fmt.Errorf("driver %s failed %s", driver, op)}
+	switch {
+	case got.Truncated:
+		failure.Command = "OutputLimit"
+	case got.Signal != 0 || got.ExitCode > 0:
+		failure.Command = process.ExitFailure(got).Kind
+	}
+	return failure
 }
 
 var errDriverCallNotStarted = errors.New("the host driver call did not start")
@@ -803,22 +816,10 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 			strconv.FormatUint(uint64(driverprotocol.Protocol), 10), op.String()},
 	})
 	if err != nil {
-		return nil, &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, Command: commandFailure(err),
-			cleanup: errors.Is(err, process.ErrChildCleanupUnconfirmed), cause: fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)}
+		return nil, driverRunFailure(d.record.Name, op, err)
 	}
 	if got.Truncated || got.ExitCode != 0 || got.Signal != 0 {
-		failure := &DriverFailure{Driver: d.record.Name, Kind: DriverProcess, cause: fmt.Errorf("driver %s failed %s", d.record.Name, op)}
-		switch {
-		case got.Truncated:
-			failure.Command = "OutputLimit"
-		case got.Signal != 0:
-			// Native process.rs CommandFailure::Exit from ExitStatus: a
-			// signal exit has no code.
-			failure.Command = fmt.Sprintf("Exit { code: None, signal: Some(%d) }", got.Signal)
-		case got.ExitCode > 0:
-			failure.Command = fmt.Sprintf("Exit { code: Some(%d), signal: None }", got.ExitCode)
-		}
-		return nil, failure
+		return nil, driverExitFailure(d.record.Name, op, got)
 	}
 	return got.Stdout, nil
 }
