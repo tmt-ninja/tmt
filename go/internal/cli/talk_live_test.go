@@ -589,6 +589,33 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 	}
 }
 
+// Native host/driver.rs:293–324 and delivery.rs:561–577 classify a
+// failed send-time evidence read as unavailable, before input begins.
+func TestTalkSendTimeSnapshotFailureIsUnavailable(t *testing.T) {
+	for _, err := range []error{context.DeadlineExceeded, errors.New("process evidence unavailable"), nil} {
+		read := func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+			return core.EndpointProbe{}, err
+		}
+		app := application{
+			caller: callerSelector{probe: read, snapshot: read},
+			live: liveTalkHost{
+				driver: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error) {
+					t.Fatal("failed snapshot admitted a driver")
+					return nil, nil
+				},
+				deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+					t.Fatal("failed snapshot admitted input")
+					return talkPaste{}, nil
+				},
+			},
+		}
+		_, failure := app.liveDriverForInput(t.Context(), core.Identity{}, core.Binding{}, ports.PaneRef{}, false, false)
+		if failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" || failure.Status != 1 {
+			t.Errorf("snapshot error %v classified as %+v", err, failure)
+		}
+	}
+}
+
 // Native host/driver.rs::send cannot downgrade an unverified recorded runtime.
 func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 	app := application{}

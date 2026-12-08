@@ -251,6 +251,33 @@ func readSendNowStartupState(t *testing.T, ctx context.Context, root home.Root, 
 	return state
 }
 
+// Native send_now.rs:52–66 reports any transport failure as uncertain,
+// while delivery.rs:89–95 settles a prepare-stage failure as unavailable.
+func TestSendNowSeparatesRefusalFromTransportFailure(t *testing.T) {
+	const id core.RequestID = "req_313af9b2-81c9-4fe9-af9a-f9ad56524e6f"
+	for _, tc := range []struct {
+		name    string
+		outcome ports.DeliveryOutcome
+		err     error
+		code    string
+		wake    core.WakeState
+	}{
+		{"endpoint observation failed", ports.DeliveryNotStarted, context.DeadlineExceeded, "SEND_NOW_UNREACHABLE", core.WakeUnavailable},
+		{"transport preparation failed", ports.DeliveryNotStarted, delivery.AtStage(delivery.StagePrepare, context.DeadlineExceeded), "DELIVERY_UNCERTAIN", core.WakeUnavailable},
+		{"transport paste failed", ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, context.DeadlineExceeded), "DELIVERY_UNCERTAIN", core.WakeUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, wake := sendNowDeliveryResult(id, tc.outcome, tc.err)
+			got, ok := report.(*output.Failure)
+			want := sendNowUntyped(id, tc.code)
+			if !ok || got.Code != want.Code || got.Message != want.Message || got.Suggestion != want.Suggestion ||
+				got.Status != 1 || wake != tc.wake {
+				t.Fatalf("failure=%+v wake=%s; want %+v, %s", got, wake, want, tc.wake)
+			}
+		})
+	}
+}
+
 func TestSendNowReportsNativeOutput(t *testing.T) {
 	const request core.RequestID = "req_313af9b2-81c9-4fe9-af9a-f9ad56524e6f"
 	for _, fixture := range []struct {

@@ -256,7 +256,9 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	probe, err := observe(ctx, pane)
 	if err != nil || probe.State != core.EndpointProbeLive {
-		return nil, &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
+		// An endpoint/status failure precedes transport: native
+		// send_messages maps NotSent(Evidence) to Delivery::Unavailable.
+		return nil, unready
 	}
 	state, observed := core.EvaluateBinding(recipient, &binding, probe)
 	if state != core.BindingActive || binding.PaneIncarnation == nil || observed.Incarnation == nil {

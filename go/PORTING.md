@@ -3047,7 +3047,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
-    38 return sites printed one of them; 35 still do. Ported, each
+    Before the direct Talk slice below, 38 return sites had printed one
+    of them and 35 still did. Ported, each
     with a failing row first: channel by name on tmux
     (`TestChannelByNameReportsATmuxErrorAsNative`; it also read a
     failed listing as a lost pane), a pane target's lookup in channel
@@ -3056,11 +3057,34 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     read after an external driver's snapshot
     (`TestExternalObservationProcessReadFailureIsTheDriversAsNative`),
     and a built-in pane target whose socket cannot be looked at
-    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). The 35:
-    - 11: talk_direct.go's tmux resolution (10) and talk_live.go at
-      send time (1). They wait for native's resolve_target, discovery
-      and send-now to be read per condition; the unbound marked pane
-      among them is core-codex's.
+    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). Remaining
+    paths and the direct Talk slice:
+    - [x] Direct tmux Talk and send time. A failed target lookup reports
+      `Pane target '<input>' was not found.`; an empty successful scoped
+      listing reports `Pane '<id>' was not found.` (exit 3,
+      `target.rs` :95-113, `binding/observation.rs` :217-234).
+      Confirmed socket denial, server-ID refusal, shared snapshot field
+      errors and typed tmux command failures use native's diagnostics
+      (`tmux/mod.rs` :157-195, :228-265, :454-507,
+      `tmux/evidence.rs` :71-155). At send time a failed endpoint status is
+      unavailable before input (`host/driver.rs` :293-324,
+      `adapters/delivery.rs` :561-577). Send-now reports a transport
+      failure as uncertain, even when preparation failed and the wake
+      settles unavailable (`adapters/send_now.rs` :52-66, `delivery.rs`
+      :89-95). The red-first fake-command and send result tests pin these
+      transitions.
+    - [ ] Divergence for the final gap review (Ben decides): direct Talk
+      keeps its claimed server PID, exact socket/pane, scoped discovery,
+      topology and process start proof, including compatible linked
+      panes, truncated or ambiguous discovery, incompatible display
+      fields, and changes during the re-probe. Native's pane presence
+      uses the ordinary snapshot without those extra proofs
+      (`target.rs` :95-113, `binding/observation.rs` :217-255,
+      `tmux/binding.rs` :279-299, `tmux/evidence.rs` :148-163).
+      A failed extra process read or an inconclusive discovery retains
+      Go's endpoint refusal. A binding without matching identity
+      evidence after reconciliation also remains refused. Built-in
+      resolution is unchanged.
     - 4 built-in sites that hold no cause (check by name, channel by
       name, two in talk_direct.go): `adapters/pty` answers every failed
       inspection with one `ErrTerminalUnverified`, where native says
