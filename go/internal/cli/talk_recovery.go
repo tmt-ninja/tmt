@@ -143,7 +143,7 @@ func (app application) resolveTalkRecipient(ctx context.Context, target string, 
 ) (*core.Binding, *output.Failure) {
 	// Resolution's own read (native target.rs current_snapshot): it never
 	// reuses a status read.
-	probe, err := app.talkBindingProbe(ctx, *binding)
+	probe, err := app.talkRecipientObservation(ctx, *binding)
 	if err != nil {
 		return nil, recipientEndpointFailure(ctx, binding.Server, err)
 	}
@@ -170,6 +170,25 @@ func (app application) resolveTalkRecipient(ctx context.Context, target string, 
 			" talk <identity> <message>` through its inbox; run the command again."
 	}
 	return nil, failure
+}
+
+// talkRecipientObservation is resolution's own read of a tmux recipient:
+// native current_snapshot, where a failed command or rows that cannot be
+// read are an error and the recipient is refused before anything is stored
+// (target.rs :147-153). The status reads before it keep the probe, as
+// native delivery::status does. Go only: when no tmux client can be built
+// the read proves nothing and returns no error, a state native does not
+// have (its host session always exists); talk then goes on with the
+// recorded binding and the send-time checks decide.
+func (app application) talkRecipientObservation(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+	if binding.Server.Host != "tmux" || app.live.listing != nil || app.tmux == nil {
+		return app.talkBindingProbe(ctx, binding)
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return core.EndpointProbe{}, nil
+	}
+	return client.ObserveBindings(ctx, binding.Server, []string{binding.PaneID})
 }
 
 // talkNotAgent is native talk_command/preparation.rs not_agent (:468-479):
