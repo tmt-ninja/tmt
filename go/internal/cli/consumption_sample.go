@@ -36,7 +36,7 @@ func (app application) runAllowance(ctx context.Context, provider string) int {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return 0
 	}

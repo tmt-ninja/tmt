@@ -95,7 +95,7 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 	if err != nil {
 		return SetupPlan{}, err
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return SetupPlan{}, err
 	}

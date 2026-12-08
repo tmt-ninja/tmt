@@ -180,7 +180,7 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force, private b
 // An explicit state override must not turn a native install or agent path into
 // an isolated skill anchor. This check resolves paths without reading settings.
 func guardPrivateGuidanceRoot(global string) error {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return err
 	}

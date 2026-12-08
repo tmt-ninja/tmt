@@ -176,7 +176,7 @@ func (app application) presentPostamble(inv invocation, status int, stderr io.Wr
 	if !hinted && !drift {
 		return
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return
 	}
@@ -310,7 +310,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runUsageSample(ctx, stdout)
 	}
 
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)

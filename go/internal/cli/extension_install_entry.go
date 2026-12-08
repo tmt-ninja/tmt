@@ -100,7 +100,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			return publish(stdout, stderr, failure, inv.json)
 		}
 		var err error
-		userHome, err = invoke.UserHomeDir()
+		userHome, err = processHome()
 		if err == nil {
 			err = install.EnsureSkillPublicationRoots(skillRoot.Dir, userHome)
 		}
@@ -263,7 +263,7 @@ func (app application) refreshExtensionSkills(prefix, product string, installed 
 		result.warning = failure
 		return result
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		result := newExtensionSkillPublication(installed.Skills)
 		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
@@ -377,7 +377,7 @@ func (r *extensionSkillPublication) human(w io.Writer) error {
 	}
 	// Native published_lines: every line is a success, paths below HOME
 	// read from ~, and a replaced folder names its backup.
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	for _, item := range r.published {
 		verb := "Kept current"
 		if item.Changed {
@@ -844,7 +844,7 @@ func (r localExtensionInstallReport) writeInstallation(w io.Writer) error {
 		}
 		if r.retained != nil {
 			// Native repair.rs :47-51: the path reads from ~ below HOME.
-			userHome, _ := invoke.UserHomeDir()
+			userHome, _ := processHome()
 			if _, err := fmt.Fprintf(w, "Kept damaged release at %s\n", clistyle.HomePath(*r.retained, userHome)); err != nil {
 				return err
 			}
