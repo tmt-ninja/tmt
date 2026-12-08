@@ -1256,31 +1256,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   box-shadow: none;
   font: var(--tmt-ui-host-field-size) / var(--tmt-ui-host-field-line-height) var(--tmt-ui-font-body);
 }
-.conversation-window-bar {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: var(--conversation-gap);
-  padding: var(--conversation-gap) var(--conversation-inset);
-  border-bottom: 1px solid var(--tmt-ui-surface-rule);
-}
-.conversation-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-.conversation-window .conversation-title {
-  margin: 0;
-  min-width: 0;
-  font: 600 var(--tmt-ui-host-field-size) / var(--tmt-ui-host-field-line-height)
-    var(--tmt-ui-font-body);
-}
-.conversation-caption {
-  color: var(--tmt-ui-color-secondary);
-  font: var(--tmt-ui-caption-size) / var(--tmt-ui-host-field-line-height) var(--tmt-ui-font-body);
-}
 .conversation-history {
   position: relative;
   display: flex;
@@ -1432,8 +1407,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .conversation-delivery:empty {
   display: none;
 }
-.thread-state,
-.thread-bar-actions {
+.thread-state {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1443,10 +1417,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.thread-bar-actions {
-  flex: none;
-  margin-left: auto;
 }
 .comment-main > header {
   display: flex;
@@ -1611,23 +1581,14 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   display: none;
 }
 .comment-thread {
-  background: var(--tmt-ui-surface-annotation-panel);
   border: 0;
   box-shadow: none;
 }
 .comment-thread [hidden] {
   display: none;
 }
-.comment-thread .conversation-window-bar {
-  border: 0;
-}
 .comment-thread .thread-state {
   min-height: 22px;
-}
-.comment-thread .conversation-title {
-  min-height: 0;
-  color: var(--tmt-ui-color-text);
-  font: 600 0.9375rem / 1.4 var(--tmt-ui-font-body);
 }
 
 .comment-thread .conversation-turn {
@@ -1893,7 +1854,6 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] {
   margin: 0;
   padding: 0;
-  background: transparent;
 }
 .comment-thread[data-layout='discussion'] .conversation-turn {
   width: 100%;
@@ -2017,11 +1977,8 @@ button.discussion-quote:focus-visible {
   background: var(--tmt-ui-surface-rule);
 }
 
-/* A selection's window at the top of Comments (#7026): a sans title with its close, the quoted
-   selection under an accent rule, and the field on the field surface with the radius. */
-.discussion-annotation .comment-thread .conversation-window-bar {
-  padding: 14px var(--conversation-inset);
-}
+/* A new thread's card at the top of Comments (#7026): the quoted selection under an accent rule,
+   and the field on the field surface with the radius. */
 .discussion-annotation .annotation-quote {
   display: -webkit-box;
   overflow: hidden;
@@ -2042,7 +1999,7 @@ button.discussion-quote:focus-visible {
 .comment-thread[data-layout='discussion'] .conversation-composer {
   padding-inline: 0;
 }
-.comments-panel[data-view='discussion'] .conversation-main .comment-byline time {
+.comment-thread[data-layout='discussion'] .conversation-main .comment-byline time {
   margin-inline-start: auto;
 }
 .comments-empty,
@@ -2266,14 +2223,6 @@ p.question-history,
 
 /* Chat reuses conversation ownership. A turn is the website's: the avatar, the name and the time at
    the end, then the text in a bubble under the name, the same look for every author. */
-.chat-panel .conversation-heading {
-  flex-wrap: nowrap;
-  gap: 8px;
-}
-.chat-panel .conversation-caption {
-  font-size: 11px;
-  white-space: nowrap;
-}
 .chat-panel .conversation-message-content {
   min-height: 100%;
 }

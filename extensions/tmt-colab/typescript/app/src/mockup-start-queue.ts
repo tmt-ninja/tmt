@@ -118,6 +118,54 @@ function scrollSettled(): (resume: () => void) => boolean {
   };
 }
 
+/** What the queue needs of a nearness observer; `IntersectionObserver` is one. */
+type NearObserver = Pick<IntersectionObserver, 'observe' | 'unobserve' | 'disconnect'>;
+
+/**
+ * One nearness observer per scroller, made when its first node is watched and dropped with its
+ * last. An observer holds its root, so one kept after its nodes are gone would hold a removed
+ * scroller and everything under it.
+ */
+export function watchPerScroller(
+  changed: (node: Element, near: boolean) => void,
+  observerFor: (root: Element | null, report: IntersectionObserverCallback) => NearObserver,
+  rootOf: (node: Element) => Element | null = scrollerOf,
+) {
+  const observers = new Map<Element | null, { observer: NearObserver; nodes: number }>();
+  const roots = new Map<Element, Element | null>();
+  const report: IntersectionObserverCallback = (entries) => {
+    for (const entry of entries) changed(entry.target, entry.isIntersecting);
+  };
+  const unwatch = (node: Element) => {
+    if (!roots.has(node)) return;
+    const root = roots.get(node)!;
+    roots.delete(node);
+    const entry = observers.get(root);
+    if (!entry) return;
+    entry.observer.unobserve(node);
+    entry.nodes -= 1;
+    if (entry.nodes > 0) return;
+    entry.observer.disconnect();
+    observers.delete(root);
+  };
+  return {
+    watch(node: Element) {
+      // A node watched again may have moved under another scroller.
+      unwatch(node);
+      const root = rootOf(node);
+      let entry = observers.get(root);
+      if (!entry) {
+        entry = { observer: observerFor(root, report), nodes: 0 };
+        observers.set(root, entry);
+      }
+      entry.nodes += 1;
+      roots.set(node, root);
+      entry.observer.observe(node);
+    },
+    unwatch,
+  };
+}
+
 /**
  * The page's queue: within 600px of what its scroller shows, two at a time, one at phone width,
  * once scrolling has stopped.
@@ -129,27 +177,10 @@ export const mockupStarts: StartQueue = createStartQueue(
     if (typeof IntersectionObserver !== 'function')
       // Without an observer (an old engine), every stage counts as near.
       return { watch: (node) => changed(node, true), unwatch: () => {} };
-    const observers = new Map<Element | null, IntersectionObserver>();
-    const watched = new Map<Element, IntersectionObserver>();
-    const report = (entries: IntersectionObserverEntry[]) => {
-      for (const entry of entries) changed(entry.target, entry.isIntersecting);
-    };
-    return {
-      watch(node) {
-        const root = scrollerOf(node);
-        let observer = observers.get(root);
-        if (!observer) {
-          observer = new IntersectionObserver(report, { root, rootMargin: '600px 0px' });
-          observers.set(root, observer);
-        }
-        watched.set(node, observer);
-        observer.observe(node);
-      },
-      unwatch(node) {
-        watched.get(node)?.unobserve(node);
-        watched.delete(node);
-      },
-    };
+    return watchPerScroller(
+      changed,
+      (root, report) => new IntersectionObserver(report, { root, rootMargin: '600px 0px' }),
+    );
   },
   () => (globalThis.matchMedia?.('(max-width: 600px)').matches ? 1 : 2),
   scrollSettled(),

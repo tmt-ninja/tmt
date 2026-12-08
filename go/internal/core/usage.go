@@ -59,6 +59,18 @@ type RuntimeUsageTarget struct {
 	Family  *UsageFamilySnapshot // present for a live Codex target
 }
 
+// PromptUsageSample is the reading a launched session's prompt hook took
+// before its commit, carried into the prompt's own write (native
+// provider_hook_command.rs commit_main_event_turn_with :2836-2884). It is
+// RuntimeUsageObservation's payload: a nil Reading records a sampled
+// no-counter gap, a nil NextState preserves the remembered state.
+type PromptUsageSample struct {
+	NextState    *ResumeDriverState
+	Reading      *ConsumptionReading
+	Locator      *string
+	ObservedAtMs uint64
+}
+
 // RuntimeUsageObservation is an admitted sample. A nil Reading records a
 // sampled no-counter gap. A nil NextState preserves the remembered state.
 type RuntimeUsageObservation struct {

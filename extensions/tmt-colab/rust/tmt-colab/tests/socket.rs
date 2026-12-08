@@ -7603,6 +7603,7 @@ fn describe_keeps_navigation_without_unknown_counts_and_during_busy_catalog() {
         body.get("needsYou").is_none(),
         "unknown must never become zero"
     );
+    assert_eq!(body["menu"][0]["path"], "/work/list");
     assert_eq!(body["menu"][0]["count"]["value"], 1);
     assert!(
         body.get("home").is_none(),
@@ -7624,7 +7625,8 @@ fn describe_keeps_navigation_without_unknown_counts_and_during_busy_catalog() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let body: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(body["rail"]["label"], "Colab");
-    assert_eq!(body["menu"][0]["path"], "/");
+    assert_eq!(body["menu"][0]["path"], "/work/list");
+    assert_eq!(body["menu"][0]["label"], "All pages");
     assert_eq!(body["entry"], "/assets/colab-module.js");
     assert!(
         body["menu"][0].get("count").is_none(),

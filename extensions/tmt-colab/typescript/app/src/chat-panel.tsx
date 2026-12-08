@@ -290,10 +290,7 @@ export function ChatPanel({
         className="chat-panel"
         data-testid="chat-panel"
         aria-label="Page chat"
-        title="Chat"
-        hideHeader
         historyLabel="Chat"
-        actions={null}
         messageIds={messageIds}
         ownWriter={discussion?.deviceId}
         earlier={unmounted ? () => setMounted((count) => count + CHAT_TURN_BATCH) : undefined}

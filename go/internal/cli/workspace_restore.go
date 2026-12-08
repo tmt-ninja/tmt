@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -97,9 +99,40 @@ type workspaceRestoreReport struct {
 	Status     string  `json:"status"`
 	Report     *string `json:"report"`
 	workspace.LayoutRestoreResult
+	// printed is the document settle wrote, as it is printed.
+	printed *restoreDocument
 }
 
-func (r workspaceRestoreReport) JSON() any                  { return r }
+// restoreDocument is native's restore document in its written order
+// (workspace_restore_command.rs:572-584). A member that native removes is a
+// nil pointer or an empty report here.
+type restoreDocument struct {
+	Version    uint8                            `json:"version"`
+	Socket     string                           `json:"socket"`
+	Name       *string                          `json:"name"`
+	Generation *string                          `json:"generation"`
+	Digest     string                           `json:"digest"`
+	LayoutOnly bool                             `json:"layoutOnly"`
+	Status     string                           `json:"status"`
+	Sessions   []workspace.RestoreSessionResult `json:"sessions"`
+	Windows    *[]workspace.RestoreCoordinate   `json:"windows,omitempty"`
+	Panes      *[]workspace.RestoreCoordinate   `json:"panes,omitempty"`
+	Fallbacks  []workspace.RestoreFallback      `json:"fallbacks"`
+	Failures   []string                         `json:"failures"`
+	Revival    *[]workspace.RestoreOmission     `json:"revival,omitempty"`
+	Truncated  bool                             `json:"truncated,omitempty"`
+	Report     json.RawMessage                  `json:"report,omitempty"`
+}
+
+// maxRestoreReportBytes is native MAX_REPORT_BYTES.
+const maxRestoreReportBytes = 1024 * 1024
+
+func (r workspaceRestoreReport) JSON() any {
+	if r.printed != nil {
+		return r.printed
+	}
+	return r
+}
 func (r workspaceRestoreReport) HumanStream() output.Stream { return output.Stdout }
 func (r workspaceRestoreReport) ExitStatus() int {
 	if r.Status == "partial" {
@@ -192,10 +225,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)
-		if path, writeErr := workspace.WriteRestoreReport(root, map[string]any{
-			"version": 1, "status": "failed",
-			"error": map[string]string{"code": failure.Code, "message": failure.Message},
-		}); writeErr == nil {
+		if path, writeErr := workspace.WriteRestoreReport(root, failedRestoreDocument(failure)); writeErr == nil {
 			failure.Message = strings.TrimRight(failure.Message, ".") + ". Full report: " + path
 		}
 		return failure
@@ -213,8 +243,67 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if result.Partial() {
 		report.Status = "partial"
 	}
-	if path, err := workspace.WriteRestoreReport(root, report); err == nil {
-		report.Report = &path
-	}
+	report.settle(func(document any) (string, error) { return workspace.WriteRestoreReport(root, document) })
 	return report
+}
+
+// failedRestoreDocument is the report file of a restore that failed at the
+// host, in native's member order (workspace_restore_command.rs:558-559).
+func failedRestoreDocument(failure *output.Failure) any {
+	type failed struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	return struct {
+		Version int    `json:"version"`
+		Status  string `json:"status"`
+		Error   failed `json:"error"`
+	}{1, "failed", failed{failure.Code, failure.Message}}
+}
+
+// restoreJSON writes a value as the command prints JSON: `<`, `>` and `&`
+// stay themselves, as in native's documents.
+func restoreJSON(value any) ([]byte, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// settle writes the report file and fixes what is printed, as native does
+// (workspace_restore_command.rs:572-584 and write_report :30-48). The file is
+// the document before `report` is assigned, with `revival` always present. A
+// document over the limit loses windows, panes and revival and gains
+// `truncated`, in the file and in print. What is printed then ends with
+// `report` (null when the file could not be written) and loses `revival`
+// only when a layout-only restore revived nothing.
+func (r *workspaceRestoreReport) settle(write func(document any) (string, error)) {
+	revival := r.Revival
+	if revival == nil {
+		revival = []workspace.RestoreOmission{}
+	}
+	document := &restoreDocument{Version: r.Version, Socket: r.Socket, Name: r.Name, Generation: r.Generation,
+		Digest: r.Digest, LayoutOnly: r.LayoutOnly, Status: r.Status, Sessions: r.Sessions, Windows: &r.Windows,
+		Panes: &r.Panes, Fallbacks: r.Fallbacks, Failures: r.Failures, Revival: &revival}
+	data, err := restoreJSON(document)
+	if err == nil && len(data) > maxRestoreReportBytes {
+		document.Windows, document.Panes, document.Revival, document.Truncated = nil, nil, nil, true
+		data, err = restoreJSON(document)
+	}
+	document.Report = json.RawMessage("null")
+	if err == nil {
+		if path, writeErr := write(json.RawMessage(data)); writeErr == nil {
+			r.Report = &path
+			if quoted, quoteErr := restoreJSON(path); quoteErr == nil {
+				document.Report = quoted
+			}
+		}
+	}
+	if r.LayoutOnly && len(revival) == 0 {
+		document.Revival = nil
+	}
+	r.printed = document
 }

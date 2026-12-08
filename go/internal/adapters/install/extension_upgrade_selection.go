@@ -191,7 +191,7 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 			// pointer as advisory after download, before strict verification.
 			version, _ := parseExtensionVersion(evidence.Version)
 			if selection.Exact == "" && selection.Pin == ExtensionPinPreserve && string(selection.Channel) == receipt.channel &&
-				version.compareMinimum(receipt.version) < 0 {
+				version.Precedence(receipt.version) < 0 {
 				return true, nil
 			}
 			_, err := compareExtensionUpgradeVersion(receipt, evidence.Version)

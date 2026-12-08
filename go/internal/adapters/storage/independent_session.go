@@ -49,10 +49,13 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	selected := current.Selected
 	keepsProcess := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil &&
 		*state.Runtime == *next.Runtime && state.ProviderSessionID != nil
-	matchesOld := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
-		selected != nil && selected.Driver == event.Driver && selected.Mode == event.Mode &&
-		selected.ProviderSession == *state.ProviderSessionID
-	if event.Mode == core.ResumeRuntimeShared && transition != core.LaunchTransitionCompacted {
+	matchesOldKey := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
+		selected != nil && selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	matchesOld := matchesOldKey && selected.Mode == event.Mode
+	// Shared attribution supplies the new Codex mode. Native keys the
+	// proposal on the thread and incarnation, independent of the saved mode.
+	sharedCodex := event.Driver == core.DriverCodex && event.Mode == core.ResumeRuntimeShared
+	if sharedCodex && transition != core.LaunchTransitionCompacted {
 		if transition != core.LaunchTransitionStarted && transition != core.LaunchTransitionCleared &&
 			transition != core.LaunchTransitionResumed && transition != core.LaunchTransitionForked ||
 			state.LaunchOwner != nil || state.PlainProgram != nil ||
@@ -61,22 +64,23 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 			return false, nil
 		}
 		if *state.Runtime == *next.Runtime {
-			// Native drivers/codex.rs:199–242 starts on the same key,
-			// but never revives an Ended runtime.
-			if selected.Mode != core.ResumeRuntimeShared || state.RuntimeState == "ended" {
+			// Native drivers/codex.rs:199–242 never revives an Ended runtime.
+			if state.RuntimeState == "ended" {
 				return false, nil
 			}
-		} else if selected.Mode != core.ResumeRuntimeEmbedded || transition == core.LaunchTransitionCleared {
-			// The caller must prove Gone before an embedded key can move.
-			// Clear requires the same incarnation (binding/session.rs:476–499).
+		} else if transition == core.LaunchTransitionCleared {
+			// The caller proves Gone before moving. Clear requires the
+			// same incarnation (binding/session.rs:476–499).
 			return false, nil
 		}
 	}
 	// A compacted start changes only the transition on an exact live key.
-	if transition == core.LaunchTransitionCompacted &&
-		(expected.Server.Host != "tmux" || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
-			state.RuntimeState != "running" || !matchesOld || selected.ProviderSession != event.ProviderSession) {
-		return false, nil
+	if transition == core.LaunchTransitionCompacted {
+		matchesCompaction := matchesOldKey && (sharedCodex || selected.Mode == event.Mode)
+		if !independentHookHost(&expected) || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
+			state.RuntimeState != "running" || !matchesCompaction || selected.ProviderSession != event.ProviderSession {
+			return false, nil
+		}
 	}
 
 	var previous *core.ResumeDriverState

@@ -1,10 +1,8 @@
 package release
 
 import (
-	"cmp"
 	"errors"
 	"math"
-	"strings"
 )
 
 var (
@@ -24,8 +22,8 @@ type NativeInstalledVersion struct {
 }
 
 func (s NativeInstalledVersion) Validate() error {
-	version, err := parseNativeUpgradeVersion(s.Version)
-	if err != nil || version.channel() != s.Channel || (s.PinnedVersion != "" && s.PinnedVersion != s.Version) {
+	version, ok := parseSemanticVersion(s.Version)
+	if !ok || !s.Channel.Accepts(version) || (s.PinnedVersion != "" && s.PinnedVersion != s.Version) {
 		return errNativeInstalledVersion
 	}
 	return nil
@@ -57,7 +55,9 @@ func SelectNativeUpgrade(current NativeInstalledVersion, channel NativeChannel, 
 		selected.SkippedPinned = true
 	}
 	if exact != "" {
-		if _, err := parseNativeUpgradeVersion(exact); err != nil {
+		// Native parses any SemVer here; the index's canonical grammar is
+		// discovery's check (release.rs selected_record :216).
+		if _, ok := parseSemanticVersion(exact); !ok {
 			return NativeUpgradeSelection{}, errNativeUpgradeSelection
 		}
 		if _, err := selected.Plan(current, exact); err != nil {
@@ -76,12 +76,12 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	if s.SkippedPinned {
 		return current, nil
 	}
-	previous, _ := parseNativeUpgradeVersion(current.Version)
-	next, err := parseNativeUpgradeVersion(candidate)
-	if err != nil {
-		return NativeInstalledVersion{}, err
+	previous, _ := parseSemanticVersion(current.Version)
+	next, ok := parseSemanticVersion(candidate)
+	if !ok {
+		return NativeInstalledVersion{}, invalidNativeVersion
 	}
-	if next.channel() != s.Channel {
+	if !s.Channel.Accepts(next) {
 		return NativeInstalledVersion{}, errNativeWrongChannel
 	}
 	pin := current.PinnedVersion
@@ -96,7 +96,7 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	case pin != "" && pin != candidate:
 		return NativeInstalledVersion{}, errNativePinned
 	}
-	switch previous.compare(next) {
+	switch previous.Precedence(next) {
 	case 1:
 		if s.Channel == current.Channel && s.Exact == "" && !s.unpin {
 			return current, nil
@@ -110,36 +110,9 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	return NativeInstalledVersion{Version: candidate, Channel: s.Channel, PinnedVersion: pin}, nil
 }
 
-func parseNativeUpgradeVersion(value string) (nativeVersion, error) {
-	base, metadata, found := strings.Cut(value, "+")
-	if found {
-		for identifier := range strings.SplitSeq(metadata, ".") {
-			if identifier == "" || strings.ContainsFunc(identifier, func(r rune) bool {
-				return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
-			}) {
-				return nativeVersion{}, errNativeUpgradeSelection
-			}
-		}
-	}
-	return parseNativeVersion(base)
-}
-
-func (v nativeVersion) compare(other nativeVersion) int {
-	for i, part := range v.components {
-		if result := cmp.Compare(part, other.components[i]); result != 0 {
-			return result
-		}
-	}
-	switch {
-	case v.alpha == nil && other.alpha == nil:
-		return 0
-	case v.alpha == nil:
-		return 1
-	case other.alpha == nil:
-		return -1
-	default:
-		return cmp.Compare(*v.alpha, *other.alpha)
-	}
+func parseSemanticVersion(value string) (SemanticVersion, bool) {
+	version, err := ParseSemanticVersion(value)
+	return version, err == nil
 }
 
 // NativeDatabaseSchema carries a database domain and its observed version.

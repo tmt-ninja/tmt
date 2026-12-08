@@ -701,6 +701,12 @@ func TestIndependentCompactionAndTurnoverModelMatchNative(t *testing.T) {
 	}
 }
 
+func TestExternalIndependentCompactionAndRememberedRefusalMatchNative(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "external-compact-bind") })
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
@@ -751,6 +757,10 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	extension := make(map[string][]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
+			if stopMode == "external-compact-bind" {
+				contexts[rt.name] = checkExternalIndependentHooks(t, ctx, fake, rt.binary, provider)
+				return
+			}
 			note := func(line string) { extension[rt.name] = append(extension[rt.name], line) }
 			t.Cleanup(func() {
 				if t.Failed() {
@@ -1732,4 +1742,225 @@ func paneProcesses(ctx context.Context, tty string) string {
 		return err.Error()
 	}
 	return string(result.Stdout)
+}
+
+// The private tmux pane is only a process container. The callback sees one
+// approved external locator and no tmux locator, and all binding I/O for that
+// pane goes through the fake driver's caller, snapshot and marker operations.
+func checkExternalIndependentHooks(t *testing.T, ctx context.Context, fake, launcher, provider string) string {
+	t.Helper()
+	const (
+		blocked = "11111111-1111-4111-8111-111111111111"
+		session = "22222222-2222-4222-8222-222222222222"
+		paneID  = "herdr-1"
+	)
+	world := t.TempDir()
+	nativeRoot, isolatedRoot := filepath.Join(world, "native"), filepath.Join(world, "go")
+	dataRoot := isolatedRoot
+	if flavor.NativeCompatible {
+		dataRoot = nativeRoot
+	}
+	root := storagetest.Seed(t, dataRoot)
+	server := tmuxtest.Start(t)
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(),
+		"HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		"TMT_HOME="+nativeRoot, "TMT_GO_HOME="+isolatedRoot,
+		"PATH="+world+":"+clitest.ToolPath, "TMT_HOOK_CALLER_DIR="+world, "TMT_EXECUTABLE="+launcher))
+	if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: launcher, Env: env, Dir: world,
+			Args: args, Timeout: 5 * time.Second, MaxOut: 8192})
+		if err != nil || result.ExitCode != 0 || result.Truncated {
+			t.Fatalf("private fixture %v: %+v (%v)", args, result, err)
+		}
+	}
+	file := func(name, text string) {
+		t.Helper()
+		publishFixtureFile(t, filepath.Join(world, name), []byte(text))
+	}
+	read := func(name string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return string(data)
+	}
+
+	ownerOptions := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+	nameOwner(t, ctx, server, ownerOptions, launcher, filepath.Join(world, "owner-named"))
+	run("identity", "create", "External Reader")
+	run("config", "set", "notes.compactionReminder", "true", "--global", "--json")
+
+	driver := filepath.Join(world, "tmt-driver-herdr")
+	if err := os.WriteFile(driver, []byte(herdrFixtureDriver), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`)
+	file("marker", "null")
+	run("driver", "install", driver, "--yes")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "external-hooks", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Env: env, Args: []string{"-c", `
+unset TMUX TMUX_PANE
+[ "${TMUX+x}${TMUX_PANE+x}" = "" ] || exit 91
+export FIXTURE_HERDR_PANE=herdr-1
+"$1"
+printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
+IFS= read -r keep
+`, "fixture", fake, filepath.Join(world, "caller-exit")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		file("stop", "")
+		waitPrivateLaunchSettled(t, filepath.Join(world, "caller-exit"), root)
+	})
+	providerPID, err := strconv.Atoi(read("ready"))
+	if err != nil || providerPID <= 1 {
+		t.Fatalf("external provider PID = %d (%v)", providerPID, err)
+	}
+	shellPID, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pane_pid}")))
+	if err != nil || shellPID <= 1 || shellPID == providerPID {
+		t.Fatalf("external shell PID = %d (%v), provider = %d", shellPID, err, providerPID)
+	}
+	socket := filepath.Join(world, "herdr.sock")
+	file("caller", fmt.Sprintf(`{"ok":{"pane":{"id":%q,"socket":%q,"shellPid":%d}}}`, paneID, socket, shellPID))
+	file("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"fixture"}}}`, socket, os.Getpid()))
+	file("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":%q,"panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, paneID, shellPID))
+	serverProcess, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
+	if err != nil || serverProcess.State != runtime.Alive || !serverProcess.Incarnation.Valid() {
+		t.Fatalf("private driver server process = %+v (%v)", serverProcess, err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.HostServerID(ctx, storage.HostServerIncarnation{
+		Host: "herdr", SocketPath: socket, ServerPID: uint64(os.Getpid()), ServerStartTime: serverProcess.Incarnation.Start,
+	}, hookNowMs())
+	if closeErr := store.Close(); err != nil || closeErr != nil {
+		t.Fatalf("record approved external server: %v (%v)", err, closeErr)
+	}
+
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: "mode=rw&_pragma=busy_timeout%285000%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	value := func(query string, args ...any) string {
+		t.Helper()
+		var got string
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boundID := value("SELECT id FROM identities WHERE name='Owner'")
+	readerID := value("SELECT id FROM identities WHERE name='External Reader'")
+	ownerPane := value("SELECT pane_id FROM bindings WHERE identity_id=?", boundID)
+	ownerMarker := func() string {
+		return server.Run("show-options", "-p", "-v", "-t", ownerPane, tmux.AgentOption)
+	}
+	mode := "default"
+	if provider == "codex" {
+		mode = "embedded"
+	}
+	for _, entry := range []struct{ identity, thread string }{{boundID, blocked}, {readerID, session}} {
+		write(`INSERT INTO identity_session_preferences
+			(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+			VALUES(?,?,?,?,?)`, entry.identity, provider, provider, mode, entry.thread)
+	}
+	rows := func() string {
+		return value(`SELECT json_array(
+			json((SELECT json_group_array(json_array(id, identity_id, transport, pane_id, server_id, socket_path,
+				pane_pid, pane_incarnation, runtime_state, last_transition, runtime_pid, runtime_start_identity,
+				observed_provider_session_id, launch_owner_pid, launch_owner_start_identity, plain_program, runtime_start_refusal))
+				FROM bindings)),
+			json((SELECT json_group_array(json_array(identity_id, preferred_harness, remembered_harness, runtime_mode,
+				provider_session_id, channel, driver_state_version, driver_state, stale_at_ms, resume_pending_at_ms))
+				FROM identity_session_preferences)))`)
+	}
+	send := func(index int, source, thread string) string {
+		t.Helper()
+		event := fmt.Sprintf("event-%d", index)
+		file(event, fmt.Sprintf(`{"hook_event_name":"SessionStart","source":%q,"session_id":%q}`, source, thread))
+		read(event + ".done")
+		if stderr := read(event + ".err"); stderr != "" {
+			t.Fatalf("external %s %s diagnostic = %q, driver calls = %q", event, source, stderr, read("calls"))
+		}
+		return read(event + ".out")
+	}
+	driverMutated := func(before string) bool {
+		after := read("calls")
+		if !strings.HasPrefix(after, before) {
+			t.Fatalf("external driver trace was replaced: before %q, after %q", before, after)
+		}
+		for _, op := range strings.Fields(after[len(before):]) {
+			if op == "publish" || op == "clear" {
+				return true
+			}
+		}
+		return false
+	}
+	before, originalMarker := rows(), ownerMarker()
+	if !strings.Contains(originalMarker, boundID) {
+		t.Fatalf("incumbent marker does not name the blocked identity: %q", originalMarker)
+	}
+	refusal := send(1, "startup", blocked)
+	if refusal != unboundHookContext() || rows() != before || read("marker") != "null" ||
+		ownerMarker() != originalMarker || driverMutated("") {
+		t.Fatalf("active remembered identity refusal = %q; before %s, after %s", refusal, before, rows())
+	}
+	started := send(2, "startup", session)
+	id := core.IdentityID(readerID)
+	key := independentContextRow(t, ctx, root.Database, id, paneID)
+	if !strings.Contains(started, readerID) || key.runtime != providerPID || key.start == "" ||
+		key.observed != session || key.remembered != session || key.driver != provider || key.mode != mode ||
+		key.owner != 0 || key.state != "running" || key.transition != "started" ||
+		!strings.Contains(read("marker"), readerID) || ownerMarker() != originalMarker {
+		t.Fatalf("eligible external remembered start = %q, binding = %+v", started, key)
+	}
+
+	// Keep real runtime coordinates but fix the activity and counter clocks.
+	// Compact must preserve both, clear the old usage and keep the model.
+	kept := fmt.Sprintf(`{"model":"fixture-model","activity":{"session":%q,"pid":%d,"start":%q,"state":"working","turn":"fixture-turn","sinceMs":1,"lastActivityMs":2},"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":2,"complete":true,"gap":false}}}`, session, key.runtime, key.start)
+	prior := strings.TrimSuffix(kept, "}") + `,"usage":{"tokens":1,"observedAtMs":2},"observed":{"model":"fixture-model","observedAtMs":1}}`
+	write("UPDATE identity_session_preferences SET driver_state_version=5, driver_state=? WHERE identity_id=?", prior, id)
+	marker, driverCalls := read("marker"), read("calls")
+	badge := func() string { return server.Run("show-options", "-pqv", "-t", pane.PaneID, tmux.BadgeOption) }
+	previousBadge := badge()
+	compacted := send(3, "compact", session)
+	key.transition = "compacted"
+	after := independentContextRow(t, ctx, root.Database, id, paneID)
+	document := value("SELECT driver_state FROM identity_session_preferences WHERE identity_id=?", id)
+	version := value("SELECT CAST(driver_state_version AS TEXT) FROM identity_session_preferences WHERE identity_id=?", id)
+	var gotState, wantState any
+	if json.Unmarshal([]byte(document), &gotState) != nil || json.Unmarshal([]byte(kept), &wantState) != nil ||
+		!reflect.DeepEqual(gotState, wantState) || version != "4" || after != key ||
+		!strings.Contains(compacted, readerID) || !strings.Contains(compacted, "Context was compacted.") ||
+		read("marker") != marker || ownerMarker() != originalMarker ||
+		badge() != previousBadge || driverMutated(driverCalls) {
+		t.Fatalf("external Compact = %q, binding = %+v, driver state = %s v%s", compacted, after, document, version)
+	}
+	normalize := strings.NewReplacer(readerID, "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
+	return refusal + "\n" + normalize.Replace(started) + "\n" + normalize.Replace(compacted)
 }

@@ -515,12 +515,15 @@ for (const width of [1440, 390]) {
           .evaluateAll((nodes) =>
             nodes.map((control) => {
               const composer = control.closest('.annotation-compose')!;
-              const chat = composer.hasAttribute('data-chat');
+              // Chat's field and a thread's are the shared chat composer, whose frame holds Send; a
+              // new thread's card draws its own box.
+              const shared = composer.querySelector('.tmt-chat-composer') !== null;
               const label = composer.querySelector('.tmt-ui-field-label')!;
-              // Chat's field is the shared chat composer, whose frame holds Send (#7026).
-              const frame = chat ? composer.querySelector('.tmt-chat-composer-field')! : control;
+              const frame = shared ? composer.querySelector('.tmt-chat-composer-field')! : control;
               const send = composer.querySelector(
-                chat ? '.tmt-chat-composer-send' : '.message-toolbar-end [data-variant="primary"]',
+                shared
+                  ? '.tmt-chat-composer-send'
+                  : '.message-toolbar-end [data-variant="primary"]',
               )!;
               const style = getComputedStyle(frame);
               const fieldBox = control.getBoundingClientRect(),
@@ -530,15 +533,14 @@ for (const width of [1440, 390]) {
                 labelWidth: label.getBoundingClientRect().width,
                 clearance: sendBox.top - fieldBox.bottom,
                 inset: frameBox.right - sendBox.right,
-                // The annotation composer's Send sits 6px in from its box; Chat's sits on the
-                // frame's padding inside its edge.
-                expectedInset: chat
+                // The card's Comment sits 6px in from its box; the shared composer's Send sits on
+                // the frame's padding inside its edge.
+                expectedInset: shared
                   ? parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
                   : 6,
-                padding: parseFloat(getComputedStyle(send).paddingLeft),
                 // A new thread's card sends with the text action Comment (m3, #7089).
                 card: send.textContent?.trim() === 'Comment',
-                chat,
+                shared,
               };
             }),
           );
@@ -548,9 +550,8 @@ for (const width of [1440, 390]) {
           // Send sits under the text, at least 4px below it, and in from the box's edge.
           expect(field.clearance).toBeGreaterThanOrEqual(4);
           expect(Math.abs(field.inset - field.expectedInset)).toBeLessThan(1);
-          // The annotation composer's round icon Send has no padding; Chat's is the shared chat
-          // composer's own (#7026).
-          if (!field.chat && !field.card) expect(field.padding).toBe(0);
+          // Every composer is one of the two: the card before its first send, the shared one after.
+          expect(field.card).toBe(!field.shared);
         }
         const state = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLButtonElement>('.tmt-ui-action')].map((button) => {

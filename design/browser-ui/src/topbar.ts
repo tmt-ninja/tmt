@@ -59,6 +59,21 @@ export interface ShellTopBar {
   setPillAgent?(agent?: ShellPillAgent): void;
 }
 
+const NOTICES = 'tmt-ui-shell-notices';
+/**
+ * A notices row for the module showing in `bar`: the bar's last line, under its header, for what
+ * the module says above its page (an updated build, a refused pin). The bar's height includes it,
+ * so a notice moves the page down; empty, the row has no box (shell.css). The row is one of the
+ * module's bar nodes: the shell keeps it when it redraws the header, the host holds it aside with
+ * a suspended module's nodes, and whoever asked for it removes it.
+ */
+export function shellNoticeRow(bar: HTMLElement): HTMLElement {
+  const row = bar.ownerDocument.createElement('div');
+  row.className = NOTICES;
+  bar.append(row);
+  return row;
+}
+
 /** Internal renderer shared by native and React shells. */
 export function createShellTopBar(
   root: HTMLElement,
@@ -302,7 +317,8 @@ export function createShellTopBar(
     };
     document.addEventListener('keydown', shortcut);
     root.dataset.topbar = '';
-    bar.replaceChildren(header);
+    // A module's notices row stays through the redraw, after the header.
+    bar.replaceChildren(header, ...bar.querySelectorAll(`:scope > .${NOTICES}`));
     return {
       slot: {
         title,

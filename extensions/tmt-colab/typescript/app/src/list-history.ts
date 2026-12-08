@@ -3,11 +3,10 @@ import type { RouterHistory } from '@tanstack/react-router';
 /** The state key under which a history entry keeps the list's own search. */
 const KEY = 'tmtColabList';
 const MAX_SEARCH = 2048;
-export const WORK_HOME_PATH = '/work';
+export const WORK_HOME_PATH = '/';
 export const WORK_LIST_PATH = '/work/list';
-export type WorkTab = 'home' | 'list';
 
-/** Whether a router path is the page list, with or without its search. `/` is Home (#7113). */
+/** Whether a router path is the page list, with or without its search. `/` is Work. */
 export function isListPath(path: string): boolean {
   return path.split('?', 1)[0] === WORK_LIST_PATH;
 }
@@ -30,7 +29,7 @@ export function storedListSearch(state: unknown): string {
 }
 
 /**
- * A mounted address names the list as `/colab/` and no more, so its tab and filters have no place
+ * The public address names the list as `/colab/?work=list` and no more, so its tab and filters have no place
  * in it. Each entry keeps them in its own state instead: Back, Forward and a reload return to the
  * list as it was left, and a fresh visit to the bare list still opens the default tab.
  */

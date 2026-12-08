@@ -5,6 +5,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"path/filepath"
@@ -39,6 +40,18 @@ func decodeHookDocument(data []byte) (hookDocument, error) {
 	return doc, nil
 }
 
+// The two reasons native's Codex launch takes from setup, word for word:
+// drivers/codex/digest.rs compose (:52, :56) passes setup::owned_event's
+// PlanError through with its own Display (setup/mod.rs :112-121). Every
+// other refusal there is ErrHookSources, native's unavailable() (:17-19).
+var (
+	errInvalidHookSettings = errors.New("Provider settings must be valid JSON with unambiguous hook objects and arrays.")
+	errEditedHook          = errors.New("A TMT hook was edited or duplicated; preserve it and resolve the conflict before setup.")
+)
+
+// ownedHookCount is native setup/document.rs owned_event (:132-154) on one
+// hook source: what cannot be read is invalid settings, a hook that is not
+// the shipped shape or appears twice is an edited hook.
 func ownedHookCount(doc hookDocument, event string) (int, error) {
 	raw, present := doc["hooks"]
 	if !present {
@@ -46,7 +59,7 @@ func ownedHookCount(doc hookDocument, event string) (int, error) {
 	}
 	events, err := decodeHookDocument(raw)
 	if err != nil {
-		return 0, err
+		return 0, errInvalidHookSettings
 	}
 	raw, present = events[event]
 	if !present {
@@ -54,33 +67,43 @@ func ownedHookCount(doc hookDocument, event string) (int, error) {
 	}
 	var groups []json.RawMessage
 	if json.Unmarshal(raw, &groups) != nil || groups == nil {
-		return 0, ErrHookSources
+		return 0, errInvalidHookSettings
 	}
 	count := 0
 	for _, group := range groups {
 		entry, err := decodeHookDocument(group)
 		if err != nil {
-			return 0, err
+			return 0, errInvalidHookSettings
 		}
 		var handlers []json.RawMessage
 		if json.Unmarshal(entry["hooks"], &handlers) != nil || handlers == nil {
-			return 0, ErrHookSources
+			return 0, errInvalidHookSettings
 		}
+		// Native owned (:171-190) reads every handler of the entry before
+		// it judges a candidate, so what cannot be read comes first.
+		type candidate struct {
+			fields  hookDocument
+			command string
+		}
+		var candidates []candidate
 		for _, handler := range handlers {
 			fields, err := decodeHookDocument(handler)
 			if err != nil {
-				return 0, err
+				return 0, errInvalidHookSettings
 			}
 			if _, present := fields["command"]; !present {
 				continue
 			}
 			var command string
 			if bytes.Equal(fields["command"], []byte("null")) || json.Unmarshal(fields["command"], &command) != nil {
-				return 0, ErrHookSources
+				return 0, errInvalidHookSettings
 			}
-			if !strings.Contains(command, "__hook codex") {
-				continue
+			if strings.Contains(command, "__hook codex") {
+				candidates = append(candidates, candidate{fields, command})
 			}
+		}
+		for _, found := range candidates {
+			fields, command := found.fields, found.command
 			quoted, suffix := strings.CutSuffix(command, " __hook codex")
 			inner, prefix := strings.CutPrefix(quoted, "'")
 			inner, trailing := strings.CutSuffix(inner, "'")
@@ -91,13 +114,13 @@ func ownedHookCount(doc hookDocument, event string) (int, error) {
 				len(entry) != 1 || len(handlers) != 1 || len(fields) != 3 ||
 				json.Unmarshal(fields["type"], &kind) != nil || kind != "command" ||
 				json.Unmarshal(fields["timeout"], &timeout) != nil || timeout != 3 {
-				return 0, ErrHookSources
+				return 0, errEditedHook
 			}
 			count++
 		}
 	}
 	if count > 1 {
-		return 0, ErrHookSources
+		return 0, errEditedHook
 	}
 	return count, nil
 }

@@ -421,7 +421,12 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		observation.Prompt = claude.PromptText(body)
 		text, admitted, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
 			func() (string, error) {
-				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+				text, err := renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+				if err == nil {
+					observation.Usage = promptUsageSample(ctx, root, store, target.binding, core.DriverClaude, promptSession,
+						promptTranscript(body), claude.CollectQueuedUsage)
+				}
+				return text, err
 			},
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
 		if err != nil {
@@ -471,15 +476,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 func (app application) runIndependentCompaction(ctx context.Context, root home.Root, driver core.DriverName,
 	mode core.ResumeRuntimeMode, session string, model *string, attributed *runtime.CodexDigestHostEvidence,
 ) (output.Report, bool) {
-	var otherHost bool
 	use := func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe,
 		runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		binding := *current.PriorBinding
-		if binding.Server.Host != "tmux" {
-			otherHost = true
-			return hookReport{}
-		}
 		state := binding.Session
 		if state.RuntimeState != "running" || !matchesIndependentSession(current, runtime, driver, mode) ||
 			*state.ProviderSessionID != session {
@@ -514,12 +514,10 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 	if driver == core.DriverCodex {
 		observe = app.withIndependentCodex
 		if attributed != nil {
-			report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
-			return report, handled && !otherHost
+			return app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
 		}
 	}
-	report, handled := observe(ctx, root, nil, use)
-	return report, handled && !otherHost
+	return observe(ctx, root, nil, use)
 }
 
 // Match the native hook supervisor's publication reserve. A cosmetic refresh

@@ -441,7 +441,7 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
-        path: '/colab/work',
+        path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
         heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
         mode,
       })),
@@ -486,11 +486,8 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
             await expect(route.heading).toHaveCount(1, { timeout: 15_000 });
             await expect(route.heading).toBeVisible();
             if ('mode' in route && route.mode) {
-              const mode = page
-                .getByRole('group', { name: 'Work Home view', exact: true })
-                .getByRole('button', { name: route.mode, exact: true });
-              await mode.click();
-              await expect(mode).toHaveAttribute('aria-pressed', 'true');
+              const view = route.mode === 'Pages only' ? 'pages' : 'todos';
+              await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
             }
             await route.heading.evaluate(() => document.fonts.ready.then(() => undefined));
             const bar = page.locator('.tmt-ui-shell-bar:visible');
@@ -853,9 +850,11 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
     const routes = [
       { name: 'colab', path: colab.path, ready: page.locator('.page-mobile-title h1') },
       {
-        name: 'home',
+        name: 'work-landing',
         path: '/colab/',
-        ready: page.locator('[data-home]').getByRole('heading', { level: 1 }),
+        ready: page
+          .locator('[data-work-home]')
+          .getByRole('heading', { level: 1, name: 'Work', exact: true }),
       },
       {
         name: 'all-pages',
@@ -865,7 +864,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
-        path: '/colab/work',
+        path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
         ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
         mode,
       })),
@@ -907,11 +906,8 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             await page.goto(new URL(route.path, door.origin).href);
             await expect(route.ready).toBeVisible({ timeout: 15_000 });
             if ('mode' in route && route.mode) {
-              const mode = page
-                .getByRole('group', { name: 'Work Home view', exact: true })
-                .getByRole('button', { name: route.mode, exact: true });
-              await mode.click();
-              await expect(mode).toHaveAttribute('aria-pressed', 'true');
+              const view = route.mode === 'Pages only' ? 'pages' : 'todos';
+              await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
             }
             const workRows =
               route.name === 'work'
@@ -952,24 +948,11 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 expect((await catalog.boundingBox())!.y - pillBox.y - pillBox.height).toBe(24);
               }
             }
-            const homeTop =
-              route.name === 'home'
-                ? shellTop +
-                  (await route.ready.evaluate((heading) => {
-                    const style = getComputedStyle(heading);
-                    const pageInset = matchMedia('(max-width: 760px)').matches
-                      ? '--tmt-ui-page-compact-padding-block'
-                      : '--tmt-ui-page-padding-block';
-                    return (
-                      Number.parseFloat(style.getPropertyValue(pageInset)) +
-                      Number.parseFloat(style.getPropertyValue('--tmt-ui-space-l'))
-                    );
-                  }))
-                : undefined;
-            if (homeTop !== undefined) {
-              const greeting = (await route.ready.boundingBox())!;
-              expect(greeting.y).toBe(homeTop);
-              expect(greeting.y).toBeGreaterThanOrEqual(pillBox.y + pillBox.height);
+            const workTop = route.name === 'work-landing' ? shellTop : undefined;
+            if (workTop !== undefined) {
+              const workHeading = (await route.ready.boundingBox())!;
+              expect(workHeading.y).toBe(workTop);
+              expect(workHeading.y).toBeGreaterThanOrEqual(pillBox.y + pillBox.height);
               expect(
                 await route.ready.evaluate((heading) => {
                   const box = heading.getBoundingClientRect();
@@ -1083,15 +1066,15 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 }, inner),
               )
               .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false });
-            if (homeTop !== undefined) {
+            if (workTop !== undefined) {
               const scrolledPill = (await pill.boundingBox())!;
               expect(
                 await route.ready.evaluate((heading, pillTop) => {
-                  const greeting = heading.getBoundingClientRect();
-                  return { top: greeting.y, abovePill: greeting.bottom <= pillTop };
+                  const workHeading = heading.getBoundingClientRect();
+                  return { top: workHeading.y, abovePill: workHeading.bottom <= pillTop };
                 }, scrolledPill.y),
               ).toEqual({
-                top: homeTop - scroll,
+                top: workTop - scroll,
                 abovePill: true,
               });
             }
