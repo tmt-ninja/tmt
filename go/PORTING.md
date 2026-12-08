@@ -3270,6 +3270,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     independent direct writer no longer closes the wake turn before a usage
     follow-up that can measure it. Pair: the `missing queue` cases of
     `TestHandRunStopRecordsUsageMatchesNative`, first run declared.
+    As in native, that follow-up shares the hook's own work deadline: a
+    slow collector can spend it and turn the hook's answer into its failure
+    output although the capture and its receipt are committed
+    (`cli/hook_callback.go`, the spent check after dispatch); the queued
+    path does this work in the flusher, outside the hook. No guard added
+    that native lacks (go-2's read).
   - [ ] An independent direct capture that has to CREATE its batch (a
     provisional or absent batch at preparation) still gets no usage: its
     receipt records no batch while the capture now has one, so the usage
