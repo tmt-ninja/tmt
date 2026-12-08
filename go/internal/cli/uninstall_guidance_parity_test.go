@@ -87,6 +87,12 @@ func uninstallWorldGuard(t *testing.T, world, realHome string, env map[string]st
 // The purge world adds the keeps: an edited Codex hook, an unparsable Agy
 // file, a recorded hook for an unknown driver and a foreign Pi extension.
 func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install, setup, extension install --skills, uninstall): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}

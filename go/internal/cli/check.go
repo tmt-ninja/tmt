@@ -459,27 +459,23 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	return app.captureCheck(ctx, target, pane, lines, observed.identity)
 }
 
-// paneLookupFailure is native target.rs resolve's pane branch (:95-113) for a
-// failed lookup of a tmux pane target, for every command that resolves one
-// (check, channel): a denied socket, the command's own Display for a spent
-// deadline, output past its bound or a tmux that could not be started
-// (endpoint_failure, no suggestion), and otherwise no such pane. It answers
-// nil for a lookup that found the pane.
+// paneLookupFailure is native target.rs :95-113 and tmux/mod.rs :680-716.
+// A completed, non-denied lookup exit or an absent pane is PANE_NOT_FOUND.
+// Command failures keep their own diagnostic.
 func paneLookupFailure(ctx context.Context, socket, target string, err error) *output.Failure {
-	if err == nil {
+	switch {
+	case err == nil:
 		return nil
-	}
-	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
+	case tmux.PaneLookupSocketPermissionDenied(ctx, socket, err):
 		return tmuxSocketPermissionFailure()
+	case errors.Is(err, tmux.ErrPaneNotFound), tmux.PaneLookupExited(err):
+		return bindingPaneMissing(target)
+	default:
+		if text, ok := tmux.CommandDiagnostic(err); ok {
+			return bindingFailure("RECONCILIATION_FAILED", text, 1)
+		}
+		return checkEndpointFailure()
 	}
-	if failure := directCheckTmuxBudgetFailure(err); failure != nil {
-		return failure
-	}
-	if errors.Is(err, process.ErrChildNotStarted) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) &&
-		(process.ExecPermissionErrno(err) != "" || errors.Is(err, os.ErrNotExist)) {
-		return bindingFailure("RECONCILIATION_FAILED", tmux.OperationDiagnostic(err), 1)
-	}
-	return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 }
 
 // paneSnapshotFailure is native binding_failure for the snapshot of a pane
@@ -550,20 +546,6 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 		break
 	}
 	return bindingEntry{}, nil
-}
-
-// Only a tmux command failure carries native's command diagnostic. A
-// process observation can spend the same deadline while proving the pane.
-func directCheckTmuxBudgetFailure(err error) *output.Failure {
-	if !tmux.IsCommandFailure(err) || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return nil
-	}
-	// The gate is check's; the sentence is the one owner's
-	// (tmux.OperationDiagnostic, native TmuxError's Display).
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, process.ErrOutputLimit) {
-		return bindingFailure("RECONCILIATION_FAILED", tmux.OperationDiagnostic(err), 1)
-	}
-	return nil
 }
 
 func directCheckTmuxExecFailure(errno string) *output.Failure {

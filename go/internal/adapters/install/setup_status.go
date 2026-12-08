@@ -146,7 +146,7 @@ func readSetupSettingsForTarget(provider guidanceProvider, checkTarget func(stri
 
 func readUpgradeSetupSettings(provider guidanceProvider, checkTarget func(string) error) ([]byte, string, error) {
 	return readSetupSettingsWith(provider, checkTarget, func(path string, limit int) ([]byte, error) {
-		root, err := openUnlinkedSetupRoot(filepath.Dir(path))
+		root, err := os.OpenRoot(filepath.Dir(path))
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}

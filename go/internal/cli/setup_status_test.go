@@ -269,14 +269,32 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 // Exercise the consented setup command and its native record on disposable
 // provider homes. Compare native setup/mod.rs and setup/record.rs publication.
 func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "codex")
 }
 
 func TestAgySetupKeepsItsNativeSettingsLink(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "agy")
 }
 
 func TestClaudeSetupPublishesOnlyOwnedAllowance(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	requireConsentedNativeSetup(t, "claude")
 }
 
@@ -549,15 +567,10 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Remove(allowance); err != nil {
 				t.Fatal(err)
 			}
-			if native != "" {
-				return snapshots
-			}
-			// Go only from here. A configuration directory that is a link is
-			// followed, as native follows it by reading
-			// (setup/publication.rs apply :139). It cannot be held against
-			// native through this harness: clitest refuses to start a
-			// command whose CLAUDE_CONFIG_DIR crosses a link ("temporary
-			// path crosses a symlink or non-directory", run 48009438653).
+			// A configuration directory that is a link (a dotfiles-managed
+			// ~/.claude) is followed, on both arms: native by
+			// setup/publication.rs apply :139. clitest admits this one
+			// variable through a link that stays inside the test's world.
 			config := filepath.Dir(settings)
 			dotfiles := filepath.Join(world, "dotfiles-claude")
 			if err := os.Rename(config, dotfiles); err != nil {
@@ -591,6 +604,10 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Rename(dotfiles, config); err != nil {
 				t.Fatal(err)
 			}
+			if native != "" {
+				return snapshots
+			}
+			// Go only from here.
 			// A linked or unowned entry INSIDE TMT's own
 			// copy is still an error (labelled in PORTING).
 			before := read(record)
@@ -678,6 +695,12 @@ func runSetupFixtureCommand(t *testing.T, world string, env map[string]string, n
 
 // Native setup_command.rs::run_per_launch owns only the consent record.
 func TestPiSetupOnlyPublishesPerLaunchConsent(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	runFixture := func(t *testing.T, native string) []string {
 		world := t.TempDir()
 		env := installProviderFixture(t, world)

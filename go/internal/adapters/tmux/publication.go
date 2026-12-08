@@ -17,6 +17,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// ErrServerIdentityUnavailable means the server-ID read returned invalid metadata.
+var ErrServerIdentityUnavailable = errors.New("invalid Go tmux server identity")
+
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
@@ -85,7 +88,7 @@ func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneS
 		}
 	}
 	if !serverID(id) {
-		return "", errors.New("invalid Go tmux server identity")
+		return "", ErrServerIdentityUnavailable
 	}
 	return id, nil
 }

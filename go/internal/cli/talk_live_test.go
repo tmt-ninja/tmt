@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -586,6 +587,55 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 		if !reflect.DeepEqual(actions, want) {
 			t.Fatalf("actions = %v, want %v", actions, want)
 		}
+	}
+}
+
+// Native host/driver.rs:293–324 and delivery.rs:561–577 classify a
+// failed send-time evidence read as unavailable, before input begins.
+func TestTalkSendTimeSnapshotFailureIsUnavailable(t *testing.T) {
+	for _, err := range []error{context.DeadlineExceeded, errors.New("process evidence unavailable"), nil} {
+		read := func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+			return core.EndpointProbe{}, err
+		}
+		app := application{
+			caller: callerSelector{probe: read, snapshot: read},
+			live: liveTalkHost{
+				driver: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error) {
+					t.Fatal("failed snapshot admitted a driver")
+					return nil, nil
+				},
+				deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+					t.Fatal("failed snapshot admitted input")
+					return talkPaste{}, nil
+				},
+			},
+		}
+		_, failure := app.liveDriverForInput(t.Context(), core.Identity{}, core.Binding{}, ports.PaneRef{}, false, false)
+		if failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" || failure.Status != 1 {
+			t.Errorf("snapshot error %v classified as %+v", err, failure)
+		}
+	}
+}
+
+// Native talk_command.rs:536–551 reports a definite transport error with
+// its prepare stage and cleanup detail for a named recipient.
+func TestNamedTalkReportsTransportPreparationFailure(t *testing.T) {
+	app := application{live: liveTalkHost{
+		deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+			return talkPaste{Outcome: ports.DeliveryNotStarted}, delivery.AtStage(delivery.StagePrepare, process.ErrChildCleanupUnconfirmed)
+		},
+	}}
+	target := delivery.PasteTarget{
+		Pane:    ports.PaneRef{PaneID: "%1"},
+		Binding: &core.Binding{Server: core.ServerEvidence{Host: "tmux"}, Session: core.BindingSessionState{RuntimeState: "unknown"}},
+	}
+	report := talkReport{RequestID: "req_test", Target: "Worker", Pane: "%1"}
+	outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", time.Now().Add(time.Second))
+	if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" ||
+		failure.Message != "Message preparation failed before pane input. Subprocess cleanup also failed." ||
+		failure.Stage != "prepare" || failure.Request == nil || failure.Request.DeliveryState != "" ||
+		failure.Suggestion != report.inspection() {
+		t.Fatalf("outcome=%v failure=%+v", outcome, failure)
 	}
 }
 

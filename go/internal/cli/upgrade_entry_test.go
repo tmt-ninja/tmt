@@ -196,6 +196,12 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 }
 
 func TestCompletedUpgradeChecksPrivateClaudePicker(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation workers require the merged nativecompat build")
 	}
@@ -447,6 +453,12 @@ func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
 }
 
 func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refuses upgrade before installation discovery")
 	}
@@ -815,6 +827,12 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 // unmanaged executable is refused as such first, after the schema-ahead
 // warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	const warning = "Warning: allowing a PR application schema ahead of latest alpha. Local data is never downgraded; returning to alpha may be unavailable until alpha catches up.\n"
 	run := func(t *testing.T, executable, want, wantStderr string, selection ...string) {
 		t.Helper()
@@ -984,6 +1002,12 @@ func (s fixtureCoreUpgradeSource) Acquire(context.Context, release.NativeUpgrade
 }
 
 func TestPublicUpgradeComposesCompletePlan(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation workers require the merged nativecompat build")
 	}
@@ -1486,6 +1510,12 @@ func TestActivatedUpgradeWorkersUseCapturedEnvironment(t *testing.T) {
 }
 
 func TestActivatedUpgradeCutoverDisabledOutsideMergedBuild(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if nativeWorkerCutover {
 		t.Skip("exercises builds without the cutover implementation")
 	}

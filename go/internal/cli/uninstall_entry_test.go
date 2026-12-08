@@ -13,6 +13,12 @@ import (
 )
 
 func TestUninstallEmptyPrivatePrefixMatchesMainJSON(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (uninstall): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if oracle == "" {
 		t.Skip("main Rust executable not configured")

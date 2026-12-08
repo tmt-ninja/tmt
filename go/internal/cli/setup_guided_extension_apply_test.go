@@ -23,6 +23,12 @@ import (
 )
 
 func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}

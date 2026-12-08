@@ -154,6 +154,36 @@ func openRecordedGuidanceParent(target string, report *GuidanceRefresh) (*os.Roo
 	return dir, err
 }
 
+// openFormerGuidanceParent opens the directory of a recorded former-name
+// link and returns the path it was opened by. In the merged build a link
+// above it is followed, as native's retired::replace follows it
+// (skill_installation/retired.rs :20-62, files.rs resolved :46-66): the
+// directory is opened by its resolved path, which holds no link, so every
+// later check against that path still pins the directory that was opened.
+// The recorded spelling stays the name in reports and in the registry, as
+// native's. The isolated build and the trial flavor keep their own policy.
+func openFormerGuidanceParent(former string, report *GuidanceRefresh) (*os.Root, string, error) {
+	parent := filepath.Dir(former)
+	if !replacesOccupiedSkillTargets() {
+		dir, err := openRecordedGuidanceParent(former, report)
+		return dir, parent, err
+	}
+	if former != filepath.Clean(former) {
+		report.Conflicts = append(report.Conflicts, former)
+		return nil, "", nil
+	}
+	real, err := resolveExistingAncestors(parent)
+	if err != nil {
+		return nil, "", err
+	}
+	dir, err := openUnlinkedSetupRoot(real)
+	if errors.Is(err, fs.ErrNotExist) {
+		report.Skipped = append(report.Skipped, former)
+		return nil, "", nil
+	}
+	return dir, real, err
+}
+
 // republishRecordedGuidanceTarget is native refresh.rs for one recorded
 // target in the merged build: an absent entry is skipped, a name outside the
 // current bundle is a conflict, and anything else at a bundled name is
@@ -245,7 +275,7 @@ func refreshRecordedGuidanceTarget(root home.Root, target string, names []string
 func refreshRecordedFormerGuidance(state *os.Root, root home.Root, former string, intent []string,
 	generation *string, report *GuidanceRefresh,
 ) ([]string, error) {
-	dir, err := openRecordedGuidanceParent(former, report)
+	dir, real, err := openFormerGuidanceParent(former, report)
 	if err != nil || dir == nil {
 		return intent, err
 	}
@@ -286,14 +316,14 @@ func refreshRecordedFormerGuidance(state *os.Root, root home.Root, former string
 	}
 	target, source := filepath.Join(parent, main), filepath.Join(*generation, main)
 	result, err := settleFormerGuidance(state, dir, root, target, intent, observed, func() (bool, error) {
-		if err := confirmUnlinkedSetupRoot(dir, parent); err != nil {
+		if err := confirmUnlinkedSetupRoot(dir, real); err != nil {
 			return false, err
 		}
 		if priorInfo == nil {
 			err := dir.Symlink(source, main)
 			return err == nil, err
 		}
-		priorSource, _ := resolveExistingAncestors(absoluteFrom(parent, observed.prior))
+		priorSource, _ := resolveExistingAncestors(absoluteFrom(real, observed.prior))
 		if priorSource == source {
 			current, err := dir.Lstat(main)
 			link, readErr := dir.Readlink(main)
@@ -302,7 +332,7 @@ func refreshRecordedFormerGuidance(state *os.Root, root home.Root, former string
 			}
 			return false, nil
 		}
-		return refreshGuidanceLink(dir, parent, main, observed.prior, source, priorInfo)
+		return refreshGuidanceLink(dir, real, main, observed.prior, source, priorInfo)
 	})
 	if err != nil {
 		return result.intent, err

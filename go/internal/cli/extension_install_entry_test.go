@@ -39,6 +39,12 @@ func blockPublishedExtensionTransportForTests() {
 }
 
 func TestRetiredSquadIsNotASelectableExtension(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install, extension upgrade, extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refuses install and upgrade before product resolution")
 	}
@@ -76,6 +82,12 @@ func TestRetiredSquadIsNotASelectableExtension(t *testing.T) {
 }
 
 func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial has its own unconditional installation refusal test")
 	}
@@ -550,6 +562,12 @@ func checkPinnedPublishedExtension(t *testing.T, app application, prefix, contro
 }
 
 func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial has an unconditional published installation refusal test")
 	}
@@ -954,6 +972,12 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 }
 
 func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade, extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("trial refuses extension publication")
 	}
@@ -1058,6 +1082,12 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 }
 
 func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -1319,6 +1349,12 @@ func snapshotInstallFixture(t *testing.T, world string) map[string]installFixtur
 }
 
 func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension install --skills): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -1522,6 +1558,12 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 }
 
 func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -1799,6 +1841,12 @@ func (run extensionTestRunner) Run(ctx context.Context, spec ports.ProcessSpec) 
 }
 
 func TestExtensionRemoteNoticeBindsExactReplacement(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refusal has its own fixture")
 	}
@@ -2443,6 +2491,12 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 }
 
 func TestIsolatedStandalonePrefixAndWorkersRefuseBeforeEffects(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension upgrade, extension rm, extension uninstall): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.NativeCompatible {
 		t.Skip("only the isolated flavor refuses these entry points")
 	}
