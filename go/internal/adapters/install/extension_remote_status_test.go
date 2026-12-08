@@ -77,7 +77,7 @@ printf '%s\n' '{"running":true,"origin":"http://127.0.0.1","path":"/fixture","ad
 			key, _, _ := strings.Cut(entry, "=")
 			return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
 		}) || !slices.Contains(spec.Env, "TMT_EXECUTABLE="+callback) ||
-			!slices.Contains(spec.Env, remoteChildHome(root)) {
+			!slices.Contains(spec.Env, remoteChildHome(t, root)) {
 			t.Fatal("status did not use the filtered Core callback environment")
 		}
 	}
@@ -206,7 +206,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 			key, _, _ := strings.Cut(entry, "=")
 			return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
 		}) || !slices.Contains(spec.Env, "TMT_EXECUTABLE="+callback) ||
-			!slices.Contains(spec.Env, remoteChildHome(root)) {
+			!slices.Contains(spec.Env, remoteChildHome(t, root)) {
 			t.Fatal("restart did not use the filtered Core callback environment")
 		}
 	}
@@ -303,9 +303,16 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 // native-compatible build the caller's own, as native post_upgrade.rs invoke
 // (:193-220) hands on the caller's environment. Both tests set the caller's
 // TMT_HOME to a directory of their private world that is not the root.
-func remoteChildHome(root home.Root) string {
+func remoteChildHome(t *testing.T, root home.Root) string {
+	t.Helper()
 	if flavor.NativeCompatible {
-		return "TMT_HOME=" + os.Getenv("TMT_HOME")
+		caller := os.Getenv("TMT_HOME")
+		// An empty value would make the expectation the bare "TMT_HOME=",
+		// which a child carrying no root at all also satisfies.
+		if caller == "" {
+			t.Fatal("the test must set the caller's TMT_HOME before asking for the child's")
+		}
+		return "TMT_HOME=" + caller
 	}
 	return "TMT_HOME=" + root.Dir
 }

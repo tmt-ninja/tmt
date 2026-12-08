@@ -5,6 +5,7 @@ package install
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -40,6 +41,24 @@ func TestRemoteUpgradeEnvironmentKeepsTheCallersRoot(t *testing.T) {
 			}
 			if got := slices.Contains(environment, "TMT_HOME="+root.Dir); got != row.handed {
 				t.Fatalf("TMT_HOME=%s handed to the child = %v, want %v: %q", root.Dir, got, row.handed, environment)
+			}
+			// The merged build hands on exactly what the caller had: no
+			// entry for none, the empty entry for an empty one (native
+			// removes only the two tokens).
+			if flavor.NativeCompatible {
+				var homes []string
+				for _, entry := range environment {
+					if strings.HasPrefix(entry, "TMT_HOME=") {
+						homes = append(homes, entry)
+					}
+				}
+				var want []string
+				if row.set {
+					want = []string{"TMT_HOME=" + row.value}
+				}
+				if !slices.Equal(homes, want) {
+					t.Fatalf("the child's TMT_HOME entries %q, want %q", homes, want)
+				}
 			}
 		})
 	}

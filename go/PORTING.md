@@ -2547,12 +2547,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     commands the check itself issued on each arm (through
     `tmuxtest.TraceWrapper`, the check alone on the traced PATH), with
     Go's pinned to `list-panes display-message` and the two arms compared
-    whole; TestCheckOfADeadServerMatchesNative does the same for a server
-    that has ended, Go pinned to one `list-panes`. Still by source reading
-    and units only, with why: a listed live pane (its capture commands
-    are outside this table), a hidden socket with a live server and a
-    denied socket (no pair makes either state on a private server yet;
-    `talk`'s preparation pair has the hidden-socket fixture to copy).
+    whole; TestCheckOfAnUnreachableServerMatchesNative does the same for
+    a server that has ended, a socket hidden while its server lives and a
+    socket that refuses the user, Go pinned to one `list-panes`, status 1
+    and no write, with RECONCILIATION_FAILED for the first two and
+    TMUX_PERMISSION_DENIED for the third. The third was a difference the
+    pair found (run 48010935691): Go answered the classified tmux error
+    with the restore suggestion, because `tmux.PaneLookupSocketPermissionDenied`
+    recognised a denied socket only from a failed `display-message`, and
+    this path fails in the scoped `list-panes`. Native asks
+    socket_permission_denied of whatever command failed (`target.rs`
+    recipient_failure :171-197). The recogniser now also takes the listing
+    of a recorded server on its recorded socket, the rest of its test
+    unchanged (`adapters/tmux/resolve.go`; unit rows red first); check and
+    channel by name share it (`TestChannelByNameReportsATmuxErrorAsNative`,
+    the denied row, on a real socket that refuses the user). Its two other
+    callers (`cli/binding_commands.go`, the caller's own pane lookup and
+    resolve_target) pass a lookup's error and are not reached by a
+    listing. Still by source reading and
+    units only, with why: a listed live pane (its capture commands are
+    outside this table).
   - [ ] Divergence for the final gap review (Ben decides): for a listed
     pane Go also reads the pane process's start (ObserveStarts: kernel
     evidence in-process, 0 process spawns with the production runner; ps
@@ -2573,7 +2587,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native `tmux/binding.rs` :279-285), and the check renders the
     classified failure and writes nothing. `ProbeBindings`, which the
     other readers keep, still answers Dead there. Pair
-    TestCheckOfADeadServerMatchesNative; open until a run is green.
+    TestCheckOfAnUnreachableServerMatchesNative; open until a run is green.
 - [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
   Colab question): per native, guard removed (go-2, branch
   go-2/focus-native-order). Nothing else is removed under this decision.
@@ -2947,6 +2961,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestDirectCheckReportsSpawnPermissionErrno`,
   `TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes`. It missed the
   first commit after the decision that touched check.go and has its own.
+- [x] A failed marker clear after a committed removal or unbind is the
+  command's error only in native's cleanup class (core-opus; #7400, the
+  built-in member's supervisor left alive by `rm`). Native clears the
+  marker after the transaction and keeps the clear's error only when
+  `endpoint.cleanup_failed` (binding/operations.rs end_captured_binding
+  :1252-1265; host.rs `HostError::cleanup_failed` :362-374: a tmux or
+  process error, or a driver's process error, whose child cleanup was not
+  confirmed). Go answered CLEANUP_ERROR for every clear error, and `rm`
+  then returned before `CloseOwnedAuxiliaries` and `CloseRemovedMember`:
+  the identity was gone, later `rm` said NAME_NOT_FOUND, and the kept
+  terminal's supervisor was never asked to close. One predicate,
+  `markerClearCleanupFailed`, at `retireIdentity` (rm, the API's remove,
+  the failed automatic launch) and at `unbindProbed` (unbind on tmux, on
+  an external host and on the built-in host).
+  `TestAFailedMarkerClearAfterTheCommitIsNativesCleanupClass`, five rows
+  red first (rm and unbind on tmux with a plain failure and with a spent
+  deadline; rm on the built-in host with no supervisor to reach); the
+  cleanup-unconfirmed rows hold CLEANUP_ERROR on both sides of the change.
+  In that one class native's `?` at verified_stop/identity.rs :200 skips
+  its kept-terminal close too, and so does Go.
+- [ ] check.go direct-pane tmux error text through
+  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
+  commit of its own. Goes into the next core-opus commit that touches
+  check.go; only the text source moves (budget and not-started paths),
+  check keeps its gate and its LookPath case; existing units unchanged;
+  go-1 reads.
 - [x] Named talk settles the recipient before the caller (core-opus).
   Native order (preparation.rs): the implicit caller's host is selected
   (:20-24), then the recipient's status and resolution (:53-97), the
@@ -3859,6 +3899,31 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     optional-identity callers, room dispatch, orch jobs, orch write and
     resume, print it too). Not read: what the terminal supervisor gives
     the api's shell and terminal children.
+  - [x] Agy's and Pi's files and the limits operation are found below the
+    process home with HOME unset or empty (go-3, 12-08; from go-1's HOME
+    inventory). Native reads all three through `ProviderEnvironment`'s
+    home, `env::home_dir` of the process, the account's entry when `HOME`
+    is unset or empty (`skill_installation/providers.rs` :29-47):
+    `drivers/agy.rs` `config_root` :56-58 and `app_data_dir` :60-65,
+    `drivers/pi.rs` `agent_dir` :50-60 and `sessions_root` :62-64,
+    `api/consumption.rs` `limits` :166-171 (unavailable only when no home
+    is found at all). Go asked `os.UserHomeDir`, which fails without
+    `HOME`: no Agy observer seen and no Agy usage read
+    (`drivers/agy/usage.go` `agyUsageRoot`, `hasSetupAgyObserver`), no Pi
+    usage read (`drivers/pi/usage.go` `piSessionsRoot`), and
+    `consumption.limits` answered `API_UNAVAILABLE`
+    (`adapters/api/usage_limits.go`). Each now asks `invoke.HomeDir`, the
+    one owner, through a package variable. Rows:
+    `TestAgySettingsAreFoundBelowTheProcessHomeWithoutHOME`,
+    `TestPiSessionsAreFoundBelowTheProcessHomeWithoutHOME`,
+    `TestConsumptionLimitsReadBelowTheProcessHomeWithoutHOME`. Limits: a
+    guarded test may not read the account's entry, so each row holds two
+    things apart: that the site's home IS `invoke.HomeDir` (by function
+    identity; red before the port), and that with a stand-in for the
+    account's home the site finds its files without `HOME`; the lookup
+    itself is `invoke`'s own row. The other callers of
+    `invoke.UserHomeDir` (install, skills, cli; thirty-odd sites) were
+    not read here.
   - [x] Claude's files are found below the process home when the prepared
     environment names none (go-3, 12-08; from the sweep). Native
     `config_root` (drivers/claude.rs :337-342) and `config_path`
@@ -9737,9 +9802,15 @@ paired row or a port closes it.
   `Capabilities`, `tmt-driver-protocol/src/wire.rs` :16–20), and Go's
   `driverDeclaration` answers one of the two or `ErrDriverRegistryInvalid`
   (`adapters/host/external_driver.go`), which every inventory reader
-  returns before a row is built. The third arm of `driverDocument`
-  (`cli/host_list.go`) is therefore not reached from a stored record; it
-  is left in place, unread by any row.
+  returns before a row is built. The install approval path, traced to its
+  end: `describeDriver` (`adapters/host/driver_approval.go`) decodes the
+  driver's own answer as runtime capabilities when it says
+  `kind: runtime` and as host capabilities otherwise, and refuses
+  (`ErrDriverRefused`) when that decode fails, so a `DriverApproval`
+  carries exactly one of the two; the first-party renewal reads the
+  stored record through `driverDeclaration`. The third arm of
+  `driverDocument` (`cli/host_list.go`) is therefore not reached on any
+  path; it is left in place, unread by any row.
 - [ ] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
@@ -9846,9 +9917,11 @@ paired row or a port closes it.
   native runs as `/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN
   TMT_EXECUTABLE=<core> <release>` on the caller's environment
   (`native_install/post_upgrade.rs` invoke :193-220); the strip of
-  TMT_HOME at :194-204 now removes only an EMPTY value the caller set
-  (native hands that on; an empty TMT_HOME is no root on either side) and
-  can go once this has landed. Three existing assertions on the pin are
+  TMT_HOME that stood there is removed (it could only take away an EMPTY
+  value the caller set, which native hands on; an empty TMT_HOME is no
+  root on either side), so only the two tokens go, as native's `-u`
+  operands; `TestRemoteUpgradeEnvironmentKeepsTheCallersRoot` holds the
+  exact entries the child receives. Three existing assertions on the pin are
   stated by flavor, the isolated text unchanged:
   `TestCompleteForwardsLiteralWordsAndIsolatesCompanion` (extcmd),
   `TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease` and
