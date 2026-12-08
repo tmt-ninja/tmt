@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -252,10 +251,7 @@ func readEnrollment(root home.Root, place enrollmentPlace, bindingID string) (*c
 		}
 	}
 	path, socket := place.record(bindingID), place.socket(bindingID)
-	action := "a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)"
-	if utf8.ValidString(path) && utf8.ValidString(socket) {
-		action = "rm -- " + quotedRecoveryPath(path) + " " + quotedRecoveryPath(socket)
-	}
+	action := removalAction(path, socket)
 	detail := fmt.Sprintf("It names no process that could be verified, so it cannot be recovered with `%s channel recover`. After confirming that the session it belonged to is gone, remove it with: %s.", flavor.Binary, action)
 	return dir, nil, &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: detail}
 }

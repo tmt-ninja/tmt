@@ -72,6 +72,13 @@ func TestMemberSnapshotSaysNativesReasonPerCondition(t *testing.T) {
 			"Host driver pty: a relaunched launcher has not bound yet."},
 		{"the pane's parent cannot be read", ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: uint32(gone)}, failing,
 			"Host driver pty: the pane ancestry is unverified."},
+		// A running pane whose own row ps cannot give (the process is gone):
+		// native's chain cannot be built, which is not "another owner".
+		{"the pane's row cannot be read", ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: uint32(gone)},
+			func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				return ports.Bounded{ExitCode: 1}, nil
+			},
+			"Host driver pty: the pane ancestry is unverified."},
 		{"the pane is another process's child", ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: uint32(gone)}, parentOf(1),
 			"Host driver pty: the supervisor is not the pane process owner."},
 		// HostError::Process: a failed read of the starts is the command's
@@ -129,6 +136,8 @@ func TestDirectPaneEvidenceSaysNativesReasonPerCondition(t *testing.T) {
 			peer: uint64(self), runner: failing, want: "Host driver pty: the supervisor returned an invalid marker."},
 		{name: "the pane's parent cannot be read", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: 2},
 			peer: uint64(self), runner: failing, want: "Host driver pty: the pane ancestry is unverified."},
+		{name: "the pane's row cannot be read", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: 2},
+			peer: uint64(self), runner: none, want: "Host driver pty: the pane ancestry is unverified."},
 		{name: "the starts cannot be read", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Ended: ended}, peer: uint64(self),
 			runner: func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
 				return ports.Bounded{}, context.DeadlineExceeded

@@ -1,6 +1,9 @@
 package channel
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,5 +43,30 @@ func TestOwnRecordGuidanceForANonUTF8PathNamesNoCommand(t *testing.T) {
 	const want = "remove it with: a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)."
 	if !strings.HasSuffix(got, want) || strings.Contains(got, "rm -- ") {
 		t.Errorf("guidance = %s\nwant suffix %s and no rm command", got, want)
+	}
+}
+
+// The unreadable-record refusal of inspect, recover and the enrolled driver
+// names the same removal (native claude/channel.rs recovery :703-713), each
+// path quoted for a shell.
+func TestUnreadableEnrollmentGuidanceNamesTheRemoval(t *testing.T) {
+	root := home.Root{Dir: filepath.Join(t.TempDir(), "it's")}
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A channels entry that is not a directory cannot be opened.
+	if err := os.WriteFile(filepath.Join(root.Dir, channelDirectory), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	place := claudePlace(root)
+	_, _, err := readEnrollment(root, place, "b1")
+	var evidence *EvidenceError
+	if !errors.As(err, &evidence) || evidence.Fault != ChannelInvalidRecord {
+		t.Fatalf("read = %v, want the unreadable-record refusal", err)
+	}
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
+	want := "remove it with: rm -- " + quote(place.record("b1")) + " " + quote(place.socket("b1")) + "."
+	if !strings.HasSuffix(evidence.Detail, want) {
+		t.Errorf("detail = %s\nwant suffix %s", evidence.Detail, want)
 	}
 }
