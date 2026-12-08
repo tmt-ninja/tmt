@@ -112,7 +112,7 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 	if !filepath.IsAbs(executable) || ctx.Err() != nil {
 		return
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return
 	}

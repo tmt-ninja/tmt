@@ -62,7 +62,7 @@ func ReadNativeFormerReferences(active string) (*NativeFormerReferences, error) 
 }
 
 func nativeFormerSettings() ([]string, error) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return nil, err
 	}

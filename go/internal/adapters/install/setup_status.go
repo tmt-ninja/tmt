@@ -49,7 +49,7 @@ func ReadSetupStatus(root home.Root, selected string) ([]SetupIntegration, error
 	if err != nil {
 		return nil, err
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return nil, err
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // The native public grammar's help pages, captured with CLICOLOR_FORCE=1,
@@ -75,7 +74,7 @@ func registerPublicHelpTopics(root *commandSpec) {
 // writeStartHere projects the same local inventory as extension ls. Like
 // native install_guidance::read, it never checks or acquires releases.
 func writeStartHere(ctx context.Context, w io.Writer) error {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	var actions []extensionAction
 	if err == nil {
 		searchPath := os.Getenv("PATH")
@@ -128,7 +127,7 @@ func rootHelpWithExtensions(page, searchPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	type aliasGroup struct {
 		names []string
 		path  string

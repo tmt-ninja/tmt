@@ -21,7 +21,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type completeExtensionUpgradePlan struct {
@@ -775,7 +774,7 @@ func (app application) runCompleteExtensionUpgradeWorker(ctx context.Context, in
 		plan.providers = prepareCompleteExtensionProviders(root, prefix)
 		wire, err = encodeCompleteExtensionUpgradePlan(plan)
 	} else {
-		userHome, homeErr := invoke.UserHomeDir()
+		userHome, homeErr := processHome()
 		if homeErr != nil {
 			return fail("HOME_UNKNOWN", homeErr.Error())
 		}
