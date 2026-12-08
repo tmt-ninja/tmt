@@ -2915,7 +2915,7 @@ test('accepted fold titles persist as encrypted display hints for home, dialog a
   await backToList(page);
   await showAllPages(page);
   await expect(row().locator('.tmt-ui-list-title')).toHaveText(title);
-  await expect(page).toHaveTitle('Colab');
+  await expect(page).toHaveTitle('Work');
   await page.reload();
   await showAllPages(page);
   await expect(row().locator('.tmt-ui-list-title')).toHaveText(title);

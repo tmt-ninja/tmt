@@ -5412,9 +5412,9 @@ export function createAppRouter(
     // place, so a new visit to the same address starts at the top as before.
     scrollRestoration: inShell(),
     getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
-    // Design scrolls its workspace, which stays across its pages: a new page starts at its top
-    // instead of keeping the last page's place, and Back still returns to that place (#7113).
-    scrollToTopSelectors: ['.design-workspace'],
+    // Design and Work each keep their scroll element across views. Start a new view at the top
+    // while preserving each history entry's position on Back and Forward.
+    scrollToTopSelectors: ['.design-workspace', '.work-frame'],
     // In the TMT app the router's paths sit under /colab/, or at the root when the shell mounted
     // this module for Design at /design/ (#5873), where its /design routes match as they are.
     ...(inShell() ? { basepath: designBase() === '/design' ? '/' : '/colab' } : {}),

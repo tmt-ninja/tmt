@@ -450,7 +450,7 @@ export const text = {
   tidyChecklists: 'Tidy to-dos',
   tidyChecklistsHelp: "Show this page's to-dos",
   tidyChecklistsPrompt:
-    "Tidy this page's checklists by the Work rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
+    "Tidy this page's checklists using the tmt-colab skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
   resources: {
     tab: 'Resources',
     close: 'Close Resources',
@@ -458,7 +458,7 @@ export const text = {
     showRemoved: 'Show removed',
     askAgent: 'Ask agent to update',
     updatePrompt:
-      "Review this page's Resources using `tmt colab`. Update titles and statuses with resource update when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
+      "Review this page's Resources using the `tmt colab resource` commands. Update titles and statuses with `tmt colab resource update` when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
     empty: 'No links or files from Chat and Comments yet.',
     loading: 'Reading resources…',
     noMatch: 'No resources match this search.',

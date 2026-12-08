@@ -56,9 +56,13 @@ export function WorkFrame() {
   const [compact, setCompact] = useState(false);
   const [creating, setCreating] = useState<{ project?: string }>();
   const openNewPage = (project?: string) => setCreating({ project });
-  // Only tab changes reset Work's position here. The list owns its filters and sort separately.
   useLayoutEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    const frame = scroller.current;
+    if (frame && frame.ownerDocument.activeElement === frame.ownerDocument.body) {
+      frame.focus({ preventScroll: true });
+    }
+  }, []);
+  useLayoutEffect(() => {
     setCompact(false);
   }, [view]);
   useSpaceTitle(list ? space.title : text.workHome.title, text.product);
@@ -70,6 +74,8 @@ export function WorkFrame() {
       data-page-list={list ? '' : undefined}
       data-work-home={list ? undefined : ''}
       data-compact={list && compact ? '' : undefined}
+      tabIndex={-1}
+      data-scroll-restoration-id="work-frame"
       data-shell-scroll-under
       data-shell-content-column="padded"
     >

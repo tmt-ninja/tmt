@@ -386,7 +386,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     await expect(tidy).toBeVisible();
     await expect(tidy).toBeEnabled();
     const prompt =
-      "Tidy this page's checklists by the Work rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
+      "Tidy this page's checklists using the tmt-colab skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
     const help = page.locator(

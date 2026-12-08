@@ -1103,5 +1103,55 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         }
       }
     }
+
+    const frame = shellMain.locator('.work-frame');
+    const scrollTop = () => frame.evaluate((node) => node.scrollTop);
+    const workTabs = [
+      { path: '/colab/' },
+      { path: '/colab/work/list', link: '[data-page-id] .tmt-ui-list-title a' },
+      { path: '/colab/?view=todos', link: '.work-home-todo' },
+    ];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 460 });
+      for (const tab of workTabs) {
+        const url = new URL(tab.path, door.origin).href;
+        await test.step('Work keyboard scrolling: ' + tab.path + ' at ' + width, async () => {
+          await page.goto(url);
+          await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+          await expect
+            .poll(() => frame.evaluate((node) => node.scrollHeight - node.clientHeight))
+            .toBeGreaterThan(30);
+          for (const key of ['PageDown', 'Space', 'ArrowDown']) {
+            await frame.evaluate((node) => node.scrollTo(0, 0));
+            await page.keyboard.press(key);
+            await expect.poll(scrollTop, { message: key }).toBeGreaterThan(0);
+          }
+          const down = await scrollTop();
+          await page.keyboard.press('ArrowUp');
+          await expect.poll(scrollTop).toBeLessThan(down);
+          expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        });
+
+        await test.step('Work browser Back: ' + tab.path + ' at ' + width, async () => {
+          const link = tab.link
+            ? frame.locator(tab.link).nth(3)
+            : frame
+                .getByRole('region', { name: 'Recently updated', exact: true })
+                .getByRole('listitem')
+                .last()
+                .getByRole('link');
+          await link.scrollIntoViewIfNeeded();
+          if (!(await scrollTop())) await frame.evaluate((node) => node.scrollTo(0, 24));
+          await expect(link).toBeInViewport({ ratio: 1 });
+          const before = await scrollTop();
+          expect(before).toBeGreaterThan(0);
+          await link.click();
+          await expect(shellMain.locator('.page-mobile-title h1')).toBeVisible();
+          await page.goBack();
+          await expect(page).toHaveURL(url);
+          await expect.poll(scrollTop).toBe(before);
+        });
+      }
+    }
   });
 });

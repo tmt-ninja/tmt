@@ -936,7 +936,10 @@ for (const width of [1440, 390])
       });
       expect(tree, 'the new design system is not nested under another page').toBe(false);
       await railMenu(page);
-      await page.locator('.tmt-ui-rail').getByRole('link', { name: 'Work', exact: true }).click();
+      await page
+        .locator('.tmt-ui-rail a[data-id="colab"]')
+        .getByText('Colab', { exact: true })
+        .click();
       await expect(page.locator('.design-workspace')).toHaveCount(0);
       await expect(page).toHaveURL(/\/colab\/$/);
       await railMenu(page);

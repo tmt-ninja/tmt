@@ -113,7 +113,7 @@ test('native page titles fill missing visible home labels without opening the pa
     await backToPageList(page);
     await showAllPages(page);
     await expect(row().getByRole('link')).toHaveText(title);
-    await expect(page).toHaveTitle('Colab');
+    await expect(page).toHaveTitle('Work');
     await page.reload();
     await expect(row().getByRole('link')).toHaveText(title);
     await captureHeader(page, testInfo, 'home');
