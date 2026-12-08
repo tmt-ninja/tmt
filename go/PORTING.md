@@ -3325,6 +3325,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     :545-636 do. A different or missing marker detaches the binding and
     returns NAME_NOT_FOUND. A snapshot error refuses without detaching
     (`TestTalkResolutionReconcilesABuiltInSupervisorsSnapshot`).
+  - [x] External named check keeps an Active pane with an unsampled start
+    for the idle readiness check (`check_command.rs:53–66`). The scoped
+    snapshot preserves its PID and marker, and the guard still verifies
+    the separate recorded runtime and any owner before the claim and
+    again before sending. `TestExternalDigestIdleKeepsActivePaneWithoutSampledStart`
+    covers the unsampled readiness observations and one prompt after the
+    final sender gets a fresh start sample. A conflicting start or marker
+    refuses before runtime proof. The host input guard still requires its
+    own fresh evidence.
+  - [ ] The built-in host is not read at resolution: a built-in member
+    whose supervisor shows another marker is still stored and refused
+    at send time, where native reconciles the supervisor's snapshot
+    first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
     Ported, each
