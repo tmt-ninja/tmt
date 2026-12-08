@@ -62,6 +62,68 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 	})
 }
 
+// independentCodexRunningStart handles an already-running embedded key.
+// Native drivers/codex.rs:199–242 lets Clear and Resume name a successor
+// before End; Fork uses Admit and must name the current thread.
+func (app application) independentCodexRunningStart(ctx context.Context, root home.Root, event codex.LifecycleHook,
+	declined *bool,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
+		read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		if report, handled := app.replaceIndependentCodexRuntime(ctx, root, store, current, probe, incarnation, event); handled {
+			return report
+		}
+		state := current.PriorBinding.Session
+		if state.RuntimeState != "running" ||
+			!matchesIndependentRememberedKey(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded) {
+			if event.Transition == codex.HookResumed {
+				use := app.independentResumedFirstKey(ctx, root, core.DriverCodex, core.ResumeRuntimeEmbedded,
+					event.Session, event.Model, declined, codexHookReport{})
+				return use(store, current, probe, incarnation, read)
+			}
+			*declined = true
+			return hookReport{}
+		}
+		next, ok := state.ProposeCodex(incarnation, event.Session, core.LaunchTransition(event.Transition), true)
+		if !ok {
+			recordIndependentRefusal(ctx, store, current, core.DriverCodex, event.Session, ports.StartRefusalAdmissionRefused)
+			return codexHookReport{}
+		}
+		next.StartRefusal = nil
+		return app.commitIndependentStart(ctx, root, store, current, probe, core.DriverCodex, core.ResumeRuntimeEmbedded,
+			event.Session, event.Model, next)
+	}
+}
+
+// replaceIndependentCodexRuntime is the different-incarnation start proposal
+// in native drivers/codex.rs:227–242. The live non-main supersession proof
+// is separate; this path requires Gone or exact Alive after the recorded End.
+func (app application) replaceIndependentCodexRuntime(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, incoming core.ProcessIncarnation, event codex.LifecycleHook,
+) (output.Report, bool) {
+	state := current.PriorBinding.Session
+	if state.Runtime == nil || *state.Runtime == incoming ||
+		!matchesIndependentRememberedKey(current, *state.Runtime, core.DriverCodex, core.ResumeRuntimeEmbedded) {
+		return nil, false
+	}
+	previous := storedRuntimeLiveness(ctx, *state.Runtime)
+	if reason, refused := callerStartRefusal(ctx, current, core.DriverCodex, incoming, previous); refused {
+		recordIndependentRefusal(ctx, store, current, core.DriverCodex, event.Session, reason)
+		return codexHookReport{}, true
+	}
+	ended := state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded)
+	if previous == livenessGone || previous == livenessAlive && ended {
+		next, ok := state.Admit(incoming, &event.Session, core.LaunchTransition(event.Transition))
+		if ok {
+			return app.commitIndependentStart(ctx, root, store, current, probe, core.DriverCodex,
+				core.ResumeRuntimeEmbedded, event.Session, event.Model, next), true
+		}
+	}
+	recordIndependentRefusal(ctx, store, current, core.DriverCodex, event.Session, ports.StartRefusalAdmissionRefused)
+	return codexHookReport{}, true
+}
+
 func (app application) runIndependentCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook) (output.Report, bool) {
 	return app.withIndependentCodex(ctx, root, nil, app.independentCodexLifecycle(ctx, root, event))
 }
@@ -71,8 +133,13 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		starting := event.Transition == codex.HookStarted
-		if starting && refuseIndependentStart(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
-			return codexHookReport{}
+		if starting {
+			if report, handled := app.replaceIndependentCodexRuntime(ctx, root, store, current, probe, incarnation, event); handled {
+				return report
+			}
+			if refuseIndependentStart(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
+				return codexHookReport{}
+			}
 		}
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.

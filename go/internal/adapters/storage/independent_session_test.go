@@ -263,6 +263,58 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	}
 }
 
+func TestCommitIndependentSessionKeepsRunningCodexTransitionModel(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverCodex)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=1,
+		driver_state='{"model":"fixture-model"}' WHERE identity_id=?`, binding.IdentityID)
+	commit := func(event ports.IndependentSessionCommit, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().CommitIndependentSession(event)
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	for index, row := range []struct {
+		transition core.LaunchTransition
+		thread     string
+	}{
+		{core.LaunchTransitionCleared, "clear-successor"},
+		{core.LaunchTransitionResumed, "resume-successor"},
+		{core.LaunchTransitionForked, "resume-successor"},
+	} {
+		before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+		next, ok := before.PriorBinding.Session.ProposeCodex(adoption.Runtime, row.thread, row.transition, true)
+		if !ok {
+			t.Fatalf("no %s proposal for the exact running key", row.transition)
+		}
+		event := ports.IndependentSessionCommit{Expected: *before.PriorBinding, Fence: before.Fence, Next: next,
+			Driver: core.DriverCodex, Mode: core.ResumeRuntimeEmbedded, ProviderSession: row.thread,
+			ObservedAtMs: 3000 + uint64(index)}
+		stale := event
+		stale.Fence.Digest[0]++
+		commit(stale, false)
+		if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, before) {
+			t.Fatalf("stale %s changed snapshot: %+v", row.transition, after)
+		}
+		commit(event, true)
+		after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+		if !reflect.DeepEqual(after.PriorBinding.Session, next) || after.Selected == nil ||
+			after.Selected.ProviderSession != row.thread || after.Selected.State == nil ||
+			after.Selected.State.Version != 1 || after.Selected.State.JSON != `{"model":"fixture-model"}` {
+			t.Fatalf("%s did not keep the exact key proposal and model: %+v", row.transition, after)
+		}
+	}
+}
+
 func TestCommitIndependentSessionResumedRetainsSameHarnessModel(t *testing.T) {
 	for _, name := range []string{"keyless", "same process after end"} {
 		t.Run(name, func(t *testing.T) {

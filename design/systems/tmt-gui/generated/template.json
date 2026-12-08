@@ -2183,6 +2183,9 @@
     "label": {
      "type": "string"
     },
+    "description": {
+     "type": "string"
+    },
     "agent": {
      "type": "string"
     },
@@ -2216,7 +2219,7 @@
    "examples": [
     {
      "title": "Choose or write an answer",
-     "markup": "<tmt-ui-question-block label=\"Which screen first?\" agent=\"gui-lead\" choices='[&quot;Insert menu&quot;,&quot;Block handle&quot;]'></tmt-ui-question-block>",
+     "markup": "<tmt-ui-question-block label=\"Which screen first?\" description=\"Both are specified; pick the one to build this week.\" agent=\"gui-lead\" choices='[&quot;Insert menu&quot;,&quot;Block handle&quot;]'></tmt-ui-question-block>",
      "widths": [
       1440,
       390
@@ -2226,7 +2229,7 @@
    "uiParts": [
     "QuestionBlock"
    ],
-   "source": "// Runtime 4 supplies the real browser-ui QuestionBlock. The page owns answer persistence: the tag\n// emits `tmt-question-answer` from its own element when the part sends.\nexport default ({ React, ui }) =>\n  function QuestionBlockTag(props) {\n    const host = React.useRef(null);\n    let choices;\n    try {\n      choices = JSON.parse(props.choices || '[]');\n    } catch {\n      choices = [];\n    }\n    choices = (Array.isArray(choices) ? choices : [])\n      .filter((choice) => typeof choice === 'string')\n      .slice(0, 20);\n    const send = (detail) =>\n      host.current?.dispatchEvent(new CustomEvent('tmt-question-answer', { bubbles: true, detail }));\n    return React.createElement(\n      'div',\n      { ref: host, style: { display: 'contents' } },\n      React.createElement(ui.QuestionBlock, {\n        title: props.label || 'Question',\n        agent: props.agent || '',\n        kind: ['single', 'multiple', 'short'].includes(props.kind) ? props.kind : 'single',\n        choices,\n        state: ['answered', 'dismissed'].includes(props.state) ? props.state : 'waiting',\n        answer: props.answer,\n        onSend: send,\n      }),\n    );\n  };\n",
+   "source": "// Runtime 4 supplies the real browser-ui QuestionBlock. The page owns answer persistence: the tag\n// emits `tmt-question-answer` from its own element when the part sends.\nexport default ({ React, ui }) =>\n  function QuestionBlockTag(props) {\n    const host = React.useRef(null);\n    let choices;\n    try {\n      choices = JSON.parse(props.choices || '[]');\n    } catch {\n      choices = [];\n    }\n    choices = (Array.isArray(choices) ? choices : [])\n      .filter((choice) => typeof choice === 'string')\n      .slice(0, 20);\n    const send = (detail) =>\n      host.current?.dispatchEvent(new CustomEvent('tmt-question-answer', { bubbles: true, detail }));\n    return React.createElement(\n      'div',\n      { ref: host, style: { display: 'contents' } },\n      React.createElement(ui.QuestionBlock, {\n        title: props.label || 'Question',\n        description: props.description || undefined,\n        agent: props.agent || '',\n        kind: ['single', 'multiple', 'short'].includes(props.kind) ? props.kind : 'single',\n        choices,\n        state: ['answered', 'dismissed'].includes(props.state) ? props.state : 'waiting',\n        answer: props.answer,\n        onSend: send,\n      }),\n    );\n  };\n",
    "css": ""
   },
   {

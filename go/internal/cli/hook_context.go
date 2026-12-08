@@ -509,10 +509,17 @@ func commitBoundStart(ctx context.Context, store ports.Store, current *core.Resu
 func matchesIndependentSession(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
 	mode core.ResumeRuntimeMode,
 ) bool {
+	return current.PreferredDriver != nil && *current.PreferredDriver == driver &&
+		matchesIndependentRememberedKey(current, runtime, driver, mode)
+}
+
+func matchesIndependentRememberedKey(current *core.ResumeSnapshot, runtime core.ProcessIncarnation, driver core.DriverName,
+	mode core.ResumeRuntimeMode,
+) bool {
 	state, selected := current.PriorBinding.Session, current.Selected
 	return state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil && *state.Runtime == runtime &&
-		state.ProviderSessionID != nil && current.PreferredDriver != nil && *current.PreferredDriver == driver &&
-		selected != nil && selected.Driver == driver && selected.Mode == mode && selected.ProviderSession == *state.ProviderSessionID
+		state.ProviderSessionID != nil && selected != nil && selected.Driver == driver &&
+		selected.Mode == mode && selected.ProviderSession == *state.ProviderSessionID
 }
 
 // A stale terminal SessionEnd for a verified key is native's refused proposal
@@ -550,11 +557,18 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
 	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string, transition core.LaunchTransition,
 ) output.Report {
-	binding := *current.PriorBinding
-	next, ok := binding.Session.Admit(runtime, &session, transition)
+	next, ok := current.PriorBinding.Session.Admit(runtime, &session, transition)
 	if !ok {
 		return app.hookFailed(string(driver), nil, false)
 	}
+	return app.commitIndependentStart(ctx, root, store, current, probe, driver, mode, session, model, next)
+}
+
+func (app application) commitIndependentStart(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, driver core.DriverName, mode core.ResumeRuntimeMode,
+	session string, model *string, next core.BindingSessionState,
+) output.Report {
+	binding := *current.PriorBinding
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error

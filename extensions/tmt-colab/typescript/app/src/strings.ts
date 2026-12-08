@@ -196,6 +196,12 @@ export const text = {
     blockFull:
       'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
     cellFull: 'This cell is full. Move part of the text to another cell.',
+    /** In place of a write the serve refuses for a question (#7436); nothing is sent. */
+    questionUndescribed:
+      'A question without a description cannot be duplicated. Add its description first.',
+    questionDescriptionKept: 'A question keeps its description. Edit it to change it.',
+    questionTitleLong: (points: number) =>
+      `A question is at most ${points} characters, so this was not done.`,
     pasteTooLong: (kib: number) =>
       `That paste would make a block longer than ${kib} KB, so nothing was pasted. Paste a shorter part.`,
   },
@@ -1433,6 +1439,8 @@ export const text = {
     emptySpace: 'No pages yet.',
     view: 'Work view',
     needsHeading: 'Needs you',
+    waitingQuestions: (count: number) => `${count} questions`,
+    waitingPrompt: (asker: string, prompt: string) => `${asker} asks: ${prompt}`,
     progressHeading: 'In progress',
     pinnedHeading: 'Pinned',
     updatedHeading: 'Recently updated',

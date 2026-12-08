@@ -527,41 +527,47 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	return err == nil, err
 }
 
-func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
+func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, bool, error) {
 	binding := event.Target.Binding
 	paneActivity := event.Owner == nil && (binding.Server.Host == "pty" || externalAgyBinding(&binding))
 	if event.Runtime.PID == binding.PanePID && !paneActivity ||
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
-		return nil, nil
+		return nil, false, nil
 	}
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
-	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
-		return nil, err
+	if err != nil || state == nil {
+		return nil, false, err
 	}
 	now, previous := event.ObservedAtMs, state.previous
+	// Native skips a tool finish before caller admission when there is no
+	// waiting period. Once verified, an event requiring no write is observed.
+	if event.Kind == ports.AgyToolFinished && (previous == nil || previous.State != "waiting") {
+		return nil, false, nil
+	}
+	if previous == nil || previous.Turn != nil {
+		return nil, true, nil
+	}
 	phase := "working"
 	if event.Kind == ports.AgyApprovalPrompt {
 		if previous.State == "waiting" {
 			// A repeated approval signal may still record a form for the
 			// existing period, without renewing its activity timestamp.
-			return &previous.SinceMs, nil
+			return &previous.SinceMs, true, nil
 		}
 		if previous.State != "working" {
-			return nil, nil
+			return nil, true, nil
 		}
 		phase = "waiting"
-	} else if previous.State != "waiting" {
-		return nil, nil
 	}
 	if now < previous.LastActivityMs {
-		return nil, nil
+		return nil, true, nil
 	}
 	changed, err := r.writeAgyActivity(event.Target.Binding.IdentityID, state, launchActivity{
 		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
 		State: phase, SinceMs: now, LastActivityMs: now,
 	}, event.Model)
 	if err == nil && changed && phase == "waiting" {
-		return &now, nil
+		return &now, true, nil
 	}
-	return nil, err
+	return nil, err == nil, err
 }

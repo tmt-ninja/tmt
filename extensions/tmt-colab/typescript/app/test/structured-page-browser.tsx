@@ -212,6 +212,7 @@ const SPEC_PAGE: BlockRecord[] = (() => {
     block('7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b', 'question', '先做哪個區塊？', {
       kind: 'single',
       choices: ['問題', '圖片', 'Mockup'],
+      description: '三個區塊都有規格。\n問題先做可以最早拿到回饋。',
     }),
     block('mock', 'mockup', undefined, {
       preset: '390',
@@ -483,12 +484,17 @@ const LAYOUT_PAGE: BlockRecord[] = (() => {
     block(`${prefix}-h3`, 'heading', '小段', { level: 3 }, parent),
     block(`${prefix}-after`, 'paragraph', '標題後的文字', {}, parent),
   ];
-  const question = (id: string, parent = 'root') =>
+  // `described` false is a question made before descriptions were required (#7436).
+  const question = (id: string, parent = 'root', described = true) =>
     block(
       id,
       'question',
       '先做哪一個？',
-      { kind: 'single', choices: ['第一個', '第二個', '第三個'] },
+      {
+        kind: 'single',
+        choices: ['第一個', '第二個', '第三個'],
+        ...(described && { description: '三個都可行。' }),
+      },
       parent,
     );
   return [
@@ -517,7 +523,7 @@ const LAYOUT_PAGE: BlockRecord[] = (() => {
       cells: { name: '小標題', use: '## 和 ###' },
     },
     question('q1'),
-    question('q2'),
+    question('q2', 'root', false),
   ];
 })();
 

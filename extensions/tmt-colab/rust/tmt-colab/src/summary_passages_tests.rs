@@ -66,7 +66,7 @@ fn every_pending_item_of_the_shared_vectors_is_named_review_first_and_in_page_or
             crate::page_check::summary(case["source"].as_str().unwrap(), &conversations.threads)
                 .unwrap();
         let pending =
-            crate::summary_pending::items(&report, &anchors, &conversations, &writers, None);
+            crate::summary_pending::items(&report, &anchors, &conversations, &writers, None).items;
         let named = needs(&report, &pending, &[]);
         let name = case["name"].as_str().unwrap();
         // The same targets as the count, none lost and none added.
@@ -111,7 +111,8 @@ fn registered_questions_are_named_individually_and_a_reading_carries_its_reason(
         &conversations,
         &writers,
         Some(&questions),
-    );
+    )
+    .items;
     let named = needs(&report, &pending, &questions);
     assert_eq!(
         named
@@ -143,7 +144,8 @@ fn only_the_first_twenty_by_rank_are_named_while_the_count_stays_whole() {
     let conversations = view(Vec::new());
     let (report, anchors) = crate::page_check::summary(&source, &conversations.threads).unwrap();
     let pending =
-        crate::summary_pending::items(&report, &anchors, &conversations, &Default::default(), None);
+        crate::summary_pending::items(&report, &anchors, &conversations, &Default::default(), None)
+            .items;
     assert_eq!(pending.len(), 25);
     let named = needs(&report, &pending, &[]);
     assert_eq!(named.len(), NEEDS_PASSAGES);

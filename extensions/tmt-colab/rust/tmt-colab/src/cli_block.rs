@@ -852,6 +852,12 @@ fn write_blocks_once(
         settled => settled?,
     };
     closed?;
+    let mut receipt = receipt;
+    if let page::PublicationPreparation::Write(frozen) = &prepared
+        && !frozen.undescribed_questions.is_empty()
+    {
+        receipt["questionsWithoutDescription"] = json!(frozen.undescribed_questions);
+    }
     let published = crate::publish_structured_owned(
         &layout,
         &key,
@@ -966,7 +972,19 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         .filter(|op| matches!(op["op"].as_str(), Some("insert" | "table.add-row")))
         .filter_map(|op| op["id"].as_str())
         .collect();
-    let hints = crate::cli_page_check::block_batch_hints(&ops);
+    let mut hints = crate::cli_page_check::block_batch_hints(&ops);
+    // Questions this write touched that were made before a description was required (#7436).
+    let undescribed: Vec<&str> = blocks["questionsWithoutDescription"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !undescribed.is_empty() {
+        hints.push(tmt_colab::page_check::Hint {
+            code: "block-question-description-missing",
+        });
+    }
     let json_output = args.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json_output);
     if json_output {
@@ -979,6 +997,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         }
         if blocks.get("attachments").is_some() {
             value["attachments"] = blocks["attachments"].clone();
+        }
+        if !undescribed.is_empty() {
+            value["questionsWithoutDescription"] = json!(undescribed);
         }
         if !hints.is_empty() {
             value["hints"] = crate::cli_page_check::hints_json(&hints);
@@ -1016,6 +1037,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     }
     if !inserted.is_empty() {
         rows.push(("block", inserted.join(" ")));
+    }
+    if !undescribed.is_empty() {
+        rows.push(("no description", undescribed.join(" ")));
     }
     if let Some(removed) = blocks["attachments"]["remove"].as_array() {
         for id in removed.iter().filter_map(Value::as_str) {

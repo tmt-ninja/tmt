@@ -8,7 +8,9 @@ Run `tmt colab template show NAME` before using a [template](templates.md), or p
 `--html --reason REASON --layout column --file page.html` to `page create`. Use
 [layout](layout.md) for `full` or `canvas`. Group related content in one top-level block.
 For bare HTML, use the [starter](page-style.md) and [component samples](components.md).
-For live questions, register before writing.
+For live questions, register before writing. New questions belong in question blocks, which require
+a description; on an HTML page a question's background goes in one `<p data-question-description>`
+child (plain text) under its title, and `page check` hints at a question without one.
 
 ## Add grouped questions
 
@@ -39,6 +41,7 @@ or a retry; never guess their IDs.
   <p data-title>Two decisions about the next passage</p>
   <tmt-question data-id="10000000-0000-4000-8000-000000000001" data-kind="single" data-agent="Your agent name">
     <p data-question>Which option fits this passage?</p>
+    <p data-question-description>First keeps the wording; Second shortens it.</p>
     <span data-choice>First</span><span data-choice>Second</span>
   </tmt-question>
   <tmt-question data-id="10000000-0000-4000-8000-000000000002" data-kind="long" data-agent="Your agent name">
