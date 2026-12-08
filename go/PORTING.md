@@ -77,6 +77,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     enrolls in a directory that is not private (`channel.rs:436`), so a
     record under a 0755 parent needs a mode changed by hand. The same
     test holds Go's refusal and says it is Go's.
+    In that refused case Go leaves its lock file in the parent, as
+    native's lock does; it is opened under the held directory, without
+    following, owner-only.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
