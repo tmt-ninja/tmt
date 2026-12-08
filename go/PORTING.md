@@ -5150,22 +5150,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Resume and terminal consumer rows (go-3/day, run 47649536188 against
   baseline 47649165336). The Go allowlist runs the Ops live-screen case
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
-  remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
-  run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
-    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
-    (go-1). All 32 failed on Go.
-  - direct-session: the 4 'refuses an unbound provider or unrelated
-    bound shell' rows run on Go; the 10 'preserves successful commands and
-    admits only exact main sessions' rows and the 3 Codex resume-address
-    rows and the output-first flush row run with go-3's caller-session
-    port (complete-binding).
-  - run-harness 'resumes a verified bound seat through its recorded
-    wrapper, observed model and bounded preset': failed on Go.
-  - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
-    another identity's marker on the same pane (status 0); Go refuses with
-    'Could not verify the identity binding'. go-3 ports native's resume
-    reconcile after the agy-hooks run, coordinating resume.go with go-2.
+  remembered resume) and direct-session 4 (refusals). The rows this entry
+  listed as parked on 12-04 (hand-resume's 32, direct-session's
+  'preserves successful commands and admits only exact main sessions',
+  resume-address and output-first rows, run-harness 'resumes a verified
+  bound seat through its recorded wrapper, observed model and bounded
+  preset') are selected in `.github/workflows/go.yml` now and run on both
+  arms (go-3, 12-08 re-read of the selection: 16 hand-resume lines, the
+  run-harness case at its own line, 18 direct-session lines of which 10
+  are the 'preserves ... exact main sessions' rows; the resume-address
+  and output-first rows were not matched by name; the landing runs' e2e
+  legs are green). `TestResumeDriverSwitchMatchesNative` runs
+  its `foreign` mode with the others (`resume_switch_private_test.go`);
+  whether the 12-04 difference there (native resumes over another
+  identity's marker, Go refused) was ported or pinned as it stood was not
+  re-read for this note.
   cli48i stays deferred (Ben's root is already ~/.config/tmt).
   Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
   Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
@@ -5283,12 +5282,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   former-name Core database #2292, the linked Claude settings refusal, the
   extension exec failure line); and the TypeScript parity allowlist at 243
   cases on both runtimes (132 the night before).
-  Next Go items: extension-context's two e2e rows (the ctxfix-calls fixture
-  file is never written on Go), then the remaining TS audit groups. Held
-  with reasons in PORTING: extension-install.test.ts, setup-guided.test.ts
-  and setup's 32-backup case until the parity image builds tmt-colab and
-  tmt-digest (e2e issue draft, ~/dev/enotempty-issue-draft.md); four
-  known-blocked it.each templates. Not ported, with reasons: skill-refresh's
+  The "next Go items" of that handoff are done or selected (go-3, 12-08
+  re-read): extension-context's three e2e rows are selected and run on
+  both arms, and extension-install and setup-guided have selection rows
+  (22 and 8 lines naming them in `go.yml`). Not re-read here: setup's
+  32-backup case and the four known-blocked it.each templates. Not ported, with reasons: skill-refresh's
   'over occupied entries' (native deletes a user-owned target without a
   backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
   raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
