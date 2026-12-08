@@ -3243,6 +3243,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     under the binding and preference fence (`provider_hook_command.rs:2384-2416`)
     and leaves the saved pane incarnation NULL. The storage regression
     covers Claude and Codex, and refuses a different runtime and built-in PTY.
+    The same optional-start proof reaches independent lifecycle, prompt,
+    Claude activity and Stop preparation/direct writers (native
+    `provider_hook_command.rs:424-474`, `:551-589`, `:1636-1673`,
+    `:1728-1735`, `:2473-2573`, `:2629-2644`).
+    `TestIndependentWritersAcceptLegacyExternalBinding` pins admission in all
+    seven writers and refuses a known conflicting pane start on both Stop
+    paths, including when the provider runs at the recorded pane PID.
 - [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
   session's approval prompt (a `Notification` of a permission prompt, a
   `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`

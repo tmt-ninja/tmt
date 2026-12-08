@@ -77,10 +77,7 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	// A compacted start changes only the transition on an exact live key.
 	if transition == core.LaunchTransitionCompacted {
 		matchesCompaction := matchesOldKey && (sharedCodex || selected.Mode == event.Mode)
-		// The caller has verified the external pane's PID and marker. Native
-		// allows an absent recorded pane start (binding/observation.rs:61–76).
-		host := expected.Server.Host
-		if host == "" || host == "pty" || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
+		if !independentHookHost(&expected) || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
 			state.RuntimeState != "running" || !matchesCompaction || selected.ProviderSession != event.ProviderSession {
 			return false, nil
 		}

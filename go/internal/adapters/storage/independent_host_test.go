@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // The writers of an independent Claude or Codex hook serve a tmux pane and an
 // approved external host's pane; the built-in PTY host keeps its launched
-// paths and an external binding without a pane incarnation is not a pane.
+// paths. An approved external binding can lack a recorded pane start.
 func TestIndependentHookHostIsTmuxOrAnExternalPane(t *testing.T) {
 	start := "pane-start"
 	for _, row := range []struct {
@@ -23,7 +24,7 @@ func TestIndependentHookHostIsTmuxOrAnExternalPane(t *testing.T) {
 		{"tmux", "tmux", &start, true},
 		{"tmux without an incarnation", "tmux", nil, true},
 		{"external host pane", "herdr", &start, true},
-		{"external host without a pane incarnation", "herdr", nil, false},
+		{"external host without a pane incarnation", "herdr", nil, true},
 		{"built-in PTY", "pty", &start, false},
 		{"no host", "", &start, false},
 	} {
@@ -229,5 +230,175 @@ func TestIndependentDirectCaptureLeavesTheWakeTurnToItsUsageFollowUp(t *testing.
 				}
 			}
 		})
+	}
+}
+
+// The six independent writers receive a caller-proved binding. Native's
+// lifecycle, main-event and Stop callers all accept the exact pane PID and
+// marker with a missing recorded start (binding/observation.rs:61–83).
+func TestIndependentWritersAcceptLegacyExternalBinding(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		driver   core.DriverName
+		stop     bool
+		direct   bool
+		conflict bool
+	}{
+		{name: "claude startup", driver: core.DriverClaude},
+		{name: "codex lifecycle", driver: core.DriverCodex},
+		{name: "claude prompt", driver: core.DriverClaude},
+		{name: "codex prompt", driver: core.DriverCodex},
+		{name: "claude approval", driver: core.DriverClaude},
+		{name: "prepare stop", driver: core.DriverClaude, stop: true},
+		{name: "direct stop", driver: core.DriverCodex, stop: true, direct: true},
+		{name: "prepare stop with conflicting start", driver: core.DriverClaude, stop: true, conflict: true},
+		{name: "direct stop with conflicting start", driver: core.DriverCodex, stop: true, direct: true, conflict: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), row.driver)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(adoption)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			// This also covers a provider that exec'd in place of the pane shell.
+			var paneStart *string
+			if row.conflict {
+				paneStart = new("conflicting-pane-start")
+			}
+			editResumeFixture(t, store, "UPDATE bindings SET transport='herdr', pane_incarnation=?, pane_pid=? WHERE id=?",
+				paneStart, adoption.Runtime.PID, binding.ID)
+			before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			if row.stop {
+				checkLegacyIndependentStop(t, store, *before.PriorBinding, adoption, row.direct, !row.conflict)
+				return
+			}
+			if row.name == "claude approval" {
+				seedLegacyIndependentActivity(t, store, adoption, nil)
+				before = resumeFixtureSnapshot(t, store, binding.IdentityID)
+			}
+			binding = *before.PriorBinding
+			const now = 2700
+			model := "fixture-model"
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				var ok bool
+				var err error
+				switch row.name {
+				case "claude startup":
+					ok, err = repo.ObserveIndependentClaudeStart(ports.IndependentClaudeStart{
+						Expected: binding, Fence: before.Fence, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession,
+						Model: &model, ObservedAtMs: now,
+					})
+				case "codex lifecycle":
+					ok, err = repo.ObserveIndependentCodexLifecycle(ports.IndependentCodexLifecycle{
+						Expected: binding, Fence: before.Fence, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession,
+						Model: &model, Transition: core.LaunchTransitionStarted, ObservedAtMs: now,
+					})
+				case "claude approval":
+					var period *uint64
+					period, err = repo.ObserveClaudeActivity(ports.ClaudeActivityObservation{
+						Expected: binding, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession,
+						Kind: ports.ClaudeApprovalPrompt, ObservedAtMs: now,
+					})
+					ok = period != nil && *period == now
+				case "claude prompt":
+					ok, err = repo.ObserveDigestPrompt(ports.DigestPromptObservation{
+						Expected: binding, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession, ObservedAtMs: now,
+					})
+				case "codex prompt":
+					ok, err = repo.ObserveCodexHook(ports.CodexHookObservation{
+						Expected: binding, Runtime: adoption.Runtime, Session: adoption.ProviderSession, Turn: "turn",
+						Kind: core.CodexHookTurnStarted, Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: now,
+					})
+				}
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			if !reflect.DeepEqual(after.PriorBinding, before.PriorBinding) || after.Selected == nil || after.Selected.State == nil {
+				t.Fatalf("legacy observation changed the binding or lost the driver state: %+v", after)
+			}
+			state := readDriverState(after.Selected.State)
+			if state == nil {
+				t.Fatalf("invalid driver state after legacy observation: %+v", after.Selected.State)
+			}
+			switch row.name {
+			case "claude startup", "codex lifecycle":
+				if state.model == nil || *state.model != model {
+					t.Fatalf("legacy startup model = %+v, want %q", state.model, model)
+				}
+			case "claude prompt", "codex prompt", "claude approval":
+				want := "working"
+				if row.name == "claude approval" {
+					want = "waiting"
+				}
+				if state.activity == nil || state.activity.State != want || state.activity.PID != adoption.Runtime.PID {
+					t.Fatalf("activity after legacy observation = %+v, want %s", state.activity, want)
+				}
+			}
+		})
+	}
+}
+
+func seedLegacyIndependentActivity(t *testing.T, store *Storage, adoption ports.InitialSessionAdoption, turn *string) {
+	t.Helper()
+	doc, version, err := activityDocument(make(map[string]json.RawMessage), launchActivity{
+		Session: adoption.ProviderSession, PID: adoption.Runtime.PID, Start: adoption.Runtime.StartIdentity,
+		State: "working", Turn: turn, SinceMs: 2600, LastActivityMs: 2600,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=?, driver_state_version=? WHERE identity_id=?",
+		doc, version, adoption.Expected.IdentityID)
+}
+
+func checkLegacyIndependentStop(t *testing.T, store *Storage, binding core.Binding, adoption ports.InitialSessionAdoption, direct, admitted bool) {
+	t.Helper()
+	ctx := t.Context()
+	var turn *string
+	if adoption.Driver == core.DriverCodex {
+		turn = new("turn")
+	}
+	seedLegacyIndependentActivity(t, store, adoption, turn)
+	var selection, fingerprint string
+	if err := store.readCaptureSnapshot(ctx, func(r records) error {
+		var err error
+		selection, err = captureSelectionFingerprint(r, binding.ID)
+		if err != nil {
+			return err
+		}
+		fingerprint, err = captureBindingFingerprint(r, binding.IdentityID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: adoption.Driver,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: selection, Turn: turn, ObservedAtMs: 2700,
+		Final: &core.HookFinalText{Text: "legacy final", OriginalBytes: 12}}
+	if !direct {
+		event, err := store.PrepareHookCapture(ctx, p)
+		if err != nil || (event != nil) != admitted || event != nil && event.Capture.Admitted != core.HookCaptureCommitted {
+			t.Fatalf("prepare legacy Stop = %+v (%v), want admitted %t", event, err, admitted)
+		}
+		return
+	}
+	// This exercises the direct writer independently of the preparation gate.
+	event := core.HookCaptureEvent{Version: 1, ID: "22222222-2222-4222-8222-222222222222", Capture: &core.HookPendingCapture{
+		Identity: binding.IdentityID, Binding: binding.ID, BindingFingerprint: fingerprint, Provider: string(p.Driver),
+		Session: p.ProviderSession, PID: p.Runtime.PID, Start: p.Runtime.StartIdentity, Turn: turn,
+		NowMs: p.ObservedAtMs, Response: p.Final, Admitted: core.HookCaptureCommitted,
+	}}
+	receipt, err := store.CommitIndependentDirectCapture(ctx, event, p)
+	want := core.HookCaptureCommitted
+	if !admitted {
+		want = core.HookCaptureNotApplicable
+	}
+	if err != nil || receipt.Outcome != want {
+		t.Fatalf("commit legacy Stop = %+v (%v), want %s", receipt, err, want)
 	}
 }
