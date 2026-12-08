@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -64,6 +65,28 @@ type channelDir struct {
 
 func openChannelDir(root home.Root, create bool) (*channelDir, error) {
 	return openChannelDirWithMode(root, create, 0077)
+}
+
+// nativeParentMode is the permission bits the channels directory may not
+// carry for a caller that accepts the directory as native makes it: native
+// record.rs creates it with the caller's umask, so in the native-compatible
+// build it may be readable and searchable by other users, never writable.
+// Elsewhere it is owner-only.
+func nativeParentMode() fs.FileMode {
+	if flavor.NativeCompatible {
+		return 0022
+	}
+	return 0077
+}
+
+// openChannelDirForRead opens the existing channels directory for a reader
+// of Claude's records. Native's readers ask nothing of the directory's mode
+// (claude/channel.rs read_record :1094-1116 opens the record by path,
+// pane_enrolled :734-760 lists the directory); only enrollment needs it
+// private. The owner, real-directory and same-inode checks are the same as
+// for every other open.
+func openChannelDirForRead(root home.Root) (*channelDir, error) {
+	return openChannelDirWithMode(root, false, nativeParentMode())
 }
 
 func openChannelDirWithMode(root home.Root, create bool, forbiddenMode fs.FileMode) (*channelDir, error) {

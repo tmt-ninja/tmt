@@ -58,7 +58,9 @@ func EnrolledDriver(root home.Root, binding core.BindingID) (core.DriverName, er
 		return "", ErrRecoveryID
 	}
 	recorded := func(place enrollmentPlace) (bool, error) {
-		dir, record, err := readEnrollment(root, place, id)
+		// Native enrolled (claude/channel.rs :299-301) is read_record by
+		// path: nothing is asked of the channels directory's mode.
+		dir, record, err := readEnrollment(root, place, id, place.read)
 		if dir != nil {
 			defer dir.close()
 		}
@@ -256,7 +258,18 @@ func checkChannelPath(dir *channelDir, root home.Root) error {
 	return checkPrivatePath(dir, ClaudeDirectory(root))
 }
 
+// checkChannelPathForRead is checkChannelPath for a reader that accepted the
+// channels directory as native makes it (openChannelDirForRead): the path
+// must still name the opened directory, under the same mode rule.
+func checkChannelPathForRead(dir *channelDir, root home.Root) error {
+	return checkDirectoryPath(dir, ClaudeDirectory(root), nativeParentMode())
+}
+
 func checkPrivatePath(dir *channelDir, path string) error {
+	return checkDirectoryPath(dir, path, 0077)
+}
+
+func checkDirectoryPath(dir *channelDir, path string, forbiddenMode fs.FileMode) error {
 	observed, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -265,7 +278,8 @@ func checkPrivatePath(dir *channelDir, path string) error {
 	if err != nil {
 		return err
 	}
-	if !observed.IsDir() || observed.Mode().Perm() != 0700 || !sys.FileOwnedByEffectiveUser(observed) ||
+	mode := observed.Mode().Perm()
+	if !observed.IsDir() || mode&0700 != 0700 || mode&forbiddenMode != 0 || !sys.FileOwnedByEffectiveUser(observed) ||
 		!os.SameFile(observed, opened) {
 		return errors.New("channel directory changed")
 	}
