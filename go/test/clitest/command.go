@@ -238,7 +238,11 @@ func Environment(input []string) ([]string, error) {
 	}
 	for key, value := range values {
 		if invoke.IsProviderHomeKey(key) && value != "" {
-			if _, err := privatePath(value); err != nil {
+			_, err := privatePath(value)
+			if key == "CLAUDE_CONFIG_DIR" && errors.Is(err, errCrossesLink) {
+				err = linkedInsideWorld(filepath.Dir(fixtureHome), value)
+			}
+			if err != nil {
 				return nil, fmt.Errorf("Core test %s: %w", key, err)
 			}
 		}
@@ -400,10 +404,84 @@ func privateDescendant(base, relative string) (string, error) {
 			return "", err
 		}
 		if !info.IsDir() {
-			return "", errors.New("temporary path crosses a symlink or non-directory")
+			return "", errCrossesLink
 		}
 	}
 	return filepath.Join(base, relative), nil
+}
+
+var errCrossesLink = errors.New("temporary path crosses a symlink or non-directory")
+
+// linkedInsideWorld is the one narrowed acceptance beside privatePath, for
+// CLAUDE_CONFIG_DIR only: a row may hold a configuration directory that is
+// a link (a dotfiles-managed ~/.claude) against native. No other variable
+// comes here, because the default-root refusals compare spellings and a
+// link would walk around them.
+//
+// world is the test's own directory, the parent of its fixture HOME, itself
+// free of links. path must be spelled inside it. A component that is a link
+// is followed one hop at a time by its own text, never resolved whole, so a
+// chain that leaves the world is refused at the hop that leaves even when a
+// later hop would come back. Every hop's target must be inside the world
+// and exist as a directory; the walk continues from the resolved place.
+func linkedInsideWorld(world, path string) error {
+	pending, err := filepath.Rel(world, path)
+	if err != nil || pending == "." || !filepath.IsLocal(pending) {
+		return errCrossesLink
+	}
+	dir, err := os.OpenRoot(world)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	const hopLimit = 4
+	// The leading components that came from a link's text must exist: a
+	// dangling link is refused; only the path's own tail may be missing.
+	mustExist, hops := 0, 0
+walk:
+	for {
+		parts := strings.Split(pending, string(os.PathSeparator))
+		current := ""
+		for index, part := range parts {
+			current = filepath.Join(current, part)
+			info, err := dir.Lstat(current)
+			if errors.Is(err, os.ErrNotExist) {
+				if index < mustExist {
+					return errCrossesLink
+				}
+				return nil // A command may provision its explicitly selected fixture.
+			}
+			if err != nil {
+				return err
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if hops++; hops > hopLimit {
+					return errCrossesLink
+				}
+				text, err := dir.Readlink(current)
+				if err != nil {
+					return err
+				}
+				target := filepath.Join(filepath.Dir(current), text)
+				if filepath.IsAbs(text) {
+					if target, err = filepath.Rel(world, filepath.Clean(text)); err != nil {
+						return errCrossesLink
+					}
+				}
+				if target == "." || !filepath.IsLocal(target) {
+					return errCrossesLink
+				}
+				resolved := strings.Split(target, string(os.PathSeparator))
+				mustExist = len(resolved) + max(0, mustExist-index-1)
+				pending = filepath.Join(append(resolved, parts[index+1:]...)...)
+				continue walk
+			}
+			if !info.IsDir() {
+				return errCrossesLink
+			}
+		}
+		return nil
+	}
 }
 
 // RequireEnvironment prepares an explicit environment for TMT launched by a
