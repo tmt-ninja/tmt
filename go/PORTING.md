@@ -9069,11 +9069,18 @@ paired row or a port closes it.
     and otherwise acquires without one (`tick/lease.rs` :137-139); Go passed
     any non-empty value on and `Acquire` refused it as TICK_INPUT_INVALID.
     Unit `TestLeasePaneDropsAnUnusableValueAsNative`.
-  - [x] PATH set and empty for provider detection: native has one empty
-    entry, the working directory (`skill_installation/providers.rs` :39-41,
-    :188-193); Go's `filepath.SplitList("")` had none in
-    `detectedOwnedSkillRoots` and the setup upgrade plan. Both read
-    `searchPath()` now. Unit `TestAnEmptyPathIsTheWorkingDirectoryAsNative`.
+  - [ ] Divergence for the final gap review (Ben decides): PATH set and
+    empty in provider detection. Native has one entry, the working
+    directory: `env::var_os("PATH").map(split_paths)`
+    (`skill_installation/providers.rs` :39-41; Rust's `split_paths("")`
+    is `[""]`, captured from a rustc 1.98.1 probe), which `find_command`
+    (:188-193) resolves against the working directory, so a regular file
+    named like a provider command there detects that provider. Go's
+    `filepath.SplitList("")` has no entry in `detectedOwnedSkillRoots`
+    (`owned_skills.go`) and the setup upgrade plan
+    (`setup_upgrade_plan.go`): Go is the stricter, and does not find a
+    provider binary in whatever directory the user stands in. An unset
+    PATH (no entry) and an empty entry inside a list are equal.
   - [ ] OPEN, the lead's package: `home.CompanionEnv` gives every child
     `TMT_HOME=<root>` also in the native-compatible build (extension
     dispatch `extcmd/dispatch.go` :145, the hook probe `exthooks/probe.go`

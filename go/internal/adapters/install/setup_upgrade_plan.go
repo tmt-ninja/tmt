@@ -92,7 +92,7 @@ func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, e
 	}
 	launcher := filepath.Join(prefix, "bin", flavor.Binary)
 	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
-	path := searchPath()
+	path := filepath.SplitList(invoke.Getenv("PATH"))
 	seen := make(map[string]bool)
 	var plans []SetupUpgradePlan
 	for _, provider := range providers {

@@ -239,9 +239,10 @@ func installOwnedSkills(root home.Root, owner string, input []OwnedSkill, policy
 
 func detectedOwnedSkillRoots(userHome, cwd string) map[string]*string {
 	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
-	// searchPath, not filepath.SplitList: a PATH that is set and empty is
-	// one empty entry, the working directory (native providers.rs :39-41).
-	path := searchPath()
+	// A PATH that is set and empty has no entry here, where native has one,
+	// the working directory (providers.rs :39-41): a recorded divergence,
+	// Go the stricter (PORTING, the environment item).
+	path := filepath.SplitList(os.Getenv("PATH"))
 	roots := make(map[string]*string)
 	for _, provider := range providers {
 		if provider.detected(cwd, path) {
