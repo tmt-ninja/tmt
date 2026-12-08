@@ -5227,8 +5227,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native after_start before rendering SessionStart context. Same-key ends
   use the existing lifecycle commit. Ordinary Stop prepares against the
   exact ownerless binding and capture selection and uses the existing queue
-  and definite-unavailability fallback. Independent Codex, initial adoption
-  from SessionStart, replacement and other lifecycle transitions remain open.
+  and definite-unavailability fallback. Verified ownerless Codex
+  `SessionStart` with source `startup` adopts an empty key, sets the
+  preferred driver and remembers the session without a launch owner
+  (`hook_codex_activity.go::independentCodexLifecycle`,
+  `TestIndependentStartupAdmitsInitialKeyAndPreferredDriver/codex`).
   Managed Claude and Codex prompt boundaries use the same transaction as
   activity admission, as independent Claude already does (native
   consumption_history.rs). A supplied prompt binds the oldest exact input,
@@ -5243,8 +5246,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and its receipt keeps the recorded null coordinate, as in native
   responses/capture.rs::capture_turn_end.
   Ownerless Codex prompt admission over 5a981a29c6 covers an exact independent
-  tmux caller, initial empty-key adoption, current-session rendering on a
-  repeat or turnless prompt, and one batch per admitted turn. Codex handoff:
+  tmux caller, empty-key adoption from a verified prompt, current-session
+  rendering on a repeat or turnless prompt, and one batch per admitted turn.
+  `TestIndependentCodexPromptContextMatchesNative` pairs this path.
+  Codex handoff:
   `hook_callback.go::dispatchHook`, `hook_codex_activity.go::independentCodexLocatorsAbsent`,
   `withIndependentCodex`, `runIndependentCodexPrompt`,
   `drivers/codex/hook_payload.go::DecodeIndependentPrompt`,
@@ -5261,6 +5266,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `hook_callback.go::dispatchHook`, `hook_codex_activity.go::observeIndependentCodexStop`,
   `hook_digest.go::publishIndependentStop`, `storage/hook_capture_prepare.go::readCapturePreparation`,
   and `storage/hook_capture.go::CommitIndependentDirectCapture`, `commitIndependentDirect` and `commitHookFinal`.
+  - [ ] Direct ownerless embedded Codex hook replacement of a different
+    recorded process remains open. Native can admit after proven loss or
+    a permitted end (`drivers/codex.rs:227–242`); Go's existing-key
+    lifecycle path requires the same incarnation
+    (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
+    turnover scenario sends both starts from the same provider process
+    and does not exercise process replacement.
+  - [ ] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` on
+    an already-running key remain open in the independent callback route.
+    Go routes independent startup, end, exact-key compaction, and first-key
+    or post-End resume (`hook_codex.go:148–174`,
+    `hook_context.go::independentResumedFirstKey`); the native running-key
+    switch continues through `drivers/codex.rs:199–242`.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
