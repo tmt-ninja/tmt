@@ -97,3 +97,65 @@ func TestMemberSnapshotSaysNativesReasonPerCondition(t *testing.T) {
 		})
 	}
 }
+
+// A pane named directly is native resolve (host/pty.rs :491-534): the same
+// state and pair conditions, then "the supervisor process is unverified"
+// when its start cannot be found. A supervisor that is not the connection's
+// peer and a relaunched launcher that has not bound are Go's own refusals,
+// with no reason of native's.
+func TestDirectPaneEvidenceSaysNativesReasonPerCondition(t *testing.T) {
+	self := uint32(os.Getpid())
+	ended := &ptyprotocol.Exit{}
+	broken := "{not a marker"
+	const pane, path = "pty_0123456789abcdef0123456789abcdef", "/fixture/pty/pty_0123456789abcdef0123456789abcdef.sock"
+	// ps found none of the asked processes.
+	none := causeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{ExitCode: 1}, nil
+	})
+	failing := causeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{}, errors.New("fixture: ps failed")
+	})
+	for _, tc := range []struct {
+		name   string
+		reply  ptyprotocol.ControlReply
+		peer   uint64
+		runner causeRunner
+		want   string
+		bare   bool
+	}{
+		{name: "not a state reply", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities}, peer: uint64(self), runner: failing,
+			want: "Host driver pty: the supervisor did not return state."},
+		{name: "a marker that does not parse", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Ended: ended, Marker: &broken},
+			peer: uint64(self), runner: failing, want: "Host driver pty: the supervisor returned an invalid marker."},
+		{name: "the pane's parent cannot be read", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: 2},
+			peer: uint64(self), runner: failing, want: "Host driver pty: the pane ancestry is unverified."},
+		{name: "the starts cannot be read", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Ended: ended}, peer: uint64(self),
+			runner: func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				return ports.Bounded{}, context.DeadlineExceeded
+			},
+			want: "External command failed: Timeout"},
+		{name: "the supervisor's start is not found", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Ended: ended},
+			peer: uint64(self), runner: none, want: "Host driver pty: the supervisor process is unverified."},
+		{name: "another process answers for the supervisor", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Ended: ended},
+			peer: 1, runner: none, bare: true},
+		{name: "a relaunched launcher that has not bound", reply: ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, Relaunching: true},
+			peer: uint64(self), runner: none, bare: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := paneEvidenceFromState(t.Context(), tc.reply, tc.peer, path, pane, tc.runner)
+			if !errors.Is(err, ErrTerminalUnverified) {
+				t.Fatalf("%v is not the unverified terminal", err)
+			}
+			var failure *HostFailure
+			if tc.bare {
+				if errors.As(err, &failure) {
+					t.Fatalf("Go's own refusal carries a reason of the host's: %v", err)
+				}
+				return
+			}
+			if HostErrorText(err) != tc.want {
+				t.Fatalf("host text %q, want %q", HostErrorText(err), tc.want)
+			}
+		})
+	}
+}

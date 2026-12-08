@@ -156,14 +156,7 @@ func inspectMember(ctx context.Context, root home.Root, binding core.Binding, ru
 		// kept terminal where a running one was asked for, a frame the
 		// protocol does not allow). Anything else failed on the
 		// connection: HostError::Pty.
-		var failure *HostFailure
-		if errors.As(err, &failure) || errors.Is(err, ErrTerminalUnverified) || errors.Is(err, errTerminalProtocol) {
-			if failure != nil {
-				return nil, TerminalState{}, failure
-			}
-			return nil, TerminalState{}, ErrTerminalUnverified
-		}
-		return nil, TerminalState{}, &HostFailure{IO: err}
+		return nil, TerminalState{}, exchangeFailure(err)
 	}
 	if socket.SetDeadline(time.Time{}) != nil {
 		return nil, TerminalState{}, ErrTerminalUnverified
@@ -189,6 +182,23 @@ func dialMember(ctx context.Context, path string, supervisorPID uint64) (*Termin
 		// The look at the socket or the connection failed: HostError::Pty.
 		return nil, &HostFailure{IO: err}
 	}
+}
+
+// exchangeFailure classes what an exchange with a supervisor returned: a
+// reason of the host's own is kept, Go's bare refusal and a frame the
+// protocol does not allow are the unverified terminal, and anything else
+// failed on the connection (HostError::Pty).
+func exchangeFailure(err error) error {
+	var failure *HostFailure
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &failure):
+		return failure
+	case errors.Is(err, ErrTerminalUnverified), errors.Is(err, errTerminalProtocol):
+		return ErrTerminalUnverified
+	}
+	return &HostFailure{IO: err}
 }
 
 var (
