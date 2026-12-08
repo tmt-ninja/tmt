@@ -24,6 +24,7 @@ func TestFailedOpenTellsAnUnconfirmedLeaseCleanupAsNative(t *testing.T) {
 		{nil, ""},
 		{ErrLeaseLost, "Tick lease cleanup unconfirmed: TICK_LEASE_LOST\n"},
 		{errors.New("unlink"), "Tick lease cleanup unconfirmed: TICK_IO\n"},
+		{ErrInvalid, "Tick lease cleanup unconfirmed: TICK_INPUT_INVALID\n"},
 	} {
 		out.Reset()
 		got := finishClock(work, nil, func() error { return row.release })
