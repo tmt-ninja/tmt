@@ -426,25 +426,32 @@ function WorkLanding({
     <div className="work-landing">
       <div className="work-landing-column">
         <WorkLandingSection title={t.needsHeading} count={waiting.length}>
-          {waiting.map(({ page, question }) => (
-            <BrowserListRow
-              key={page.id}
-              data-work-waiting-question=""
-              leading={
-                <span className="tmt-ui-work-dot" data-state="needs-you" aria-hidden="true" />
-              }
-              title={<HomeTitleLink page={page} hints={hints} />}
-              description={<span title={question.prompt}>{question.prompt}</span>}
-              state={
-                question.count > 1 ? (
-                  <span className="tmt-ui-chip work-landing-state" data-tone="waiting">
-                    <span className="tmt-ui-chip-label">{t.waitingQuestions(question.count)}</span>
-                  </span>
-                ) : null
-              }
-              metadata={question.askedAtMs === undefined ? undefined : age(question.askedAtMs, now)}
-            />
-          ))}
+          {waiting.map(({ page, question }) => {
+            const prompt = question.asker
+              ? t.waitingPrompt(question.asker, question.prompt)
+              : question.prompt;
+            return (
+              <BrowserListRow
+                key={page.id}
+                data-work-waiting-question=""
+                leading={<span className="tmt-ui-work-dot" aria-hidden="true" />}
+                title={<HomeTitleLink page={page} hints={hints} />}
+                description={<span title={prompt}>{prompt}</span>}
+                state={
+                  question.count > 1 ? (
+                    <span className="tmt-ui-chip work-landing-state" data-tone="waiting">
+                      <span className="tmt-ui-chip-label">
+                        {t.waitingQuestions(question.count)}
+                      </span>
+                    </span>
+                  ) : null
+                }
+                metadata={
+                  question.askedAtMs === undefined ? undefined : age(question.askedAtMs, now)
+                }
+              />
+            );
+          })}
         </WorkLandingSection>
         <WorkLandingSection title={t.progressHeading} count={progress.length}>
           {progress.map((item) => {

@@ -1434,6 +1434,7 @@ export const text = {
     view: 'Work view',
     needsHeading: 'Needs you',
     waitingQuestions: (count: number) => `${count} questions`,
+    waitingPrompt: (asker: string, prompt: string) => `${asker} asks: ${prompt}`,
     progressHeading: 'In progress',
     pinnedHeading: 'Pinned',
     updatedHeading: 'Recently updated',

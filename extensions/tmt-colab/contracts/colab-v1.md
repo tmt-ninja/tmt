@@ -6683,14 +6683,15 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   Answered is projected from verified question-bound ordinary own comments, independently of Ask.
   A review waits unless person-closed or its latest device change request is still waiting for an
   agent reply. Agent prose, device labels and publisher clocks cannot substitute for provenance.
-- `waitingQuestion`, when present, is `{count, prompt, askedAtMs?}` for an active non-dashboard page.
+- `waitingQuestion`, when present, is `{count, prompt, asker?, askedAtMs?}` for an active non-dashboard page.
   It counts the effective open questions (1–50) from the same verified pending-answer projection,
   including HTML and block questions. Verified current answers and handled questions leave the
   projection. Legacy HTML groups contribute each pending member here and keep their existing
   aggregate semantics in the mixed `needsYou` count. Readings, reviews, replies and blocked state
   do not contribute to this field. The prompt is one line of inert page text, capped at 200 code
   points without control characters, from the oldest dated question or the first in projection
-  order if none are dated. A missing source prompt uses its registry title or ID. A positive safe
+  order if none are dated. A missing source prompt uses its registry title or ID. The optional
+  asker is that question’s registered agent name, capped at 64 code points. A positive safe
   integer registry attribution time is the asked time; an edit updating it counts as asking again.
   Missing or zero time omits age. This optional field stays in the paired owner's bounded browser
   catalog, may be omitted at the discovery byte limit, and is never logged.

@@ -17,7 +17,7 @@ import { record } from './storage.js';
 import { shortPageId, validPagePrefix } from './short-links.js';
 import { jsonResponse } from './registration.js';
 import { SUBPAGES } from './work.js';
-import { QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
+import { QUESTION_AGENT_POINTS, QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
 import { validateRegisteredAgent } from './question-registry.js';
 import type { Projection } from './fold-protocol.js';
 
@@ -113,7 +113,7 @@ export interface PageActivity {
   /** Pending readings, answer blocks and reviews; one count per target ID. */
   needsYou: number;
   /** The question-only Work row for a fresh owner catalog entry. */
-  waitingQuestion?: { count: number; prompt: string; askedAtMs?: number };
+  waitingQuestion?: { count: number; prompt: string; asker?: string; askedAtMs?: number };
   /** The page's creation label (`meta.originalAuthor`); omitted when it has none. */
   author?: string;
   fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team'>;
@@ -396,7 +396,12 @@ export function activity(value: unknown): asserts value is PageActivity {
   if ('waitingQuestion' in value) {
     const question = value.waitingQuestion;
     requireValue(question !== null && typeof question === 'object' && !Array.isArray(question));
-    exactKeys(question, ['count', 'prompt', ...('askedAtMs' in question ? ['askedAtMs'] : [])]);
+    exactKeys(question, [
+      'count',
+      'prompt',
+      ...('asker' in question ? ['asker'] : []),
+      ...('askedAtMs' in question ? ['askedAtMs'] : []),
+    ]);
     requireValue(
       Number.isSafeInteger(question.count) &&
         Number(question.count) >= 1 &&
@@ -405,6 +410,11 @@ export function activity(value: unknown): asserts value is PageActivity {
         question.prompt.trim().length > 0 &&
         [...question.prompt].length <= QUESTION_TITLE_POINTS &&
         !/\p{Cc}/u.test(question.prompt) &&
+        (!('asker' in question) ||
+          (typeof question.asker === 'string' &&
+            question.asker.trim().length > 0 &&
+            [...question.asker].length <= QUESTION_AGENT_POINTS &&
+            !/\p{Cc}/u.test(question.asker))) &&
         (!('askedAtMs' in question) ||
           (Number.isSafeInteger(question.askedAtMs) && Number(question.askedAtMs) > 0)),
     );

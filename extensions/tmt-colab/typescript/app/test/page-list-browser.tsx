@@ -755,15 +755,20 @@ export async function mountPageList(
     }));
   }
   if (size === 'work-needs-you') {
-    const waiting: Record<string, { count: number; prompt: string; askedAtMs?: number }> = {
+    const waiting: Record<
+      string,
+      { count: number; prompt: string; asker?: string; askedAtMs?: number }
+    > = {
       [id(2)]: {
         count: 2,
         prompt: 'Should we keep the current ordering of the page list details?',
+        asker: 'tmt-gui-lead',
         askedAtMs: Date.parse('2026-10-08T23:00:00Z'),
       },
       [id(1)]: {
         count: 1,
         prompt: 'What memory limit should we start with for the renderer and the owner?',
+        asker: 'tmt-lead',
         askedAtMs: Date.parse('2026-10-08T23:50:00Z'),
       },
       [id(3)]: { count: 1, prompt: 'Which compact toolbar treatment should ship?' },

@@ -73,7 +73,7 @@ it('sorts question-only Work rows by age and then stable title', () => {
 
 it('validates bounded Work question data without changing the mixed waiting count', () => {
   const summary = { comments: 0, waiting: true, needsYou: 4 };
-  const question = { count: 2, prompt: 'Which option?', askedAtMs: 123 };
+  const question = { count: 2, prompt: 'Which option?', asker: 'gui-lead', askedAtMs: 123 };
   expect(() => activity({ ...summary, waitingQuestion: question })).not.toThrow();
   expect(() =>
     activity({ ...summary, waitingQuestion: { count: 1, prompt: 'Legacy prompt' } }),
@@ -84,6 +84,8 @@ it('validates bounded Work question data without changing the mixed waiting coun
     { ...question, prompt: 'a'.repeat(201) },
     { ...question, prompt: 'First\nsecond' },
     { ...question, askedAtMs: -1 },
+    { ...question, asker: 'a'.repeat(65) },
+    { ...question, asker: 'two\nlines' },
     { ...question, extra: true },
   ]) {
     expect(() => activity({ ...summary, waitingQuestion: bad })).toThrow();

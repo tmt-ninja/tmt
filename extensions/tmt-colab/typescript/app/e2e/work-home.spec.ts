@@ -131,11 +131,25 @@ for (const width of [1440, 390]) {
       'Restore the compact mockup toolbar spacing at narrow viewport widths',
     ]);
     await expect(rows.nth(0)).toContainText(
-      'Should we keep the current ordering of the page list details?',
+      'tmt-gui-lead asks: Should we keep the current ordering of the page list details?',
     );
     await expect(rows.nth(0)).toContainText('1 h');
     await expect(rows.nth(1)).toContainText('10 min');
     await expect(rows.nth(2).locator('.tmt-ui-list-updated')).toHaveCount(0);
+    await expect(rows.nth(2).locator('.tmt-ui-list-description')).toHaveText(
+      'Which compact toolbar treatment should ship?',
+    );
+    const first = rows.nth(0);
+    const titleBox = (await first.locator('.tmt-ui-list-label').boundingBox())!;
+    const ageBox = (await first.locator('.tmt-ui-list-updated').boundingBox())!;
+    const rowBox = (await first.boundingBox())!;
+    const ageCenter = ageBox.y + ageBox.height / 2;
+    if (width === 390) {
+      expect(ageBox.x).toBeGreaterThan(titleBox.x + titleBox.width);
+      expect(ageCenter).toBeCloseTo(titleBox.y + titleBox.height / 2, 1);
+    } else {
+      expect(Math.abs(ageCenter - (rowBox.y + rowBox.height / 2))).toBeLessThanOrEqual(1);
+    }
     await expect(waiting.locator('.tmt-ui-chip-label')).toHaveText(['2 questions']);
     const progress = host.getByRole('region', { name: 'In progress', exact: true });
     await expect(progress.getByRole('listitem')).toHaveCount(2);

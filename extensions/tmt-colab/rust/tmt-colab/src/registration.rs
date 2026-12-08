@@ -3390,6 +3390,7 @@ mod describe_tests {
         let question = crate::summary::WaitingQuestion {
             count: 1,
             prompt: "Which option?".into(),
+            asker: Some("gui-lead".into()),
             asked_at_ms: Some(123),
         };
         let put = |page: &str, fingerprint: &str, count| {

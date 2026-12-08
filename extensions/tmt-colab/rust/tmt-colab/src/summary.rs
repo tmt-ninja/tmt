@@ -130,6 +130,8 @@ pub struct WaitingQuestion {
     pub count: usize,
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub asker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub asked_at_ms: Option<u64>,
 }
 
@@ -165,8 +167,14 @@ fn waiting_question(
         })
         .unwrap_or(id);
     let prompt = crate::summary_passages::excerpt(prompt, crate::limits::QUESTION_TITLE_POINTS);
+    let asker = entry
+        .and_then(|question| question.pointer("/agent/name"))
+        .and_then(Value::as_str)
+        .map(|name| crate::summary_passages::excerpt(name, crate::limits::QUESTION_AGENT_POINTS))
+        .filter(|name| !name.is_empty());
     Some(WaitingQuestion {
         count: ids.len(),
+        asker,
         prompt: if prompt.is_empty() {
             id.clone()
         } else {
@@ -911,7 +919,7 @@ mod tests {
         let registry = [
             json!({"id": ids[0], "state": "open", "title": "Undated question"}),
             json!({"id": ids[1], "state": "open", "title": "Recently edited", "attribution": {"timeMs": 300}}),
-            json!({"id": ids[2], "state": "open", "title": "Oldest\n  open question", "attribution": {"timeMs": 200}}),
+            json!({"id": ids[2], "state": "open", "title": "Oldest\n  open question", "agent": {"name":"gui-lead"}, "attribution": {"timeMs": 200}}),
             json!({"id": ids[3], "state": "answered", "title": "Already answered", "attribution": {"timeMs": 100}}),
             json!({"id": ids[4], "state": "handled", "title": "Already handled", "attribution": {"timeMs": 50}}),
         ];
@@ -935,6 +943,7 @@ mod tests {
             Some(WaitingQuestion {
                 count: 3,
                 prompt: "Oldest open question".into(),
+                asker: Some("gui-lead".into()),
                 asked_at_ms: Some(200),
             }),
         );
