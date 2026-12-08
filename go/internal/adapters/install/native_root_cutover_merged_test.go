@@ -86,7 +86,7 @@ func TestNativeRootCutoverUnmanagedRefusesBeforeParentCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	noOverrides := func(string) (string, bool) { return "", false }
-	moved, err := PrepareManagedNativeRootCutover(noOverrides, world, world, filepath.Join(world, "unmanaged"))
+	_, _, moved, err := PrepareManagedNativeRootCutover(noOverrides, world, world, filepath.Join(world, "unmanaged"))
 	if moved || err == nil || !strings.Contains(err.Error(), "from an unmanaged executable:") {
 		t.Fatalf("move=%v error=%v", moved, err)
 	}

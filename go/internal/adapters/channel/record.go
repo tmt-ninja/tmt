@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -251,7 +252,7 @@ func (dir *channelDir) writeClaude(record claudeRecord) error {
 }
 
 func (dir *channelDir) writePrivate(name string, record any, limit int) error {
-	raw, err := json.Marshal(record)
+	raw, err := output.Marshal(record)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -171,7 +172,7 @@ func independentCompactionDocument(previous *core.ResumeDriverState, event ports
 	}
 	if decoded != nil {
 		if decoded.activity != nil {
-			activity, err := json.Marshal(decoded.activity)
+			activity, err := output.Marshal(decoded.activity)
 			if err != nil {
 				return nil, nil, err
 			}

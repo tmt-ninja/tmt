@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -138,7 +139,7 @@ func (c Client) publishBinding(ctx context.Context, binding core.Binding, identi
 		return false, err
 	}
 	marker := binding.Marker(identity)
-	document["globalIdentity"], err = json.Marshal(map[string]any{
+	document["globalIdentity"], err = output.Marshal(map[string]any{
 		"name": marker.Name, "canonicalName": marker.CanonicalName,
 		"identityId": marker.IdentityID, "bindingId": marker.BindingID,
 		"serverId": marker.ServerID, "panePid": marker.PanePID,
@@ -260,7 +261,7 @@ func (c Client) writeBindingDocument(ctx context.Context, binding core.Binding, 
 	// Native tmux/binding.rs:183-190 words the two branches exactly so.
 	command := "set-option -pu -t " + pane.PaneID + " " + AgentOption
 	if document != nil {
-		encoded, err := json.Marshal(document)
+		encoded, err := output.Marshal(document)
 		if err != nil {
 			return false, err
 		}

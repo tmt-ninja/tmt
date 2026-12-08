@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const guidedSetupConsentRefusal = "Review setup interactively, or pass --yes to apply the plan; nothing was changed."
@@ -358,9 +358,7 @@ func (c guidedSetupCommand) writeCurrent(ctx context.Context, inv invocation, te
 }
 
 func writeGuidedSetupJSON(w io.Writer, document any) error {
-	encoder := json.NewEncoder(w)
-	encoder.SetEscapeHTML(false)
-	return encoder.Encode(document)
+	return output.EncodeJSON(w, document, "")
 }
 
 func writeGuidedSetupBackupWarnings(w io.Writer, terminal clistyle.Terminal, files []install.SetupPlan) error {

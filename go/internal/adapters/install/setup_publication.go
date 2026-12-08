@@ -124,7 +124,7 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		return "", err
 	}
 	if !held {
-		return "", errors.New("Cannot acquire publication lock; another installer may be running.")
+		return "", errors.New(publicationLockHeld())
 	}
 	confirm := p.confirm
 	if p.newScope {

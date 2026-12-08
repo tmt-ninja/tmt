@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"unicode"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -315,7 +315,7 @@ func encodeJobWriteSchedule(schedule core.OrchJobSchedule) (string, error) {
 	case core.OrchJobCron:
 		doc["expression"] = schedule.Expression
 	}
-	encoded, err := json.Marshal(doc)
+	encoded, err := output.Marshal(doc)
 	if err != nil {
 		return "", invalidJobWrite()
 	}

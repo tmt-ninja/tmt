@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -379,7 +380,7 @@ func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriver
 		version = 5
 	}
 	if model != nil {
-		value, err := json.Marshal(*model)
+		value, err := output.Marshal(*model)
 		if err != nil {
 			return nil, nil, err
 		}

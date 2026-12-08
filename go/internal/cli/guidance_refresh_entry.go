@@ -97,7 +97,7 @@ func refreshConflictHint(target string) string {
 
 func (app application) runGuidanceRefresh(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	managed := inv.has("managed")
-	root, failure := app.activatedWorkerRoot(managed, "INTERNAL_ERROR")
+	root, failure := app.quietCutover().activatedWorkerRoot(managed, "INTERNAL_ERROR")
 	if failure != nil {
 		if !nativeWorkerCutover || !managed {
 			return publish(stdout, stderr, failure, inv.json)

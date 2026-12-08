@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -49,9 +50,7 @@ func HintDueToday(globalDir, hint, place string, day uint64) bool {
 		}
 		places[place] = day
 		var body bytes.Buffer
-		encoder := json.NewEncoder(&body)
-		encoder.SetEscapeHTML(false)
-		if encoder.Encode(shown) == nil && os.MkdirAll(globalDir, hintDirectoryMode) == nil {
+		if output.EncodeJSON(&body, shown, "") == nil && os.MkdirAll(globalDir, hintDirectoryMode) == nil {
 			_ = replacePrivateFile(path, bytes.TrimSuffix(body.Bytes(), []byte("\n")))
 		}
 	}

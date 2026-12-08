@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 func init() {
@@ -113,9 +114,7 @@ func (app application) runNativeHandoff(ctx context.Context, inv invocation, std
 }
 
 func writeNativeHandoffJSON(stdout, stderr io.Writer, value any, status int) int {
-	encoder := json.NewEncoder(stdout)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
+	if err := output.EncodeJSON(stdout, value, ""); err != nil {
 		_, _ = fmt.Fprintln(stderr, "error: Could not write installer handoff report.")
 		return 1
 	}

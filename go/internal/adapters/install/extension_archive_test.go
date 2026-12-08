@@ -144,6 +144,14 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 				(*entries)[7].body = strings.Repeat("\x00", 128<<20+1)
 			}},
 		{name: "malformed manifest", decoderText: true, early: true, rawManifest: `{"artifacts":`},
+		// Native artifact.rs metadata (:189-201) reads a member of another
+		// kind as null, so the check on that member refuses.
+		{name: "artifacts is not an object", detail: "Native archive metadata or target does not match.", early: true,
+			manifest: func(document map[string]any, _ string) { document["artifacts"] = []string{} }},
+		{name: "checksums is not an object", detail: "Native archive requires a SHA-256 checksum.", early: true,
+			manifest: func(document map[string]any, archiveName string) {
+				document["artifacts"].(map[string]any)[archiveName].(map[string]any)["checksums"] = "x"
+			}},
 		{name: "another product's release", detail: "Native archive must belong to exactly one TMT release.", early: true,
 			manifest: func(document map[string]any, _ string) {
 				document["releases"].([]map[string]any)[0]["app_name"] = "tmt-ops"

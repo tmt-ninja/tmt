@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,8 +96,9 @@ type workspaceRestoreReport struct {
 	Digest     string  `json:"digest"`
 	LayoutOnly bool    `json:"layoutOnly"`
 	Status     string  `json:"status"`
-	Report     *string `json:"report"`
 	workspace.LayoutRestoreResult
+	// Native assigns report after its literal: the last member.
+	Report *string `json:"report"`
 	// printed is the document settle wrote, as it is printed.
 	printed *restoreDocument
 }
@@ -261,16 +261,10 @@ func failedRestoreDocument(failure *output.Failure) any {
 	}{1, "failed", failed{failure.Code, failure.Message}}
 }
 
-// restoreJSON writes a value as the command prints JSON: `<`, `>` and `&`
-// stay themselves, as in native's documents.
+// restoreJSON writes a value as the command prints JSON, without the final
+// newline: output.Marshal's text, native's escapes.
 func restoreJSON(value any) ([]byte, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+	return output.Marshal(value)
 }
 
 // settle writes the report file and fixes what is printed, as native does

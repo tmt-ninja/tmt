@@ -147,6 +147,12 @@ func editSetupEvent(body []byte, provider, launcher, matcher string, removing bo
 			changed = true
 			continue
 		}
+		// Native event_array keeps an owned entry when it is Value-equal to
+		// the entry it would generate (setup/document.rs :239-246). Comparing
+		// the launcher is the same test only while each hook format has ONE
+		// shipped form, which the generator still produces
+		// (setup/shipped_hooks.rs :13-37): a second shipped form would have to
+		// be rewritten here to the current one, as native would.
 		if beforeLauncher == launcher {
 			values = append(values, entry)
 		} else {
