@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -180,7 +181,12 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 				evidence.expected.Session.RuntimeState != "running" && event.Transition != codex.HookEnded) {
 			return errCodexHookUnavailable
 		}
-		committed, err := commitCodexHook(ctx, store, event, evidence)
+		debugBinding := false
+		if launch != nil && app.caller.lookup != nil {
+			debug, _ := app.caller.lookup("TMT_HOOK_DEBUG")
+			debugBinding = debug == "1"
+		}
+		committed, err := commitCodexHook(ctx, store, event, evidence, debugBinding)
 		if err == nil && committed {
 			refresh, probe = &evidence.expected, evidence.probe
 		}
@@ -414,7 +420,7 @@ func (app application) openCodexHookStore(ctx context.Context, root home.Root) (
 	return store, func() { _ = store.Close() }, nil
 }
 
-func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence) (bool, error) {
+func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence, debugBinding bool) (bool, error) {
 	var kind core.CodexHookKind
 	switch event.Transition {
 	case codex.HookStarted:
@@ -432,6 +438,14 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	default:
 		return false, nil
 	}
+	// Native SESSION_WRITE emits a bounded packet for binding learning
+	// under TMT_HOOK_DEBUG. Pending startup uses a separate deferred stage.
+	state := evidence.expected.Session
+	if debugBinding && evidence.mode == core.ResumeRuntimeEmbedded && kind != core.CodexHookEnded &&
+		state.RuntimeState == "running" && state.Runtime != nil && *state.Runtime == evidence.main &&
+		state.LaunchOwner != nil && *state.LaunchOwner == evidence.owner {
+		ctx = storage.WithHookWritePhase(ctx)
+	}
 	var model string
 	if event.Model != nil {
 		model = *event.Model
@@ -446,5 +460,8 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 		})
 		return err
 	})
+	if err != nil {
+		noteHookWriteFailure(ctx, err)
+	}
 	return committed && err == nil, err
 }

@@ -3449,11 +3449,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   reads a record (`drivers/codex/channel_hooks.rs:108–137`). The hook
   still exits successfully. `TestCodexStartWarnsForEmptyScopedBinding`
   pins the warning, partial locators, empty generation and SessionEnd.
-- [ ] `CLI-29` #7373 hook storage diagnostics. The verified launch-bound
-  Claude SessionStart transaction now reports the first bounded packet under
-  `TMT_HOOK_DEBUG=1`. Native `session_learning.rs` also names pane-context,
-  deferred startup, session open, close, preference, preset and refresh
-  failures. Port those stages and the remaining providers in follow-ups.
+- [ ] `CLI-29` #7373 hook storage diagnostics. Verified launch-bound
+  Claude and embedded Codex startup transactions report the first bounded
+  packet under `TMT_HOOK_DEBUG=1` (`session_learning.rs:47-52,69-111`,
+  `provider_hook_command.rs:1853-1865`). The Codex test pins the packet and
+  untagged ordinary, pending, and terminal callbacks. Pane-context, deferred
+  startup, session open, close, preference, preset and refresh, and remaining
+  provider paths stay open.
 - [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
   Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
