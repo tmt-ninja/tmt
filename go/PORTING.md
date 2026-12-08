@@ -4597,10 +4597,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   guards are where they were. Row:
   `TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`
   (by the refusal, not by counting opens: a healthy file that is read
-  without need would not turn it red). Not moved: the built-in store's
-  `builtinPrevious`, which still checks every retained file and reads
-  its protected generation before its capture; native shares
-  `read_previous` for it, so the same order applies there and is open.
+  without need would not turn it red). The built-in store has the same order (go-3, 12-08; it
+  shares native `read_previous` and `publish_with`, workspace.rs :186-188):
+  `builtinPrevious` is the three reads, and `builtinBaseline` (the stat
+  of every retained file; the read of a protected generation that is not
+  the latest) runs in `commitBuiltin` after the unchanged answer. Its
+  only gate, the hook capture's `admitPeriod`, reads the attempt stamp
+  and runs before the previous read on both sides, so nothing before the
+  capture needed the baseline. The same two checks moved to the changed
+  path there. Row:
+  `TestWorkspaceBuiltinUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`.
+  Go-stricter, as before and not budget-bound: an explicit stop
+  (`forgetBuiltinMember`) still reads latest.json, the latest generation
+  and every retained file's stat before the protected generation;
+  native's `forget_builtin_member` reads the index and the protected
+  generation only (workspace.rs :215-223).
   :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
   Case 891 (run, resume and hook capture) is paired by
   `TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`
