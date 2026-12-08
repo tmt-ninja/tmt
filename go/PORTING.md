@@ -3387,6 +3387,39 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     history baseline and the consumption bucket were already ported and were
     unreachable only while no hand-run Stop queued its usage. The two rows
     left, `samples <provider> before Stop`, wait for the item below.
+  - [x] A model row carries the one-hour cache write count (go-3, 12-08;
+    found by go-4). Native `ModelUsage.cache_write_1h_tokens`
+    (`runtime/consumption/attribution.rs:8-63`): written as
+    `cacheWrite1hTokens` when not zero, a sixth member of the stored
+    compact row (`consumption.rs` `State::document` :323-343, `State::read`
+    :296-305), valid only inside a known write count, merged with the
+    writes and zeroed when the write count is unknown, read from Claude's
+    `cache_creation.ephemeral_1h_input_tokens` (:428-435) and taken out of
+    a wake turn's share (`storage/consumption_history/wake_turns.rs`
+    :199-221). Go had no such member: `usage.ReadCounterModels` wanted
+    exactly five members, so a state native wrote for a Claude session
+    with one-hour writes read as no state at all. The sampler then began a
+    new epoch at sequence 1 with zero totals at the transcript's end,
+    marked as a gap (`runtime/usage/appended.go`, `usage_admission.go`),
+    once per session; the resume document's reader dropped that
+    consumption from the listing (`storage/resume_state.go`
+    `readResumeConsumption`), and a family member's stored state with such
+    a row failed the whole family read (`storage/usage_family.go`,
+    `errUsageFamily`; only Claude fills the count, so not reached by a
+    Codex family today). Ported: `core.UsageModel.CacheWrite1hTokens`,
+    the reader and writer of five or six members, `usage.LongWritesFit`
+    and `usage.MergeLongWrites`, the Claude parse, the resume row, and the
+    store's validity, bucket merge and wake-turn subtraction. Units, red
+    first: `runtime/usage` `TestCounterModelsReadNativeOneHourRow`
+    (go-4's row, tightened), `TestCounterModelTuplesWriteTheOneHourCountOnlyWhenNotZero`,
+    `TestGroupMessageMergesOneHourWrites`; `drivers/claude`
+    `TestClaudeUsageMessageReadsOneHourCacheWrites`; `storage`
+    `TestResumeConsumptionReadsNativeOneHourRow`,
+    `TestUsageModelsRequireOneHourWritesInsideKnownWrites`,
+    `TestMergeUsageModelsAddsOneHourWrites`,
+    `TestSubtractWakeModelsTakesOutOneHourWrites`. Open: no pair carries a
+    transcript with a one-hour write on both arms yet, and Digest's
+    pricing of the count (`extensions/tmt-digest`) was not read.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before

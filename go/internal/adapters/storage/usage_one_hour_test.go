@@ -17,7 +17,8 @@ func count(n uint64) *uint64 { return &n }
 // The resume document's consumption holds native's compact model rows with
 // five or six members (runtime/consumption.rs State::read :296-305).
 func TestResumeConsumptionReadsNativeOneHourRow(t *testing.T) {
-	const head = `{"inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"complete":true,"gap":false,"deltaByModel":`
+	const head = `{"epoch":"11111111-1111-4111-8111-111111111111","sequence":2,"observedAtMs":5,` +
+		`"inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"complete":true,"gap":false,"deltaByModel":`
 	reading, ok := resumeConsumptionReading(jsontext.Value(head + `[["model-a",10,1,0,5,3]]}`))
 	if !ok || len(reading.DeltaByModel) != 1 || reading.DeltaByModel[0].CacheWrite1hTokens != 3 {
 		t.Fatalf("six members = %+v, %t", reading.DeltaByModel, ok)
