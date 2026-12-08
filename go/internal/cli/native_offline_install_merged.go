@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
@@ -53,9 +53,7 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", message, status), inv.json)
 	}
 	if inv.json {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(report)
+		err = output.EncodeJSON(stdout, report, "")
 	} else {
 		// Native's human report keeps the requested spelling of the prefix.
 		what := fmt.Sprintf("%s %s at %s/bin/%s", binary, report.Version, strings.TrimRight(inv.options["prefix"], "/"), binary)
