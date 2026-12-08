@@ -355,7 +355,7 @@ func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root h
 				queueLaunchedCodexUsageStop(ctx, capture, evidence, session, transcript,
 					func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 						return app.publishHookCapture(ctx, root, event)
-					})
+					}, func(context.Context, core.HookCaptureEvent) {})
 			}
 			return nil
 		})
@@ -369,6 +369,7 @@ func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root h
 // path (:619-623) is not ported (PORTING), so nothing is written there.
 func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
 	session string, transcript *string, publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
+	direct func(context.Context, core.HookCaptureEvent),
 ) {
 	if !exactCodexActivitySession(evidence, session) {
 		return

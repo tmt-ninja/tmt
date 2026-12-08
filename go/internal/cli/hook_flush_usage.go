@@ -93,3 +93,18 @@ func finishQueuedHookUsage(ctx context.Context, root home.Root, reader ports.Hoo
 	_, commitErr := writer.CommitHookUsage(ctx, *expected, sample)
 	return errors.Join(commitErr, writer.Close())
 }
+
+// directUsageOnlyStore is the receipt-free seam of a usage-only Stop whose
+// queue is definitely unavailable (ports.HookUsageStore).
+type directUsageOnlyStore interface {
+	ReadDirectUsageOnlyHookTarget(context.Context, core.HookCaptureEvent) (*core.RuntimeUsageTarget, error)
+	CommitDirectUsageOnlyHookSample(context.Context, core.HookCaptureEvent, core.RuntimeUsageObservation) (bool, error)
+}
+
+// finishDirectUsageOnlyHook is native's usage follow-up of a Stop with no
+// activity on an unavailable queue (provider_hook_command.rs :586-592,
+// :619-623, :648-683). (Red-row stage: it does nothing yet.)
+func finishDirectUsageOnlyHook(ctx context.Context, root home.Root, store directUsageOnlyStore, event core.HookCaptureEvent,
+	collect queuedUsageCollector,
+) {
+}
