@@ -246,12 +246,8 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	if !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Invalid skill installation lock.")
 	}
-	locked, err := sys.TryLockExclusive(lock)
-	if err != nil {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockErrorText(err))
-	}
-	if !locked {
-		return errors.New(refusal + publicationLockHeld())
+	if err := takePublicationLock(lock); err != nil {
+		return errors.New(refusal + err.Error())
 	}
 	return work(state, stateDir)
 }

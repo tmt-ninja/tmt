@@ -579,11 +579,7 @@ func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
 		err = errors.New("Publication lock is not a regular file owned by the current user.")
 	}
 	if err == nil {
-		held, lockErr := sys.TryLockExclusive(lock)
-		err = lockErr
-		if err == nil && !held {
-			err = errors.New(publicationLockHeld())
-		}
+		err = takePublicationLock(lock)
 	}
 	if err != nil {
 		lock.Close()
