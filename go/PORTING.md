@@ -2871,13 +2871,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   longer Go's endpoint sentence. Go only: native reads the pane
   processes in that snapshot only under a discovery fence, so for a
   recorded server it cannot fail there; Go reads them always and can.
-  - [ ] `host.ProbeExternalBinding` and `host.ProbeExternalServer` drop a
-    returned pane whose process start could not be sampled and still
-    answer Live, where native keeps the row with no start. Their other
-    readers reconcile on that answer too (check, channel, the external
-    target, the binding list): a pane that is there can read as lost.
-    Talk reads with the two keeping forms; the rest are not changed
-    (their fences read the start without a check).
+  - [x] A pane an external driver returned whose process start could
+    not be sampled is not a lost pane. `host.ProbeExternalBinding` and
+    `host.ProbeExternalServer` drop such a pane and still answer Live,
+    where native keeps the row with no start (host/external/session.rs
+    observe :524-534) and core decides by PID and marker; the readers
+    that write on the answer detached a saved binding or retired a
+    temporary identity that were there. They read with the keeping
+    forms now (`host.SnapshotExternalBinding`,
+    `host.ProbeExternalServerPanes`): check, channel by name and by
+    target, the binding list, the API's lifecycle evidence (remove left
+    the driver's marker on a live pane, stop reported the pane gone) and
+    guarded add (a saved name was bound to another pane).
+    `TestExternalPaneWithNoSampledStartIsNotLostMatchesNative` runs each
+    command on both arms with what it left stored, beside the snapshot
+    that really has no pane. Still on the dropping form, because they
+    fail closed and write no binding: the usage sample
+    (cli/consumption_sample.go, skipped), digest's idle proof
+    (adapters/digest/transport.go, nothing sent) and the Ops auxiliary
+    terminal (adapters/api/ops_terminal_auxiliary.go, refused); and
+    every reader that fences on the start itself (focus, delivery,
+    adoption, discovery, the agent name).
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot

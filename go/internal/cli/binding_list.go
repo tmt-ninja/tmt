@@ -712,8 +712,10 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	observations, err = observeListedBindings(ctx, entries, b.socket(""),
 		func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
 			if server.Host != "tmux" && server.Host != "pty" {
-				// Native ExternalDriver::probe through the approved driver.
-				probe, rows, err := host.ProbeExternalServer(ctx, b.root, process.Runner{}, server, ids)
+				// Native ExternalDriver::probe through the approved driver,
+				// with a returned pane kept when its process start could not
+				// be sampled: the listing reconciles on this answer.
+				probe, rows, err := host.ProbeExternalServerPanes(ctx, b.root, process.Runner{}, server, ids)
 				if err == nil && probe.State == core.EndpointProbeLive {
 					external[server] = make(map[string]host.ExternalPane, len(rows))
 					for _, row := range rows {

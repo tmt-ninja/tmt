@@ -195,7 +195,10 @@ func (b bindingCLI) guardedRecordedProbe(ctx context.Context, binding core.Bindi
 	if binding.Server.Host == "tmux" {
 		return b.recordedProbe(ctx, binding)
 	}
-	probe, err := host.ProbeExternalBinding(ctx, b.root, process.Runner{}, binding)
+	// A returned pane whose process start could not be sampled is kept, as
+	// native's observation keeps it: read as lost, a saved name would be
+	// bound to another pane while its own pane is there.
+	probe, err := host.SnapshotExternalBinding(ctx, b.root, process.Runner{}, binding)
 	if err != nil {
 		return core.EndpointProbe{}
 	}

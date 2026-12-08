@@ -135,8 +135,9 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		return channelReconciledName(ctx, store, entry, probe, target)
 	default:
 		// Native target.rs resolve_identity observes the binding through its
-		// approved host driver before naming the enrollment.
-		probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, *entry.binding)
+		// approved host driver before naming the enrollment, and keeps a
+		// returned pane whose process start could not be sampled.
+		probe, err := host.SnapshotExternalBinding(ctx, root, process.Runner{}, *entry.binding)
 		if errors.Is(err, host.ErrDriverUnavailable) {
 			return "", externalRecipientUnavailable(entry.binding.Server.Host)
 		}
