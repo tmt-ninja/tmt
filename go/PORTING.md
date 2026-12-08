@@ -9130,23 +9130,16 @@ both runtimes after receiving sync was added.
   passes on or decodes): the terminal row, the room document, the
   identity action result; and `core.ConsumptionReading` inside the
   resume document, whose order is the store's (go-1).
-- [ ] Three `--json` members native writes and Go does not, store-backed
-  (go-1; found by go-4's member-order audit, both sides' lines):
-  (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
-  native `exchange_command/presentation.rs` :91-93 appends it after
-  `roomId` from `exchange.thread_root_request_id`; Go's
-  `cli/exchange.go` `exchangeItemDocument` has no such member and
-  `core.XItem` no thread root. (2) `thread` in `x show`:
-  native :131-134 writes `{"line": thread_reply_line(root)}` between
-  `prompt` and `reply` when `detail.thread_root` is set; Go's
-  `exchangeDetailDocument` is the item, `prompt`, `reply` and
-  `core.XDetail` (`core/attention.go` :102-107) carries no root.
-  (3) `roomId` on an `inbox` row: native `answer_command.rs` :236-249
-  appends it after `preview` when `item.room_id` is set; Go's
-  `cli/incoming.go` `inboxItemDocument` ends at `preview` and
-  `core.InboxItem` (`core/attention.go` :19-26) carries no room. Each
-  needs the store's field first; the cli member then goes where native
-  appends it (last in the item; `thread` after `prompt`).
+- [x] Store-backed `parentRequestId`, thread, and inbox `roomId` landed
+  in `5b44a49ed0` via integration `ea618ff6c9`. Storage projects the
+  thread root on exchange items and the room on inbox rows
+  (`request_attention.go`, `request_inbox.go`). Exchange items place
+  `parentRequestId` after `roomId`, and `x show` writes optional
+  `thread: {line}` between `prompt` and `reply`
+  (`exchange_command/presentation.rs:91–93,131–134`). Inbox places
+  `roomId` after `preview` (`answer_command.rs:236–249`).
+  `TestStoredThreadAndInboxRoomJSONMatchesNative` covers the retained
+  preview, expired preview with the ID-only line, and omission controls.
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
   One text differs: native `native_install/hosted_tree.rs` :22 refuses a
