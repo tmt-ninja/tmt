@@ -5037,11 +5037,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [x] Decided (Ben, 2026-12-07, Colab question): per native. Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) no longer requires the window's `window-size` to still be `manual`; the condition was removed because the decided behaviour is impossible with it (lead reading, reported to Ben): it is evaluated at the created pane, and once that pane sits in another window the release would still be refused. The release is native `release_window_size` (`tmux/workspace_restore.rs:983-998`): one unset with no condition of its own, so a release of an override that is gone unsets again and changes nothing. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the exact words, the unset, the repeat and the untouched global option.
   - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.
   - [x] A recorded directory with no existing parent follows native nearest_directory (go-5, 12-07; `tmux/workspace_restore.rs:802-813`, `:1245-1257`): `adapters/workspace/restore.go` `restoreDirectory` gives HOME when it is a directory, else `/`, for an empty or relative record (Go returned `.`, the server's own directory), and `parentPath` is Rust's `Path::parent`, so `..` is never resolved. `TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot` covers empty, relative, missing, empty, file and unset HOME.
-  - [ ] Traceability table below: its N rows were read on both sides (go-3,
+  - [x] Traceability table below: its N rows were read on both sides (go-3,
     12-08, at 7a0c4971dd; nothing run). The reading replaces the N marks:
     Y = the Go row holds every assertion of the native test; P = it holds
     part, the gap named; G = the cited Go row is about something else.
-    This line stays open until the P and G gaps have rows or a decision.
+    This line stayed open until the P and G gaps had rows or a decision.
+    Closed 12-08: every P and G gap has a row or a label (the list ends
+    with that sentence below), and the rows are in `poc/go` (the six pure
+    rows and the ten gap rows, landed with 2d1be6c9fd; each gap row was
+    shown able to fail, and the hosted suites that hold them were green
+    in landing run 47995593813). The marks in the table itself are the
+    12-08 reading and were not rewritten.
     Rows written since (go-3, 12-08, pure, no tmux): `:541` is
     `adapters/workspace` `TestWorkspaceTmuxStoreBytesAreNativeBytes`
     (native's digest over the store's files for its sample's four
@@ -5228,7 +5234,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     session.
   - [ ] Divergence for the final gap review (Ben decides): a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
-  - [ ] Open: macOS `fork failed: Device not configured` (ENXIO) from tmux
+  - [ ] Stays open as a record, not a port item (go-3, 12-08 review): it
+    is tmux and the macOS kernel under load on a hosted runner, the same
+    on both arms, so it ends neither as a port nor as a label for Ben; a
+    new sighting is reported to the lead with its leg and lines and not
+    rerun by a seat. Whether it has been seen since the runs named here
+    was not checked for this review.
+    macOS `fork failed: Device not configured` (ENXIO) from tmux
     on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
     replaced by a rerun), 47198759353 job 144584179438
     (`TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go,
