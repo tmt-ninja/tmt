@@ -8552,8 +8552,10 @@ both runtimes after receiving sync was added.
   the link and pins what it opened; `followsLinkedSetupAncestors`
   (`setup_publication.go`) is the one predicate that names the provider.
   Rows: `TestClaudeSetupPublishesOnlyOwnedAllowance` (cli; foreign
-  directory, linked mod path, linked configuration directory, each for
-  setup and `--remove`, held against native too),
+  directory and linked mod path, each for setup and `--remove`, held
+  against native too; a linked configuration directory on the Go arm
+  only, because clitest refuses to start native with a CLAUDE_CONFIG_DIR
+  that crosses a link, so native's side of that state is by reading),
   `TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative`,
   `TestRecordedClaudeIntegrationIsPlannedThroughALinkedDirectoryAsNative`,
   `TestRecordedIntegrationPublication` "standing link",
