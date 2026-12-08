@@ -27,10 +27,12 @@ func TestInstallationReaderChecksBothCommandLinksAsNative(t *testing.T) {
 	const id = "11111111-1111-4111-8111-111111111111"
 	managed, former := nativeManagedLinkTarget(), nativeFormerLinkTarget()
 	for _, row := range []struct {
-		name    string
-		links   map[string]string // name -> link target; "" is a regular file
-		refused string
+		name      string
+		links     map[string]string // name -> link target; "" is a regular file
+		refused   string
+		linkedBin bool
 	}{
+		{name: "bin is a link to a directory", links: map[string]string{flavor.Binary: managed, "tmux-team": managed}, linkedBin: true},
 		{name: "tmt names the former installation", links: map[string]string{flavor.Binary: former, "tmux-team": former}},
 		{name: "both managed", links: map[string]string{flavor.Binary: managed, "tmux-team": managed}},
 		{name: "both absent", links: map[string]string{}},
@@ -68,7 +70,25 @@ func TestInstallationReaderChecksBothCommandLinksAsNative(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if row.linkedBin {
+				real := filepath.Join(prefix, "bin-real")
+				if err := os.Rename(bin, real); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(real, bin); err != nil {
+					t.Fatal(err)
+				}
+			}
 			_, err = ReadNativeInstallation(executable)
+			if row.linkedBin {
+				// A bin that is a link to a directory is not a managed
+				// layout on either side (native publication.rs directory
+				// :60-75 reads <prefix>/bin without following a link).
+				if err != errNativeUpgradeUnmanaged {
+					t.Fatalf("a linked bin = %v, want the unmanaged refusal", err)
+				}
+				return
+			}
 			if err == nil {
 				t.Fatal("a release without a receipt was read")
 			}

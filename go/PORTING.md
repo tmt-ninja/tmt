@@ -9135,7 +9135,10 @@ both runtimes after receiving sync was added.
   build (the trial flavor of it included; its own refusals to publish are
   elsewhere and unchanged) that mode now takes
   `checkNativeInspectionLinks(prefix, true)`, the check
-  `InspectNativeInstallation` already had; the isolated build keeps
+  `InspectNativeInstallation` already had, after the launcher check's
+  own rule that `bin` is a real directory (the first version of this
+  head lost it for this mode; the row's linked-bin shape was red on it);
+  the isolated build keeps
   `checkNativeLauncher`, owning one link and no former installation.
   Both halves are native's for the callers that inspect, the publish
   confirm (`native_activation.go`), the managed handoff

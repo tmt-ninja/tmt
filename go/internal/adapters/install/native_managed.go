@@ -211,7 +211,14 @@ func readNativeInstallationLinks(path string, readMode nativeInstallationRead, l
 	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible && !launcherOnly {
 		// Native has one inspection of a current layout (managed.rs
 		// inspect_layout :112-119): both command links, each absent, the
-		// managed target or the former installation's.
+		// managed target or the former installation's. The publication
+		// read keeps the launcher check's own rule that bin is a real
+		// directory (the other modes required it above).
+		if readMode == nativeCurrentInstallation {
+			if err := requireNativeDirectories(filepath.Join(prefix, "bin")); err != nil {
+				return NativeInstallation{}, err
+			}
+		}
 		if err := checkNativeInspectionLinks(prefix, true); err != nil {
 			return NativeInstallation{}, err
 		}
