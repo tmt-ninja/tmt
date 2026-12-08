@@ -3668,12 +3668,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     with the form payloads of
     `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
     dispatch.
-  - [ ] Stays open, low (go-3, 12-08 review): a repeated envelope member
-    outside the eight the typed decoder knows is accepted by both arms;
-    not paired. Why open: equal by reading on both sides (serde's typed
-    struct and Go's decoder each keep the last value of a member they do
-    not name), so it is a missing row and not a difference; it belongs in
-    the envelope pair as one more input.
+  - [x] A repeated envelope member (go-3, 12-08): the typed envelope
+    refuses a repeat of a member it names and takes a repeat of one it
+    does not, on both arms (serde: `duplicate field` for a struct field,
+    an unknown member ignored each time; `hook_protocol.rs`
+    `decode_activity` :152-175; Go `repeatsActivityField`). Rows: the unit
+    `TestDecodeActivityNamesApprovalPromptsAndFinishedTools` holds both
+    halves for all eight named members (each shown red by one change of
+    the decoder's list), and the launched pair
+    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative` sends its
+    finished-tool payload with `cwd` twice, so both arms must still take
+    it (first run of that input declared).
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
@@ -4030,6 +4035,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
+  - [ ] Divergence for the final gap review (Ben decides): the rule that
+    turns a payload's path into a locator differs in two corners, both
+    needing a path a provider does not write. Native `sampling::locator`
+    (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
+    root by `strip_prefix`, every component normal, at most 4096 bytes, no
+    control character. Go `usage.RelativeLocator` and `ValidLocator`
+    (`runtime/usage/source.go` :65-83) add `filepath.Clean(path) == path`
+    and test the extension with `filepath.Ext`. (a) A path that is not
+    clean (`<root>/a//b.jsonl`, `<root>/a/./b.jsonl`): native has the
+    locator `a//b.jsonl` and samples that path; Go has none, so a woken
+    turn with a stored locator reads the stored one instead and every
+    other prompt or Stop takes no reading where native takes one. (b) A
+    file named exactly `.jsonl`: Rust's `extension()` is none and native
+    refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
+    payload's path where native falls back or reads nothing. Found on
+    go-2's read of the stored-locator fall-back; no row.
   - [ ] Stays open, Codex (another seat's collector): a launched Codex
     prompt without a path takes no reading on Go, woken or not. Native
     discovers the rollout by session for ANY locator-less sample

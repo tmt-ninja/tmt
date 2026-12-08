@@ -141,6 +141,22 @@ func TestDecodeActivityNamesApprovalPromptsAndFinishedTools(t *testing.T) {
 	if activity, ok := DecodeActivity([]byte(`{"hook_event_name":"PermissionRequest","session_id":"s","tool_name":"Read","tool_name":"Bash","tool_input":{}}`)); !ok || activity.Form.Tool.Name != "Bash" {
 		t.Errorf("repeated tool_name = %+v, %t", activity, ok)
 	}
+	// The typed envelope refuses a repeat of a member it names and takes a
+	// repeat of one it does not (serde: "duplicate field" for a struct
+	// field, an unknown member ignored each time).
+	if activity, ok := DecodeActivity([]byte(`{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/first","cwd":"/second"}`)); !ok ||
+		activity.Kind != ports.ClaudeToolFinished || activity.Session != "s" {
+		t.Errorf("a repeated member the envelope does not name = %+v, %t; want the finished tool", activity, ok)
+	}
+	for _, named := range []string{"hook_event_name", "session_id", "turn_id", "notification_type", "agent_id", "agent_type", "model", "stop_hook_active"} {
+		payload := `{"hook_event_name":"PostToolUse","session_id":"s","` + named + `":null,"` + named + `":null}`
+		if named == "hook_event_name" || named == "session_id" {
+			payload = `{"hook_event_name":"PostToolUse","session_id":"s","` + named + `":"` + map[string]string{"hook_event_name": "PostToolUse", "session_id": "s"}[named] + `"}`
+		}
+		if activity, ok := DecodeActivity([]byte(payload)); ok {
+			t.Errorf("a repeated %s decoded as %+v", named, activity)
+		}
+	}
 }
 
 // Native drivers/claude/forms.rs version_from_path over channel.rs parse_build.
