@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -34,8 +35,8 @@ func (c *usageStopCapture) CommitCapture(context.Context, core.HookCaptureEvent)
 // (provider_hook_command.rs :510-518, :559-561), with the consented usage
 // follow-up and the payload's transcript path (:537-541). It is prepared on
 // the launch's proved binding, owner and main process and queued; nothing is
-// committed directly, also when the queue is unavailable (that path is a
-// separate open line).
+// committed directly, also when the queue is unavailable: that arm is silent
+// as native's, and its usage sample is a separate open line.
 func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 	const session = "55555555-5555-4555-8555-555555555555"
 	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "owner"}
@@ -54,11 +55,13 @@ func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 		publishes  int
 		failed     bool
 	}{
-		"the launch's own session":          {session: session, event: prepared, prepares: 1, publishes: 1},
-		"storage admits nothing":            {session: session, prepares: 1},
-		"storage fails":                     {session: session, prepareErr: errors.New("busy"), prepares: 1, failed: true},
-		"another session":                   {session: "66666666-6666-4666-8666-666666666666"},
-		"the queue is unavailable":          {session: session, event: prepared, publishErr: storage.ErrHookQueueUnavailable, prepares: 1, publishes: 1, failed: true},
+		"the launch's own session": {session: session, event: prepared, prepares: 1, publishes: 1},
+		"storage admits nothing":   {session: session, prepares: 1},
+		"storage fails":            {session: session, prepareErr: errors.New("busy"), prepares: 1, failed: true},
+		"another session":          {session: "66666666-6666-4666-8666-666666666666"},
+		// Native's unavailable arm records no failure and the callback
+		// succeeds (:583-623); its other unpublished arm fails (:625-628).
+		"the queue is unavailable":          {session: session, event: prepared, publishErr: fmt.Errorf("open: %w", storage.ErrHookQueueUnavailable), prepares: 1, publishes: 1},
 		"the publication fails another way": {session: session, event: prepared, publishErr: errors.New("busy"), prepares: 1, publishes: 1, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
