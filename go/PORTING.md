@@ -3441,9 +3441,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeConsumptionReadsNativeOneHourRow`,
     `TestUsageModelsRequireOneHourWritesInsideKnownWrites`,
     `TestMergeUsageModelsAddsOneHourWrites`,
-    `TestSubtractWakeModelsTakesOutOneHourWrites`. Open: no pair carries a
-    transcript with a one-hour write on both arms yet, and Digest's
-    pricing of the count (`extensions/tmt-digest`) was not read.
+    `TestSubtractWakeModelsTakesOutOneHourWrites`. The pair is
+    `internal/cli` `TestLaunchedClaudeStopRecordsUsageMatchesNative`, case
+    "one-hour cache writes" (go-3/usage-1h-pair): a transcript whose 569
+    cache writes are all one-hour, appended after a first turn end; the
+    latest reading's and the bucket's model row and the driver state's
+    six-member row are the same bytes on both arms (run 47976944894). One
+    transcript shape. Open: Digest's pricing of the count
+    (`extensions/tmt-digest`) was not read.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
