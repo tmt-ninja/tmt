@@ -3499,14 +3499,21 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     prepared environment is filled upstream, not traced; the adapter's own
     over-limit fallback for the restore report drops the four members
     without adding `truncated` (the command adds it before calling).
-    Open, other owners: the `CLAUDE_JOB_DIR` hint (core-codex's Talk
-    follow-up, with `whoami`; native's other optional-identity callers,
-    room dispatch, orch jobs, orch write and resume, print it too); the
-    api command's I/O failure prints `error: {err}` without native's
-    `Could not write CLI output: ` prefix (`cli/api_entry.go`). Not read:
-    api/shell's exitCode and signal members on the Go side, the allowance
-    writer's head, and what the terminal supervisor gives the api's shell
-    and terminal children.
+    Also ported: the api command's I/O failure prints native's line,
+    `error: Could not write CLI output: {error}` (main.rs :98-112;
+    `cli/api_entry.go`; row `TestAPIOutputFailureSaysNativeLine`); its two
+    Go-only sentences (`api requires stdin`, `api --session requires
+    redirected stdout`) and its report of a close failure after a status-1
+    session stay, labelled. Read to the end and equal: the api command's
+    statuses; the shell answers' `exitCode` and `signal`, which both sides
+    copy, nullable, from the capturing runner (the derivation is the
+    process runner's, not read); the allowance writer, where Go
+    additionally refuses to replace an unreadable store that is not a
+    regular file. Open, other owners: the `CLAUDE_JOB_DIR` hint
+    (core-codex's Talk follow-up, with `whoami`; native's other
+    optional-identity callers, room dispatch, orch jobs, orch write and
+    resume, print it too). Not read: what the terminal supervisor gives
+    the api's shell and terminal children.
   - [x] A model row carries the one-hour cache write count (go-3, 12-08;
     found by go-4). Native `ModelUsage.cache_write_1h_tokens`
     (`runtime/consumption/attribution.rs:8-63`): written as

@@ -96,7 +96,9 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 		status, err = server.ServeOnce(app.stdin, stdout)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %s\n", err)
+		// Native main.rs:98-112: an output-stream failure cannot produce
+		// another document, only this line.
+		fmt.Fprintf(stderr, "error: Could not write CLI output: %s\n", err)
 		return 1
 	}
 	return status
