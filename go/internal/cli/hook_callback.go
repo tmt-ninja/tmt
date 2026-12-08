@@ -197,6 +197,8 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		if binding, _ := app.caller.lookup(codexChannelBindingEnv); binding == "" {
 			if event, decoded := codex.DecodeLifecycleHook(body); decoded && event.Transition != codex.HookEnded {
 				report = codexHookReport{}
+			} else if codex.IsChannelAdmissionPromptOrTurnEnd(body) {
+				report = app.hookFailed(provider, body, false)
 			}
 		}
 	}

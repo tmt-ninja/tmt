@@ -62,8 +62,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   run is green.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
-- [ ] Codex channel admission warns on a start with both locators set and an
-  empty binding, as native `drivers/codex/channel_hooks.rs:108–137` does.
+- [x] With both Codex channel locators set and an empty binding, decoded
+  starts and prompts warn, and decoded Stop and Interrupt take the silent
+  parent failure path (`channel_hooks.rs:98–134`, `drivers/codex.rs:101–130`).
+- [ ] Nonempty malformed Codex channel binding locators still take Go's
+  quiet missing-lease path. Native `record.rs:263–276` rejects binding
+  strings that its UUID parser cannot decode. That parser accepts formats
+  beyond Go's canonical lease validation; preserve that distinction when
+  porting the parent refusal.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
