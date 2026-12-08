@@ -421,7 +421,12 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		observation.Prompt = claude.PromptText(body)
 		text, admitted, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
 			func() (string, error) {
-				return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+				text, err := renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+				if err == nil {
+					observation.Usage = promptUsageSample(ctx, root, store, target.binding, core.DriverClaude, promptSession,
+						promptTranscript(body), claude.CollectQueuedUsage)
+				}
+				return text, err
 			},
 			func(repo ports.BindingRepo) (bool, error) { return repo.ObserveDigestPrompt(*observation) })
 		if err != nil {

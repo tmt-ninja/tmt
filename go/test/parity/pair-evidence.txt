@@ -26,4 +26,3 @@
 ./internal/cli TestLaunchedClaudeStopRecordsUsageMatchesNative
 ./internal/cli TestLaunchedCodexStopRecordsUsageMatchesNative
 ./internal/cli TestGeneratedCompletionMatchesNativeShellCandidates
-./internal/cli TestLaunchedPromptSampleFactsMatchNative

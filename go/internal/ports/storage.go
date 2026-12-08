@@ -138,6 +138,9 @@ type DigestPromptObservation struct {
 	ObservedAtMs    uint64
 	Prompt          *string // Prompt input, when supplied.
 	KeepOwner       *core.IdentityID
+	// Usage is the reading taken before this write, recorded in it. Nil
+	// records none. An invalid one fails the whole observation.
+	Usage *core.PromptUsageSample
 }
 
 // InitialSessionAdoption carries an exact independent main-process proof
@@ -231,6 +234,8 @@ type CodexHookObservation struct {
 	ObservedAtMs         uint64
 	Prompt               *string
 	KeepOwner            *core.IdentityID
+	// Usage is read on a turn start only, as DigestPromptObservation's.
+	Usage *core.PromptUsageSample
 }
 
 // AgyHookTarget freezes the full binding and current and retained preferences

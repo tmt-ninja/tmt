@@ -123,3 +123,32 @@ func TestCodexStopBoundsFinalAtScalarBoundary(t *testing.T) {
 		}
 	}
 }
+
+// A prompt's transcript_path is the source of the prompt's own usage reading
+// (native consumption_locator at the prompt, provider_hook_command.rs
+// :2847-2849), as a Stop's is the source of its follow-up. Other events
+// carry none.
+func TestCodexActivityHookCarriesThePromptsTranscriptPath(t *testing.T) {
+	const head = `{"session_id":"60000000-0000-4000-8000-000000000001","turn_id":"turn-one",`
+	for input, want := range map[string]string{
+		head + `"hook_event_name":"UserPromptSubmit","transcript_path":"/s/rollout.jsonl"}`:              "/s/rollout.jsonl",
+		head + `"hook_event_name":"UserPromptSubmit"}`:                                                   "",
+		head + `"hook_event_name":"UserPromptSubmit","transcript_path":""}`:                              "",
+		head + `"hook_event_name":"UserPromptSubmit","transcript_path":7}`:                               "",
+		head + `"hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"/s/rollout.jsonl"}`: "/s/rollout.jsonl",
+		head + `"hook_event_name":"Interrupt","transcript_path":"/s/rollout.jsonl"}`:                     "",
+	} {
+		event, ok := DecodeActivityHook([]byte(input))
+		if !ok {
+			t.Errorf("DecodeActivityHook(%s) refused", input)
+			continue
+		}
+		got := ""
+		if event.Transcript != nil {
+			got = *event.Transcript
+		}
+		if got != want {
+			t.Errorf("DecodeActivityHook(%s).Transcript = %q, want %q", input, got, want)
+		}
+	}
+}
