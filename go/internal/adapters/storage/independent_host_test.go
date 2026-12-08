@@ -300,7 +300,7 @@ func TestIndependentWritersAcceptLegacyExternalBinding(t *testing.T) {
 					})
 				case "claude approval":
 					var period *uint64
-					period, err = repo.ObserveClaudeActivity(ports.ClaudeActivityObservation{
+					period, _, err = repo.ObserveClaudeActivity(ports.ClaudeActivityObservation{
 						Expected: binding, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession,
 						Kind: ports.ClaudeApprovalPrompt, ObservedAtMs: now,
 					})
