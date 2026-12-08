@@ -245,3 +245,68 @@ func TestPromptUsageSampleReadsTheStoredLocatorForAWokenTurnWithoutAPath(t *test
 		})
 	}
 }
+
+// Native falls to the stored locator whenever the payload gives none, which
+// includes a path the driver does not accept as a locator
+// (provider_hook_command.rs :2847-2859: consumption_locator(payload).or_else
+// for woken_turn_start). A path the collector refuses and a woken turn: the
+// stored locator is read; not woken: nothing, as with no path.
+func TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused(t *testing.T) {
+	const session = "55555555-5555-4555-8555-555555555555"
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "owner"}
+	binding := core.Binding{ID: "binding", IdentityID: "identity",
+		Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, ProviderSessionID: new(session)}}
+	outside := "/elsewhere/" + session + ".jsonl"
+	locator := "-workspace/" + session + ".jsonl"
+	reading := &core.ConsumptionReading{Epoch: "33333333-3333-4333-8333-333333333333", Sequence: 2, ObservedAtMs: 7}
+	next := &core.ResumeDriverState{Version: 4, JSON: `{"consumption":{}}`}
+	remembered, err := json.Marshal(map[string]json.RawMessage{"consumption": usage.CounterDocument(
+		&core.UsageCounterState{Value: *reading, Cursor: &core.UsageSourceCursor{Device: 1, Inode: 2, Offset: 3}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		state    *core.ResumeDriverState
+		locator  *string
+		pending  bool
+		textless bool
+		noStored bool
+		asked    int
+		stored   int
+	}{
+		"woken, nothing remembered":             {locator: &locator, pending: true, asked: 1, stored: 1},
+		"woken, a consumption remembered":       {state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, locator: &locator, pending: true, asked: 1, stored: 1},
+		"not woken, nothing remembered":         {locator: &locator, asked: 1},
+		"woken, no stored locator":              {pending: true},
+		"a wake pending but no prompt text":     {locator: &locator, pending: true, textless: true},
+		"woken, a driver with no stored reader": {locator: &locator, pending: true, noStored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &promptUsageTestStore{target: &core.RuntimeUsageTarget{Binding: binding, Driver: core.DriverClaude,
+				Mode: "default", Session: session, Fence: "fence", State: tc.state, Locator: tc.locator}, pending: tc.pending}
+			called := 0
+			var stored storedUsageCollector = func(context.Context, home.Root, core.RuntimeUsageTarget, uint64) (*core.RuntimeUsageObservation, error) {
+				called++
+				return &core.RuntimeUsageObservation{NextState: next, Reading: reading, Locator: &locator, ObservedAtMs: 9}, nil
+			}
+			if tc.noStored {
+				stored = nil
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			sample := promptUsageSample(ctx, home.Root{Dir: "/root"}, store, binding, core.DriverClaude, session, &outside, !tc.textless,
+				// The driver's answer for a path outside its root: an admitted
+				// gap with no locator.
+				func(context.Context, home.Root, core.RuntimeUsageTarget, *string, uint64) (*core.RuntimeUsageObservation, error) {
+					return &core.RuntimeUsageObservation{ObservedAtMs: 8}, nil
+				}, stored)
+			if (sample != nil) != (tc.stored == 1) || called != tc.stored || store.asked != tc.asked {
+				t.Fatalf("sample %+v, stored collector called %d, pending asked %d; want a sample: %t, %d, %d",
+					sample, called, store.asked, tc.stored == 1, tc.stored, tc.asked)
+			}
+			if sample != nil && (sample.Reading != reading || sample.Locator != &locator) {
+				t.Errorf("sample = %+v, want the stored collector's reading and locator", sample)
+			}
+		})
+	}
+}

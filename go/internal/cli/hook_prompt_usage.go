@@ -70,17 +70,27 @@ func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, b
 	}
 	// first_sample || woken_turn_start (:2836-2839): woken_turn_start is a
 	// handover no turn has accompanied yet and a prompt that carries text.
-	if usage.Previous(usage.Document(target.State)["consumption"]) != nil || !havePath {
-		if !prompted {
-			return nil
+	// woken asks the pending handover once, and only for a prompt with text.
+	var asked, pending bool
+	woken := func() bool {
+		if prompted && !asked {
+			asked = true
+			answer, err := usageStore.HandoverPending(work, binding.IdentityID, hookNowMs())
+			pending = err == nil && answer
 		}
-		if pending, err := usageStore.HandoverPending(work, binding.IdentityID, hookNowMs()); err != nil || !pending {
-			return nil
-		}
+		return pending
+	}
+	if (usage.Previous(usage.Document(target.State)["consumption"]) != nil || !havePath) && !woken() {
+		return nil
 	}
 	var observation *core.RuntimeUsageObservation
 	if havePath {
 		observation, err = collect(work, root, *target, source, hookNowMs())
+		// A path the driver does not take as a locator is no locator: a
+		// woken turn start then reads the stored one (:2847-2859).
+		if err == nil && observation != nil && observation.Locator == nil && stored != nil && target.Locator != nil && woken() {
+			observation, err = stored(work, root, *target, hookNowMs())
+		}
 	} else if target.Locator != nil {
 		observation, err = stored(work, root, *target, hookNowMs())
 	}

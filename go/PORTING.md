@@ -4108,7 +4108,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     reading as the payload's path gives; five locators refused) and
     `TestPromptUsageSampleReadsTheStoredLocatorForAWokenTurnWithoutAPath`
     (six cases). Units only; no pair drives a woken prompt without a
-    path on both arms.
+    path on both arms. A payload path the driver does not take as a
+    locator counts as none, as native's `or_else` (go-2's read): the
+    collector's answer with no locator sends a woken turn start to the
+    stored one, the pending handover asked once
+    (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
+    six cases).
   - [ ] Stays open, Codex (another seat's collector): a launched Codex
     prompt without a path takes no reading on Go, woken or not. Native
     discovers the rollout by session for ANY locator-less sample
