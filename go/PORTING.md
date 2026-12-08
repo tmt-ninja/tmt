@@ -2184,14 +2184,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `preparation.rs` :265); Go refuses first with its own sentence
   (`talk_direct.go` resolveDirectTalkPane, five places, two of them a
   marker without a binding row and a binding that is not active after the
-  reconcile); the paste for the Pane route is unread.
-  `TestTalkToAMarkedUnboundPaneMatchesNative` pins each arm on three
-  panes (unmarked, a stale marker after the pane's process was replaced,
-  a marker left without a binding): both accept and deliver to the
-  unmarked pane with equal documents, native accepts and stores for the
-  two marked ones, Go refuses them with nothing stored. Whether Go should
-  type into a pane whose marker says it belonged to an identity is a
-  question for the owner with that pair's output;
+  reconcile). Divergence for the final gap review (Ben decides; asked on
+  his tracker 12-08): `TestTalkToAMarkedUnboundPaneMatchesNative` pins
+  each arm on three panes (unmarked, a stale marker after the pane's
+  process was replaced, a marker left without a binding). Both accept and
+  deliver to the unmarked pane with equal documents. For a marked pane
+  native reconciles the binding away, stores the request and types the
+  frame, which the pane answers (seat run 47968080149, the stale marker);
+  Go refuses with nothing stored, so it never types into a pane whose
+  marker says it belonged to an identity. Go keeps the refusal until the
+  answer; the pair's two rows carry the difference in their names;
   (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,

@@ -26,19 +26,23 @@ import (
 //   - a stale marker: the pane was bound, then its process was replaced
 //     (respawn-pane), so the binding no longer names the pane's process and
 //     the pane still carries the binding's marker.
-//   - a marker without a binding: the same pane again, after the first talk
-//     has reconciled that binding away.
+//   - a marker without a binding: the same pane, given a fresh process once
+//     more after the first talk has reconciled that binding away.
 //
-// The last two are a recorded difference (PORTING, check and talk endpoint
-// text, (d)). Native resolves the raw pane through binding::pane_presence,
-// which reconciles first, and then routes a pane with no active binding as
-// unbound whatever marker it carries (talk_command.rs target resolve,
-// observation.rs pane_presence, preparation.rs). Go refuses a marked pane
-// that has no active binding with its own sentence before anything is stored
+// The last two hold a DIVERGENCE for the final gap review (Ben decides;
+// PORTING, check and talk endpoint text, (d)), and their rows say so. Native
+// resolves the raw pane through binding::pane_presence, which reconciles
+// first, and then routes a pane with no active binding as unbound whatever
+// marker it carries (talk_command.rs target resolve, observation.rs
+// pane_presence, preparation.rs): it stores the request and types the frame
+// (seat run 47968080149 for the stale marker). Go refuses a marked pane that
+// has no active binding with its own sentence before anything is stored
 // (cli/talk_direct.go resolveDirectTalkPane). Each arm's own outcome is
-// pinned: native's from that reading (accepted and stored), Go's refusal.
-// Whether Go should type into a pane whose marker says it belonged to an
-// identity is the owner's decision, not this test's.
+// pinned; whether Go should type into a pane whose marker says it belonged
+// to an identity is the owner's decision, not this test's.
+//
+// The fake answers one frame and exits, so a pane that received a frame is
+// given a new process before it is used again.
 //
 // The panes run the shared compiled fake provider, which answers a pasted
 // frame through the CLI: a completed result is the proof that a frame
@@ -172,21 +176,31 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			if bound := count("SELECT COUNT(*) FROM bindings"); bound != 1 {
 				t.Fatalf("the fixture's bind stored %d bindings", bound)
 			}
-			server.Run(append(append([]string{"respawn-pane", "-k", "-t", marked}, paneEnv...), provider)...)
-			ready(marked)
-			lines["stale marker"] = talk("stale marker", marked, "stale marker row")
-			lines["marker without a binding"] = talk("marker without a binding", marked, "marker only row")
+			const stale, markerOnly = "stale marker (divergence: native delivers, Go refuses)",
+				"marker without a binding (divergence: native delivers, Go refuses)"
+			respawn := func() {
+				t.Helper()
+				server.Run(append(append([]string{"respawn-pane", "-k", "-t", marked}, paneEnv...), provider)...)
+				ready(marked)
+			}
+			respawn()
+			lines[stale] = talk(stale, marked, "stale marker row")
+			// The pane's own state for the third row on both arms: native's
+			// provider has answered and exited, Go's has not been reached.
+			respawn()
+			lines[markerOnly] = talk(markerOnly, marked, "marker only row")
 
 			// Both arms accept and deliver to a pane that was never bound.
 			if line := lines["unmarked"]; !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
 				t.Errorf("%s unmarked: %s", implementation.name, line)
 			}
-			for _, row := range []string{"stale marker", "marker without a binding"} {
+			for _, row := range []string{stale, markerOnly} {
 				line := lines[row]
 				if native {
-					// Native routes the pane as unbound and stores the request.
-					if !strings.HasPrefix(line, "status=0 ") || !strings.Contains(line, " stored=1 ") {
-						t.Errorf("Rust %s: %s\nwant the request accepted and stored (PORTING, endpoint text (d))", row, line)
+					// Native routes the pane as unbound: accepted, stored,
+					// and the frame answered by the pane.
+					if !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
+						t.Errorf("Rust %s: %s\nwant the request accepted, stored and answered (PORTING, endpoint text (d))", row, line)
 					}
 					continue
 				}
