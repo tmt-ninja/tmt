@@ -16,6 +16,9 @@ export const QUESTION_TITLE_POINTS = 200;
 export const QUESTION_CHOICES = 20;
 export const QUESTION_CHOICE_POINTS = 200;
 export const QUESTION_CHOICE_DESCRIPTION_POINTS = 200;
+/** A `tmt-question`'s description child, in code points; a block's `description` prop is bounded in
+ * bytes (`QUESTION_DESCRIPTION_BYTES` in `block-ops.ts`) and always fits this. */
+export const QUESTION_DESCRIPTION_POINTS = 2000;
 export const QUESTION_SHORT_POINTS = 200;
 export const QUESTION_LONG_BYTES = 8192;
 export { validQuestionId } from './question-id.js';
@@ -27,6 +30,9 @@ export interface QuestionChoice {
 export interface Question {
   id: string;
   title: string;
+  /** The background drawn under the title. It is not part of the asked form: editing it never
+   * reopens an answered question (#7436). */
+  description?: string;
   kind: QuestionKind;
   choices: QuestionChoice[];
   other: boolean;
@@ -87,6 +93,7 @@ export type QuestionFindingCode =
   | 'question-choice-control'
   | 'question-choice-duplicate'
   | 'question-choice-description-invalid'
+  | 'question-description-invalid'
   | 'question-choices-missing'
   | 'question-choices-unexpected'
   | 'question-other-unexpected'
@@ -286,6 +293,7 @@ export const QUESTION_FINDING_CODES: readonly QuestionFindingCode[] = [
   ...QUESTION_RULES.map(([code]) => code),
   'question-marker-misplaced',
   'question-choice-description-invalid',
+  'question-description-invalid',
   ...GROUP_RULES.map(([code]) => code),
   'group-empty',
   ...LABEL_RULES.map(([code]) => code),
@@ -318,6 +326,25 @@ function readChoice(node: Element): { choice: QuestionChoice; invalidDescription
     !hasControl(value);
   if (valid) choice.description = value;
   return { choice, invalidDescription: !valid };
+}
+
+/** A question's description: exactly one immediate `p[data-question-description]` of plain text. A
+ * refused one is dropped, never drawn as the title. */
+function readDescription(node: Element): { description?: string; invalid: boolean } {
+  const marked = [...node.children].filter((child) =>
+    child.hasAttribute('data-question-description'),
+  );
+  if (!marked.length) return { invalid: false };
+  const first = marked[0]!;
+  const value = questionText(first.textContent ?? '');
+  const valid =
+    marked.length === 1 &&
+    first.localName === 'p' &&
+    [...first.childNodes].every((child) => child.nodeType === Node.TEXT_NODE) &&
+    !!value &&
+    !over(value, QUESTION_DESCRIPTION_POINTS) &&
+    !hasControl(value);
+  return valid ? { description: value, invalid: false } : { invalid: true };
 }
 
 /**
@@ -494,6 +521,15 @@ export function inspectQuestions(source: string): QuestionInspection {
         severity: 'warning',
         code: 'question-choice-description-invalid',
       });
+    const described = readDescription(node);
+    if (described.invalid)
+      findings.push({
+        element: 'tmt-question',
+        ordinal: index + 1,
+        id: authored(node),
+        severity: 'warning',
+        code: 'question-description-invalid',
+      });
     let label: string | null = null;
     if (group) {
       const authoredLabel = questionText(node.getAttribute('data-label') ?? '');
@@ -523,6 +559,7 @@ export function inspectQuestions(source: string): QuestionInspection {
     const question: Question = {
       id,
       title: candidate.title,
+      ...(described.description !== undefined && { description: described.description }),
       kind: candidate.kind as QuestionKind,
       choices: choices.map(({ choice }) => choice),
       // A choice question always offers Other (#5998); `data-other` only matters as a finding.

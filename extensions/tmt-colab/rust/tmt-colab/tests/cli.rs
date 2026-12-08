@@ -10826,6 +10826,27 @@ fn page_check_explains_block_batch_input() {
         assert_eq!(report["findings"], json!([]));
         assert_eq!(report["hints"][0]["code"], "block-ops-input");
     }
+    // What the serve would refuse and the file alone shows: a titled question with no description.
+    let id = "10000000-0000-4000-8000-000000000002";
+    let ops = json!([
+        {"op":"insert","id":"10000000-0000-4000-8000-000000000001","type":"question","text":"Ship?",
+         "props":{"description":"CI is green."}},
+        {"op":"insert","id":id,"type":"question","text":"Ship?"},
+    ]);
+    fs::write(&file, serde_json::to_string_pretty(&ops).unwrap()).unwrap();
+    let output = pilot
+        .command()
+        .args(["page", "check", file.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = &report["findings"];
+    assert_eq!(findings.as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(findings[0]["code"], "question-description-required");
+    assert_eq!(findings[0]["severity"], "blocking");
+    assert_eq!(findings[0]["id"], id);
+    assert_eq!(findings[0]["ordinal"], 2);
 }
 
 #[test]
@@ -16455,7 +16476,16 @@ fn a_new_epoch_of_a_page_of_blocks_purges_old_tombstones_and_keeps_its_metadata(
     let page = created["pageId"].as_str().unwrap();
     call(&["page", "state", page, "done", "--json"]);
     let question = call(&[
-        "block", "insert", page, "--type", "question", "--text", "Ship?", "--json",
+        "block",
+        "insert",
+        page,
+        "--type",
+        "question",
+        "--props",
+        r#"{"description":"Why."}"#,
+        "--text",
+        "Ship?",
+        "--json",
     ]);
     assert_eq!(question["blockIds"].as_array().unwrap().len(), 1);
     // 1539 paragraphs: with the question, 1540 blocks, four over the purge line.
@@ -16910,18 +16940,58 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
                 .unwrap()
                 .is_empty()
         );
-        let question = run(&[
-            "block",
-            "insert",
-            page,
-            "--type",
-            "question",
-            "--props",
-            r#"{"kind":"single","choices":["Yes","No"]}"#,
-            "--text",
+        // A refused write names what to fix and leaves the page as it was.
+        let refused = |args: &[&str], names: &str| {
+            let out = pilot.command().args(args).output().unwrap();
+            assert!(!out.status.success(), "{args:?}: {out:?}");
+            let refusal: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(refusal["error"]["code"], "COLAB_INPUT_INVALID");
+            assert!(
+                refusal["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(names),
+                "{refusal}"
+            );
+        };
+        // A question is asked with a description (#7436), and its title is one line.
+        let ask = |props: &'static str, title: &'static str| {
+            [
+                "block", "insert", page, "--type", "question", "--props", props, "--text", title,
+                "--json",
+            ]
+        };
+        refused(
+            &ask(r#"{"kind":"single","choices":["Yes","No"]}"#, "Ship it?"),
+            "props.description",
+        );
+        let long = "x".repeat(201);
+        refused(
+            &[
+                "block",
+                "insert",
+                page,
+                "--type",
+                "question",
+                "--props",
+                r#"{"description":"Why."}"#,
+                "--text",
+                &long,
+                "--json",
+            ],
+            "at most 200 characters",
+        );
+        assert!(
+            run(&["question", "ls", page, "--json"])["questions"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let question = run(&ask(
+            r#"{"kind":"single","choices":["Yes","No"],"description":"CI is green. Waiting moves it to Monday."}"#,
             "Ship it?",
-            "--json",
-        ]);
+        ));
+        assert!(question.get("questionsWithoutDescription").is_none());
         let id = question["blockIds"][0].as_str().unwrap();
         let registry = run(&["question", "ls", page, "--json"]);
         let entries = registry["questions"].as_array().unwrap();
@@ -16929,22 +16999,73 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
         assert_eq!(entries[0]["id"], id);
         assert_eq!(entries[0]["state"], "open");
         assert_eq!(entries[0]["title"], "Ship it?");
-        let refused = pilot
-            .command()
-            .args(["block", "props", page, id, "--set", "group=one", "--json"])
-            .output()
-            .unwrap();
-        assert!(!refused.status.success());
-        let refusal: Value = serde_json::from_slice(&refused.stdout).unwrap();
-        assert_eq!(refusal["error"]["code"], "COLAB_INPUT_INVALID");
-        assert!(
-            refusal["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("group prop"),
-            "{refusal}"
+        assert!(entries[0].get("description").is_none(), "{registry}");
+        refused(
+            &["block", "props", page, id, "--set", "group=one", "--json"],
+            "group prop",
         );
-        // Editing and deleting the block leave its one entry.
+        refused(
+            &[
+                "block",
+                "props",
+                page,
+                id,
+                "--unset",
+                "description",
+                "--json",
+            ],
+            "cannot be removed",
+        );
+        // A question from before descriptions keeps working; a write to it and `question ls` say
+        // what it lacks until it has one.
+        let old = run(&["block", "insert", page, "--type", "question", "--json"]);
+        let old = old["blockIds"][0].as_str().unwrap();
+        let retitle = pilot.root.join("old-question.json");
+        fs::write(
+            &retitle,
+            json!([{"op":"text","id":old,"set":"Old question?","base":""}]).to_string(),
+        )
+        .unwrap();
+        let titled = run(&[
+            "block",
+            "batch",
+            page,
+            "--file",
+            retitle.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(titled["questionsWithoutDescription"], json!([old]));
+        assert!(
+            titled["hints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hint| hint["code"] == "block-question-description-missing"),
+            "{titled}"
+        );
+        let lacking = |page: &str| {
+            run(&["question", "ls", page, "--json"])["questions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry["description"] == "missing")
+                .map(|entry| entry["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lacking(page), [old]);
+        let described = run(&[
+            "block",
+            "props",
+            page,
+            old,
+            "--set",
+            "description=Why this matters.",
+            "--json",
+        ]);
+        assert!(described.get("questionsWithoutDescription").is_none());
+        assert!(lacking(page).is_empty());
+        run(&["block", "delete", page, old, "--json"]);
+        // Editing and deleting a block leave its entry.
         run(&[
             "block",
             "text",
@@ -16962,7 +17083,7 @@ fn a_question_block_registers_with_its_publication_offline_and_serving() {
         );
         run(&["block", "delete", page, id, "--json"]);
         let after = run(&["question", "ls", page, "--json"]);
-        assert_eq!(after["questions"].as_array().unwrap().len(), 1, "{after}");
+        assert_eq!(after["questions"].as_array().unwrap().len(), 2, "{after}");
     }
 }
 
@@ -16993,7 +17114,7 @@ fn question_capacity_counts_live_blocks_instead_of_lifetime_registrations() {
         pilot.call(&args)
     };
     let id = |n: u32| format!("30000000-0000-4000-8000-{n:012}");
-    let question = |n, parent: &str| json!({"op":"insert","id":id(n),"type":"question","parent":parent,"text":"Ready?"});
+    let question = |n, parent: &str| json!({"op":"insert","id":id(n),"type":"question","parent":parent,"text":"Ready?","props":{"description":"Why."}});
     let section = id(100);
     let mut first = vec![json!({"op":"insert","id":section,"type":"card",
                                 "props":{"variant":"section"}})];

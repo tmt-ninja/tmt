@@ -196,6 +196,22 @@ export function workItems(
   return items;
 }
 
+/** One row per active page with an admitted waiting question, oldest dated question first. */
+export function waitingQuestionPages(pages: readonly PageSummary[]) {
+  return pages
+    .flatMap((page) => {
+      const question = page.summary?.waitingQuestion;
+      return question && !page.archived && page.pageType !== 'shell' ? [{ page, question }] : [];
+    })
+    .sort(
+      (a, b) =>
+        (a.question.askedAtMs ?? Number.POSITIVE_INFINITY) -
+          (b.question.askedAtMs ?? Number.POSITIVE_INFINITY) ||
+        a.page.title.localeCompare(b.page.title) ||
+        a.page.id.localeCompare(b.page.id),
+    );
+}
+
 /** The landing shows trackers and other active work, with a section awaiting the reader first. */
 export function inProgress(items: readonly WorkItem[]): WorkItem[] {
   const needsYou = (item: WorkItem) =>

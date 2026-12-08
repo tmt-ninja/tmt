@@ -75,18 +75,15 @@ func (app application) runClaudeActivity(ctx context.Context, root home.Root, ac
 // :2917-2980): a failure leaves waiting reported without its form.
 func recordClaudeActivity(ctx context.Context, store ports.Store, activity claude.Activity, event ports.ClaudeActivityObservation) {
 	var waitingSince *uint64
+	var observed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
-		waitingSince, err = tx.Bindings().ObserveClaudeActivity(event)
+		waitingSince, observed, err = tx.Bindings().ObserveClaudeActivity(event)
 		return err
 	})
-	if err != nil {
+	if !noteClaudeActivity(ctx, event.Expected.Server, observed, err) {
 		return
 	}
-	// Native returns the binding's server with every observed main event
-	// (:2757-2783), changed or not: the hook's workspace note. It refreshes
-	// no pane badge here; that belongs to the lifecycle paths (:1994, :2052).
-	noteHookWorkspace(ctx, event.Expected.Server)
 	forms, canRecord := store.(ports.ProviderFormStore)
 	if waitingSince == nil || activity.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
 		return
@@ -97,4 +94,24 @@ func recordClaudeActivity(ctx context.Context, store ports.Store, activity claud
 		Form: *activity.Form, ToolUseID: activity.ToolUseID, WaitingSinceMs: *waitingSince, OpenedAtMs: hookNowMs(),
 		ProviderVersion: claude.FormProviderVersion(event.Runtime),
 	})
+}
+
+// noteClaudeActivity is what the hook answers for one observation, and
+// whether the event was observed. Native returns the binding's server with
+// every observed main event (:2757-2783), changed or not: the hook's
+// workspace note. It refreshes no pane badge here; that belongs to the
+// lifecycle paths (:1994, :2052). An event of another session ends as
+// Observation::default(): no server and no failure (:2543-2562,
+// :2630-2646). A failed observation is native's Err (:2936-2960): the
+// callback is reported failed and names nothing.
+func noteClaudeActivity(ctx context.Context, server core.ServerEvidence, observed bool, err error) bool {
+	if err != nil {
+		noteHookFailure(ctx)
+		return false
+	}
+	if !observed {
+		return false
+	}
+	noteHookWorkspace(ctx, server)
+	return true
 }

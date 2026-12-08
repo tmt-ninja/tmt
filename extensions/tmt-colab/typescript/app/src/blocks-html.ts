@@ -305,6 +305,8 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       // Routing lives in the page's question registry, which a rendering must agree with and an
       // unassigned entry has no agent, so the markup carries no `data-agent`.
       out += `><p data-question>${plain(block.text)}</p>`;
+      const description = str(props.description);
+      if (description?.trim()) out += `<p data-question-description>${escape(description)}</p>`;
       for (const choice of choices) out += `<span data-choice>${escape(str(choice) ?? '')}</span>`;
       return `${out}</tmt-question>\n`;
     }

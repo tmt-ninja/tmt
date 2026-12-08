@@ -293,6 +293,7 @@ export interface MockupBlockProps {
 /** <tmt-ui-question-block>: props from its schema, slots as nodes. */
 export interface QuestionBlockProps {
   label?: string;
+  description?: string;
   agent?: string;
   kind?: "single" | "multiple" | "short";
   choices?: string;
