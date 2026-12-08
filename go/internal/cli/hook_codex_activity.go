@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -184,12 +186,12 @@ func (app application) observeIndependentCodexUsageStop(ctx context.Context, roo
 		if err != nil {
 			noteHookFailure(ctx)
 		} else if event != nil {
-			// Queue only. With no activity native skips the direct capture
-			// of an unavailable queue (:586-592); its usage sample on that
-			// path (:619-623) is not ported (PORTING), so nothing is written.
-			if _, err := app.publishHookCapture(ctx, root, *event); err != nil {
-				noteHookFailure(ctx)
-			}
+			// With no activity native skips the direct capture of an
+			// unavailable queue (:586-592) and still samples usage (:619-623).
+			settleUsageOnlyPublication(ctx, *event,
+				func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+					return app.publishHookCapture(ctx, root, event)
+				}, func(ctx context.Context, event core.HookCaptureEvent) { directUsageOnlyHook(ctx, root, event) })
 		}
 		return hookReport{}
 	})
@@ -336,4 +338,72 @@ func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) boo
 	return session.RuntimeState == "running" && session.PlainProgram == nil && session.ProviderSessionID != nil &&
 		*session.ProviderSessionID == sessionID && session.Runtime != nil && *session.Runtime == evidence.main &&
 		session.LaunchOwner != nil && *session.LaunchOwner == evidence.owner
+}
+
+// observeLaunchedCodexUsageStop is the launched half of the usage-only
+// Stop: the launch's evidence is proved as for its ordinary turn end, and
+// without consent nothing is prepared.
+func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root home.Root, launch *hookCoordinates,
+	session string, transcript *string,
+) {
+	if !codex.UsageConsented(root) {
+		return
+	}
+	_ = app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: session}, false, process.Runner{},
+		func(store ports.Store, evidence codexHookEvidence) error {
+			if capture, ok := store.(ports.CaptureStore); ok && hookCommitAllowed(ctx) {
+				queueLaunchedCodexUsageStop(ctx, capture, evidence, session, transcript,
+					func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+						return app.publishHookCapture(ctx, root, event)
+					}, func(ctx context.Context, event core.HookCaptureEvent) { directUsageOnlyHook(ctx, root, event) })
+			}
+			return nil
+		})
+}
+
+// queueLaunchedCodexUsageStop is native observe_turn for a launched Codex
+// Stop that named no turn (provider_hook_command.rs :510-518, :537-541,
+// :559-561): with the launch's proved evidence it prepares the usage-only
+// event and queues it; nothing is captured directly.
+func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
+	session string, transcript *string, publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
+	direct func(context.Context, core.HookCaptureEvent),
+) {
+	if !exactCodexActivitySession(evidence, session) {
+		return
+	}
+	event, err := capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+		Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main, Driver: core.DriverCodex,
+		ProviderSession: session, ObservedAtMs: evidence.observedAt, UsageOnly: true,
+		FollowUp: turnEndFollowUp(true, transcript),
+	})
+	if err != nil {
+		noteHookFailure(ctx)
+		return
+	}
+	if event == nil {
+		return
+	}
+	settleUsageOnlyPublication(ctx, *event, publish, direct)
+}
+
+// settleUsageOnlyPublication queues a usage-only event. Native's unavailable
+// arm is no failure (:583-623): nothing is captured for no activity, the
+// usage follow-up runs without a receipt and the callback succeeds. Every
+// other unpublished answer fails the hook (:625-628) and reads nothing.
+func settleUsageOnlyPublication(ctx context.Context, event core.HookCaptureEvent,
+	publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
+	direct func(context.Context, core.HookCaptureEvent),
+) {
+	publication, err := publish(ctx, event)
+	switch {
+	case err == nil:
+	// Only a definitely unpublished event on an unavailable queue: an
+	// append of unknown outcome never authorizes a direct read, as
+	// settlePreparedProviderCapture.
+	case publication.Status == core.HookPublicationUnpublished && errors.Is(err, storage.ErrHookQueueUnavailable):
+		direct(ctx, event)
+	default:
+		noteHookFailure(ctx)
+	}
 }

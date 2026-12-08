@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const hookUsageBatch = "1f2f8c9c-ecc4-46e5-9230-e08a7bf54f61"
@@ -170,6 +171,85 @@ func TestHookUsageRequiresReceiptAndRefusesStaleFenceWithoutWrites(t *testing.T)
 			}
 			if !strings.Contains(after, "[[6500,null,") {
 				t.Fatalf("original wake was closed: %s", after)
+			}
+		})
+	}
+}
+
+func TestDirectUsageOnlyHookSampleKeepsReceiptAndWakeUntouched(t *testing.T) {
+	for _, row := range []struct {
+		name, drift string
+		batch       bool
+	}{
+		{name: "current batch", batch: true},
+		{name: "no batch"},
+		{name: "closed batch", batch: true, drift: "UPDATE capture_batches SET closed_ms=3000"},
+		{name: "replaced owner", batch: true, drift: "UPDATE bindings SET launch_owner_start_identity='new-owner'"},
+		{name: "replaced runtime", batch: true, drift: "UPDATE bindings SET runtime_start_identity='new-runtime'"},
+		{name: "different remembered session", batch: true, drift: "UPDATE identity_session_preferences SET provider_session_id='other-session'"},
+		{name: "refreshed usage snapshot", batch: true, drift: "UPDATE identity_session_preferences SET driver_state='{}'"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			store, intent, start := codexHookFixture(t)
+			ctx := t.Context()
+			createCodexHookIntent(t, store, intent)
+			observeCodexFixture(t, store, start, true)
+			binding := admitCodexFixture(t, store, intent, start.Runtime)
+			if binding == nil {
+				t.Fatal("Codex launch was not admitted")
+			}
+			if row.batch {
+				turn := start
+				turn.Expected, turn.Kind, turn.Turn, turn.ObservedAtMs = *binding, core.CodexHookTurnStarted, "turn-one", 2850
+				observeCodexFixture(t, store, turn, true)
+			}
+			current := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			event, err := store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+				Expected: *current.PriorBinding, Owner: start.Owner, Runtime: start.Runtime, Driver: core.DriverCodex,
+				ProviderSession: start.Session, ObservedAtMs: 2900, UsageOnly: true,
+				FollowUp: core.HookCaptureFollowUp{Usage: true},
+			})
+			if err != nil || event == nil || event.Capture == nil || (event.Capture.Batch != nil) != row.batch {
+				t.Fatalf("prepared usage-only event = %+v (%v)", event, err)
+			}
+			if target, err := store.ReadHookUsageTarget(ctx, *event); target != nil || !errors.Is(err, errQueuedHookReceipt) {
+				t.Fatalf("queued reader accepted receipt-free event: %+v (%v)", target, err)
+			}
+			target, err := store.ReadDirectUsageOnlyHookTarget(ctx, *event)
+			if err != nil || target == nil {
+				t.Fatalf("direct target without receipt = %+v (%v)", target, err)
+			}
+			ordinary := *event
+			capture := *event.Capture
+			capture.Turn = new("turn-one")
+			ordinary.Capture = &capture
+			if target, err := store.ReadDirectUsageOnlyHookTarget(ctx, ordinary); target != nil || !errors.Is(err, errUsageEvidence) {
+				t.Fatalf("direct reader accepted a correlated Stop: %+v (%v)", target, err)
+			}
+			editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms,baseline)
+				VALUES(?,?,NULL)`, binding.IdentityID, 2800)
+			wake := hookUsageWakeRows(t, store)
+			if row.drift != "" {
+				editResumeFixture(t, store, row.drift)
+			}
+			before := runtimeUsageRows(t, store)
+			sample := core.RuntimeUsageObservation{Expected: *target, ObservedAtMs: 3100,
+				Reading: hookUsageReading(1, 3100, core.UsageTokens{InputTokens: 10}), Locator: new("project/session.jsonl")}
+			committed, err := store.CommitDirectUsageOnlyHookSample(ctx, *event, sample)
+			if err != nil || committed != (row.drift == "") {
+				t.Fatalf("direct sample = %t (%v), drift %q", committed, err, row.drift)
+			}
+			if after := runtimeUsageRows(t, store); (after != before) != committed {
+				t.Fatalf("unexpected telemetry rows after commit=%t: %s", committed, after)
+			}
+			if got := hookUsageWakeRows(t, store); got != wake {
+				t.Fatalf("wake rows changed: %s, want %s", got, wake)
+			}
+			var receipts, finals int
+			if err := store.db.QueryRowContext(ctx, `SELECT
+				(SELECT count(*) FROM hook_capture_receipts), (SELECT count(*) FROM recent_responses)`).
+				Scan(&receipts, &finals); err != nil || receipts != 0 || finals != 0 {
+				t.Fatalf("direct usage wrote receipts=%d or responses=%d (%v)", receipts, finals, err)
 			}
 		})
 	}

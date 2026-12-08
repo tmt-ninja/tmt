@@ -104,6 +104,55 @@ func (s *Storage) CommitHookUsage(ctx context.Context, expected core.HookUsageTa
 	return committed && err == nil, err
 }
 
+func (s *Storage) ReadDirectUsageOnlyHookTarget(ctx context.Context, event core.HookCaptureEvent) (*core.RuntimeUsageTarget, error) {
+	if !validDirectUsageOnlyHook(event) {
+		return nil, errUsageEvidence
+	}
+	var target *core.RuntimeUsageTarget
+	err := s.readCaptureSnapshot(ctx, func(r records) error {
+		var err error
+		target, err = currentDirectHookUsage(r, event.Capture)
+		return err
+	})
+	return target, err
+}
+
+func (s *Storage) CommitDirectUsageOnlyHookSample(ctx context.Context, event core.HookCaptureEvent,
+	sample core.RuntimeUsageObservation,
+) (bool, error) {
+	if !validDirectUsageOnlyHook(event) || sample.Family != nil {
+		return false, errUsageEvidence
+	}
+	var committed bool
+	err := s.transact(ctx, false, func(r records) error {
+		current, err := currentDirectHookUsage(r, event.Capture)
+		if err != nil || current == nil || !reflect.DeepEqual(*current, sample.Expected) {
+			return err
+		}
+		if err := writeRuntimeUsageSample(r, current, sample); err != nil {
+			return err
+		}
+		committed = true
+		return ctx.Err()
+	})
+	return committed && err == nil, err
+}
+
+func validDirectUsageOnlyHook(event core.HookCaptureEvent) bool {
+	return event.FollowUp.Transcript == nil && event.Capture != nil && event.Valid() &&
+		usageOnlyCapture(event.Capture, event.FollowUp.Usage)
+}
+
+func currentDirectHookUsage(r records, capture *core.HookPendingCapture) (*core.RuntimeUsageTarget, error) {
+	// Native current_turn uses the remembered binding key to select its
+	// batch, including when the event and the current key both have none.
+	batch, err := currentRememberedCaptureBatch(r, capture.Identity)
+	if err != nil {
+		return nil, err
+	}
+	return hookUsageForCurrentBatch(r, capture, batch)
+}
+
 func requireQueuedHookReceipt(r records, id core.HookEventID, identity core.IdentityID, batch *string) (*core.HookCaptureReceipt, error) {
 	receipt, err := readHookReceipt(r, id)
 	if err != nil {
@@ -127,6 +176,10 @@ func currentHookUsage(r records, capture *core.HookPendingCapture) (*core.Runtim
 	if err != nil && !isNoRows(err) {
 		return nil, err
 	}
+	return hookUsageForCurrentBatch(r, capture, batch)
+}
+
+func hookUsageForCurrentBatch(r records, capture *core.HookPendingCapture, batch *string) (*core.RuntimeUsageTarget, error) {
 	current, err := currentCapture(r, capture, batch)
 	if err != nil || !current {
 		return nil, err
