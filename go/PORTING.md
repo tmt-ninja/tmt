@@ -3225,6 +3225,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Handoff. Explicit tmux Pi launch is wired through the versioned private bridge and pre-Wait exact owned-child admission. Native empty and prompted managed startup, forged-owner refusal, late admission and exit were replayed on main Rust and both Go flavors using fixture inputs at 53a36640a2; `TestPrepareExplicitPiPreservesNativeLaunchOrder` and the Pi variants in `TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn` pin CLI composition. Next port native plain programs and remaining managed drivers with exact ownership and delivery gating. Built-in Pi callback context and its private replay are covered under CLI-25.
   Pi parity inputs. Seed a private current-schema root and launch an explicit fake executable named `pi` with `run --host tmux --no-channel --save -- Member <fake>`, once with no extra arguments and once with `-- "initial prompt"`. Use `pi --version` output `1.5.2`, independent private provider homes, a fake-only provider PATH and a guarded private tmux socket. Strip inherited launch scopes before run. The fake records its argv and child PID, then sends `session_start` with `reason:"startup"` and `startup_ready:true` through the exact fixture Core. Mutate only the launcher start token for the first callback (native `TMT_LAUNCH_OBSERVATION.owner_start`, Go `TMT_GO_HOOK_LAUNCH.owner.StartIdentity`). Check no session after forgery, exact late session and PID on the real callback, idle only without an initial prompt, and the same stored PID/session with runtime ended after exit 0.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.
+- [x] `CLI-29` Codex SessionStart warns when both channel locators are set
+  and the binding is empty, as native's parent admission does before it
+  reads a record (`drivers/codex/channel_hooks.rs:108–137`). The hook
+  still exits successfully. `TestCodexStartWarnsForEmptyScopedBinding`
+  pins the warning, partial locators, empty generation and SessionEnd.
 - [ ] `CLI-29` #7373 hook storage diagnostics. The verified launch-bound
   Claude SessionStart transaction now reports the first bounded packet under
   `TMT_HOOK_DEBUG=1`. Native `session_learning.rs` also names pane-context,
@@ -3382,8 +3387,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   harness carries the unreported model (`binding/session.rs:150-178`).
   `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
   pins the Claude and Codex documents and the unchanged admission CAS.
-- [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
-  provider hooks on a pure external host. The entry of every independent
+- [x] `CLI-29` Independent provider hooks on a pure external host (go-3,
+  12-08; the hosted proof that was owed is in, see the end of this entry). The entry of every independent
   Claude and Codex hook now serves a caller with no tmux locator when its
   variables name exactly one approved external host unambiguously
   (`cli/hook_context.go` `independentCallerHasHost`; the proof is the existing
@@ -3404,11 +3409,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestExternalIndependentCompactionAndRememberedRefusalMatchNative` also
   checks the unbound hint, intact bindings and markers when the remembered
   identity is active elsewhere, and binding of an eligible remembered
-  identity (`provider_hook_command.rs:1034-1143`). Hosted proof owed:
-  the two reselected `external/<provider>: refuses a live replacement, then
-  adopts an ended session and records its next turn` rows green on both
-  arms, with the twelve `completes its own session before any hook` external
-  rows and the nested-host rows unchanged.
+  identity (`provider_hook_command.rs:1034-1143`). Hosted proof, in: the
+  two `external/<provider>: refuses a live replacement, then adopts an
+  ended session and records its next turn` rows are selected
+  (`.github/workflows/go.yml`, the `hand-resume.e2e.test.ts` block, beside
+  the tmux pair and the `completes its own session before any hook` rows)
+  and a leg is green only when every selected case passed on its arm: the
+  four e2e legs, Go and native, 270 and 197 selected cases each, were
+  green in seat run 47996254484 and in the landing run 47995593813.
   - [x] Legacy external bindings with a NULL pane incarnation use the
     verified caller's matching PID and marker
     (`binding/observation.rs:61-76`). Compact commits the exact running key
@@ -3471,10 +3479,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     carries those three with the binding row, and `cli/caller.go`
     matchesProbe `:296-306` refuses in the same cases (run 47897581687,
     the pair's logged lists; the pair compares whether a hook reached tmux).
-    - [ ] Open, untested: native runs that `display-message` on the
-      inherited server and compares `socket_path`; Go passes `-S` with the
-      socket from `TMUX`. A `TMUX` whose socket path is a symlink of the
-      server's own path has not been compared.
+    - [ ] Stays open, untested (go-3, 12-08 review): native runs that
+      `display-message` on the inherited server and compares `socket_path`;
+      Go passes `-S` with the socket from `TMUX`. A `TMUX` whose socket
+      path is a symlink of the server's own path has not been compared.
+      Why open and not labelled: no difference is known, only an input
+      nobody ran. It needs a hosted row on a private server started
+      through a symlinked socket path, both arms; a pure row cannot
+      answer it, since the answer is what tmux prints for `socket_path`.
     - The first start differs in kind at the same count (6 and 6): after
       the caller proof it is the pane badge of a committed start. Native
       `pane_badge.rs` refresh `:12-55`, `tmux/binding.rs`
@@ -3484,13 +3496,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
-  - [ ] Open proof: an independent Claude on a pure approved external host
-    has its approval prompts and finished tools observed (`ObserveClaudeActivity`
-    takes `independentHookHost`), proven by the storage unit
+  - [ ] Stays open, proof (go-3, 12-08 review): an independent Claude on a
+    pure approved external host has its approval prompts and finished
+    tools observed (`ObserveClaudeActivity` takes `independentHookHost`),
+    proven by the storage unit
     `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
-    drives a Claude form on an external host.
-  - [ ] Open: a repeated envelope member outside the eight the typed
-    decoder knows is accepted by both arms; not paired.
+    drives a Claude form on an external host. Why open: the code is
+    written and no difference is known; the missing piece is a pair that
+    joins the external fixture driver of
+    `TestExternalIndependentCompactionAndRememberedRefusalMatchNative`
+    with the form payloads of
+    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
+    dispatch.
+  - [ ] Stays open, low (go-3, 12-08 review): a repeated envelope member
+    outside the eight the typed decoder knows is accepted by both arms;
+    not paired. Why open: equal by reading on both sides (serde's typed
+    struct and Go's decoder each keep the last value of a member they do
+    not name), so it is a missing row and not a difference; it belongs in
+    the envelope pair as one more input.
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
@@ -3583,6 +3606,73 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     history baseline and the consumption bucket were already ported and were
     unreachable only while no hand-run Stop queued its usage. The two rows
     left, `samples <provider> before Stop`, wait for the item below.
+  - [x] go-3's sweep of api, workspace, usage and drivers/claude for what
+    native does outside its report (12-08, read-only at ef7552b8ff: stderr,
+    created files and modes under umask 022, environment reads, exit
+    statuses; 67 native non-test files). Ported: the sampler's debug line
+    names the worker's failure kind, native `tmt: sampler worker {kind}`
+    with `CommandFailure`'s Debug text and a non-zero exit as
+    `Exit { code: Some(n), signal: None }`, taken from the one owner of
+    those kinds, `process.RunFailure` and `process.ExitFailure`
+    (consumption_sample_command.rs
+    :76-91, process.rs :74-84); row
+    `TestSamplerDebugLineNamesTheWorkersFailureKind` (on the wording
+    function; that Go's runner reports a deadline as
+    `context.DeadlineExceeded` is not proven by it). Named, not changed:
+    Go's worker is given `TMT_SAMPLE_DEBUG` (empty when not debugging) and
+    the home variable, native's inherits unchanged. Labelled, Go differing
+    only where native never goes or being stricter: the home directory is
+    0700 when a tmux capture is its first creator (native 0755,
+    workspace.rs :467), and the built-in capture and the restore report
+    need the home to exist where native creates it; the Claude channel
+    directory and record are accepted only at exactly 0700 and 0600
+    (`channel/record.go`), native accepts any mode without group or other
+    bits (private_file.rs :63-70) and its record read checks no mode; a
+    staged file is `.{name}.{random}.tmp` (native `.{name}.{pid}.tmp`),
+    seen only after a crash; `HOME` set and empty gives the Ops auxiliary
+    terminal `/` (native the empty string), and a non-UTF-8 `HOME` that is
+    a directory is used by the restore's fallback (native `/`); with
+    `HOME` unset the Claude usage and digest-launch paths have no
+    password-database fallback (native `env::home_dir`), unless the
+    prepared environment is filled upstream, not traced; the adapter's own
+    over-limit fallback for the restore report drops the four members
+    without adding `truncated` (the command adds it before calling).
+    Also ported: the api command's I/O failure prints native's line,
+    `error: Could not write CLI output: {error}` (main.rs :98-112;
+    `cli/api_entry.go`; row `TestAPIOutputFailureSaysNativeLine`, on the
+    prefix and the status: the cause after the colon is Go's error text,
+    `write |1: broken pipe`, where native's is the io::Error's Display,
+    `Broken pipe (os error 32)`, here and at the other five sites that say
+    the line; one helper for Rust's text would fix all six and is open);
+    its two
+    Go-only sentences (`api requires stdin`, `api --session requires
+    redirected stdout`) and its report of a close failure after a status-1
+    session stay, labelled. Read to the end and equal: the api command's
+    statuses; the shell answers' `exitCode` and `signal`, which both sides
+    copy, nullable, from the capturing runner (the derivation is the
+    process runner's, not read); the allowance writer, where Go
+    additionally refuses to replace an unreadable store that is not a
+    regular file. Open, other owners: the `CLAUDE_JOB_DIR` hint
+    (core-codex's Talk follow-up, with `whoami`; native's other
+    optional-identity callers, room dispatch, orch jobs, orch write and
+    resume, print it too). Not read: what the terminal supervisor gives
+    the api's shell and terminal children.
+  - [x] Claude's files are found below the process home when the prepared
+    environment names none (go-3, 12-08; from the sweep). Native
+    `config_root` (drivers/claude.rs :337-342) and `config_path`
+    (allowance.rs :92-97) join onto `ProviderEnvironment`'s home: a `HOME`
+    override that is not empty (`with_child_overrides`, providers.rs :74),
+    else `env::home_dir` of the process (`capture` :30-47), which is the
+    account's entry when `HOME` is unset or empty. Go read `HOME` from the
+    prepared environment alone, which nothing fills upstream (the launch
+    passes the child's environment, the Stop-observer check and the usage
+    reading pass `os.Environ()`), so without `HOME` it refused: no launch
+    hooks composed, no setup observer seen, no usage read.
+    `digestLaunchSettings.home` now falls back to `invoke.HomeDir`, the
+    one owner, for all three and for the account file. Kept, Go-only: the
+    home must be absolute. Row:
+    `TestClaudeConfigRootFallsBackToTheProcessHome` (on a seam for the
+    process home; `invoke.HomeDir` itself is go-4's and has its own row).
   - [x] A model row carries the one-hour cache write count (go-3, 12-08;
     found by go-4). Native `ModelUsage.cache_write_1h_tokens`
     (`runtime/consumption/attribution.rs:8-63`): written as
@@ -9398,7 +9488,7 @@ paired row or a port closes it.
     (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
     "Codex file cleanup failed: <error>" (:305), each from the Drop of its
     own owner. Go's hidden entry answers a failed teardown with status 1
-    and no text (`cli/run_codex_channel.go` runChannelServer), and its
+    and the server's failure document below, without those lines, and its
     teardown is not owner by owner: one `ownedCodexServer.stop` covers the
     process and its files, and `codexLease.withdraw` runs it and then the
     record's retirement and stops at the first error. A native prefix
@@ -9407,6 +9497,62 @@ paired row or a port closes it.
     the hidden process's stderr.
   All seven fire only when a cleanup fails; no pair reaches one. Open
   until a run is green.
+- [ ] The hidden channel server's failure document (go-2; sweep of the
+  adapter areas). Native `channel_server_command.rs` publishes a failure
+  with status 1 when `__channel-server` cannot serve: CHANNEL_UNSUPPORTED
+  "No message channel is registered for that agent driver." for a harness
+  with no registered channel, CHANNEL_SERVER_FAILED "The message channel
+  server stopped." when the registered channel's server ends with an error
+  (Pi registers a channel with no stdio server, `runtime/channel.rs`
+  :585-595, so it is the second). Go answered status 1 and printed nothing
+  on every path. Now `runChannelServerCommand`
+  (`cli/run_codex_channel.go`). The serve error is the failure's cause,
+  which native's human text does not show. Row
+  `TestHiddenChannelServerFailureSaysNativeDocument`, red first in its own
+  commit. Open until a run is green.
+- [ ] Sweep of `adapters/host`, `adapters/runtime` and `adapters/channel`
+  for what native does outside its report (go-2). Read to the end:
+  `private_file.rs`, `file_lock.rs`, `bounded_file.rs`'s read,
+  `driver_protocol/registry.rs` and `process.rs`, `host.rs`
+  CallerEnvironment, the Claude and Pi channel's creation sites, the Codex
+  supervisor's stop. Only searched, a second pass is owed:
+  `host/external/{session,caller,discovery}.rs`, `host/{launch,nested,
+  driver}.rs`, `executable_trust.rs`, `runtime/session_presence.rs`,
+  `check_command.rs`. Not covered: `host/pty.rs`.
+  - Ported: the caller-refusal cache creates its missing directory, as
+    native's `private_file::replace` does before it writes
+    (`runtime/caller_refusals.go`; Go recorded nothing there). Row
+    `TestCallerRefusalIsRecordedWhenItsDirectoryIsMissing`, red first.
+  - Equal: publication locks, the staged driver registry and Claude and Pi
+    records are 0600; the registry is read with no mode test; the channel
+    socket is bound and then set 0600; enrollment makes `channels` and
+    `channels/pi` 0700 and refuses an existing one that is not private
+    (native's `ensure_private_directory` does not change a mode, so native
+    cannot enroll Claude or Pi under a `channels` that Codex made 0755
+    either); a runtime driver's locations request carries only the
+    declared names that are set; the driver-call guard is presence; the
+    Codex app-server is ended with SIGKILL to its group.
+  - Labels, Go names a mode where native takes the default (the family of
+    the install item "Modes of what ... creates"): a missing data root
+    made for the driver registry lock is 0700 (native `create_dir_all`,
+    0755), and so are the hints file's directory and now the refusal
+    cache's.
+  - Labels for the final gap review, Go refuses what native never creates:
+    a Claude or Pi record that is not 0600 and the effective user's
+    (`channel/record.go` privateRegular; native `read_no_follow` tests
+    only a regular file within the bound, so it reads a 0644 record); a
+    channel lock that is not 0600 and owned; a channel socket that is not
+    0600 and owned before the sender connects; a channel directory that is
+    not exactly 0700 on the strict opens (native's test is no group or
+    other bit). Each is a safety gate and stays.
+  - Open, a port in its own head: what a driver child is given. Native
+    gives core's environment unchanged plus `TMT_DRIVER_CALL=1`
+    (`driver_protocol/process.rs` :276-296); Go builds it with
+    `home.CompanionEnv`, which sets `TMT_HOME`
+    (`host/external_driver.go`). It moves to `home.ChildEnv` when that
+    helper is on the base.
+  - Not observable in normal operation: a staged file's name (native
+    `.<name>.<pid>.tmp` created new, Go a random suffix).
 - [ ] Modes of what the install, skills and setup code creates (go-4; 30
   native sites that create or set a mode, against Go's). Equal under umask
   022: every publication lock 0600; published files, provider mod files and
