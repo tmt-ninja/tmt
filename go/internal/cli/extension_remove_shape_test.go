@@ -47,6 +47,16 @@ func TestExtensionRemoveFollowsNativeFailureAndQuestionShapes(t *testing.T) {
 	if got := extensionOwnedSkillsWarning(owners, "ops"); got != want {
 		t.Errorf("question = %q, want %q", got, want)
 	}
+	// The targets are paths, ordered by components as native's
+	// Vec<PathBuf> (owned.rs :956-959): ".claude" before ".claude-work",
+	// which the byte order has after; an equal path spelled twice is one.
+	roots := map[string]skills.OwnerRecord{"a-skill": {Owner: "ops", Targets: []string{
+		"/h/.claude-work/skills/a-skill", "/h/.claude/skills/a-skill", "/h/.claude//skills/a-skill",
+	}}}
+	if got, want := extensionOwnedSkillsWarning(roots, "ops"),
+		" and its agent skills a-skill from /h/.claude/skills/a-skill, /h/.claude-work/skills/a-skill"; got != want {
+		t.Errorf("question = %q, want %q", got, want)
+	}
 	if got := extensionOwnedSkillsWarning(owners, "colab"); got != "" {
 		t.Errorf("an owner without skills adds %q", got)
 	}

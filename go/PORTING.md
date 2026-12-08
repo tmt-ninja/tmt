@@ -7377,6 +7377,36 @@ both runtimes after receiving sync was added.
   `extension upgrade` row is hosted and none passes an empty `--to`. Not
   read: `extension install --to ""`, which Go refuses as USAGE_ERROR
   "Select a valid exact published version with --to.".
+- [ ] Paths are ordered by components where native sorts a PathBuf (go-4;
+  sweep of tmt-adapters `setup/record.rs`), ported. Native sorts
+  `RecordedHooks` by its derived order (:17-26; :186, :268), whose settings
+  and launcher are paths, and `owned_by` sorts each skill's targets
+  (`skill_installation/owned.rs` :956-959); Rust orders paths by their
+  components, so "/h/.claude/x" comes before "/h/.claude-work/x". Go sorted
+  them as text, which has ".claude-work" first ("-" sorts below "/"): the
+  order of `setup-record.json`'s entries and of everything that walks the
+  record, and of the targets in the `extension rm` question, differed with
+  a second Claude configuration directory beside the default one.
+  `core.ComparePaths` is that order; `sortSetupHooks` and
+  `extensionOwnedSkillsWarning` use it. Units
+  `TestComparePathsOrdersByComponents`,
+  `TestSetupRecordOrdersPathsByComponentsAsNative`, and a row in
+  `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes`.
+  - PROOF, stated as it is: Go's old order by a failing row; native's by
+    its lines and the standard library's documented path ordering, NOT by a
+    run. OPEN proof: one hosted pair row with two settings directories of
+    one driver (".claude" and ".claude-work") in one guided setup would
+    settle it.
+  - OPEN, not read: the two other target sorts, `native_uninstall_skills.go`
+    (the retired bundle's targets) and `guidance.go` (the skill intent's),
+    still sort as text; their native peers were not compared.
+  - OPEN, tampered or hand-edited records only, not claimed: a record with
+    a repeated member name is read by native (the last wins) and refused by
+    Go; native sorts and deduplicates what it reads, Go only under the
+    update lock and in the refresh plan; Go refuses to write a record over
+    64 KiB, native writes it and cannot read it back; native compares
+    settings paths by components when it replaces or forgets an entry, Go
+    as text.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

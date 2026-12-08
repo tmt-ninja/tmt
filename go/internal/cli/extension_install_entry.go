@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -491,9 +492,10 @@ func extensionOwnedSkillsWarning(owners map[string]skills.OwnerRecord, owner str
 		record := owners[name]
 		if record.Owner == owner {
 			names = append(names, name)
+			// A Vec<PathBuf> sorted and deduplicated: by components.
 			own := slices.Clone(record.Targets)
-			slices.Sort(own)
-			targets = append(targets, slices.Compact(own)...)
+			slices.SortStableFunc(own, core.ComparePaths)
+			targets = append(targets, slices.CompactFunc(own, func(a, b string) bool { return core.ComparePaths(a, b) == 0 })...)
 		}
 	}
 	if len(names) == 0 {
