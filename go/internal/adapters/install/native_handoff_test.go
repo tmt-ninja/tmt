@@ -18,6 +18,12 @@ import (
 )
 
 func TestNativeHandoffAdmitsOnlyTheStrictCurrentLayoutWire(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install, upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	request := nativeHandoffRequest{
 		Protocol: NativeHandoffVersion, Archive: "/private/archive.tar.gz", Manifest: "/private/manifest.json",
 		Prefix: "/private/installation", Target: "aarch64-apple-darwin", Version: "1.2.3-alpha.4",

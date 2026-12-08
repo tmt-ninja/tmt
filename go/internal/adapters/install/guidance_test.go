@@ -17,6 +17,12 @@ import (
 )
 
 func TestInstallGuidanceRefusesResolvedSourceOverlapBeforeLock(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	world := t.TempDir()
 	root := home.Root{Dir: filepath.Join(world, "go")}
 	assetRoot := filepath.Join(root.Dir, "skill-assets")
@@ -36,6 +42,12 @@ func TestInstallGuidanceRefusesResolvedSourceOverlapBeforeLock(t *testing.T) {
 }
 
 func TestInstallGuidanceReplacesOnlyCatalogLeaves(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	world := t.TempDir()
 	root := home.Root{Dir: filepath.Join(world, "go")}
 	target := filepath.Join(world, "skills")
@@ -66,6 +78,12 @@ func TestInstallGuidanceReplacesOnlyCatalogLeaves(t *testing.T) {
 }
 
 func TestInstallGuidanceFileLeafFollowsTheFlavor(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	for _, link := range []bool{false, true} {
 		world := t.TempDir()
 		root := home.Root{Dir: filepath.Join(world, "go")}
@@ -112,6 +130,12 @@ func TestInstallGuidanceFileLeafFollowsTheFlavor(t *testing.T) {
 }
 
 func TestInstallRetirementPreservesChangedFormerAndForeignSuccessor(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	for _, scenario := range []string{"changed former bytes", "unmanaged former directory", "foreign successor"} {
 		t.Run(scenario, func(t *testing.T) {
 			world := t.TempDir()
@@ -177,6 +201,12 @@ func TestInstallRetirementPreservesChangedFormerAndForeignSuccessor(t *testing.T
 }
 
 func TestRefreshGuidanceOnlyPublishesExistingRecordedTargets(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +277,12 @@ func TestOccupiedSkillTargetSeamByFlavor(t *testing.T) {
 }
 
 func TestRefreshGuidanceOccupiedAndLinkedPathsFollowTheFlavor(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	for _, scenario := range []string{"unmarked directory", "foreign link", "linked parent", "edited generation", "broken link"} {
 		t.Run(scenario, func(t *testing.T) {
 			base, err := filepath.EvalSymlinks(t.TempDir())

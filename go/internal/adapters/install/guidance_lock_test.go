@@ -17,6 +17,12 @@ import (
 // another installer would and compares the refusal with native install's
 // (files.rs lock over file_lock.rs exclusive). Nothing is published.
 func TestHeldSkillInstallLockMatchesNative(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	hold := func(t *testing.T, state string) {
 		t.Helper()
 		if err := os.Mkdir(state, 0700); err != nil {
