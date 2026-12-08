@@ -2602,43 +2602,38 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     :487-497) pass on both arms (runs 47811715246 and 47820588565), and
     the pair passes in test, race and native-pairs (47820588565). No
     other Go-only check on the path stops any of the nine.
-  - [ ] Divergence for the final gap review (Ben decides): the focus
-    guards that stay Go-only, unchanged by the decision above, all in
-    `adapters/tmux/focus.go`. Native picks the most recently active client
-    of the session and has none of the first three:
-    - linked or ambiguous row (paneSnapshot): the invoking pane's row, and
-      the target's, must be the only row, not linked to another session,
-      not truncated and without a refusal reason.
-    - client process (readClient): the chosen client's process is
-      observed alive; a control client must be named from its own PID and
-      any other client must have an absolute tty.
-    - second viewer (verifyUnsharedFocus): another client attached to
-      either affected session refuses the focus.
-    - claimed server PID (invokerPane): the server PID in TMUX must equal
-      the invoking pane's server PID. Native has none for a plain focus:
-      the invoker is built from TMUX and TMUX_PANE alone (`tmux/focus.rs`
-      from_environment :27-44, `focus_command.rs` invoker :39-41) and
-      focus_pane compares no PID. For a swap (`--into`) native checks the
-      same claim (`focus_command.rs` :96-101 caller_pane, `tmux/caller.rs`
-      resolve :105-131), so there it is parity.
-    - re-read before the action (checkFocus): the invoking client and the
-      target's row are read again and must be unchanged. Native has none:
-      `tmux/focus.rs` focus_pane :174-207 reads the target once and the
-      client once (invoker_client :114-169) and acts; a bound target is
-      proved present once before that (`host/driver.rs` focus :346-368).
-    - exact client after the action (clientAfter). Native has none:
-      focus_pane returns the client it read before the switch (:207).
-    - conditional action (runPaneAction): the switch runs inside an
-      if-shell that compares the pane, its PID, the server and its start,
-      the session and the window. Native has none: it issues
-      `switch-client -c <client> -t <pane> ; select-window ; select-pane`
-      unconditionally (:187-203), and a plain `swap-pane` (:366-372).
-    Each of these guards is also paid for in tmux commands, and native's
-    command counts are the contract: by source native issues about six
-    per focus and Go about fourteen. The exact lists per arm are pinned by
-    TestFocusTmuxCommandsAgainstNative (branch go-2/focus-counts) and go
-    to Ben as one question; nothing in `focus.go` changes before he
-    answers.
+  - Focus guards reviewed by Ben on 12-08. Native selects the most recently
+    active client of the invoking session (`tmux/focus.rs:119–169`).
+    - [x] Second viewer, ported by Ben's decision 12-08: focus selects that
+      client explicitly and the other client's view follows the session's
+      selected window. No second `list-clients` (`verifyUnsharedFocus`).
+    - [x] Linked or ambiguous row and claimed server PID, ported by Ben's
+      decision 12-08 for plain focus: resolve the caller's session without
+      the extra scoped `list-panes` or TMUX's PID equality. Ordinary target
+      presence still coalesces compatible linked rows (`tmux/evidence.rs:148–163`).
+      Swap retains its caller claim (`focus_command.rs:99–109`,
+      `tmux/caller.rs:106–131`).
+    - [x] Pre-action re-read and conditional command, ported by Ben's
+      decision 12-08 for plain focus: select once and issue native's
+      `switch-client`, `select-window`, `select-pane` chain
+      (`tmux/focus.rs:174–209`).
+    - [x] Final client re-read, ported by Ben's decision 12-08 for plain
+      focus: report the prior view once the switch command succeeds
+      (`tmux/focus.rs:189–209`).
+    - [ ] Divergence for the final gap review (Ben decides): Go's
+      `readClient` observes the selected client process alive, requires
+      an absolute TTY for a terminal client, and checks a control client's
+      PID-derived name. Native selects using the session, activity, name
+      and pane (`tmux/focus.rs:140–169`). This costs no extra tmux command.
+    - [ ] Divergence for the final gap review (Ben decides): `--into`
+      retains the Go swap-specific target, geometry, and exact-client
+      rechecks and its conditional action. Native verifies the caller
+      before resolving the target (`focus_command.rs:99–109`), reads the
+      visible geometry once, and issues one detached `swap-pane` unless
+      the target is already beside the caller (`tmux/focus.rs:283–380`).
+    `TestFocusTmuxCommandsAgainstNative` compares the command sequences and
+    exact action targets for bound, unbound, first-use, shared-view and
+    linked-window focus on private tmux servers.
 
 ## go-3 (cli, output)
 
@@ -3161,6 +3156,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] `CLI-19` Complete unchanged notification and batch parity. CLI uses the exact detached worker, fixed window and real typing observation, the worker-owned frame and joined paste admissions, and the final Digest diversion. Native `delivery/notices.rs::full_reply`, short/hostile/limited bodies, Unicode alignment and joined budget map to `TestReplyNoticeFullDigestBytes`, `TestReplyNoticeQuotesExactDisplayLines`, `TestReplyNoticeTransportBounds`, `TestReplyNoticeBatchAlignsUnicodeColumns` and `TestReplyNoticeBatchKeepsLaterRowsAfterBodyBudget`. Native `host/driver.rs::send` unmanaged input and recorded-runtime refusal map to `TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime`. Named Talk keeps the original queued attempt and acknowledges its retained incoming revision through the exact wake generation. Direct pane attempts keep their original path. `TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal` pins the claim, final read and settlement order. The final Digest, denial, uncertainty, and unsupported-channel fallback match `TestNoticeFinalDigestFoldAndChannelOutcomes`. Unchanged detached callback and offline observer crash recovery cases passed on main-native Rust and nativecompat Go. All seven unchanged batching cases passed on main-native Rust and nativecompat Go, covering coalescing, person bypass, zero-window sends, no uncertain replay, binding replacement, serialized typing deferral and quiet-window reset on actual terminal input. Native log-name bounds map to `TestOnlyGeneratedNoticeLogNamesQualifyForPruning`.
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
   Native `talk_command.rs::deliver` settles an offline acceptance as unavailable after claiming its one-shot wake. Go uses the same wake owner as live named Talk and skips transport even if the pane reappears. `TestOfflineTalkSettlesItsClaimWithoutReadingForTransport` pins the exact generation. The unchanged offline timeout in `session-routing.e2e.test.ts` captured the original Go states `not_attempted/not_attempted` (wake/reply) and now matches native `unavailable/not_attempted`. It also verifies the timeout hint, observer cleanup, unread incoming item and no replay after binding. The offline timeout, detached callback and lost-observer cases passed together on main-native Rust and nativecompat Go in private sockets.
+  - [ ] Divergence for the final gap review (Ben decides): the hidden Go reply
+    notice worker validates both UUID arguments before work. Native writes
+    the header before retrieving the batch even for a malformed batch ID
+    (`reply_notice_command.rs:128–139`), and only checks a malformed log ID
+    while cleaning up a successful run (`:182–184`, `main.rs:98–112`).
+    Normal worker producers supply both IDs in the accepted form.
 - [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The preferred Gemini, ownerless Pi and preferred Claude control ran in the nativecompat pair gate 47737349257. Explicit API flush shares this predicate in its preclaim and send-time checks. `TestAPIChecklistFlushLiveMatchesNativeBytes` pairs the explicit API cases separately.
   An exact tmux %id selector uses the valid TMUX socket without requiring
   TMUX_PANE. An absent or empty TMUX allows one read-only default lookup.
