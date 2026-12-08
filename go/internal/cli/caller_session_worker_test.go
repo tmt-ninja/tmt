@@ -145,3 +145,23 @@ func TestBuiltInNameKeepsNotLinkedWithTheCompletion(t *testing.T) {
 		t.Fatalf("warned = %s %v", body, err)
 	}
 }
+
+func TestCodexCallerProofUsesExplicitHomeWithoutUserHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	dir := t.TempDir()
+	lookup := func(key string) (string, bool) {
+		if key == "CODEX_HOME" {
+			return dir, true
+		}
+		return "", false
+	}
+	candidate := callerSessionCandidate{
+		harness: core.DriverCodex,
+		session: core.CallerSession{Session: "019a0000-0000-7000-8000-000000000001"},
+	}
+	// The private Codex home lacks an index. Reaching that refusal layer
+	// proves the explicit directory was admitted without the account home.
+	if got := verifyCallerSessionProof(t.Context(), candidate, lookup, time.Now().Add(time.Second)); got != string(core.CallerSessionIndexUnavailable) {
+		t.Fatalf("caller proof layer = %q, want %q", got, core.CallerSessionIndexUnavailable)
+	}
+}
