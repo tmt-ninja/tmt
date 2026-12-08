@@ -9290,6 +9290,32 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] The child's TMT_HOME in the native-compatible build (go-4, by the
+  lead's mandate in `internal/home`). `home.CompanionEnv` gave every child
+  `TMT_HOME=<root>`; native gives an extension command only TMT_EXECUTABLE
+  (`extension_command.rs` :69-78), a hook TMT_HOOK_DELIVERY and
+  TMT_EXECUTABLE (`extension_hooks.rs` :299-303) and tick's `api` child and
+  Digest the caller's environment unchanged (`tick/port.rs` :86-97,
+  `clock.rs` :25-32). `home.ChildEnv` now hands those three the caller's
+  environment in the native-compatible build, so TMT_HOME is the caller's
+  or absent; the isolated build still pins its own root. Units
+  `TestChildEnvIsTheCallersAsNative`, `TestChildEnvPinsTheIsolatedRoot`,
+  `TestChildKeepsTheCallersHomeAsNative` (extcmd, exthooks, tick). A
+  fourth child follows through `extcmd.Environment`: the release's status
+  and restart child (`install/extension_remote_status.go` :190), which
+  native runs as `/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN
+  TMT_EXECUTABLE=<core> <release>` on the caller's environment
+  (`native_install/post_upgrade.rs` invoke :193-220); the strip of
+  TMT_HOME at :194-204 now removes only an EMPTY value the caller set
+  (native hands that on; an empty TMT_HOME is no root on either side) and
+  can go once this has landed. Three existing assertions on the pin are
+  stated by flavor, the isolated text unchanged:
+  `TestCompleteForwardsLiteralWordsAndIsolatesCompanion` (extcmd),
+  `TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease` and
+  `TestCompleteRemoteUpgradeRunsOnlyExactPrivateReplacement` (install). Not
+  traced and still on `CompanionEnv`: a host driver's call
+  (`host/external_driver.go` :553) and the trial build's activated
+  workers (`cli/upgrade_entry.go` :426). Open until a run is green.
 - [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
   tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
   the default-root move, is ported on its own line. `tick/lease.rs`
