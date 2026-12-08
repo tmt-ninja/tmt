@@ -70,6 +70,12 @@ func TestNativeUninstallPlanRequiresExactPurgeRoot(t *testing.T) {
 }
 
 func TestNativeUninstallApplyRefusesSwappedDataDirectory(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (uninstall): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	prefix := t.TempDir()
 	root := filepath.Join(t.TempDir(), flavor.Binary)
 	if err := os.Mkdir(root, 0700); err != nil {
