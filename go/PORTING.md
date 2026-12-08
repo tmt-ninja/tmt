@@ -8910,7 +8910,14 @@ both runtimes after receiving sync was added.
   (`setupFilePlan.plannedDir`) and the new-scope skills
   (`SetupUpgradeSkill.plannedDir`, "A new provider skill target changed
   after approval; run setup again."), where native publishes; uninstall
-  plans and removes in one pass and has no pin. NOT on these routes and
+  plans and removes in one pass and has no pin. The pin's limit, stated
+  as it is (go-2's read): a settings or skills directory that does NOT
+  exist at the offer has nothing to compare, so at publication MkdirAll
+  follows whatever is at or above that path by then, a link put there
+  after the approval included; it is native's own behaviour
+  (create_dir_all) and the one case on these routes where Go has no check
+  between approval and write. Places 1, 3 and 4 follow in EVERY build:
+  only place 2 is told apart by flavor. NOT on these routes and
   untouched: owned skills (`owned_skills.go`, `owned_skill_assets.go`),
   guided setup's skills (`guided_setup_skills.go`).
   Rows, every path below t.TempDir (`linked_places_test.go`):
