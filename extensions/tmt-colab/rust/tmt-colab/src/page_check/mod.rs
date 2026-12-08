@@ -330,6 +330,8 @@ pub struct Question {
     pub id: String,
     pub kind: String,
     pub title: String,
+    /// The background under the title, from the `data-question-description` child.
+    pub description: Option<String>,
     pub choices: Vec<QuestionChoice>,
     pub other: bool,
     pub agent: String,
@@ -519,7 +521,10 @@ pub fn check(source: &str) -> Result<Report, SourceTooLarge> {
         }
     };
     let mut report = inspect(&tree);
-    report.hints = hints::of(source, &tree);
+    // The page's own hints first, then what the question rules advise.
+    let mut hints = hints::of(source, &tree);
+    hints.append(&mut report.hints);
+    report.hints = hints;
     Ok(report)
 }
 
@@ -694,6 +699,7 @@ pub fn codes() -> Vec<&'static str> {
         "question-page-limit",
         "question-marker-misplaced",
         "question-choice-description-invalid",
+        "question-description-invalid",
     ];
     codes.extend(crate::blocks::diagram::CODES);
     codes.extend(question::RULES.iter().map(|(code, _)| *code));

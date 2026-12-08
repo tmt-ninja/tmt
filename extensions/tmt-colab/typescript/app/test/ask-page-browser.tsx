@@ -282,7 +282,7 @@ const OUTLINE_WORK: Record<number, Record<string, unknown>[]> = {
     // Registered and unanswered (`questions` below): the answer, not the block, says it waits.
     {
       type: 'question',
-      props: { kind: 'short' },
+      props: { kind: 'short', description: 'The release notes are ready.' },
       text: { s: 'Ship this week?', marks: [] },
     },
   ],

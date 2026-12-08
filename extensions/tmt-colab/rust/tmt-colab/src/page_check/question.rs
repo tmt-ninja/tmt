@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 
 use super::{
-    Finding, Question, QuestionChoice, QuestionGroup, Report, Severity, group, reading, review,
+    Finding, Hint, Question, QuestionChoice, QuestionGroup, Report, Severity, group, reading,
+    review,
     tree::{Id, Tree},
 };
 use crate::limits::{
     GROUP_QUESTIONS, QUESTION_AGENT_POINTS, QUESTION_CHOICE_DESCRIPTION_POINTS,
-    QUESTION_CHOICE_POINTS, QUESTION_CHOICES, QUESTION_PAGE, QUESTION_TITLE_POINTS, READING_PAGE,
-    REVIEW_PAGE,
+    QUESTION_CHOICE_POINTS, QUESTION_CHOICES, QUESTION_DESCRIPTION_POINTS, QUESTION_PAGE,
+    QUESTION_TITLE_POINTS, READING_PAGE, REVIEW_PAGE,
 };
 
 const KINDS: [&str; 4] = ["single", "multiple", "short", "long"];
@@ -39,6 +40,26 @@ fn read_choice(tree: &Tree, id: Id) -> (QuestionChoice, bool) {
         choice.description = Some(value);
     }
     (choice, !valid)
+}
+
+/// A question's description, and whether a marked child was refused: exactly one immediate
+/// `p[data-question-description]` of plain text. A refused one is dropped, never drawn as the title.
+fn read_description(tree: &Tree, id: Id) -> (Option<String>, bool) {
+    let marked: Vec<Id> = tree
+        .child_elements(id)
+        .filter(|child| tree.attr(*child, "data-question-description").is_some())
+        .collect();
+    let Some(first) = marked.first() else {
+        return (None, false);
+    };
+    let value = question_text(&tree.text(*first));
+    let valid = marked.len() == 1
+        && tree.name(*first) == "p"
+        && tree.plain_text(*first)
+        && !value.is_empty()
+        && !over(&value, QUESTION_DESCRIPTION_POINTS)
+        && !has_control(&value);
+    (valid.then_some(value), !valid)
 }
 
 /// What the rules read about one question block.
@@ -291,6 +312,8 @@ pub(super) fn check(tree: &Tree, elements: &[(Id, usize)], report: &mut Report) 
     // The admitted questions themselves, for the sections that hold them.
     let mut admitted_nodes: Vec<(Id, String)> = Vec::new();
     let mut direct: HashMap<Id, usize> = HashMap::new();
+    // An admitted question with no description child: advice, never a finding (#7436).
+    let mut undescribed = false;
     for id in questions {
         if survey.silenced(tree, id) {
             continue;
@@ -358,6 +381,17 @@ pub(super) fn check(tree: &Tree, elements: &[(Id, usize)], report: &mut Report) 
                 None,
             ));
         }
+        let (description, refused) = read_description(tree, id);
+        if refused {
+            report.findings.push(finding(
+                id,
+                Severity::Warning,
+                "question-description-invalid",
+                None,
+            ));
+        } else if description.is_none() {
+            undescribed = true;
+        }
         // Admitted. With a group ancestor it is a direct question of a group that passed.
         let group = tree
             .has_ancestor(id, "tmt-questions")
@@ -389,6 +423,7 @@ pub(super) fn check(tree: &Tree, elements: &[(Id, usize)], report: &mut Report) 
             id: candidate.id,
             kind: candidate.kind,
             title: candidate.title,
+            description,
             choices: choices.into_iter().map(|(choice, _)| choice).collect(),
             other,
             agent: candidate.agent,
@@ -396,6 +431,12 @@ pub(super) fn check(tree: &Tree, elements: &[(Id, usize)], report: &mut Report) 
                 .map(|g| tree.attr(g, "data-id").unwrap_or("").to_owned())
                 .or(split_id),
             label,
+        });
+    }
+
+    if undescribed {
+        report.hints.push(Hint {
+            code: "question-description-missing",
         });
     }
 

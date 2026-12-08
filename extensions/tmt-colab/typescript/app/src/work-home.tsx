@@ -54,6 +54,7 @@ import {
   byTodoAttention,
   inProject,
   inProgress,
+  waitingQuestionPages,
   overview,
   overviewStatus,
   projectSections,
@@ -417,12 +418,43 @@ function WorkLanding({
     .filter((page) => !page.archived && page.pageType !== 'shell')
     .sort((a, b) => (b.lastUpdateAtMs ?? 0) - (a.lastUpdateAtMs ?? 0))
     .slice(0, 5);
-  const progress = inProgress(items);
+  const waiting = waitingQuestionPages(pages);
+  const waitingIds = new Set(waiting.map(({ page }) => page.id));
+  const progress = inProgress(items).filter((item) => !waitingIds.has(item.pageId));
 
   return (
     <div className="work-landing">
       <div className="work-landing-column">
-        {/* The Needs you section precedes progress once its rows are defined. */}
+        <WorkLandingSection title={t.needsHeading} count={waiting.length}>
+          {waiting.map(({ page, question }) => {
+            const prompt = question.asker
+              ? t.waitingPrompt(question.asker, question.prompt)
+              : question.prompt;
+            return (
+              <BrowserListRow
+                key={page.id}
+                data-work-waiting-question=""
+                leading={
+                  <span className="tmt-ui-work-dot" data-state="needs-you" aria-hidden="true" />
+                }
+                title={<HomeTitleLink page={page} hints={hints} />}
+                description={<span title={prompt}>{prompt}</span>}
+                state={
+                  question.count > 1 ? (
+                    <span className="tmt-ui-chip work-landing-state" data-tone="waiting">
+                      <span className="tmt-ui-chip-label">
+                        {t.waitingQuestions(question.count)}
+                      </span>
+                    </span>
+                  ) : null
+                }
+                metadata={
+                  question.askedAtMs === undefined ? undefined : age(question.askedAtMs, now)
+                }
+              />
+            );
+          })}
+        </WorkLandingSection>
         <WorkLandingSection title={t.progressHeading} count={progress.length}>
           {progress.map((item) => {
             const sections = item.sections;

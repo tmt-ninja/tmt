@@ -45,10 +45,15 @@ fn every_case_gets_the_verdict_the_browser_gave() {
             .questions
             .iter()
             .map(|q| {
-                json!({
+                let mut shown = json!({
                     "id": q.id, "kind": q.kind, "title": q.title, "choices": q.choices,
                     "other": q.other, "agent": q.agent, "group": q.group, "label": q.label,
-                })
+                });
+                // Present only when the question has one, as a choice's is.
+                if let Some(description) = &q.description {
+                    shown["description"] = json!(description);
+                }
+                shown
             })
             .collect();
         assert_eq!(
@@ -157,6 +162,7 @@ fn the_vector_limits_equal_the_named_constants() {
             "choiceDescriptionPoints",
             limits::QUESTION_CHOICE_DESCRIPTION_POINTS,
         ),
+        ("descriptionPoints", limits::QUESTION_DESCRIPTION_POINTS),
         ("agentPoints", limits::QUESTION_AGENT_POINTS),
         ("groupQuestions", limits::GROUP_QUESTIONS),
         ("labelPoints", limits::GROUP_LABEL_POINTS),

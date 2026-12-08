@@ -96,12 +96,12 @@ fn legacy_vectors_preserve_the_markup_needs_you_rule_without_a_registry() {
         let (report, anchors) =
             crate::page_check::summary(case["source"].as_str().unwrap(), &view.threads).unwrap();
         assert_eq!(
-            serde_json::to_value(items(&report, &anchors, &view, &writers, None)).unwrap(),
+            serde_json::to_value(items(&report, &anchors, &view, &writers, None).items).unwrap(),
             case["expected"],
             "{}",
             case["name"]
         );
-        let explicit_empty = items(&report, &anchors, &view, &writers, Some(&[]));
+        let explicit_empty = items(&report, &anchors, &view, &writers, Some(&[])).items;
         assert!(
             explicit_empty.iter().all(|item| item.kind != "answer"),
             "{}: explicit empty registry replaces markup",
@@ -147,7 +147,7 @@ fn a_page_without_admitted_blocks_keeps_its_summary_above_the_quote_text_budget(
     let conversations = view(case);
     let source = "plain text ".repeat(30_000);
     let (report, anchors) = crate::page_check::summary(&source, &conversations.threads).unwrap();
-    let pending = items(&report, &anchors, &conversations, &Default::default(), None);
+    let pending = items(&report, &anchors, &conversations, &Default::default(), None).items;
     assert!(pending.is_empty());
 }
 
@@ -176,7 +176,7 @@ fn complete_reading_descriptors_match_the_shared_browser_cases() {
         let (report, anchors) =
             crate::page_check::summary(case["source"].as_str().unwrap(), &conversations.threads)
                 .unwrap();
-        let pending = items(&report, &anchors, &conversations, &writers, None);
+        let pending = items(&report, &anchors, &conversations, &writers, None).items;
         let actual = crate::summary_readings::descriptors(&report, &anchors, &pending);
         assert_eq!(
             serde_json::to_value(actual).unwrap(),

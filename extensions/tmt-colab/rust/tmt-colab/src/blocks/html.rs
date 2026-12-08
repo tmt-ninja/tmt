@@ -324,6 +324,13 @@ fn block(out: &mut String, all: &Map<String, Value>, id: &str, block: &Value) {
             // Routing lives in the page's question registry, which a rendering must agree with
             // and an unassigned entry has no agent, so the markup carries no `data-agent`.
             out.push_str(&format!("><p data-question>{}</p>", plain(&block["text"])));
+            if let Some(description) = str_of(props, "description").filter(|d| !d.trim().is_empty())
+            {
+                out.push_str(&format!(
+                    "<p data-question-description>{}</p>",
+                    escape(description)
+                ));
+            }
             for choice in choices {
                 out.push_str(&format!(
                     "<span data-choice>{}</span>",
@@ -986,7 +993,8 @@ mod tests {
                             "question",
                             root,
                             "V",
-                            json!({"kind": "multiple", "agent": "Ada", "choices": ["Yes", "No"]}),
+                            json!({"kind": "multiple", "agent": "Ada", "choices": ["Yes", "No"],
+                                "description": "CI is <green>.\nWaiting moves it to Monday."}),
                             Some(rich("Ship <it>?", json!([]))),
                         ),
                     ),
