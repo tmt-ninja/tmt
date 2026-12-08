@@ -3635,6 +3635,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     optional-identity callers, room dispatch, orch jobs, orch write and
     resume, print it too). Not read: what the terminal supervisor gives
     the api's shell and terminal children.
+  - [x] Claude's files are found below the process home when the prepared
+    environment names none (go-3, 12-08; from the sweep). Native
+    `config_root` (drivers/claude.rs :337-342) and `config_path`
+    (allowance.rs :92-97) join onto `ProviderEnvironment`'s home: a `HOME`
+    override that is not empty (`with_child_overrides`, providers.rs :74),
+    else `env::home_dir` of the process (`capture` :30-47), which is the
+    account's entry when `HOME` is unset or empty. Go read `HOME` from the
+    prepared environment alone, which nothing fills upstream (the launch
+    passes the child's environment, the Stop-observer check and the usage
+    reading pass `os.Environ()`), so without `HOME` it refused: no launch
+    hooks composed, no setup observer seen, no usage read.
+    `digestLaunchSettings.home` now falls back to `invoke.HomeDir`, the
+    one owner, for all three and for the account file. Kept, Go-only: the
+    home must be absolute. Row:
+    `TestClaudeConfigRootFallsBackToTheProcessHome` (on a seam for the
+    process home; `invoke.HomeDir` itself is go-4's and has its own row).
   - [x] A model row carries the one-hour cache write count (go-3, 12-08;
     found by go-4). Native `ModelUsage.cache_write_1h_tokens`
     (`runtime/consumption/attribution.rs:8-63`): written as
