@@ -436,6 +436,12 @@ func TestSameProcessSharedCodexStartProposal(t *testing.T) {
 	}
 }
 
+func TestOwnerlessSharedCodexStartSelectsCompactionButNotEnd(t *testing.T) {
+	if !ownerlessSharedCodexStart(codex.HookCompacted) || ownerlessSharedCodexStart(codex.HookEnded) {
+		t.Fatal("Compact must reach the shared start refusal path and End must stay outside it")
+	}
+}
+
 func TestMovedSharedCodexStartRequiresGoneIncumbent(t *testing.T) {
 	prior := runtime.Incarnation{PID: 42, Start: "ps-v1:Mon Jan 1 00:00:00 2024"}
 	shared := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:Tue Jan 2 00:00:00 2024"}
@@ -454,6 +460,10 @@ func TestMovedSharedCodexStartRequiresGoneIncumbent(t *testing.T) {
 		{"Forked over live", core.LaunchTransitionForked, runtime.Observation{State: runtime.Alive, Incarnation: prior}, ports.StartRefusalSharedRuntime},
 		{"Cleared over live", core.LaunchTransitionCleared, runtime.Observation{State: runtime.Alive, Incarnation: prior}, ports.StartRefusalSharedRuntime},
 		{"Cleared after Gone", core.LaunchTransitionCleared, runtime.Observation{State: runtime.Gone}, ports.StartRefusalAdmissionRefused},
+		{"Compacted over live", core.LaunchTransitionCompacted, runtime.Observation{State: runtime.Alive, Incarnation: prior}, ports.StartRefusalSharedRuntime},
+		{"Compacted over suspended", core.LaunchTransitionCompacted, runtime.Observation{State: runtime.Suspended, Incarnation: prior}, ports.StartRefusalSharedRuntime},
+		{"Compacted with unknown liveness", core.LaunchTransitionCompacted, runtime.Observation{}, ports.StartRefusalSharedRuntime},
+		{"Compacted after Gone", core.LaunchTransitionCompacted, runtime.Observation{State: runtime.Gone}, ports.StartRefusalAdmissionRefused},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			write := ports.IndependentSessionCommit{Expected: core.Binding{Session: expected}, ProviderSession: thread}

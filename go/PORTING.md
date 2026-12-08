@@ -3663,10 +3663,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   attributed app-server supplies the new shared mode (`drivers/codex.rs:1075-1084`).
   The private pair covers embedded and legacy modes on the same key, a gone
   shared incumbent, and live and stopped refusal controls. Different-incarnation
-  Compact warns on both runtimes and leaves the key unchanged. Native also
-  records a fresh start refusal (`provider_hook_command.rs:1760-1839`);
-  persisting that refusal in Go remains open. Explicit channel lease routing
-  is separate.
+  Compact warns and records a fresh fenced refusal while keeping the stored
+  key and preferences. The private pair clears the refusal first and pins
+  `shared_runtime` for live and stopped incumbents and `admission_refused`
+  after Gone (`provider_hook_command.rs:1750-1757,1800-1838,2117-2126`;
+  `binding/session.rs:476-499`). Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
   harness carries the unreported model (`binding/session.rs:150-178`).
   `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
