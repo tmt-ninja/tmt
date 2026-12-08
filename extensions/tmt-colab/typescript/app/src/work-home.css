@@ -90,6 +90,22 @@
 .work-landing-rows > .tmt-ui-list-row[data-leading] {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
+.work-landing-rows > [data-work-waiting-question] {
+  grid-template-areas: 'leading title meta';
+}
+[data-work-waiting-question] :is(.tmt-ui-list-label, .tmt-ui-list-description) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-work-waiting-question] .tmt-ui-list-label {
+  font-weight: 600;
+}
+[data-work-waiting-question] .tmt-ui-list-meta {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+}
 .work-landing-file,
 .work-landing-pin {
   color: var(--tmt-ui-color-secondary);

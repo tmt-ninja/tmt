@@ -1433,6 +1433,7 @@ export const text = {
     emptySpace: 'No pages yet.',
     view: 'Work view',
     needsHeading: 'Needs you',
+    waitingQuestions: (count: number) => `${count} questions`,
     progressHeading: 'In progress',
     pinnedHeading: 'Pinned',
     updatedHeading: 'Recently updated',

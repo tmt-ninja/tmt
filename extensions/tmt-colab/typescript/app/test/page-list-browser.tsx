@@ -428,6 +428,7 @@ export async function mountPageList(
     | 'owner-activity'
     | 'work-home'
     | 'work-landing'
+    | 'work-needs-you'
     | 'work-order'
     /** Team Work pages (#7314): a lead, a sub-lead under it, another squad, a loose page. */
     | 'team'
@@ -534,7 +535,10 @@ export async function mountPageList(
           ]
         : size === 'team'
           ? teamPages()
-          : size === 'work-home' || size === 'work-order' || size === 'work-landing'
+          : size === 'work-home' ||
+              size === 'work-order' ||
+              size === 'work-landing' ||
+              size === 'work-needs-you'
             ? workHomePages(size === 'work-order')
             : size === 'titles'
               ? Array.from({ length: 60 }, (_, n) =>
@@ -714,7 +718,7 @@ export async function mountPageList(
                               page(5, 'Archived spec', ['design'], { archived: true }),
                             ],
   };
-  if (size === 'work-landing') {
+  if (size === 'work-landing' || size === 'work-needs-you') {
     const titles: Record<string, string> = {
       'COLAB-119':
         'Batch reads for large design pages without losing the selected mockup or its scroll position',
@@ -749,6 +753,27 @@ export async function mountPageList(
         ? { summary: { ...row.summary, sections: blockedSections } }
         : {}),
     }));
+  }
+  if (size === 'work-needs-you') {
+    const waiting: Record<string, { count: number; prompt: string; askedAtMs?: number }> = {
+      'COLAB-140': {
+        count: 2,
+        prompt: 'Should we keep the current ordering of the page list details?',
+        askedAtMs: Date.parse('2026-10-08T23:00:00Z'),
+      },
+      'COLAB-119': {
+        count: 1,
+        prompt: 'What memory limit should we start with for the renderer and the owner?',
+        askedAtMs: Date.parse('2026-10-08T23:50:00Z'),
+      },
+      'COLAB-143': { count: 1, prompt: 'Which compact toolbar treatment should ship?' },
+    };
+    state.pages = state.pages.map((row) => {
+      const waitingQuestion = waiting[row.workNumber ?? ''];
+      return waitingQuestion && row.summary
+        ? { ...row, summary: { ...row.summary, waitingQuestion } }
+        : row;
+    });
   }
   window.__reportTasks = () => {
     state.pages = state.pages.map((p, index) =>

@@ -749,6 +749,31 @@ impl Registration {
             .map_err(|_| Code::Unavailable)?
             .len()
             + reserve;
+        if bounded && !section_progress {
+            for page in catalog["pages"].as_array_mut().into_iter().flatten() {
+                let Some(id) = page["pageId"].as_str() else {
+                    continue;
+                };
+                if archived.contains(id) || page["pageType"] == "shell" || !fresh.contains_key(id) {
+                    continue;
+                }
+                let Some(waiting) = fingerprints
+                    .get(id)
+                    .and_then(|fingerprint| self.summaries.waiting_question(id, fingerprint))
+                else {
+                    continue;
+                };
+                let value = serde_json::json!(waiting);
+                let cost = serde_json::to_vec(&value)
+                    .map_err(|_| Code::Unavailable)?
+                    .len()
+                    + r#","waitingQuestion":"#.len();
+                if used.saturating_add(cost) <= crate::limits::DISCOVERY_BYTES {
+                    page["summary"]["waitingQuestion"] = value;
+                    used += cost;
+                }
+            }
+        }
         for page in catalog["pages"].as_array_mut().into_iter().flatten() {
             let Some(fields) = page["pageId"]
                 .as_str()
@@ -3362,20 +3387,23 @@ mod describe_tests {
                 .iter()
                 .any(|p| p["pageId"] == archived && p["archived"] == true)
         );
+        let question = crate::summary::WaitingQuestion {
+            count: 1,
+            prompt: "Which option?".into(),
+            asked_at_ms: Some(123),
+        };
         let put = |page: &str, fingerprint: &str, count| {
-            service.summaries.put(
-                page,
-                fingerprint,
-                Some(SummaryProjection::from(Summary {
-                    comments: 0,
-                    waiting: count > 0,
-                    needs_you: count,
-                    author: None,
-                    icon: None,
-                    todo_count: None,
-                    work: None,
-                })),
-            )
+            let mut projection = SummaryProjection::from(Summary {
+                comments: 0,
+                waiting: count > 0,
+                needs_you: count,
+                author: None,
+                icon: None,
+                todo_count: None,
+                work: None,
+            });
+            projection.waiting_question = (count > 0).then(|| question.clone());
+            service.summaries.put(page, fingerprint, Some(projection))
         };
         put(active, &fingerprints[active], 2);
         put(archived, "stale fingerprint", 2);
@@ -3398,6 +3426,31 @@ mod describe_tests {
         assert_eq!(
             answer["needsYou"], 1,
             "fresh archived waiting pages are excluded too"
+        );
+        assert!(!answer.to_string().contains(&question.prompt));
+        let context = serde_json::json!({
+            "deviceId": "00000000-0000-4000-8000-000000000009", "kind": "browser",
+            "origin": "http://127.0.0.1:1", "name": "Laptop",
+            "publicKey": values::encode_binary(&service.keyring.owner_public()),
+            "owner": true, "grantRevision": 1,
+        });
+        let catalog: serde_json::Value =
+            serde_json::from_slice(&service.pages(Some(&context.to_string())).unwrap()).unwrap();
+        for row in catalog["pages"].as_array().unwrap() {
+            assert_eq!(row["summary"]["needsYou"], 2);
+            let expected = if row["pageId"] == active {
+                serde_json::json!(question)
+            } else {
+                serde_json::Value::Null
+            };
+            assert_eq!(row["summary"]["waitingQuestion"], expected);
+        }
+        assert!(service.pages(None).is_err());
+        let native_catalog = service.local_pages().unwrap();
+        assert!(
+            !String::from_utf8(native_catalog)
+                .unwrap()
+                .contains(&question.prompt)
         );
         for fingerprint in [fingerprints[active].as_str(), "old fingerprint"] {
             service.summaries.put(active, fingerprint, None);

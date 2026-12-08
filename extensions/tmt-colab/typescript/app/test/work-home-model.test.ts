@@ -2,12 +2,14 @@ import { expect, it } from 'vite-plus/test';
 import sectionVectors from '../../../contracts/vectors/sections-v1.json';
 import { blockTree } from '../src/block-projection.js';
 import type { BlockEntry } from '../src/blocks.js';
+import { activity } from '../src/bootstrap.js';
 import type { PageSummary } from '../src/transport.js';
 import {
   activityOwners,
   byTodoAttention,
   doneChart,
   inProgress,
+  waitingQuestionPages,
   overview,
   projectSections,
   recentlyDone,
@@ -43,6 +45,50 @@ function page(
     summary: { comments: 0, waiting: false, needsYou: 0, status, ...extra.summary },
   } as PageSummary;
 }
+
+it('sorts question-only Work rows by age and then stable title', () => {
+  const waiting = (title: string, askedAtMs?: number, extra: Partial<PageSummary> = {}) =>
+    page('working', {
+      ...extra,
+      title,
+      summary: { waitingQuestion: { count: 2, prompt: 'Which choice?', askedAtMs } },
+    });
+  const rows = [
+    waiting('Zebra'),
+    waiting('B dated', now - DAY),
+    waiting('Alpha'),
+    waiting('A oldest', now - 2 * DAY),
+    waiting('Archived', now - 3 * DAY, { archived: true }),
+    waiting('Shell', now - 3 * DAY, { pageType: 'shell' }),
+    page('needs-you', { title: 'Mixed waiting', summary: { waiting: true, needsYou: 3 } }),
+    page('blocked', { title: 'Only blocked' }),
+  ];
+  expect(waitingQuestionPages(rows).map(({ page }) => page.title)).toEqual([
+    'A oldest',
+    'B dated',
+    'Alpha',
+    'Zebra',
+  ]);
+});
+
+it('validates bounded Work question data without changing the mixed waiting count', () => {
+  const summary = { comments: 0, waiting: true, needsYou: 4 };
+  const question = { count: 2, prompt: 'Which option?', askedAtMs: 123 };
+  expect(() => activity({ ...summary, waitingQuestion: question })).not.toThrow();
+  expect(() =>
+    activity({ ...summary, waitingQuestion: { count: 1, prompt: 'Legacy prompt' } }),
+  ).not.toThrow();
+  for (const bad of [
+    { ...question, count: 0 },
+    { ...question, count: 51 },
+    { ...question, prompt: 'a'.repeat(201) },
+    { ...question, prompt: 'First\nsecond' },
+    { ...question, askedAtMs: -1 },
+    { ...question, extra: true },
+  ]) {
+    expect(() => activity({ ...summary, waitingQuestion: bad })).toThrow();
+  }
+});
 
 it('lists trackers and working pages, prioritizing waiting sections over newest activity', () => {
   const tracker = (id: string, state: string, lastUpdateAtMs: number) =>

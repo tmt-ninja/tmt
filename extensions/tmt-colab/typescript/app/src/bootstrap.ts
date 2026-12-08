@@ -17,6 +17,7 @@ import { record } from './storage.js';
 import { shortPageId, validPagePrefix } from './short-links.js';
 import { jsonResponse } from './registration.js';
 import { SUBPAGES } from './work.js';
+import { QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
 import { validateRegisteredAgent } from './question-registry.js';
 import type { Projection } from './fold-protocol.js';
 
@@ -111,6 +112,8 @@ export interface PageActivity {
   waiting: boolean;
   /** Pending readings, answer blocks and reviews; one count per target ID. */
   needsYou: number;
+  /** The question-only Work row for a fresh owner catalog entry. */
+  waitingQuestion?: { count: number; prompt: string; askedAtMs?: number };
   /** The page's creation label (`meta.originalAuthor`); omitted when it has none. */
   author?: string;
   fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team'>;
@@ -348,6 +351,7 @@ export function activity(value: unknown): asserts value is PageActivity {
     'comments',
     'waiting',
     'needsYou',
+    ...('waitingQuestion' in value ? ['waitingQuestion'] : []),
     ...('author' in value ? ['author'] : []),
     ...('fields' in value ? ['fields'] : []),
     ...('work' in value ? ['work'] : []),
@@ -389,6 +393,22 @@ export function activity(value: unknown): asserts value is PageActivity {
       Number(value.needsYou) <= NEEDS_YOU_MAX &&
       value.waiting === Number(value.needsYou) > 0,
   );
+  if ('waitingQuestion' in value) {
+    const question = value.waitingQuestion;
+    requireValue(question !== null && typeof question === 'object' && !Array.isArray(question));
+    exactKeys(question, ['count', 'prompt', ...('askedAtMs' in question ? ['askedAtMs'] : [])]);
+    requireValue(
+      Number.isSafeInteger(question.count) &&
+        Number(question.count) >= 1 &&
+        Number(question.count) <= QUESTION_LIMIT &&
+        typeof question.prompt === 'string' &&
+        question.prompt.trim().length > 0 &&
+        [...question.prompt].length <= QUESTION_TITLE_POINTS &&
+        !/\p{Cc}/u.test(question.prompt) &&
+        (!('askedAtMs' in question) ||
+          (Number.isSafeInteger(question.askedAtMs) && Number(question.askedAtMs) > 0)),
+    );
+  }
   if ('author' in value)
     requireValue(
       typeof value.author === 'string' &&

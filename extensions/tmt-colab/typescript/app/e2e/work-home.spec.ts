@@ -21,6 +21,7 @@ for (const width of [1440, 390]) {
     await expect(host.locator('[data-team-tree]')).toHaveCount(0);
     const pinned = landing.getByRole('region', { name: 'Pinned', exact: true });
     await expect(pinned.getByRole('listitem')).toHaveCount(3);
+    await expect(landing.getByRole('region', { name: 'Needs you', exact: true })).toHaveCount(0);
     const progress = landing.getByRole('region', { name: 'In progress', exact: true });
     const rows = progress.getByRole('listitem');
     await expect(rows.first()).toContainText('A Colab page is the work');
@@ -109,6 +110,44 @@ for (const width of [1440, 390]) {
       'href',
       '/colab/work/list',
     );
+  });
+}
+
+for (const width of [1440, 390]) {
+  test(`Work lists waiting questions once and oldest first at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
+    await page.evaluate(async () => {
+      const path = '/test/page-list-browser.tsx';
+      await (await import(path)).mountPageList('work-needs-you', '/colab/');
+    });
+    const host = page.locator('#list-fixture');
+    const waiting = host.getByRole('region', { name: 'Needs you', exact: true });
+    const rows = waiting.getByRole('listitem');
+    await expect(waiting.getByRole('link')).toHaveText([
+      'A Colab page is the work: close the open decisions before the next design review',
+      'Batch reads for large design pages without losing the selected mockup or its scroll position',
+      'Restore the compact mockup toolbar spacing at narrow viewport widths',
+    ]);
+    await expect(rows.nth(0)).toContainText(
+      'Should we keep the current ordering of the page list details?',
+    );
+    await expect(rows.nth(0)).toContainText('1 h');
+    await expect(rows.nth(1)).toContainText('10 min');
+    await expect(rows.nth(2).locator('.tmt-ui-list-updated')).toHaveCount(0);
+    await expect(waiting.locator('.tmt-ui-chip-label')).toHaveText(['2 questions']);
+    const progress = host.getByRole('region', { name: 'In progress', exact: true });
+    await expect(progress.getByRole('listitem')).toHaveCount(2);
+    await expect(
+      progress.getByRole('link', { name: /A Colab page|Batch reads|Restore the compact/ }),
+    ).toHaveCount(0);
+    const [waitingBox, progressBox] = await Promise.all([
+      waiting.boundingBox(),
+      progress.boundingBox(),
+    ]);
+    expect(waitingBox!.x).toBe(progressBox!.x);
+    expect(waitingBox!.y + waitingBox!.height).toBeLessThan(progressBox!.y);
   });
 }
 

@@ -106,6 +106,8 @@ pub struct SummaryProjection {
     pub readings: Vec<crate::summary_readings::ReadingDescriptor>,
     /// The pending items by rank, at most [`crate::limits::NEEDS_PASSAGES`].
     pub needs: Vec<crate::summary_passages::Need>,
+    /// The owner Work catalog's question-only display data for this same fingerprint.
+    pub waiting_question: Option<WaitingQuestion>,
     /// The page's newest comment, when it has one.
     pub latest: Option<crate::summary_passages::Latest>,
     /// Explicit PR links from admitted page content; absent if extraction could not complete.
@@ -119,6 +121,59 @@ pub struct SummaryProjection {
     /// left out. Empty for an HTML or read-only page.
     pub sections: Vec<crate::sections::Section>,
     pub sections_omitted: bool,
+}
+
+/// The oldest dated prompt, or the first prompt in projection order when dates are unknown.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingQuestion {
+    pub count: usize,
+    pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<u64>,
+}
+
+fn waiting_question(
+    ids: &[String],
+    questions: &[Value],
+    forms: &std::collections::BTreeMap<String, crate::question_registry::form::Form>,
+    report: &crate::page_check::Report,
+) -> Option<WaitingQuestion> {
+    let (id, entry, asked_at_ms) = ids
+        .iter()
+        .map(|id| {
+            let entry = questions
+                .iter()
+                .find(|question| question["id"] == id.as_str());
+            let asked_at_ms = entry
+                .and_then(|question| question.pointer("/attribution/timeMs"))
+                .and_then(|value| crate::closed::integer(value).ok())
+                .filter(|time| *time > 0);
+            (id, entry, asked_at_ms)
+        })
+        .min_by_key(|(_, _, time)| time.unwrap_or(u64::MAX))?;
+    let prompt = forms
+        .get(id)
+        .map(crate::question_registry::form::Form::prompt)
+        .or_else(|| entry.and_then(|question| question["title"].as_str()))
+        .or_else(|| {
+            report
+                .questions
+                .iter()
+                .find(|question| &question.id == id)
+                .map(|question| question.title.as_str())
+        })
+        .unwrap_or(id);
+    let prompt = crate::summary_passages::excerpt(prompt, crate::limits::QUESTION_TITLE_POINTS);
+    Some(WaitingQuestion {
+        count: ids.len(),
+        prompt: if prompt.is_empty() {
+            id.clone()
+        } else {
+            prompt
+        },
+        asked_at_ms,
+    })
 }
 
 /// One to-do as a work item: display text only, never authority.
@@ -164,6 +219,7 @@ impl From<Summary> for SummaryProjection {
             readings: Vec::new(),
             answer_bindings: Vec::new(),
             needs: Vec::new(),
+            waiting_question: None,
             latest: None,
             pr_links: None,
             todo_counts: None,
@@ -269,7 +325,10 @@ fn fold_details(
         &bindings,
     )
     .map_err(|_| page::Fault::Invalid)?;
-    let pending = crate::summary_pending::items(
+    let crate::summary_pending::Pending {
+        items: pending,
+        open_questions,
+    } = crate::summary_pending::items(
         &report,
         &anchors,
         &conversations,
@@ -400,6 +459,7 @@ fn fold_details(
                 .collect(),
             readings,
             needs: crate::summary_passages::needs(&report, &pending, &questions),
+            waiting_question: waiting_question(&open_questions, &questions, &forms, &report),
             latest: crate::summary_passages::latest(&conversations),
             pr_links,
             todo_counts,
@@ -501,6 +561,14 @@ impl SummaryCache {
             .and_then(|entry| entry.projection.as_ref())
             .map(|projection| projection.todo_items.clone())
     }
+    /// Question-only Work display data, available with the catalog's fresh summary.
+    pub fn waiting_question(&self, page: &str, fingerprint: &str) -> Option<WaitingQuestion> {
+        self.lock()
+            .get(page)
+            .filter(|entry| entry.fingerprint == fingerprint)
+            .and_then(|entry| entry.projection.as_ref()?.waiting_question.clone())
+    }
+
     /// The page's sections at this fingerprint and whether more were left out, or `None` without a
     /// fresh projection.
     pub fn sections(
@@ -837,10 +905,55 @@ mod tests {
     use super::*;
     use crate::export::conversations::{Anchor, Comment, Conversations, Head, Quote, Thread};
 
+    #[test]
+    fn waiting_question_summary_counts_only_open_and_uses_oldest_current_prompt() {
+        let ids = ["undated", "edited", "oldest", "answered", "handled"];
+        let registry = [
+            json!({"id": ids[0], "state": "open", "title": "Undated question"}),
+            json!({"id": ids[1], "state": "open", "title": "Recently edited", "attribution": {"timeMs": 300}}),
+            json!({"id": ids[2], "state": "open", "title": "Oldest\n  open question", "attribution": {"timeMs": 200}}),
+            json!({"id": ids[3], "state": "answered", "title": "Already answered", "attribution": {"timeMs": 100}}),
+            json!({"id": ids[4], "state": "handled", "title": "Already handled", "attribution": {"timeMs": 50}}),
+        ];
+        let view = conversations(Vec::new());
+        let (report, anchors) = crate::page_check::summary("", &view.threads).unwrap();
+        let pending = crate::summary_pending::items(
+            &report,
+            &anchors,
+            &view,
+            &Default::default(),
+            Some(&registry),
+        );
+        assert_eq!(pending.items.len(), 3);
+        assert_eq!(
+            waiting_question(
+                &pending.open_questions,
+                &registry,
+                &Default::default(),
+                &report
+            ),
+            Some(WaitingQuestion {
+                count: 3,
+                prompt: "Oldest open question".into(),
+                asked_at_ms: Some(200),
+            }),
+        );
+        assert_eq!(
+            serde_json::to_value(waiting_question(
+                &pending.open_questions[..1],
+                &registry,
+                &Default::default(),
+                &report
+            ))
+            .unwrap(),
+            json!({"count": 1, "prompt": "Undated question"}),
+        );
+    }
+
     fn count(view: &Conversations, author: Option<&str>) -> Summary {
         let (report, anchors) = crate::page_check::summary("", &view.threads).unwrap();
         let pending =
-            crate::summary_pending::items(&report, &anchors, view, &Default::default(), None);
+            crate::summary_pending::items(&report, &anchors, view, &Default::default(), None).items;
         super::count(
             view,
             &json!({"originalAuthor":author}),
