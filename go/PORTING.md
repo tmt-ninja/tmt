@@ -3792,12 +3792,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     with the form payloads of
     `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
     dispatch.
-  - [ ] Stays open, low (go-3, 12-08 review): a repeated envelope member
-    outside the eight the typed decoder knows is accepted by both arms;
-    not paired. Why open: equal by reading on both sides (serde's typed
-    struct and Go's decoder each keep the last value of a member they do
-    not name), so it is a missing row and not a difference; it belongs in
-    the envelope pair as one more input.
+  - [x] A repeated envelope member (go-3, 12-08): the typed envelope
+    refuses a repeat of a member it names and takes a repeat of one it
+    does not, on both arms (serde: `duplicate field` for a struct field,
+    an unknown member ignored each time; `hook_protocol.rs`
+    `decode_activity` :152-175; Go `repeatsActivityField`). Rows: the unit
+    `TestDecodeActivityNamesApprovalPromptsAndFinishedTools` holds both
+    halves for all eight named members (each shown red by one change of
+    the decoder's list), and the launched pair
+    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative` sends its
+    finished-tool payload with `cwd` twice, so both arms must still take
+    it (first run of that input declared).
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
@@ -4116,9 +4121,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     the reading with no turn boundary (`binding/session/activity.rs`
     :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
     only when the first delivery of that turn had no readable source and
-    the replay has one. Still unread: what native prints for the replay,
-    which decides the result shape (Go answers "not committed" there and
-    prints no context).
+    the replay has one. What native prints for the replay (go-3, read
+    12-08): the prompt's context again. `commit_main_event_turn_with`
+    commits only when there is a next state, a reading or a source
+    (:2936), returns Ok either way, and its caller then encodes and
+    returns the context it rendered (:2759-2784), with no test of whether
+    the turn changed. Go's launched path prints none: `ObserveCodexHook`
+    answers "not committed" for an unchanged turn of a launched binding
+    (`storage/codex_activity.go`, `return independent, nil`, whose comment
+    gives native's context to the independent caller only) and
+    `runCodexActivity` prints the context only when committed. So the
+    replay differs in what the provider is shown, not only in the
+    reading; whether Codex ever delivers one prompt twice for one turn,
+    and whether native's launched entry reaches this function for it,
+    were not established.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
@@ -4179,6 +4195,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
+  - [ ] Divergence for the final gap review (Ben decides): the rule that
+    turns a payload's path into a locator differs in two corners, both
+    needing a path a provider does not write. Native `sampling::locator`
+    (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
+    root by `strip_prefix`, every component normal, at most 4096 bytes, no
+    control character. Go `usage.RelativeLocator` and `ValidLocator`
+    (`runtime/usage/source.go` :65-83) add `filepath.Clean(path) == path`
+    and test the extension with `filepath.Ext`. (a) A path that is not
+    clean (`<root>/a//b.jsonl`, `<root>/a/./b.jsonl`): native has the
+    locator `a//b.jsonl` and samples that path; Go has none, so a woken
+    turn with a stored locator reads the stored one instead and every
+    other prompt or Stop takes no reading where native takes one. (b) A
+    file named exactly `.jsonl`: Rust's `extension()` is none and native
+    refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
+    payload's path where native falls back or reads nothing. Found on
+    go-2's read of the stored-locator fall-back; no row.
   - [ ] Stays open, Codex (another seat's collector): a launched Codex
     prompt without a path takes no reading on Go, woken or not. Native
     discovers the rollout by session for ANY locator-less sample
@@ -4187,31 +4219,36 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
     (as Claude's `CollectStoredUsage`), passed as the stored collector at
     `cli/hook_codex_activity.go`, and the discovery by session.
-- [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
-  integration run 47930377158, corrected 12-08): an independent Claude
-  prompt can admit the session and then answer nothing, exit 0, empty
-  stderr, with the session already recorded. The first reading said native
-  has no such shape because it admits and observes in one writer. That was
-  wrong. Native adopts in a write of its own before the prompt's writer
-  (`provider_hook_command.rs` `adopt_initial_session` :287-355, called at
-  :2595; `commit_initial_session` :357), then checks the binding, the
-  remembered session and the live probe again (:2630-2646) and stops with
-  `run.stopped(Stop::NotCurrent)` and an empty observation (:2685-2686;
-  also :2607-2611 when the activity process is not the caller's).
-  `stopped` writes only into a launch's learning (:1586-1592), which an
-  independent caller has not, so native is silent there too. Go's three
-  returns are the same class: after `AdoptInitialSession`
-  (`admitIndependentHookKey`, `cli/hook_context.go`), the first read of
-  `commitManagedPrompt`, and `ObserveDigestPrompt` returning false.
-  What is left, and why it is open and not a label: Go re-reads the
-  snapshot from the store after the adoption, native goes on with the
-  snapshot it holds in memory, updated by hand (:351-353). So a writer
-  that changes the binding between the two steps stops Go at the re-read
-  and lets native reach its prompt writer; what that writer does on its
-  lost fence (`commit_main_event_turn_with` :2804-2960) was not read to
-  the end. No difference is known on any input a test can make without a
-  second writer; none of the three is known to have fired; the pair's
-  failure message tells them from a dropped extension line.
+- [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
+  independent prompt whose binding another writer changes between its
+  adoption and its observation (go-3, read to the end 12-08; no code, no
+  row: it needs a second writer inside one hook). Both arms adopt the
+  session in a write of its own and then check again; a prompt that is no
+  longer current answers nothing, exit 0, empty stderr, with the session
+  already recorded, on both arms (native `provider_hook_command.rs`
+  `adopt_initial_session` :287-355, called at :2595; the checks
+  :2630-2646; `run.stopped(Stop::NotCurrent)` :2685-2686 and :2607-2611,
+  which writes only into a launch's learning, :1586-1592. Go
+  `admitIndependentHookKey` (`cli/hook_context.go`), the first read of
+  `commitManagedPrompt`, `ObserveDigestPrompt` returning false). The
+  first reading of integration run 47930377158 said native has no such
+  shape; that was wrong. The one difference: after the adoption Go
+  re-reads the snapshot from the store and native goes on with the one
+  it holds, updated by hand (:351-353). A writer that changes the binding
+  in that gap stops Go at the re-read: silent, before the context is
+  rendered, so no extension callback runs. Native renders the context
+  (the callback runs), then reads the stored context again because a
+  prompt or an adoption happened (:2725-2749) and returns `Err(())` when
+  the binding or the preferences are no longer the ones it holds (its
+  writer would refuse the same way, `commit_main_event_turn_with`
+  :2936-2960: `commit_observation` false, `return Err(())`); the hook
+  ends as a failed callback: no context, the lifecycle diagnostic of a
+  failed hook (execute, :150-162). Go has that second check too, with
+  the same failure (`commitManagedPrompt`'s recheck); the silent return
+  is the extra read before it. So in that race Go is quiet where native prints
+  its failure line and has run the extension. None of the three Go
+  returns is known to have fired; the pair's failure message tells them
+  from a dropped extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
