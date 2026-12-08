@@ -2963,13 +2963,49 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   longer Go's endpoint sentence. Go only: native reads the pane
   processes in that snapshot only under a discovery fence, so for a
   recorded server it cannot fail there; Go reads them always and can.
-  - [ ] `host.ProbeExternalBinding` and `host.ProbeExternalServer` drop a
-    returned pane whose process start could not be sampled and still
-    answer Live, where native keeps the row with no start. Their other
-    readers reconcile on that answer too (check, channel, the external
-    target, the binding list): a pane that is there can read as lost.
-    Talk reads with the two keeping forms; the rest are not changed
-    (their fences read the start without a check).
+  - [x] A pane an external driver returned whose process start could
+    not be sampled is not a lost pane. `host.ProbeExternalBinding` and
+    `host.ProbeExternalServer` drop such a pane and still answer Live,
+    where native keeps the row with no start (host/external/session.rs
+    observe :524-534) and core decides by PID and marker; the readers
+    that write on the answer detached a saved binding or retired a
+    temporary identity that were there. They read with the keeping
+    forms now (`host.SnapshotExternalBinding`,
+    `host.ProbeExternalServerPanes`): check, channel by name and by
+    target, the binding list, the API's lifecycle evidence (remove left
+    the driver's marker on a live pane, stop reported the pane gone) and
+    guarded add (a saved name was bound to another pane).
+    `TestExternalPaneWithNoSampledStartIsNotLostMatchesNative` runs each
+    command on both arms with what it left stored, beside the snapshot
+    that really has no pane. Still on the dropping form, because they
+    fail closed and write no binding: the usage sample
+    (cli/consumption_sample.go, skipped), digest's idle proof
+    (adapters/digest/transport.go, nothing sent) and the Ops auxiliary
+    terminal (adapters/api/ops_terminal_auxiliary.go, refused); and
+    every reader that fences on the start itself (focus, delivery,
+    adoption, discovery, the agent name).
+  - [ ] Divergence for the final gap review (Ben decides), Go stricter,
+    not changed: native's remove and guarded bind observe an external
+    binding with the PROBE (core binding/operations.rs remove_entry
+    :1361, bind_guarded :908, through ExternalDriver::probe), so a
+    recorded server whose process is gone is Dead and the command goes
+    on. Go's two callers read the snapshot form and turn its error into
+    unknown: the API remove refuses with AGENT_RUNNING (the host could
+    not be observed) and guarded add is unverified.
+  - [ ] An installed external driver whose capabilities declare no
+    capture op: Go's check never starts the driver and answers "Failed
+    to capture pane fixture_1 on host fixture: Host driver fixture is not
+    installed.", a wrong sentence; native starts it and reports the
+    driver's own failure, "Failed to capture pane fixture_1 on host
+    fixture: Driver fixture: External command failed: Exit { code:
+    Some(93), signal: None }" (run 47989332150, both arms). To port
+    with a both-arm row on a fixture without the op, after native's
+    capture path and `captureExternalCheck` are read.
+  - [ ] Go stops one step earlier than native could: an external check
+    of an Active pane with no sampled start reaches the idle flush as
+    in native (check_command.rs :53-66), but Go's flush proves idleness
+    through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
+    still drops such a pane, so nothing is typed. No write.
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
