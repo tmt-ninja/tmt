@@ -6556,14 +6556,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   block parser and native precedence for an exact block, stale block,
   edited markers and a user binding outside the block. Managed config
   discovery preserves the original path for a dotfiles symlink and
-  quietly skips missing and malformed blocks. Go retains its existing
-  regular non-executable file check, so a configuration native would
-  read can instead produce a read error. Consequence (go-4 sweep; with
-  Ben, unchanged until he answers): a `config.toml` with any execute bit,
-  ordinary on a mounted exFAT or Windows volume, makes `install herdr`
-  fail, makes the upgrade refresh skip the path, and makes `uninstall`
-  fail at planning (`managedHerdrConfig` returns the error), where native
-  does all three. Labelled for the final gap review, no port: Go refuses a
+  quietly skips missing and malformed blocks. Ported by Ben's decision
+  12-08 (as native, no execute-bit check): a `config.toml` with an execute
+  bit, ordinary on a mounted exFAT or Windows volume, made `install herdr`
+  fail, the upgrade's refresh skip the path and `uninstall` fail at
+  planning, where native does all three: its `read` is `fs::read` alone
+  (`setup/herdr_keys.rs` :161-167) and the candidate keeps the file's mode
+  (:201). `readHerdrConfig` no longer asks about the execute bits. Unit
+  `TestHerdrConfigWithAnExecuteBitIsHandledAsNative` holds each path's
+  gate on a private file (install's read and publication, the managed
+  configuration the refresh and uninstall's plan find, uninstall's
+  removal); the commands themselves are hosted. The existing
+  `TestInstallHerdrCannotReplaceExecutableOrNativeName` held that refusal
+  and is now `TestInstallHerdrCannotReplaceNativeName`. Labelled for the
+  final gap review, no port: Go still refuses a Herdr configuration that
+  is not a regular file ("The Herdr configuration is not a regular file:
+  <path>"), which native has no line for (a directory there is
+  `fs::read`'s own error); Go refuses a
   Herdr target named `tmt` or the flavor's binary; on refresh and
   uninstall of a non-UTF-8 configuration native rewrites the file lossily
   (invalid bytes become U+FFFD) while Go skips the refresh and keeps every
@@ -8364,10 +8373,13 @@ both runtimes after receiving sync was added.
   Go has written the receipt and created the pointer before it verifies.
   Both remove what they created; they differ only in what a crash at that
   moment leaves (Go: one more pointer file to clean).
-  Labelled divergence for the final gap review (Ben decides): `uninstall
-  --purge` of something that is not TMT's data directory is refused by Go
-  before anything is removed; native removes hooks, skills, products and
-  the setup record first and stops at the data with the same sentence. Go
+  Divergence KEPT by Ben's decision 12-08 (check first, remove nothing):
+  `uninstall --purge` of something that is not TMT's data directory is
+  refused by Go before anything is removed; native removes hooks, skills,
+  products and the setup record first and stops at the data with the same
+  sentence (tmt-cli `uninstall_command.rs` `remove` :304-340: hooks,
+  Pi, Herdr, skills, products, the setup record, and only then `purge`
+  :347-356, "<path> is not TMT's data directory; it was not deleted."). Go
   also refuses a regular file or a dangling link there, which native
   skips silently. Go-only refusals, unchanged: "Installation prefix must
   be a real directory.", "The uninstall prefix does not own the selected
