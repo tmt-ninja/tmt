@@ -3180,7 +3180,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   value (`caller_split_test.go`, `talk_live_test.go`); they assert the
   pass-through, not the text, and are unchanged. Green in run
   48001142024; on poc/go.
-  - [ ] Open port (go-2), ONE site ported, the rest read in part: the
+  - [x] Ported (go-2), four of six sites; the fifth is the divergence
+    line below and the sixth is reached on neither arm: the
     failures AFTER the selection (`externalFocusFailure`, six sites in
     `cli/focus_external.go`). Ported: the result of the driver's focus
     itself (`externalFocusReport`) prints the driver failure's own text as
@@ -3194,12 +3195,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     binding_failure's Endpoint arm; focus_command.rs :176-180,
     focus_external_pane through endpoint_failure); the row holds the
     function, not the two call sites, which no unit can drive without a
-    driver; green in run 48038955820. The caller's observation before
-    an identity focus (`host.ObserveExternalFocusCaller`) is a Go-only
-    check and STAYS: Divergence for the final gap review (Ben decides);
-    native's focus route asks the caller's pane only for a swap
-    (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
-    external identity focus goes straight to session.focus (:190-199).
+    driver; green in run 48038955820.
+    - [ ] Divergence for the final gap review (Ben decides): the caller's
+      observation before an identity focus
+      (`host.ObserveExternalFocusCaller`) is a Go-only check and STAYS;
+      native's focus route asks the caller's pane only for a swap
+      (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
+      external identity focus goes straight to session.focus (:190-199).
     - [x] Closed as READ, not ported (go-2): the selection's other
       failures, next sentence.
     Read to the end and settled: the selection's other failures do not
@@ -3310,10 +3312,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     in native (check_command.rs :53-66), but Go's flush proves idleness
     through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
     still drops such a pane, so nothing is typed. No write.
-  - [ ] The built-in host is not read at resolution: a built-in member
-    whose supervisor shows another marker is still stored and refused
-    at send time, where native reconciles the supervisor's snapshot
-    first (`talkRecipientObservation`).
+  - [x] Named Talk reconciles a fresh built-in supervisor snapshot before
+    storing the request, as native `target.rs` :135-168 and `host/pty.rs`
+    :545-636 do. A different or missing marker detaches the binding and
+    returns NAME_NOT_FOUND. A snapshot error refuses without detaching
+    (`TestTalkResolutionReconcilesABuiltInSupervisorsSnapshot`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
     Ported, each
@@ -3394,7 +3397,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
         unverified" (`runtime.Observer.IsProcessParent` returns no error
         for a ps that found nothing; it needs to tell the two apart).
         Native lets the launcher itself observe its own relaunching
-        pane (`snapshot_from` :599); Go refuses every reader.
+        pane (`snapshot_from` :599): already in Go by its route (go-2,
+        2026-12-08). The general snapshot refuses every reader, and the
+        launcher does not read through it: it observes its own pane
+        through `ObserveMemberCaller` (`observeCaller`,
+        `adapters/pty/member_caller.go`), which admits a relaunching pane
+        only to the pane process itself with no marker; used by
+        `cli/run_pty.go`.
     - [ ] Port still open, what it needs: the built-in server that
       cannot be recorded (talk_direct.go `unboundPTYPane`). Native:
       HostError::ServerIds, "Could not record the host server: <error>"
@@ -3453,13 +3462,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the change, same commit). Left: `EvidenceError.Error()`'s own sentence
   ("Channel evidence … at %q") is Go's diagnostic text, in no native
   source, and keeps %q. Green in run 48007792906; on poc/go.
-- [ ] Talk socket permission (open). Native Delivery::Transport splits a
-  denied tmux socket off to socket_error (talk_command.rs :249-256,
-  :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
-  such site; `paneRouteFailure` reports it as a staged
-  DELIVERY_PREPARATION_FAILED. Also open: a both-arm tmux pair for paste
-  and submit faults (TS transport-safety :159/:273 and request-state :194
-  assert only code and stage; the whole document is pinned by a unit).
+- [x] Talk socket permission during staged transport. Native
+  `talk_command.rs` :249-256, :536-551, :588-590 reports a confirmed
+  denial from the prepare operation as TMUX_PERMISSION_DENIED with the
+  retained request. `TestTalkReportsTransportSocketDenialBeforeInput`
+  pins named and raw Talk, and holds the existing result for a different
+  socket, a secondary cleanup denial, and a failure after paste starts.
+  Also open: a both-arm tmux pair for paste and submit faults
+  (TS transport-safety :159/:273 and request-state :194 assert only code
+  and stage; the whole document is pinned by a unit).
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
@@ -3474,7 +3485,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`reply_notice_command.rs:128–139`), and only checks a malformed log ID
     while cleaning up a successful run (`:182–184`, `main.rs:98–112`).
     Normal worker producers supply both IDs in the accepted form.
-- [ ] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The preferred Gemini, ownerless Pi and preferred Claude control ran in the nativecompat pair gate 47737349257. Explicit API flush shares this predicate in its preclaim and send-time checks. `TestAPIChecklistFlushLiveMatchesNativeBytes` pairs the explicit API cases separately.
+- [x] `CLI-20` Ordinary named tmux `check` flushes eligible Digest work before capture. Native `check_command.rs::run` and `digest.rs::flush_idle` map to the shared checklist claim, exact settlement, quiet-result gate, and verified idle launch. An unmanaged pane with no recorded driver takes one guarded full checklist. `TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture` verifies no input or claim for capture-only, the exact retained prompt in the private peer, an intact capture result, and one delivered full checklist across two ordinary checks. It passed against native Rust and nativecompat Go. The keyless tmux fallback uses native descriptor hook classes (`storage/requests/delivery.rs::can_report_idle`). A preferred driver with no hooks, or one with per-launch hooks and no owner, takes the same guarded full wake. The preferred Gemini, ownerless Pi and preferred Claude control ran in the nativecompat pair gate 47737349257. Explicit API flush shares this predicate in its preclaim and send-time checks. `TestAPIChecklistFlushLiveMatchesNativeBytes` pairs the explicit API cases separately.
   An exact tmux %id selector uses the valid TMUX socket without requiring
   TMUX_PANE. An absent or empty TMUX allows one read-only default lookup.
   Indexed targets still require a complete locator.
@@ -3517,6 +3528,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   isolated PATH, no tmux process and no capture. Relative paths, unclear
   access and other execution failures retain the existing refusal.
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
+  - [ ] Divergence for the final gap review (Ben decides): a direct %id
+    check with a nonempty TMUX that fails the claim parse. Go refuses
+    before any lookup (`cli/check.go` checkDirect: caller pane missing);
+    native's tmux client takes the socket from the path before the first
+    comma, independently of the claimed PID and session (the 'Open (go-1)'
+    sentence above). Porting loosens a Go refusal for a malformed
+    environment. Unsettled from the entry's lines: a TMUX that begins with
+    a comma; whether the bad PID matters after the lookup.
+  - [ ] Not compared, needs a read of native (frozen): server ID
+    initialization and other snapshot failure diagnostics; the ordinary
+    fallback for basic drivers and managed Pi without startup-idle
+    support, channel delivery and host/target parity.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [x] `CLI-22` Resolve `x listen` participant names by exact UUID, including
   retired identities, per native `exchange_command/listen.rs` and
@@ -3697,10 +3720,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] Session-open diagnostics stay open. Native opens the writer after
     caller proof (`provider_hook_command.rs:1844–1852`); Go's
     `openExistingHookStore` also serves the earlier caller read.
-  - [ ] Session-refresh diagnostics stay open. Native distinguishes a
-    storage error from a missing context (`provider_hook_command.rs:1885–1900`);
-    Go's `claudeStartContext` currently returns the same unavailable result
-    for both.
+  - Moved to "Found after the freeze" at the end of this file (session-refresh diagnostics).
 - [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
   Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
@@ -5580,29 +5600,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Codex hook paths name their committed observation's server (2a530ac828,
-  paired by 4227fa1a23). Agy tool activity has its own
-  entry (go-2). `__hook --caller-session` is native
-  paired by 4227fa1a23). Open, a PORT in three owners' hands (lead,
-  2026-12-08): Agy tool activity names none. Native names the bound server
-  for every bound main event, activity included, that was verified and
-  either committed or needed no change, and not when the write was
-  declined (`provider_hook_command.rs` observe_bound_main_event_with
-  `:2755-2758`, commit_main_event_turn_with `:2910-2937`); a finished tool
-  whose remembered state is not Waiting returns the default observation,
-  no server (observe_activity_event `:2484-2507`). Go's Agy route names it
-  at its startup, prompt, stop and continuation but not in
-  `recordAgyToolActivity` (`cli/hook_agy.go`), because storage's
-  ObserveAgyToolActivity returns only waitingSince and so cannot tell
-  declined from unchanged. Port: that call gains `observed bool` (ports:
-  lead; storage: go-1), then one line in cli with a unit (go-2).
-  Also open, found by the same reading, not fixed (go-2; go-3 owns the
-  storage side): Go's CLAUDE activity route names the server whenever its
-  commit returned no error (`cli/hook_claude_activity.go`
-  recordClaudeActivity), and ObserveClaudeActivity answers (nil, nil) for a
-  declined or unmatched observation too, so Go names it where native does
-  not; its comment 'changed or not' is right for unchanged and wrong for
-  declined. No check for the finished-tool shortcut is seen above that
-  call in the cli. The same bool is its likely port. `__hook --caller-session` is native
+  paired by 4227fa1a23). Agy tool activity names
+  the bound server when its write was observed: ported (ports: lead;
+  storage: go-1; cli: go-2, 2026-12-08). `ObserveAgyToolActivity` returns
+  `observed`, and `recordAgyToolActivity` (`cli/hook_agy.go`) names the
+  server only then, as native names it for a bound main event that was
+  verified and either committed or needed no change
+  (`provider_hook_command.rs` observe_bound_main_event_with `:2755-2758`,
+  commit_main_event_turn_with `:2910-2937`); row
+  `TestAgyToolActivityNamesItsServerWhenObserved`, green in run
+  48064664664. Open (go-2): an Agy tool activity whose write is declined
+  returns an error from storage (`storage/agy_hook.go`) and the cli stays
+  silent on it; native returns Err there (`:2910-2937`); what the caller
+  then sees is go-3's reading, and the cli line follows it. Go's Claude
+  activity route names the server only for an observed event, ported by
+  go-3 (`noteClaudeActivity`, `cli/hook_claude_activity.go`; row
+  `TestClaudeActivityHookNamesTheServerOnlyForAnObservedEvent`). An earlier
+  sentence here said the cli had no check for the finished-tool shortcut:
+  that was wrong; it is the first lines of `runClaudeActivity`. `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
@@ -7133,8 +7148,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   reaches it only if an Agy settings link stops resolving between the
   caller's read and the plan. The setup record's entry for a settings
   file is found by components on both since the record ports (see
-  "Ported (go-4; the reader is in `adapters/runtime/usage`"); the upgrade
-  offer's own `saved` lookup is still text, its native side not read.
+  "Ported (go-4; the reader is in `adapters/runtime/usage`"), the upgrade
+  offer's own `saved` lookup included.
   Between the skills and the hooks native's plan reads
   the owned-skill record (`guided.rs` `plan_for` :126, `plan_owned`): its
   result is no part of an upgrade offer, but when the record cannot be
@@ -7785,6 +7800,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   prompt continuation and Claude/Codex continuation writer are tmux-only,
   so a legacy external row never reaches the shared Digest reread's
   recorded-start check.
+  - [ ] For the final gap review (Ben decides whether the plan is made):
+    not ported: an external legacy parent's launch admission, the NULL
+    pane start included. What it needs: four routes that are tmux-only
+    opened to an external host: the Claude Digest continuation route, the
+    embedded Codex Digest admission, the managed prompt continuation and
+    the Claude/Codex continuation writer (storage); across cli and
+    storage, with hosted proofs. Not one seat's head.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.
@@ -9247,11 +9269,18 @@ both runtimes after receiving sync was added.
   appends it (last in the item; `thread` after `prompt`).
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
-  One text differs: native `native_install/hosted_tree.rs` :22 refuses a
-  hosted path on a product without a hosted tree with "This product
-  carries no hosted tree."; Go collects `dist-hosted/` paths only for
-  colab (`install/extension_receipt.go` :598), so the same input ends as
-  another refusal. Reached only by a foreign archive.
+  One text was listed here as differing and does not (go-4, corrected
+  after reading the function to its end and its callers): native
+  `native_install/hosted_tree.rs` `validate` :22-24 holds "This product
+  carries no hosted tree.", but both of its callers hand it only the
+  paths `is_file(product, name)` admits (`artifact.rs` :529-539,
+  `receipt.rs` :345-349), and `is_file` :8-13 is false for every path of
+  a product without a hosted tree; `validate` returns `Ok(())` on the
+  empty set (:19-21) before that line, and `artifact.rs` :534-538 has
+  already refused the empty set with "The release declares a hosted tree
+  but carries none.". So no input reaches the text on native. Go has the
+  same filter (`install/extension_receipt.go`, `product == "colab"`
+  before the `dist-hosted/` prefix) and no such text. Nothing to port.
   Nine refusals are in Go production with native's text and in no Go
   test, no TypeScript case and no native test by text (grep of the texts
   and of shorter fragments): "Unexpected hosted archive path.",
@@ -10045,9 +10074,17 @@ both runtimes after receiving sync was added.
     `TestSettingsOptOutIsFoundByPathComponentsAsNative` (usage),
     `TestRecordedSettingsAreMatchedByPathComponentsAsNative` (install).
     TMT writes these paths itself, so only a hand-edited or older record
-    spells them differently. Still text, their native side not read:
-    the uninstall plan's `recorded` test (`native_uninstall_hooks.go`)
-    and the upgrade offer's `saved` entry (`setup_upgrade_plan.go`).
+    spells them differently. The last two text comparisons followed
+    (port (3) of the four kept under the freeze): the uninstall plan's
+    candidates are (driver, settings PATH), sorted, deduplicated and
+    matched to the record by components (`setup/removal.rs`
+    plan_hook_removal :44-57; `hookRemovalCandidates`, the first of
+    equals staying, so a recorded spelling wins over the provider's own),
+    and the upgrade offer skips a provider whose settings file is
+    recorded, by components (tmt-cli `setup_command/guided/upgrade.rs`
+    :84-88; `readUpgradeHookScope`). Rows, each red first, on handed
+    values: `TestHookRemovalCandidatesAreOrderedAndMatchedByPathComponentsAsNative`,
+    `TestUpgradeOfferSkipsARecordedProviderByPathComponentsAsNative`.
 - [ ] Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
@@ -11073,3 +11110,12 @@ each holds a commit that is not on `poc/go` by patch id.
   `native_managed.go` checkNativeCommandLink, "Refusing to replace %s.
   Remove it using its original package manager or choose another
   prefix.", through the removal read, so the whole plan stops.
+- (go-2) Session-refresh diagnostics (from the `CLI-29` #7373 hook storage
+  diagnostics entry): session-refresh diagnostics. The entry said native
+  distinguishes a storage error from a missing context
+  (`provider_hook_command.rs:1885–1900`); Go's `claudeStartContext`
+  (`cli/hook_callback.go`) returns the same unavailable result for a failed
+  read, no committed binding, another binding and no session. Looked for
+  (go-2, 2026-12-08): the Claude session-refresh read that tells the two
+  apart; the citation now lands on the usage-locator fallback, and two greps
+  by name found no single function. Not compared further.
