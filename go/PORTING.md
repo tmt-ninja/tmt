@@ -5725,14 +5725,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     u64, as native `inspect_live` (`:761-769`), not only a fresh
     candidate's (core-codex's read).
   - [ ] Stays open, a read not done (lifted from the line above, 12-08):
-    Go's revival context is derived from its caller's, and that caller's
-    deadline was not traced, so "revival has 3 s on both" holds for the
-    revival's own budget only.
+    Go's revival context is derived from its caller's, which was not
+    traced.
   - [ ] Stays open, no owner named (lifted from this entry's hook
     paragraph, 12-08): an Agy tool-activity hook names no server for its
     committed observation (its storage reports only `waitingSince`), where
-    the Codex hook paths name theirs (2a530ac828, paired by 4227fa1a23), so
-    that hook leaves no workspace note.
+    the Codex hook paths name theirs (2a530ac828, paired by 4227fa1a23).
   - [ ] Divergence for the final gap review (Ben decides): one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
   - [ ] Divergence for the final gap review (Ben decides): a live session whose
     name holds a control character. Only the restore marker is affected:
