@@ -55,11 +55,28 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Native's half is its lines; no pair. Kept strict: Claude's and Pi's
   enrollment (native requires a private `channels/` there,
   `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
-  server, and `channel recover` (native's recover body,
-  `recovery.rs:32–90`, checks no directory mode before its lock either;
-  read, not ported). Not affected, read: Pi's send and receipt window
+  server. Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Open until a
   run is green.
+  - [x] `channel recover` reads that parent too (core-opus). Native's
+    recover (`recovery.rs:32–56`) reads the record by path and takes its
+    lock with no directory-mode test, so on a parent Codex made at 0755 a
+    binding with no Claude record is absent and the next driver is asked;
+    Go answered Claude's invalid-record error. `recoverAt` now opens
+    through the readers' `enrollmentPlace.read`; the strict `open` had no
+    other caller and is gone.
+    `TestRecoverReadsTheNativeChannelsParent`, red first on four rows in
+    nativecompat.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native: with a Claude record present, native's recover removes it
+    whatever the directory's mode (`recovery.rs:55–90`: the lock, the
+    re-read, the unlinks). Go's `recoverAt` requires the directory to be
+    exactly 0700 and the one it opened before it unlinks
+    (`checkPrivatePath`) and answers a failed recovery; the record
+    stays. Native's own operation does not reach this: Claude never
+    enrolls in a directory that is not private (`channel.rs:436`), so a
+    record under a 0755 parent needs a mode changed by hand. The same
+    test holds Go's refusal and says it is Go's.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
