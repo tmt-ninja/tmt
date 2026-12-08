@@ -1,7 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,10 +14,12 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type immediateNoticeFixture struct {
@@ -131,5 +138,140 @@ func TestOnlyGeneratedNoticeLogNamesQualifyForPruning(t *testing.T) {
 		if got := generatedNoticeLogName(test.name, test.observer); got != test.want {
 			t.Errorf("generatedNoticeLogName(%q, %v) = %v, want %v", test.name, test.observer, got, test.want)
 		}
+	}
+}
+
+func TestOfflineObserverStartWarningKeepsCauseAndSeparateHint(t *testing.T) {
+	root := home.Root{Dir: filepath.Join(t.TempDir(), "missing")}
+	opened, cause := os.OpenRoot(root.Dir)
+	if cause == nil {
+		opened.Close()
+		t.Fatal("expected missing state directory")
+	}
+	const id = core.RequestID("req_4322708e-2007-4010-bac4-3c0aeeba5851")
+	var diagnostics bytes.Buffer
+	app := application{requests: immediateNoticeFixture{}, requestDiagnostics: &diagnostics}
+	app.scheduleRequestObserver(t.Context(), root, id)
+	want := "warning: Timeout notification unavailable (" + cause.Error() + "); the request is retained\n" +
+		"hint: do not resend; inspect it with " + flavor.Binary + " result " + string(id) + "\n"
+	if diagnostics.String() != want {
+		t.Fatalf("diagnostics = %q, want %q", diagnostics.String(), want)
+	}
+}
+
+type missingObserverPolicy struct{ immediateNoticeFixture }
+
+func (missingObserverPolicy) ReadNotification(context.Context, core.RequestID) (*core.RequestNotification, error) {
+	return nil, nil
+}
+
+func TestRequestObserverMissingPolicyRefusesBeforePIDAndReady(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	app := application{requests: missingObserverPolicy{}}
+	err := app.runRequestObserver(t.Context(), home.Root{}, "req_4322708e-2007-4010-bac4-3c0aeeba5851", &stdout, &stderr)
+	if err == nil || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("missing policy: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+	}
+}
+
+type queuedNoticeFixture struct{ immediateNoticeFixture }
+
+func (queuedNoticeFixture) QueueReplyNotice(context.Context, core.ReplyNoticeQueue) (core.ReplyNoticeBatch, error) {
+	return core.ReplyNoticeBatch{Pending: true}, nil
+}
+
+func TestReplyNoticeSchedulingFailureKeepsQueuedReply(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	blocked := filepath.Join(dir, "reply-notice-workers")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	identities, originator, _ := requestIdentitiesFixture()
+	binding := core.Binding{IdentityID: originator.ID, ID: "4322708e-2007-4010-bac4-3c0aeeba5851",
+		PaneID: "%2", Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/notice-fixture"}}
+	hint := core.OriginatorHint{
+		RequestID: "req_4322708e-2007-4010-bac4-3c0aeeba5851", OriginatorID: originator.ID, Kind: core.HintReply,
+	}
+	app := application{
+		store: callerTestStore{tx: callerTestTx{
+			identityTxFake: identityTxFake{records: identities.records}, bindings: callerBindingRepo{row: binding},
+		}},
+		requests: queuedNoticeFixture{immediateNoticeFixture: immediateNoticeFixture{
+			admit: func() core.ReplyNoticeAdmission { return core.ReplyNoticeAdmitted },
+		}},
+		tmux: func() (tmux.Client, error) { return tmux.Client{}, nil },
+	}
+	var stderr bytes.Buffer
+	if outcome := app.notifyClaimedHint(t.Context(), root, &hint, &stderr); outcome != "queued" {
+		t.Fatalf("outcome=%q stderr=%q", outcome, stderr.String())
+	}
+	wantStart := "warning: Reply notice queued but worker unavailable: "
+	wantEnd := "; inspect " + flavor.Binary + " result " + string(hint.RequestID) + "\n"
+	if cause, ok := strings.CutPrefix(stderr.String(), wantStart); !ok ||
+		!strings.HasSuffix(cause, wantEnd) || strings.TrimSuffix(cause, wantEnd) == "" {
+		t.Fatalf("scheduling diagnostic = %q", stderr.String())
+	}
+}
+
+func TestNoticeWorkerDiagnostics(t *testing.T) {
+	const id = "4322708e-2007-4010-bac4-3c0aeeba5851"
+	header := fmt.Sprintf("reply_worker_pid=%d\nreply_batch_id=%s\n", os.Getpid(), id)
+	tests := []struct {
+		name, command          string
+		blockOpen              bool
+		discardError           error
+		wantStatus             int
+		wantReady              bool
+		wantPrefix, wantSuffix string
+	}{
+		{"observer missing policy", "__request-observer", false, nil, 1, false,
+			"warning: " + flavor.Binary + ": request timeout observer unavailable; inspect the retained request\n", ""},
+		{"reply open failure", "__reply-notice-worker", true, nil, 1, false,
+			header + "warning: Reply notice worker unavailable: ", "; results remain retrievable\n"},
+		{"reply absent batch", "__reply-notice-worker", false, nil, 0, true, header, ""},
+		{"reply cleanup failure", "__reply-notice-worker", false, errors.New("fixture discard failure"), 1, true,
+			header + "error: Could not write CLI output: fixture discard failure\n", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			if tc.blockOpen {
+				if err := os.Remove(root.Database); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(root.Database, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv := invocation{path: []string{tc.command}, operands: []string{id, id}}
+			if tc.command == "__request-observer" {
+				inv.operands = []string{"req_" + id}
+			}
+			var stdout, stderr bytes.Buffer
+			var discarded bool
+			app := application{}
+			status := app.runNoticeWorkerWith(t.Context(), root, inv, &stdout, &stderr, func() error { return nil },
+				func(_ home.Root, path string, _ *os.File) error {
+					discarded = true
+					if want := filepath.Join("reply-notice-workers", id+".log"); path != want {
+						t.Fatalf("log path=%q, want %q", path, want)
+					}
+					return tc.discardError
+				})
+			wantStdout := ""
+			if tc.wantReady {
+				wantStdout = string([]byte{noticeWorkerReady})
+			}
+			text := stderr.String()
+			matches := text == tc.wantPrefix
+			if tc.wantSuffix != "" {
+				matches = strings.HasPrefix(text, tc.wantPrefix) && strings.HasSuffix(text, tc.wantSuffix) &&
+					len(text) > len(tc.wantPrefix)+len(tc.wantSuffix)
+			}
+			if status != tc.wantStatus || stdout.String() != wantStdout || discarded != tc.wantReady || !matches {
+				t.Fatalf("status=%d stdout=%q stderr=%q discarded=%t", status, stdout.String(), text, discarded)
+			}
+		})
 	}
 }

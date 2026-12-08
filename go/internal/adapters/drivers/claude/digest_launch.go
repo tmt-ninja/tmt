@@ -129,15 +129,37 @@ func (plan *digestLaunchSettings) globalText(includeUser bool) (string, error) {
 	return value, nil
 }
 
+// claudeProcessHome is the home native falls back to when the prepared
+// environment names none: Rust's env::home_dir (ProviderEnvironment::capture,
+// skill_installation/providers.rs :30-47), HOME else the account's entry.
+var claudeProcessHome = invoke.HomeDir
+
 func (plan *digestLaunchSettings) configRoot() (string, error) {
 	if config, _ := invoke.EnvValue(plan.env, "CLAUDE_CONFIG_DIR"); config != "" {
 		return claudeAbsolutePath(plan.dir, config), nil
 	}
+	home, err := plan.home()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude"), nil
+}
+
+// home is native ProviderEnvironment's home: the prepared environment's HOME
+// when it is not empty (with_child_overrides, providers.rs :74), else the
+// process home. Go-only: it must be absolute.
+func (plan *digestLaunchSettings) home() (string, error) {
 	home, _ := invoke.EnvValue(plan.env, "HOME")
+	if home == "" {
+		var err error
+		if home, err = claudeProcessHome(); err != nil {
+			return "", errClaudeSettings
+		}
+	}
 	if !filepath.IsAbs(home) {
 		return "", errClaudeSettings
 	}
-	return filepath.Join(home, ".claude"), nil
+	return home, nil
 }
 
 func claudeAbsolutePath(dir, value string) string {
