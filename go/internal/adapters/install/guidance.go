@@ -240,7 +240,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	}
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.IOErrorText(err))
+		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockErrorText(err))
 	}
 	if !locked {
 		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockContentionText())
