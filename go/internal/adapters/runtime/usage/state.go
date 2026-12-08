@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const MaxInteger = 1<<53 - 1
@@ -62,7 +63,7 @@ func Previous(raw json.RawMessage) *core.UsageCounterState {
 		return nil
 	}
 	delete(stored.Value, "deltaByModel")
-	object, err := json.Marshal(stored.Value)
+	object, err := output.Marshal(stored.Value)
 	var reading core.ConsumptionReading
 	if err != nil || json.Unmarshal(object, &reading) != nil || !core.ValidUUID(reading.Epoch) ||
 		reading.Sequence == 0 || reading.Sequence > MaxInteger ||
@@ -95,17 +96,26 @@ func ReadCounterModels(raw []byte) ([]core.UsageModel, bool) {
 		var row core.UsageModel
 		if len(data) > 0 && data[0] == '[' {
 			var tuple []json.RawMessage
-			if json.Unmarshal(data, &tuple) != nil || len(tuple) != 5 ||
+			// Native State::read (:296-305): five members, or six with the
+			// one-hour writes.
+			if json.Unmarshal(data, &tuple) != nil || len(tuple) < 5 || len(tuple) > 6 ||
 				json.Unmarshal(tuple[0], &row.ModelID) != nil || json.Unmarshal(tuple[1], &row.InputTokens) != nil ||
 				json.Unmarshal(tuple[2], &row.OutputTokens) != nil || json.Unmarshal(tuple[3], &row.CachedInputTokens) != nil ||
 				json.Unmarshal(tuple[4], &row.CacheWriteTokens) != nil {
 				return nil, false
 			}
+			if len(tuple) == 6 {
+				var long *uint64
+				if json.Unmarshal(tuple[5], &long) != nil || long == nil {
+					return nil, false
+				}
+				row.CacheWrite1hTokens = core.OneHourTokens(*long)
+			}
 		} else if jsonv2.Unmarshal(data, &row, jsonv2.RejectUnknownMembers(true)) != nil {
 			return nil, false
 		}
 		if !ValidModel(row.ModelID) || !ValidTotals(row.UsageTokens) ||
-			row.CacheWriteTokens != nil && *row.CacheWriteTokens > row.InputTokens {
+			row.CacheWriteTokens != nil && *row.CacheWriteTokens > row.InputTokens || !LongWritesFit(row) {
 			return nil, false
 		}
 		rows = append(rows, row)
@@ -129,7 +139,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 		var held ContextReading
 		if json.Unmarshal(fields["usage"], &held) != nil || held.Tokens != context.Tokens ||
 			!sameUsageWindow(held.Window, context.Window) || held.ObservedAtMs == 0 || held.ObservedAtMs > context.ObservedAtMs {
-			fields["usage"], _ = json.Marshal(context)
+			fields["usage"], _ = output.Marshal(context)
 		}
 	}
 	var value *core.ConsumptionReading
@@ -146,7 +156,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 				version = uint16(i + 1)
 			}
 		}
-		document, err := json.Marshal(fields)
+		document, err := output.Marshal(fields)
 		if err == nil && len(document) <= maxStateBytes {
 			return &core.ResumeDriverState{Version: version, JSON: string(document)}, value
 		}
@@ -160,7 +170,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 			} {
 				drop(&compact.Value)
 				fields["consumption"] = CounterDocument(&compact)
-				document, err := json.Marshal(fields)
+				document, err := output.Marshal(fields)
 				if err == nil && len(document) <= maxStateBytes {
 					return &core.ResumeDriverState{Version: 4, JSON: string(document)}, &compact.Value
 				}
@@ -176,17 +186,17 @@ func CounterDocument(reading *core.UsageCounterState) json.RawMessage {
 	counter := reading.Value
 	rows := counter.DeltaByModel
 	counter.DeltaByModel = nil
-	encoded, _ := json.Marshal(counter)
+	encoded, _ := output.Marshal(counter)
 	var value map[string]json.RawMessage
 	_ = json.Unmarshal(encoded, &value)
 	if rows != nil {
-		value["deltaByModel"], _ = json.Marshal(CounterModelTuples(rows))
+		value["deltaByModel"], _ = output.Marshal(CounterModelTuples(rows))
 	}
 	document := map[string]any{"value": value, "cursor": reading.Cursor}
 	if reading.Family != nil {
 		document["family"] = reading.Family
 	}
-	raw, _ := json.Marshal(document)
+	raw, _ := output.Marshal(document)
 	return raw
 }
 
@@ -203,11 +213,43 @@ func ValidModel(model string) bool {
 		})
 }
 
-// CounterModelTuples is the native compact attribution representation.
-func CounterModelTuples(rows []core.UsageModel) [][5]any {
-	tuples := make([][5]any, 0, len(rows))
+// CounterModelTuples is the native compact attribution representation
+// (State::document :323-343): five members, and a sixth, the one-hour
+// writes, only when it is not zero.
+func CounterModelTuples(rows []core.UsageModel) [][]any {
+	tuples := make([][]any, 0, len(rows))
 	for _, row := range rows {
-		tuples = append(tuples, [5]any{row.ModelID, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens})
+		tuple := []any{row.ModelID, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens}
+		if row.CacheWrite1hTokens != 0 {
+			tuple = append(tuple, uint64(row.CacheWrite1hTokens))
+		}
+		tuples = append(tuples, tuple)
 	}
 	return tuples
 }
+
+// LongWritesFit is native ModelUsage::long_writes_fit
+// (consumption/attribution.rs:40-46): one-hour writes are part of a known
+// write count.
+func LongWritesFit(row core.UsageModel) bool {
+	return row.CacheWrite1hTokens == 0 || row.CacheWriteTokens != nil && uint64(row.CacheWrite1hTokens) <= *row.CacheWriteTokens
+}
+
+// MergeLongWrites is the one-hour half of native ModelUsage::merge
+// (:57-62), called after the write counts are merged into row: the parts
+// add up under a known write count, and without one there is nothing for
+// them to be part of. False is native's overflow.
+func MergeLongWrites(row *core.UsageModel, incoming core.OneHourTokens) bool {
+	if row.CacheWriteTokens == nil {
+		row.CacheWrite1hTokens = 0
+		return true
+	}
+	if uint64(incoming) > MaxUint64-uint64(row.CacheWrite1hTokens) {
+		return false
+	}
+	row.CacheWrite1hTokens += incoming
+	return true
+}
+
+// MaxUint64 bounds the checked additions native makes on u64 counts.
+const MaxUint64 = ^uint64(0)

@@ -312,14 +312,21 @@ func resumeConsumptionReading(data jsontext.Value) (core.ConsumptionReading, boo
 				continue
 			}
 			var tuple []jsontext.Value
-			if json.Unmarshal(row, &tuple) != nil || len(tuple) != 5 || tuple[0].Kind() == 'n' ||
-				tuple[1].Kind() == 'n' || tuple[2].Kind() == 'n' || tuple[3].Kind() == 'n' {
+			// Native State::read (runtime/consumption.rs:296-305): five
+			// members, or six with the one-hour writes.
+			if json.Unmarshal(row, &tuple) != nil || len(tuple) < 5 || len(tuple) > 6 || tuple[0].Kind() == 'n' ||
+				tuple[1].Kind() == 'n' || tuple[2].Kind() == 'n' || tuple[3].Kind() == 'n' ||
+				len(tuple) == 6 && tuple[5].Kind() == 'n' {
 				return core.ConsumptionReading{}, false
 			}
-			encoded, err := json.Marshal(map[string]jsontext.Value{
+			named := map[string]jsontext.Value{
 				"modelId": tuple[0], "inputTokens": tuple[1], "outputTokens": tuple[2],
 				"cachedInputTokens": tuple[3], "cacheWriteTokens": tuple[4],
-			})
+			}
+			if len(tuple) == 6 {
+				named["cacheWrite1hTokens"] = tuple[5]
+			}
+			encoded, err := json.Marshal(named)
 			if err != nil {
 				return core.ConsumptionReading{}, false
 			}

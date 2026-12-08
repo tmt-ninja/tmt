@@ -177,13 +177,19 @@ func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			if binary.name == "Rust" {
-				nativeHint, nativeHuman, nativeAccount, nativeDocument, nativeRaw = hint, line, account, document, raw
+				nativeHint, nativeHuman, nativeAccount, nativeDocument, nativeRaw = hint, line, account, document, strings.ReplaceAll(raw, prefix, "<prefix>")
 			} else if hint != nativeHint || line != nativeHuman {
 				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
 			} else if account != nativeAccount {
 				t.Fatalf("pinned account differs\nGo:\n%s\nnative:\n%s", account, nativeAccount)
 			} else if !reflect.DeepEqual(document, nativeDocument) {
 				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%s", raw, nativeRaw)
+			} else if masked := strings.ReplaceAll(raw, prefix, "<prefix>"); masked != nativeRaw {
+				// Equal when parsed; as text the member order is compared too,
+				// the products rows of the completed upgrade included.
+				t.Fatalf("pinned document differs as text\nGo:\n%s\nnative:\n%s", masked, nativeRaw)
+			} else {
+				t.Logf("PINNED_UPGRADE_DOCUMENT_TEXT both arms %q", masked)
 			}
 		})
 	}

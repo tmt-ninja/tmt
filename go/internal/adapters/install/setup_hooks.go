@@ -72,6 +72,7 @@ func setupEventLauncher(body []byte, provider, matcher string) (string, error) {
 		return "", invalidSetupSettings
 	}
 	var seen string
+	owned := 0
 	for _, entry := range entries {
 		launcher, err := setupEntryLauncher(entry, provider, matcher)
 		if err != nil {
@@ -80,10 +81,14 @@ func setupEventLauncher(body []byte, provider, matcher string) (string, error) {
 		if launcher == "" {
 			continue
 		}
-		if seen != "" {
-			return "", editedSetupHook
-		}
+		owned++
 		seen = launcher
+	}
+	// Native document.rs counts after reading every entry (:147-153), so an
+	// unparsable later entry is invalid settings before two owned ones are
+	// an edited hook.
+	if owned > 1 {
+		return "", editedSetupHook
 	}
 	return seen, nil
 }
@@ -101,6 +106,7 @@ func setupEntryLauncher(body []byte, provider, matcher string) (string, error) {
 	suffix := " __hook " + provider
 	var owned map[string]jsontext.Value
 	var ownedCommand string
+	candidates := 0
 	for _, handler := range handlers {
 		fields, err := setupHookObject(handler)
 		if err != nil {
@@ -114,14 +120,17 @@ func setupEntryLauncher(body []byte, provider, matcher string) (string, error) {
 			return "", invalidSetupSettings
 		}
 		if strings.Contains(command, "__hook "+provider) {
-			if owned != nil {
-				return "", editedSetupHook
-			}
+			candidates++
 			owned, ownedCommand = fields, command
 		}
 	}
 	if owned == nil {
 		return "", nil
+	}
+	// Native owned reads every handler before it counts the candidates
+	// (document.rs :171-190).
+	if candidates != 1 {
+		return "", editedSetupHook
 	}
 	quoted, exact := strings.CutSuffix(ownedCommand, suffix)
 	if !exact || len(quoted) < 2 || quoted[0] != '\'' || quoted[len(quoted)-1] != '\'' {

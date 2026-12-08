@@ -18,6 +18,11 @@ import (
 // setup documents, which read their rows back with get). put writes the
 // value at once, as the CLI's report encoder writes a plain member, and
 // changes the document in place.
+//
+// A document is not forked by value: a copy shares its backing array, so
+// setting an existing name through one copy changes the other, and two
+// copies of one base that each append can write the same spare slot. Build
+// each document from its own literal or its own empty value.
 type orderedDocument []orderedField
 
 type orderedField struct {
@@ -68,6 +73,20 @@ func (row *orderedDocument) put(name string, value any) *orderedDocument {
 	}
 	*row = row.set(name, value)
 	return row
+}
+
+// swapRemove is serde_json's Map::remove under preserve_order (map.rs
+// :150-162, IndexMap swap_remove): the last member takes the removed member's
+// place. A document native removes a member from keeps this order.
+func (row *orderedDocument) swapRemove(name string) {
+	fields := *row
+	for i, field := range fields {
+		if field.name == name {
+			fields[i] = fields[len(fields)-1]
+			*row = fields[:len(fields)-1]
+			return
+		}
+	}
 }
 
 // bytes is the document as the report encoder writes it.

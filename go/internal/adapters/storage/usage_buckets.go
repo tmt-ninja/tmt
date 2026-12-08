@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json/v2"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"slices"
 	"strings"
 
@@ -159,6 +160,10 @@ func mergeUsageModels(rows, incoming []core.UsageModel) []core.UsageModel {
 			old := &rows[index]
 			old.UsageTokens = addUsageTokens(old.UsageTokens, item.UsageTokens)
 			old.CacheWriteTokens = mergeCacheWrite(old.CacheWriteTokens, item.CacheWriteTokens)
+			// Native ModelUsage::merge (consumption/attribution.rs:57-62).
+			if !usage.MergeLongWrites(old, item.CacheWrite1hTokens) {
+				return nil
+			}
 		case len(rows) < 4:
 			rows = append(rows, item)
 		default:

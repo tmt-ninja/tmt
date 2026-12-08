@@ -26,7 +26,6 @@ type exchangeFinalDocument struct {
 
 type exchangeItemDocument struct {
 	RequestID            core.RequestID        `json:"requestId"`
-	RoomID               *core.RoomID          `json:"roomId,omitempty"`
 	Urgent               bool                  `json:"urgent"`
 	DigestKind           string                `json:"digestKind"`
 	Mode                 string                `json:"mode"`
@@ -39,7 +38,9 @@ type exchangeItemDocument struct {
 	Acknowledged         bool                  `json:"acknowledged"`
 	Settled              bool                  `json:"settled"`
 	RetentionExpiresAtMs uint64                `json:"retentionExpiresAtMs"`
-	ParentRequestID      *core.RequestID       `json:"parentRequestId,omitempty"`
+	// Native exchange_document appends the room and then the thread root.
+	RoomID          *core.RoomID    `json:"roomId,omitempty"`
+	ParentRequestID *core.RequestID `json:"parentRequestId,omitempty"`
 }
 
 func exchangeItemJSON(item core.XItem, detailed bool) exchangeItemDocument {

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -38,10 +39,15 @@ type NativeProgress struct {
 }
 
 type NativeCandidate struct {
-	metadata NativeUpgradeMetadata
-	files    map[string][]byte
-	archive  []byte
+	metadata   NativeUpgradeMetadata
+	files      map[string][]byte
+	executable map[string]bool
+	archive    []byte
 }
+
+// ExecutableFiles names the verified files the archive marks executable, as
+// native's Artifact.executable_files does.
+func (c NativeCandidate) ExecutableFiles() map[string]bool { return maps.Clone(c.executable) }
 
 type NativeReleaseEvidence struct {
 	Channel        NativeChannel
@@ -483,14 +489,14 @@ func readNativeTransferFile(path string, limit int64) ([]byte, error) {
 }
 
 func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCandidate, error) {
-	files, err := decodeNativeCLIArchive(metadata, body)
+	files, executable, err := decodeNativeCLIArchive(metadata, body)
 	if err != nil {
 		return NativeCandidate{}, err
 	}
 	if err := CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return NativeCandidate{}, err
 	}
-	return NativeCandidate{metadata: metadata, files: files, archive: body}, nil
+	return NativeCandidate{metadata: metadata, files: files, executable: executable, archive: body}, nil
 }
 
 // CheckNativeGoExecutable identifies the TMT Go command and this binary's
@@ -562,12 +568,14 @@ func nativeArchiveInventory(manifest []byte, name string) ([]string, error) {
 	return expected, nil
 }
 
-func decodeNativeCLIArchive(metadata NativeUpgradeMetadata, compressed []byte) (map[string][]byte, error) {
+func decodeNativeCLIArchive(metadata NativeUpgradeMetadata, compressed []byte) (map[string][]byte, map[string]bool, error) {
 	assets, err := nativeArchiveInventory(metadata.manifest, metadata.ArchiveName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return decodeNativeCLIEntries(metadata.ArchiveName, assets, compressed, nil)
+	executable := make(map[string]bool)
+	files, err := decodeNativeCLIEntries(metadata.ArchiveName, assets, compressed, executable)
+	return files, executable, err
 }
 
 // DecodeOfflineNativeCLIArchive verifies the declared CLI inventory and checksum

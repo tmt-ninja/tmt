@@ -454,6 +454,152 @@ func TestExtensionInstallPathsBeforeTheDefaultRootCutover(t *testing.T) {
 	}
 }
 
+// TestManagedExtensionInstallMovesTheDefaultRootFirst is the managed side of
+// the rows above: the same world (implicit default root, a former
+// ~/.config/tmux-team holding a database, no current root), but the command
+// runs from a managed release, where the root's move is admitted instead of
+// refused. Each arm makes its own managed release offline: its own binary
+// packed as a private CLI archive and installed with the hidden
+// __native-install into <home>/prefix (CLI-48d; "managed" is decided from the
+// running executable's place under an installed prefix,
+// native_install/managed.rs inspect, install.InspectNativeInstallation).
+// Then <home>/prefix/bin/tmt runs 'extension install ops --skills' from a
+// private archive.
+//
+// Recorded per arm, both steps: the exit status and streams, whether the
+// current root exists after each step (at which step the root moved),
+// whether the former database's bytes are at the old or the new place, and
+// every path under HOME outside the two prefixes with its mode (which also
+// shows anything the CLI's own install refreshed into HOME).
+//
+// HOSTED CI ONLY: it installs and publishes a skill into the provider
+// folders under the world's HOME.
+func TestManagedExtensionInstallMovesTheDefaultRootFirst(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the managed root move exists only in the merged build")
+	}
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted CI only: this row installs and publishes into provider folders under a private HOME")
+	}
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := realGuidanceSnapshot(realHome)
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported archive target")
+	}
+	const former = "former database bytes\n"
+	digest := regexp.MustCompile(`[0-9a-f]{64}`)
+	run := func(t *testing.T, arm, executable string) string {
+		t.Helper()
+		binary, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := filepath.Join(world, "home")
+		bin, prefix, extensions := filepath.Join(home, "bin"), filepath.Join(home, "prefix"), filepath.Join(home, "ext")
+		formerRoot, currentRoot := filepath.Join(home, ".config", "tmux-team"), filepath.Join(home, ".config", "tmt")
+		for _, dir := range []string{bin, formerRoot} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(formerRoot, "tmt.db"), []byte(former), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
+		stage := func(product, version string, tree map[string]string) (archivePath, manifestPath string) {
+			name := "tmt-" + product + "-" + target + ".tar.gz"
+			manifest, archive := privateExtensionArchive(t, product, name, target, version, "", tree)
+			dir := filepath.Join(world, product+"-"+version)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			manifestPath, archivePath = filepath.Join(dir, "manifest.json"), filepath.Join(dir, name)
+			for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+				if err := os.WriteFile(path, body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return archivePath, manifestPath
+		}
+		mask := strings.NewReplacer(home, "<home>", world, "<world>")
+		database := func() string {
+			for place, root := range map[string]string{"former": formerRoot, "current": currentRoot} {
+				if body, err := os.ReadFile(filepath.Join(root, "tmt.db")); err == nil && string(body) == former {
+					return place
+				}
+			}
+			return "lost"
+		}
+		step := func(label, command string, args ...string) string {
+			res, err := w.Run(t.Context(), command, world, args...)
+			if err != nil {
+				t.Fatalf("%s %s: %v", arm, label, err)
+			}
+			_, missing := os.Lstat(currentRoot)
+			return digest.ReplaceAllString(fmt.Sprintf("%s -> %d stdout=%q stderr=%q currentRoot=%t database=%s", label, res.ExitCode,
+				mask.Replace(string(res.Stdout)), mask.Replace(string(res.Stderr)), missing == nil, database()), "<sha256>")
+		}
+		cliArchive, cliManifest := stage("cli", "1.2.3", map[string]string{"tmt": string(binary)})
+		row := step("install cli", executable, "__native-install", "--product", "cli", "--archive", cliArchive, "--manifest", cliManifest,
+			"--prefix", prefix, "--channel", "stable", "--json")
+		managed := filepath.Join(prefix, "bin", "tmt")
+		if _, err := os.Stat(managed); err != nil {
+			t.Fatalf("%s: no managed release to run from: %v\n%s", arm, err, row)
+		}
+		opsArchive, opsManifest := stage("ops", "1.2.3-alpha.4", map[string]string{"skills/ops-test/SKILL.md": "private bundled skill\n"})
+		row += " | " + step("extension install --skills", managed, "extension", "install", "ops", "--prefix", extensions,
+			"--archive", opsArchive, "--manifest", opsManifest, "--yes", "--skills")
+		var paths []string
+		if err := filepath.WalkDir(home, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || path == home {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			paths = append(paths, digest.ReplaceAllString(fmt.Sprintf("%s %v", strings.TrimPrefix(path, home+string(filepath.Separator)), info.Mode()), "<sha256>"))
+			if path == prefix || path == extensions {
+				return filepath.SkipDir
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		row += fmt.Sprintf(" | paths=%q", paths)
+		t.Logf("DEFAULT_ROOT_MANAGED_INSTALL arm=%s %s", arm, row)
+		if database() == "lost" {
+			t.Errorf("%s: the former database's bytes are at neither root", arm)
+		}
+		return row
+	}
+	goExecutable := filepath.Join(t.TempDir(), "tmt")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	goRow := run(t, "go", goExecutable)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	nativeRow := run(t, "native", native)
+	if after := realGuidanceSnapshot(realHome); after != before {
+		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
+	}
+	if goRow != nativeRow {
+		t.Errorf("the managed install before the root cutover differs\n    go: %s\nnative: %s", goRow, nativeRow)
+	}
+}
+
 // TestDefaultRootIsolatedFlavorIgnoresLegacyRoots proves the isolated tmt-go
 // flavor is unchanged by the native cutover: with every former native
 // default present, an ordinary command succeeds in its own default root and

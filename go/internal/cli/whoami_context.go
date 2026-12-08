@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -310,9 +309,7 @@ func shortenCallerContext(doc callerContextDocument) (callerContextDocument, boo
 // The encoder measures the same UTF-8 bytes that the shared JSON publisher writes.
 func callerContextJSON(value any) string {
 	var text bytes.Buffer
-	encoder := json.NewEncoder(&text)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(value)
+	_ = output.EncodeJSON(&text, value, "")
 	return text.String()
 }
 
