@@ -2920,6 +2920,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     on. Go's two callers read the snapshot form and turn its error into
     unknown: the API remove refuses with AGENT_RUNNING (the host could
     not be observed) and guarded add is unverified.
+  - [ ] An installed external driver whose capabilities declare no
+    capture op: Go's check never starts the driver and answers "Failed
+    to capture pane fixture_1 on host fixture: Host driver fixture is not
+    installed.", a wrong sentence; native starts it and reports the
+    driver's own failure, "Failed to capture pane fixture_1 on host
+    fixture: Driver fixture: External command failed: Exit { code:
+    Some(93), signal: None }" (run 47989332150, both arms). To port
+    with a both-arm row on a fixture without the op, after native's
+    capture path and `captureExternalCheck` are read.
   - [ ] Go stops one step earlier than native could: an external check
     of an Active pane with no sampled start reaches the idle flush as
     in native (check_command.rs :53-66), but Go's flush proves idleness

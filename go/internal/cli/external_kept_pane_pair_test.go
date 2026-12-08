@@ -35,6 +35,11 @@ import (
 // what the command answered with what it left in the store. The control is
 // the snapshot that really has no pane, where the detach must happen.
 //
+// The fixture answers a capture, so a check of such a pane is compared end
+// to end. A driver that declares no capture op is another difference (Go
+// refuses before it starts the driver, native starts it): an open PORTING
+// line with both sentences, and its own pair when it is ported.
+//
 // The world has no tmux: a fixture driver script, a sleeper as the host's
 // server, and a pane pid that no process holds.
 func TestExternalPaneWithNoSampledStartIsNotLostMatchesNative(t *testing.T) {
@@ -82,13 +87,14 @@ func TestExternalPaneWithNoSampledStartIsNotLostMatchesNative(t *testing.T) {
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
 request=$(cat)
 case "$3" in
-capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","clear"],"paneId":{"prefix":"fixture_"},"target":"fx{n}"}}' ;;
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","clear","capture"],"paneId":{"prefix":"fixture_"},"target":"fx{n}"}}' ;;
 server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
 resolve-target) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
 snapshot)
   if [ -f "$FIXTURE_GONE" ]; then printf '%%s\n' '{"ok":{"panes":[]}}'
   else printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}'; fi ;;
 clear) printf 'clear\n' >> "$FIXTURE_TRACE"; printf '%%s\n' '{"ok":{"cleared":true}}' ;;
+capture) printf '%%s\n' '{"ok":{"text":"kept pane screen"}}' ;;
 *) exit 93 ;;
 esac
 `, socket, server.PID, paneID, gone, marker)
@@ -244,7 +250,7 @@ esac
 	}
 	const kept = "live identity rows=1 bindings=1 pane start=" + "ps-v1:Mon Jan 1 00:00:00 2001"
 	got := results["go"]
-	if strings.Count(got, "  stored: "+kept+"\n") != 8 || !strings.Contains(got, " marker clears asked of the driver=1\n") ||
+	if strings.Count(got, "  stored: "+kept+"\n") != 8 || strings.Count(got, `"output":"kept pane screen`) != 2 || !strings.Contains(got, " marker clears asked of the driver=1\n") ||
 		!strings.Contains(got, "control, the pane is gone, saved: status=3 ") ||
 		!strings.Contains(got, "saved: status=3 {\"error\":{\"code\":\"NAME_NOT_FOUND\"") ||
 		!strings.Contains(got, "  stored: live identity rows=1 bindings=0 pane start=none\n") ||
