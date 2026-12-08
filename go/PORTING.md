@@ -7424,8 +7424,9 @@ both runtimes after receiving sync was added.
     `TestInterruptedExtensionUpgradeRowSaysNativeSentence` holds the row.
     Open proof: the two `extension upgrade` places have no pure row (an
     interrupt needs a signal mid-command); native's half is its lines.
-    Open line: `upgrade_all/protocol.rs` plan validation against
-    `decodeExtensionUpgradePlan` is not compared.
+    `upgrade_all/protocol.rs` plan validation is equal to
+    `decodeExtensionUpgradePlan` member by member (read whole); open:
+    `parse_results` against the parent's reading of the worker's report.
   - `extension install <name> --to ""` is refused where native refuses it:
     after the question, in the selection, "Select a valid exact version or
     unpin, not both." as EXTENSION_INSTALL_FAILED with the Inspect suffix
@@ -7438,9 +7439,13 @@ both runtimes after receiving sync was added.
     the same parse before any fetch, and a version of another channel
     ("The selected version does not belong to the selected channel.",
     :521-525) before any fetch too, where Go asked the channel only on the
-    fetched evidence. Order not settled: Go looks at the slot before the
-    parse; where native's fresh install refuses an occupied slot was not
-    found. Unit
+    fetched evidence. Order settled, equal (`online.rs` read whole): native
+    looks at the slot in the caller before `online.rs`
+    (`extension_install_command.rs` installed() :225-246: any entry at
+    the command is the installed branch, an activation without a command
+    link is EXTENSION_INSTALLATION_INVALID), then parses `--to`, asks the
+    channel, takes its first checkpoint and downloads; a slot filled
+    later is activation's refusal. Unit
     `TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion` holds
     the fresh selection; the command's own row is a hosted install, unrun.
     Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
