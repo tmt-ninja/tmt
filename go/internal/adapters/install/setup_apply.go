@@ -3,7 +3,6 @@ package install
 import (
 	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,9 +13,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -427,8 +428,10 @@ func rememberSetupHook(record *usage.SetupRecord, entry usage.SetupHookConsent, 
 
 func sortSetupHooks(hooks []usage.SetupHookConsent) {
 	slices.SortFunc(hooks, func(a, b usage.SetupHookConsent) int {
-		return cmp.Or(cmp.Compare(a.Driver, b.Driver), cmp.Compare(a.Settings, b.Settings),
-			cmp.Compare(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
+		// Native's derived order of RecordedHooks (setup/record.rs :17-26):
+		// settings and launcher are paths, ordered by components.
+		return cmp.Or(cmp.Compare(a.Driver, b.Driver), core.ComparePaths(a.Settings, b.Settings),
+			core.ComparePaths(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
 	})
 }
 
@@ -503,7 +506,7 @@ func withSetupRecordLock(root home.Root, work func(*os.Root, *os.File, usage.Set
 		return err
 	}
 	if !held {
-		return errors.New("Cannot acquire publication lock; another installer may be running.")
+		return errors.New(publicationLockHeld())
 	}
 
 	record, err := usage.ReadSetupRecordIn(dir)
@@ -529,14 +532,11 @@ func writeSetupRecord(state *os.Root, dir *os.File, record usage.SetupRecord) er
 		return invalid()
 	}
 	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(struct {
+	if err := output.EncodeJSON(&out, struct {
 		Version   int                        `json:"version"`
 		Hooks     []usage.SetupHookConsent   `json:"hooks"`
 		PerLaunch []usage.SetupLaunchConsent `json:"perLaunch,omitempty"`
-	}{1, record.Hooks, record.PerLaunch}); err != nil {
+	}{1, record.Hooks, record.PerLaunch}, "  "); err != nil {
 		return err
 	}
 	raw := bytes.TrimSuffix(out.Bytes(), []byte("\n"))

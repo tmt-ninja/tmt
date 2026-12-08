@@ -26,7 +26,6 @@ type exchangeFinalDocument struct {
 
 type exchangeItemDocument struct {
 	RequestID            core.RequestID        `json:"requestId"`
-	RoomID               *core.RoomID          `json:"roomId,omitempty"`
 	Urgent               bool                  `json:"urgent"`
 	DigestKind           string                `json:"digestKind"`
 	Mode                 string                `json:"mode"`
@@ -39,6 +38,10 @@ type exchangeItemDocument struct {
 	Acknowledged         bool                  `json:"acknowledged"`
 	Settled              bool                  `json:"settled"`
 	RetentionExpiresAtMs uint64                `json:"retentionExpiresAtMs"`
+	// Native exchange_document appends the room after its literal, and then
+	// parentRequestId for a thread reply, which Go does not carry yet (its
+	// place is right after RoomID).
+	RoomID *core.RoomID `json:"roomId,omitempty"`
 }
 
 func exchangeItemJSON(item core.XItem, detailed bool) exchangeItemDocument {

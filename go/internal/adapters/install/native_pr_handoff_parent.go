@@ -6,7 +6,6 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -116,7 +115,7 @@ func activateNativePRHandoffParent(ctx context.Context, runner ports.Process, en
 	if version != request.Version || digest != request.ArchiveSHA256 || nativePRDigest(payload.manifest) != request.ManifestSHA256 {
 		return result, errors.New("Candidate does not match the verified release metadata.")
 	}
-	files, _, err := release.DecodeOfflineNativeCLIArchive(name, digest, payload.manifest, payload.archive)
+	files, executable, err := release.DecodeOfflineNativeCLIArchive(name, digest, payload.manifest, payload.archive)
 	if err != nil {
 		return result, err
 	}
@@ -143,11 +142,7 @@ func activateNativePRHandoffParent(ctx context.Context, runner ports.Process, en
 	if err != nil {
 		return result, err
 	}
-	defer func() {
-		if cleanup := os.RemoveAll(stage); cleanup != nil {
-			err = errors.Join(err, fmt.Errorf("owned installer staging cleanup failed: %w", cleanup))
-		}
-	}()
+	defer func() { err = nativeStagingCleanup(err, os.RemoveAll(stage)) }()
 	dir, err := filepath.EvalSymlinks(stage)
 	if err != nil {
 		return result, err
@@ -158,7 +153,7 @@ func activateNativePRHandoffParent(ctx context.Context, runner ports.Process, en
 	if err != nil {
 		return result, err
 	}
-	if err := stageNativeHandoff(dir, files, payload.archive, payload.manifest, *request); err != nil {
+	if err := stageNativeHandoff(dir, files, executable, payload.archive, payload.manifest, *request); err != nil {
 		return result, err
 	}
 	return runNativeHandoffProcess(ctx, runner, nativeHandoffEnv(env), dir, current, next,

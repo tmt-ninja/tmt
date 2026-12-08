@@ -1,9 +1,8 @@
 package storage
 
 import (
-	"encoding/json"
-
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -291,6 +290,6 @@ func piStartDocument(event ports.PiHookObservation, previous *decodedDriverState
 	if document.Model == nil && document.Activity == nil && document.NoStartupIdle == nil {
 		return nil, nil
 	}
-	text, err := json.Marshal(document)
+	text, err := output.Marshal(document)
 	return &core.ResumeDriverState{Version: version, JSON: string(text)}, err
 }

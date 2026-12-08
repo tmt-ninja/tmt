@@ -4,7 +4,6 @@ package pty
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
@@ -157,7 +157,7 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 		expected != nil && *expected == "" {
 		return false, ErrTerminalUnverified
 	}
-	marker, err := json.Marshal(driverprotocol.Marker{
+	marker, err := output.Marshal(driverprotocol.Marker{
 		Name: string(identity.Name), CanonicalName: identity.CanonicalName, IdentityID: string(identity.ID),
 		BindingID: string(binding.ID), ServerID: binding.Server.ID, PanePID: binding.PanePID,
 	})

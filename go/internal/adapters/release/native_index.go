@@ -3,7 +3,6 @@ package release
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const nativePointerLimit = 16 << 10
@@ -419,7 +420,7 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	if err := checkNativeManifest(body, target, record.Version, archive); err != nil {
 		return NativeUpgradeMetadata{}, err
 	}
-	fingerprint, err := json.Marshal([]any{record.ReleaseID, record.Manifest.SHA256, archive.SHA256})
+	fingerprint, err := output.Marshal([]any{record.ReleaseID, record.Manifest.SHA256, archive.SHA256})
 	if err != nil {
 		return NativeUpgradeMetadata{}, err
 	}

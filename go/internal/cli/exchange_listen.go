@@ -160,7 +160,6 @@ func listenParticipant(id *core.IdentityID, identities map[core.IdentityID]*core
 
 type listenItem struct {
 	RequestID            core.RequestID     `json:"requestId"`
-	RoomID               *core.RoomID       `json:"roomId,omitempty"`
 	Revision             uint64             `json:"revision"`
 	Kind                 core.XKind         `json:"kind"`
 	Direction            string             `json:"direction"`
@@ -175,6 +174,8 @@ type listenItem struct {
 	RetentionExpiresAtMs uint64             `json:"retentionExpiresAtMs"`
 	InspectCommand       string             `json:"inspectCommand"`
 	AckCommand           string             `json:"ackCommand"`
+	// Native listen.rs item_document appends the room after its literal.
+	RoomID *core.RoomID `json:"roomId,omitempty"`
 }
 
 type listenReport struct {

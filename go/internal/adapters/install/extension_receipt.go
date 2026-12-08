@@ -414,7 +414,7 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 	receipt.installation.target = extensionReceiptText(receipt.fields["target"])
 	receipt.installation.fileDigests = digests
 	receipt.installation.fingerprint = sha256.Sum256(body)
-	if err := verifyExtensionInventory(active, "", tree, digests, binary); err != nil {
+	if err := verifyExtensionInventory(active, filepath.Join(prefix, "lib", binary, "releases", id), "", tree, digests, binary); err != nil {
 		return receipt.installation, extensionDamage(err, receipt.installation.publishedSource == nil)
 	}
 	var declaration extensionDeclaration
@@ -543,10 +543,8 @@ func decodeExtensionSource(raw jsontext.Value) (*nativeInstallSource, bool) {
 		return nil, true
 	}
 	// Native PR receipts admit only the CLI product.
-	var source nativeInstallSource
-	if err := json.Unmarshal(raw, &source, json.RejectUnknownMembers(true)); err != nil || source.Kind != "github-release" ||
-		(source.Repository != "tmt-ninja/tmt" && source.Repository != "pj-tmt/tmt" && source.Repository != "wkh237/tmt") ||
-		source.ReleaseID == 0 || !nativeInstallDigest(source.ManifestSHA256) {
+	source, valid := decodeNativeReleaseSource(raw)
+	if !valid {
 		return nil, false
 	}
 	return &source, true
@@ -674,7 +672,9 @@ func validHostedReceiptPath(path string) bool {
 	return true
 }
 
-func verifyExtensionInventory(directory *os.File, relative string, tree map[string]map[string]bool, hashes map[string]string, binary string) error {
+// verifyExtensionInventory checks one directory of the release, held open as
+// directory and found at where.
+func verifyExtensionInventory(directory *os.File, where, relative string, tree map[string]map[string]bool, hashes map[string]string, binary string) error {
 	expected := tree[relative]
 	found, err := directory.Readdirnames(len(expected) + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -692,7 +692,7 @@ func verifyExtensionInventory(directory *os.File, relative string, tree map[stri
 		}
 		path := filepath.Join(relative, name)
 		if tree[path] != nil {
-			if err := verifyExtensionDirectory(directory, name, path, tree, hashes, binary); err != nil {
+			if err := verifyExtensionDirectory(directory, where, name, path, tree, hashes, binary); err != nil {
 				return err
 			}
 			continue
@@ -714,13 +714,23 @@ func verifyExtensionInventory(directory *os.File, relative string, tree map[stri
 	return nil
 }
 
-func verifyExtensionDirectory(parent *os.File, name, path string, tree map[string]map[string]bool, hashes map[string]string, binary string) error {
+func verifyExtensionDirectory(parent *os.File, where, name, path string, tree map[string]map[string]bool, hashes map[string]string, binary string) error {
+	// Native receipt.rs looks at a recorded directory without following it
+	// (:506-510, :518-521 for a tree's root; verify_tree :47-63 below it):
+	// anything there that is not a real directory, a link included, is a
+	// changed inventory, not a failure of the read.
+	if info, err := os.Lstat(filepath.Join(where, name)); err == nil && !info.IsDir() {
+		return errExtensionInventoryChanged
+	}
 	directory, err := sys.OpenEntryNoFollow(parent, name, os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
 	defer directory.Close()
-	return verifyExtensionInventory(directory, path, tree, hashes, binary)
+	if info, err := directory.Stat(); err != nil || !info.IsDir() {
+		return errExtensionInventoryChanged
+	}
+	return verifyExtensionInventory(directory, filepath.Join(where, name), path, tree, hashes, binary)
 }
 
 func extensionDamage(err error, requiresArchive bool) error {

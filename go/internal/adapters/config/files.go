@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -155,10 +156,7 @@ func editBytes(path string, scope Scope, content []byte, edit func(*Document) er
 		return nil, err
 	}
 	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(doc); err != nil {
+	if err := output.EncodeJSON(&encoded, doc, "  "); err != nil {
 		return nil, err
 	}
 	if _, err := parse(path, scope, encoded.Bytes()); err != nil {

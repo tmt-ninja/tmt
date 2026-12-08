@@ -32,7 +32,7 @@ func RefreshGuidance(root home.Root, executable string, managed bool) (GuidanceR
 	report := GuidanceRefresh{Refreshed: []RefreshedGuidance{}, Skipped: []string{}, Conflicts: []string{}}
 	refresh := func() error {
 		if err := refreshGuidance(root, &report); err != nil {
-			return fmt.Errorf("Skill refresh failed: %w", err)
+			return fmt.Errorf("Skill refresh failed: %w", skillCause(err))
 		}
 		return nil
 	}
@@ -194,7 +194,7 @@ func republishRecordedGuidanceTarget(root home.Root, target string, names []stri
 	defer dir.Close()
 	changed, err := publishGuide(dir, name, filepath.Join(*generation, name), replaceGuideDirectory)
 	if err != nil {
-		return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+		return fmt.Errorf("Could not publish skill at %s: %w", target, skillCause(err))
 	}
 	report.Refreshed = append(report.Refreshed, RefreshedGuidance{Target: target, Changed: changed})
 	return nil
@@ -236,7 +236,7 @@ func refreshRecordedGuidanceTarget(root home.Root, target string, names []string
 	}
 	changed, err := refreshGuidanceLink(dir, parent, name, link, filepath.Join(*generation, name), info)
 	if err != nil {
-		return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+		return fmt.Errorf("Could not publish skill at %s: %w", target, skillCause(err))
 	}
 	report.Refreshed = append(report.Refreshed, RefreshedGuidance{Target: target, Changed: changed})
 	return nil

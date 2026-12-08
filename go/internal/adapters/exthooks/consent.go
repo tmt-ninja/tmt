@@ -144,13 +144,8 @@ func verifiedFingerprint(path string) (sys.FileFingerprint, error) {
 	if !filepath.IsAbs(path) {
 		return sys.FileFingerprint{}, &Fault{Code: "EXTENSION_UNSAFE", Message: "The extension executable path must be absolute."}
 	}
-	parent, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		return sys.FileFingerprint{}, err
-	}
-	if !parent.IsDir() || parent.Mode().Perm()&022 != 0 {
-		return sys.FileFingerprint{}, &Fault{Code: "EXTENSION_UNSAFE", Message: fmt.Sprintf("%s must not be writable by others.", filepath.Dir(path))}
-	}
+	// Native executable_trust.rs verify_ownership (:45-66): the file first,
+	// its directory last, so a file that is wrong in itself says so.
 	info, err := sys.FingerprintPath(path)
 	if err != nil {
 		return sys.FileFingerprint{}, err
@@ -160,6 +155,13 @@ func verifiedFingerprint(path string) (sys.FileFingerprint, error) {
 	}
 	if info.UID != uint32(os.Getuid()) || info.Mode&022 != 0 {
 		return sys.FileFingerprint{}, &Fault{Code: "EXTENSION_UNSAFE", Message: fmt.Sprintf("%s must be owned by you and not writable by others.", path)}
+	}
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return sys.FileFingerprint{}, err
+	}
+	if !parent.IsDir() || parent.Mode().Perm()&022 != 0 {
+		return sys.FileFingerprint{}, &Fault{Code: "EXTENSION_UNSAFE", Message: fmt.Sprintf("%s must not be writable by others.", filepath.Dir(path))}
 	}
 	return info, nil
 }

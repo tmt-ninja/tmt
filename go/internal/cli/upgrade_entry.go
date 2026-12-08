@@ -201,8 +201,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		if !activation.Changed {
 			return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 		}
-		failed := failedUpgrade(err)
-		report.failure, report.exitStatus = failed.failure, failed.exitStatus
+		report.failActivated(err)
 		report.readGuidance(ctx, current.Prefix())
 		return report.publish(stdout, stderr, invocation.json)
 	}
@@ -286,6 +285,14 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 		}
 		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message}
 		r.exitStatus = 130
+		if r.skills == nil {
+			// Native leaves here through publish() (native_upgrade_command.rs
+			// :183-196), whose Notices::default() (:487-510) holds no prior
+			// versions: the failed Core row shows only its version. An
+			// interrupt during the refresh goes through finish() and keeps
+			// them.
+			r.before = nil
+		}
 		return
 	}
 	if r.changed {
@@ -295,6 +302,16 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports
 	}
 	// Close progress before the advisory workers.
 	r.observePostUpgrade(ctx, runner, running, active, env)
+}
+
+// failActivated is native's exit for an activation error that carries an
+// activated report (native_upgrade_command.rs :154-166): publish() with
+// Notices::default() (:487-510), so the account has no prior versions and the
+// failed Core row shows only its version.
+func (r *upgradeReport) failActivated(err error) {
+	failed := failedUpgrade(err)
+	r.failure, r.exitStatus = failed.failure, failed.exitStatus
+	r.before = nil
 }
 
 func upgradeIntent(inv invocation) (release.NativeChannel, string, bool, *output.Failure) {

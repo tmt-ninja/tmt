@@ -238,6 +238,7 @@ func claudeUsageMessage(line []byte) (*usage.Message, bool) {
 	if !ok || output == nil {
 		return nil, false
 	}
+	long := claudeOneHourWrites(assistant.Usage, cache)
 	counts.Output = *output
 	var rawID string
 	_ = json.Unmarshal(assistant.ID, &rawID)
@@ -261,7 +262,23 @@ func claudeUsageMessage(line []byte) (*usage.Message, bool) {
 	if json.Unmarshal(assistant.Model, &modelID) == nil && usage.ValidModel(modelID) {
 		model = &modelID
 	}
-	return &usage.Message{ID: id, Request: request, Counts: counts, CacheWrite: cache, Model: model}, true
+	return &usage.Message{ID: id, Request: request, Counts: counts, CacheWrite: cache, CacheWrite1h: long, Model: model}, true
+}
+
+// claudeOneHourWrites is native's read of the TTL split
+// (runtime/consumption.rs:428-435): optional evidence. A missing, malformed
+// or oversized cache_creation.ephemeral_1h_input_tokens, or one without a
+// known write count, counts no one-hour writes.
+func claudeOneHourWrites(data json.RawMessage, write *uint64) core.OneHourTokens {
+	var fields struct {
+		Split struct {
+			Long *uint64 `json:"ephemeral_1h_input_tokens"`
+		} `json:"cache_creation"`
+	}
+	if write == nil || json.Unmarshal(data, &fields) != nil || fields.Split.Long == nil || *fields.Split.Long > *write {
+		return 0
+	}
+	return core.OneHourTokens(*fields.Split.Long)
 }
 
 func claudeUsageCounts(data json.RawMessage) (core.UsageCounts, *uint64, *uint64, bool) {

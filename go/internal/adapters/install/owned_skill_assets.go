@@ -56,7 +56,11 @@ func materializeOwnedSkill(state *os.Root, owner, digest string, skill OwnedSkil
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(version), ".stage-"+rand.Text())
-	if err := state.Mkdir(stage, 0700); err != nil {
+	// The stage becomes the skill's directory: 0755 less the umask, which is
+	// native's result under the usual umask (skill_installation/owned.rs :431-445 asks for the
+	// process default with fs::create_dir; under a umask that leaves group or
+	// other write, Go stays the stricter one).
+	if err := state.Mkdir(stage, 0755); err != nil {
 		return err
 	}
 	defer state.RemoveAll(stage)
@@ -139,7 +143,29 @@ func ownedTargetHolder(assets, target string, owners map[string]skills.OwnerReco
 }
 
 func verifyOwnedSkillSource(assets, source string, owners map[string]skills.OwnerRecord) string {
-	path, err := filepath.Rel(assets, source)
+	// Native owned_source (owned.rs :226-262) compares resolved paths: the
+	// directory above the owner's with the store's owners directory, and the
+	// source with its canonical coordinate. A link written through an alias
+	// of the store keeps its owner; a path that only resolves into the store
+	// from elsewhere proves nothing.
+	version := filepath.Dir(source)
+	owner := filepath.Dir(version)
+	above, err := resolveExistingAncestors(filepath.Dir(owner))
+	if err != nil {
+		return ""
+	}
+	store, err := resolveExistingAncestors(filepath.Join(assets, "owners"))
+	if err != nil || above != store {
+		return ""
+	}
+	if assets, err = resolveExistingAncestors(assets); err != nil {
+		return ""
+	}
+	canonical := filepath.Join(assets, "owners", filepath.Base(owner), filepath.Base(version), filepath.Base(source))
+	if resolved, err := resolveExistingAncestors(source); err != nil || resolved != canonical {
+		return ""
+	}
+	path, err := filepath.Rel(assets, canonical)
 	if err != nil {
 		return ""
 	}

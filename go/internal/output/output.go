@@ -4,7 +4,6 @@
 package output
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -195,9 +194,7 @@ func escape(value string) string {
 func Publish(stdout, stderr io.Writer, report Report, asJSON bool) int {
 	var err error
 	if asJSON {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(report.JSON())
+		err = EncodeJSON(stdout, report.JSON(), "")
 	} else if report.HumanStream() == Stderr {
 		err = report.Human(stderr)
 	} else {

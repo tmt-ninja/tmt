@@ -226,8 +226,22 @@ func (r guardedAddSuccess) HumanDiagnostic(w io.Writer) error {
 	return clistyle.WriteWarning(w, clistyle.DiagnosticTerminal(file, nil), r.diagnostic, r.hint)
 }
 
+// agentNameDocument is the agentName member of a bind's document, in
+// native agent_name_json's order (binding_command/presentation.rs :923-942).
+// Native always writes name and message for a refusal; they are never empty
+// there (the name asked and the host's error text), so omitempty drops none.
+type agentNameDocument struct {
+	Status  string `json:"status"`
+	Name    string `json:"name,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+func agentNameMember(status, name, message string) *agentNameDocument {
+	return &agentNameDocument{Status: status, Name: name, Message: message}
+}
+
 type guardedAgentNaming struct {
-	agentName  map[string]string
+	agentName  *agentNameDocument
 	warnings   []map[string]string
 	diagnostic string
 	hint       string
@@ -238,9 +252,9 @@ func guardedNameExternalAgent(ctx context.Context, endpoint *host.ExternalAdopti
 	name := string(identity.Name)
 	if err == nil {
 		if set {
-			return guardedAgentNaming{agentName: map[string]string{"status": "set", "name": name}}, nil
+			return guardedAgentNaming{agentName: agentNameMember("set", name, "")}, nil
 		}
-		return guardedAgentNaming{agentName: map[string]string{"status": "not_linked"}}, nil
+		return guardedAgentNaming{agentName: agentNameMember("not_linked", "", "")}, nil
 	}
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return guardedAgentNaming{}, bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
@@ -254,7 +268,7 @@ func guardedNameExternalAgent(ctx context.Context, endpoint *host.ExternalAdopti
 		switch refusal.Code {
 		case driverprotocol.ErrorRefused:
 			what := fmt.Sprintf("The agent name %s was not set: %s. The binding stays.", word, message)
-			return guardedAgentNaming{agentName: map[string]string{"status": "refused", "name": name, "message": message},
+			return guardedAgentNaming{agentName: agentNameMember("refused", name, message),
 				diagnostic: what, hint: "Choose a name the host takes: " + flavor.Binary + " mv " + word + " <name>"}, nil
 		case driverprotocol.ErrorNoAgent, driverprotocol.ErrorNotReady:
 			code = "AGENT_NAME_NO_AGENT"

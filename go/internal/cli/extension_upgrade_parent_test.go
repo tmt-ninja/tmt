@@ -101,6 +101,7 @@ func TestReadExtensionUpgradeChildPlanUsesPrivateExecutable(t *testing.T) {
 			{"malformed stdout", ports.Bounded{Stdout: []byte("{\"products\":[],\"pending\":[],\"extra\":0}"), Stderr: success.Stderr}, nil},
 			{"ordinary failure", ports.Bounded{ExitCode: 1, Stdout: approved, Stderr: success.Stderr}, nil},
 			{"signal", ports.Bounded{ExitCode: -1, Stdout: approved}, nil},
+			{"unexpected status", ports.Bounded{ExitCode: 3, Stdout: approved}, nil},
 			{"truncated exit 2", ports.Bounded{ExitCode: 2, Truncated: true}, nil},
 			{"over-bound exit 2", ports.Bounded{ExitCode: 2, Stdout: make([]byte, (64<<10)+1)}, nil},
 			{"timeout with valid report", success, context.DeadlineExceeded},
@@ -112,8 +113,18 @@ func TestReadExtensionUpgradeChildPlanUsesPrivateExecutable(t *testing.T) {
 					calls++
 					return tc.out, tc.err
 				})
-				if _, err := readExtensionUpgradeChildPlan(t.Context(), runner, active, env, approved); err == nil || calls != 1 {
+				_, err := readExtensionUpgradeChildPlan(t.Context(), runner, active, env, approved)
+				if err == nil || calls != 1 {
 					t.Fatalf("untrusted result fell back: %v, calls %d", err, calls)
+				}
+				// Native shows its runner error inside EXTENSION_UPGRADE_FAILED
+				// (extensions.rs completed, process.rs :122-131).
+				if want := map[string]string{
+					"unexpected status":         "External command failed: Exit { code: Some(3), signal: None }",
+					"timeout with valid report": "External command failed: Timeout",
+					"unconfirmed cleanup":       "External command failed: Io (cleanup failed)",
+				}[tc.name]; want != "" && err.Error() != want {
+					t.Fatalf("worker failure = %q, want %q", err, want)
 				}
 			})
 		}

@@ -228,32 +228,41 @@ func archiveAlphanumeric(b byte) bool {
 }
 
 func localNativeArchiveMetadata(body []byte, packageName, name, target string) (string, string, jsontext.Value, error) {
-	var manifest struct {
-		Artifacts map[string]jsontext.Value `json:"artifacts"`
-		Releases  jsontext.Value            `json:"releases"`
-	}
-	// Cargo-dist manifests use ordinary JSON object semantics in native.
+	// Cargo-dist manifests use ordinary JSON object semantics in native, and
+	// native reads them as a serde_json Value (artifact.rs metadata :189-225):
+	// a member that is missing or not of the expected kind is null, so it is
+	// the check on that member that refuses, with its own sentence.
 	allowDuplicates := jsontext.AllowDuplicateNames(true)
+	member := func(value jsontext.Value, key string) jsontext.Value {
+		var object map[string]jsontext.Value
+		if value.Kind() != '{' || json.Unmarshal(value, &object, allowDuplicates) != nil {
+			return nil
+		}
+		return object[key]
+	}
+	var manifest jsontext.Value
 	if err := json.Unmarshal(body, &manifest, allowDuplicates); err != nil {
+		// Go only: native passes serde_json's own error on (PORTING).
 		return "", "", nil, errors.New("Invalid native release manifest.")
 	}
-	var entry struct {
-		Kind          string                    `json:"kind"`
-		Name          string                    `json:"name"`
-		TargetTriples []string                  `json:"target_triples"`
-		Checksums     map[string]jsontext.Value `json:"checksums"`
-		Assets        jsontext.Value            `json:"assets"`
+	entry := member(member(manifest, "artifacts"), name)
+	var triples []jsontext.Value
+	if raw := member(entry, "target_triples"); raw.Kind() == '[' {
+		_ = json.Unmarshal(raw, &triples, allowDuplicates)
 	}
-	if err := json.Unmarshal(manifest.Artifacts[name], &entry, allowDuplicates); err != nil ||
-		entry.Kind != "executable-zip" || entry.Name != name || !slices.Equal(entry.TargetTriples, []string{target}) {
+	text := func(value jsontext.Value, want string) bool {
+		return value.Kind() == '"' && extensionReceiptText(value) == want
+	}
+	if !text(member(entry, "kind"), "executable-zip") || !text(member(entry, "name"), name) ||
+		len(triples) != 1 || !text(triples[0], target) {
 		return "", "", nil, errors.New("Native archive metadata or target does not match.")
 	}
-	digest := extensionReceiptText(entry.Checksums["sha256"])
+	digest := extensionReceiptText(member(member(entry, "checksums"), "sha256"))
 	if !nativeInstallDigest(digest) {
 		return "", "", nil, errors.New("Native archive requires a SHA-256 checksum.")
 	}
 	var releases []jsontext.Value
-	if manifest.Releases.Kind() != '[' || json.Unmarshal(manifest.Releases, &releases, allowDuplicates) != nil {
+	if raw := member(manifest, "releases"); raw.Kind() != '[' || json.Unmarshal(raw, &releases, allowDuplicates) != nil {
 		return "", "", nil, errors.New("Native manifest releases are missing.")
 	}
 	matches := 0
@@ -280,7 +289,7 @@ func localNativeArchiveMetadata(body []byte, packageName, name, target string) (
 	if _, valid := parseExtensionVersion(versionText); !valid {
 		return "", "", nil, errors.New("Native release version is invalid.")
 	}
-	return versionText, digest, entry.Assets, nil
+	return versionText, digest, member(entry, "assets"), nil
 }
 
 func localExtensionArchiveInventory(raw jsontext.Value, product, binary string) (extensionArchiveInventory, error) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type GuidedCoreSkill struct {
@@ -177,7 +178,7 @@ func publishGuidedCoreSkills(root home.Root, planned []GuidedCoreSkill) (linked 
 			}
 			changed, err := publishGuidedSkillLink(actual, filepath.Join(generation, target.name), replaceGuideDirectory)
 			if err != nil {
-				return fmt.Errorf("Could not publish skill at %s: %w", target.path, err)
+				return fmt.Errorf("Could not publish skill at %s: %w", target.path, skillCause(err))
 			}
 			if changed {
 				linked++
@@ -203,7 +204,9 @@ func publishGuidedOwnedSkills(root home.Root, planned []GuidedOwnedSkill) (linke
 		}
 		for _, skill := range planned {
 			if !skills.ValidOwnedName(skill.Name) || !filepath.IsAbs(skill.Path) || filepath.Base(skill.Path) != skill.Name {
-				return errors.New("Invalid planned extension skill target.")
+				// link_recorded's own sentence for a target that is not
+				// the skill's name (owned.rs :977-979).
+				return errors.New("Invalid skill owner registry; preserve it for inspection.")
 			}
 			owner, ok := owners[skill.Name]
 			if !ok {
@@ -219,7 +222,13 @@ func publishGuidedOwnedSkills(root home.Root, planned []GuidedOwnedSkill) (linke
 				return err
 			}
 			if !current {
-				return fmt.Errorf("The recorded source for skill %s could not be verified: %s", skill.Name, source)
+				// link_recorded (:984-987): a source that does not verify
+				// is an unmanaged path; an absent one is read_tree's
+				// system error.
+				if _, err := os.Lstat(source); err != nil {
+					return errors.New(sys.IOErrorText(err))
+				}
+				return fmt.Errorf("Refusing unmanaged skill path: %s.", source)
 			}
 			exists, err := skillPathExists(target)
 			if err != nil {
@@ -233,7 +242,7 @@ func publishGuidedOwnedSkills(root home.Root, planned []GuidedOwnedSkill) (linke
 				continue
 			}
 			if err != nil {
-				return fmt.Errorf("Could not publish skill at %s: %w", skill.Path, err)
+				return fmt.Errorf("Could not publish skill at %s: %w", skill.Path, skillCause(err))
 			}
 			owner.Targets = append(owner.Targets, skill.Path)
 			owners[skill.Name] = owner

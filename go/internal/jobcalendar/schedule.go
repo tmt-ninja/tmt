@@ -485,9 +485,37 @@ func (s *Schedule) Document() map[string]any {
 	return nil
 }
 
-// MarshalJSON encodes the schedule as its canonical document JSON.
+// MarshalJSON encodes the schedule as its canonical document JSON, in the
+// member order native's JobScheduleDocument writes (orchestration/jobs.rs
+// :14-30, serde tag first): kind, zone, then seconds, anchorMs, from; or at,
+// on; or expression. Only the order differs from Document's map; the members
+// and values are the same, so a document written in any order still parses.
 func (s *Schedule) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Document())
+	switch s.rule.kind {
+	case ruleEvery:
+		return marshalJSON(struct {
+			Kind     string  `json:"kind"`
+			Zone     string  `json:"zone"`
+			Seconds  int64   `json:"seconds"`
+			AnchorMs int64   `json:"anchorMs"`
+			From     *string `json:"from"`
+		}{"every", s.zone, s.rule.seconds, s.rule.anchorMs, s.rule.from})
+	case ruleCalendar:
+		if s.rule.at != nil {
+			return marshalJSON(struct {
+				Kind string  `json:"kind"`
+				Zone string  `json:"zone"`
+				At   string  `json:"at"`
+				On   *string `json:"on"`
+			}{"at", s.zone, *s.rule.at, s.rule.on})
+		}
+		return marshalJSON(struct {
+			Kind       string `json:"kind"`
+			Zone       string `json:"zone"`
+			Expression string `json:"expression"`
+		}{"cron", s.zone, s.rule.pattern.expression})
+	}
+	return marshalJSON(s.Document())
 }
 
 // UnmarshalJSON decodes a schedule from its canonical document JSON.

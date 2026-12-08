@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -276,14 +277,14 @@ func (r bindingRows) codexStartDocument(event ports.CodexHookObservation) (strin
 	}
 	if validHookModel(event.Model) {
 		model = &event.Model
-		observed, err := json.Marshal(map[string]any{"model": event.Model, "observedAtMs": event.ObservedAtMs})
+		observed, err := output.Marshal(map[string]any{"model": event.Model, "observedAtMs": event.ObservedAtMs})
 		if err != nil {
 			return "", 0, err
 		}
 		document["observed"] = observed
 	}
 	if model != nil {
-		encoded, err := json.Marshal(*model)
+		encoded, err := output.Marshal(*model)
 		if err != nil {
 			return "", 0, err
 		}
@@ -311,7 +312,7 @@ func compactedLaunchDocument(document map[string]json.RawMessage, previous *deco
 	runtime core.ProcessIncarnation,
 ) (string, uint16, error) {
 	if previous.activity != nil {
-		activity, err := json.Marshal(previous.activity)
+		activity, err := output.Marshal(previous.activity)
 		if err != nil {
 			return "", 0, err
 		}
@@ -368,12 +369,12 @@ func fitDriverConsumption(document map[string]json.RawMessage, encode func(map[s
 		for _, field := range optional {
 			delete(value, field)
 		}
-		raw, err := json.Marshal(value)
+		raw, err := output.Marshal(value)
 		if err != nil {
 			return "", err
 		}
 		consumption["value"] = raw
-		raw, err = json.Marshal(consumption)
+		raw, err = output.Marshal(consumption)
 		if err != nil {
 			return "", err
 		}
