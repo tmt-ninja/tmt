@@ -7691,11 +7691,100 @@ both runtimes after receiving sync was added.
   `binding_command/presentation.rs` :150-164), unit
   `TestPartialDetectedListFollowsNativeMemberOrder`, no pair: a host scan
   would have to fail alike on both arms.
-  Unaudited: 26 structs with no native `json!` block the script could match
-  (native builds them from serde structs or appends members after the
-  literal: the binding mutation documents, `x show` detail, `x ack` all,
-  `inbox`, `extension ls`, hook wires, the handoff, uninstall data), and
-  nested order below the top level of the matched ones.
+  The 28 structs the script could not match were then read by hand
+  against native's lines (serde_json is built with `preserve_order`, so a
+  member assigned after a literal is written last). Two more differences,
+  fixed: a request's `roomId` is appended AFTER the literal in `x`, `x
+  show` (`exchange_command/presentation.rs` :71-93) and `x listen`
+  (`listen.rs` :118-137), where Go wrote it second; and an `ls` row
+  carries the pane's `agentName` after `location`
+  (`binding_command/presentation.rs` presence_document :62-80), which Go
+  dropped for an external host that reports one. Units
+  `TestRoomIDFollowsTheLiteralMembersAsNative` and
+  `TestListRowCarriesThePaneAgentNameAsNative`, red first; no pair (a room
+  or a naming external host on both arms). Equal by lines: learning,
+  runtime usage, whoami, the detected list, the four binding mutation
+  documents and the session warning, `x ack --all`, `inbox`'s top level,
+  identity create, `extension ls` with its guidance actions, the upgrade
+  skills report, guided setup's agentErrors and error, uninstall, the
+  complete extension plan and both results, the hook launch wire and
+  hook output, the schema export record. Three members native writes and
+  Go does not are the next item (store-backed).
+  Second pass, the script's false matches read by hand: three more
+  differences, fixed. A Go map is written with sorted keys, so (1) the
+  `agentName` member of a bind's document was name, status (message
+  first when refused) where native `agent_name_json`
+  (`binding_command/presentation.rs` :923-942) writes status, name,
+  message: now `agentNameDocument`, unit
+  `TestAgentNameMemberKeepsNativeOrder`;
+  `TestAddExternalHostTargetMatchesNative` accepted either order and now
+  expects native's. (2) A `discover` / `ls --detected` row's nested
+  objects (`discovery_command.rs` row_document :32): server pid, start,
+  identity; runtime driver, state, reason, recordedState; identity id,
+  name, binding; Go wrote identity first in server, state last in
+  runtime, binding first in identity: ordered structs, unit
+  `TestDiscoveryRowNestedMembersKeepNativeOrder`. (3) The tmux `workspace
+  restore` document: native assigns `report` after its literal
+  (`workspace_restore_command.rs` :572-582), the last member; Go wrote it
+  before `sessions`: unit `TestWorkspaceRestoreReportPathIsTheLastMember`.
+  Equal by lines: the upgrade report's top level, its CLI product row,
+  integration rows and warning, failure with suggestion and cause
+  (`native_upgrade_command.rs` :561-611, :694-704, :739-744); the native
+  handoff result (`handoff.rs` Response :245-249, `InstallReport`
+  `mod.rs` :128-133); the guarded add document's top level
+  (`binding_command.rs` :1151); the discovery row's top level and
+  display; the built-in restore report and its member rows
+  (`workspace_restore_command/builtin.rs` :441-456).
+  Seen in the workspace adapter, not ported (go-3's package), both
+  sides' lines: native's tmux restore document always carries `revival`
+  unless `--layout-only` and it is empty (:583-585), Go's
+  `LayoutRestoreResult.Revival` is `omitempty` (`adapters/workspace/
+  restore.go` :27), so a full restore that revives nothing has no
+  `revival` in Go and `[]` in native; and the report FILE is written
+  before `report` is assigned on native (:580-582), so the file has no
+  `report` member, where Go marshals the struct with `"report":null`.
+  Every map literal in cli production (29) was then traced to its
+  writer: the extension install, upgrade and complete-plan maps pass
+  through `orderedDocument` before they are written; the ones written
+  directly (preamble: agent, preamble, status; role: identity, role with
+  content, updatedAt; status: identityId, status or removed; the socket
+  hint: error, socketStores; bind warnings and the skills warning: code,
+  message; the partial list's error) have native's order because it
+  happens to be the sorted one. One more for go-3: the FAILED restore
+  report file is a map (`workspace_restore.go` :196), written error,
+  status, version where native writes version, status, error
+  (`workspace_restore_command.rs` :561-562).
+  Nested order: every nested object in a cli document is itself one of
+  the 133 structs, so the question was the script's match; 54 of its 94
+  verdicts matched a literal with the same key set and 45 only partly.
+  The 45 were read by hand against the right native builder and are
+  equal: whoami context, reply and result, answer, `x` withdraw, ack
+  and list, check, stop, host ls, the resume document, identity show,
+  guided setup's document with integrations, plan actions and error,
+  setup's per-launch document, workspace ls, save and rm, the extension
+  progress event, the extension upgrade plan and apply rows with their
+  error, the skills refresh failure, the activity document. Left to the
+  next line (their native side is `tmt-adapters` `api/`, which the cli
+  passes on or decodes): the terminal row, the room document, the
+  identity action result; and `core.ConsumptionReading` inside the
+  resume document, whose order is the store's (go-1).
+- [ ] Three `--json` members native writes and Go does not, store-backed
+  (go-1; found by go-4's member-order audit, both sides' lines):
+  (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
+  native `exchange_command/presentation.rs` :91-93 appends it after
+  `roomId` from `exchange.thread_root_request_id`; Go's
+  `cli/exchange.go` `exchangeItemDocument` has no such member and
+  `core.XItem` no thread root. (2) `thread` in `x show`:
+  native :131-134 writes `{"line": thread_reply_line(root)}` between
+  `prompt` and `reply` when `detail.thread_root` is set; Go's
+  `exchangeDetailDocument` is the item, `prompt`, `reply` and
+  `core.XDetail` (`core/attention.go` :102-107) carries no root.
+  (3) `roomId` on an `inbox` row: native `answer_command.rs` :236-249
+  appends it after `preview` when `item.room_id` is set; Go's
+  `cli/incoming.go` `inboxItemDocument` ends at `preview` and
+  `core.InboxItem` (`core/attention.go` :19-26) carries no room. Each
+  needs the store's field first; the cli member then goes where native
+  appends it (last in the item; `thread` after `prompt`).
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
   One text differs: native `native_install/hosted_tree.rs` :22 refuses a
@@ -8580,11 +8669,6 @@ paired row or a port closes it.
   runtime capabilities: Go writes name, path, sha256, protocol,
   approvedAtMs; native's `record_json` always writes version, ops and
   callerEnv as well (null without them). As before; unobserved.
-- [ ] Struct-built `--json` reports: field order against native's is
-  unaudited. One difference seen while reading: a partial `ls --detected`
-  is error, status, identities, detected in native
-  (`binding_command/presentation.rs` :150-164) and identities, detected,
-  status, error in Go (`binding_list.go` :944).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
