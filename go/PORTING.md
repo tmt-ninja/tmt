@@ -9347,10 +9347,18 @@ paired row or a port closes it.
   inspect` with an enrollment, a compacted or refused compaction, `host ls`
   with an ambiguous caller, the guarded add refusal. Each needs a live
   channel, a database with free pages, two caller hosts or a pane.
-- [ ] `driver ls` and `driver install` for a record with neither host nor
-  runtime capabilities: Go writes name, path, sha256, protocol,
-  approvedAtMs; native's `record_json` always writes version, ops and
-  callerEnv as well (null without them). As before; unobserved.
+- [x] `driver ls` and `driver install` for a record with neither host nor
+  runtime capabilities (go-2, read 2026-12-08): no such record reaches the
+  document on either side, so there is nothing to port. Native's
+  `Declaration` is Host or Runtime and nothing else
+  (`tmt-adapters/src/driver_protocol.rs` :11–26; a missing `kind` is tried
+  as Host and then fails, `kind` being a required member of
+  `Capabilities`, `tmt-driver-protocol/src/wire.rs` :16–20), and Go's
+  `driverDeclaration` answers one of the two or `ErrDriverRegistryInvalid`
+  (`adapters/host/external_driver.go`), which every inventory reader
+  returns before a row is built. The third arm of `driverDocument`
+  (`cli/host_list.go`) is therefore not reached from a stored record; it
+  is left in place, unread by any row.
 - [ ] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
