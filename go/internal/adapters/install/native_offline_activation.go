@@ -275,7 +275,7 @@ func activateNativeCLI(ctx context.Context, requested string, candidate localCLI
 		report.activeExecutable = filepath.Join(root.Name(), "releases", current.ReleaseID, "tmt")
 		return report, nil
 	}
-	result, err := publishNativePayloadWithReceipt(ctx, root, directory, next, candidate.files, candidate.executable,
+	result, err := publishNativePayloadWithReceipt(ctx, root, directory, next, candidate.files,
 		func(id string) (nativeInstallReceipt, error) {
 			var pinned *string
 			if next.PinnedVersion != "" {

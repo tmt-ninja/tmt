@@ -5896,7 +5896,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   discovery preserves the original path for a dotfiles symlink and
   quietly skips missing and malformed blocks. Go retains its existing
   regular non-executable file check, so a configuration native would
-  read can instead produce a read error. Private tests cover precedence
+  read can instead produce a read error. Consequence (go-4 sweep; with
+  Ben, unchanged until he answers): a `config.toml` with any execute bit,
+  ordinary on a mounted exFAT or Windows volume, makes `install herdr`
+  fail, makes the upgrade refresh skip the path, and makes `uninstall`
+  fail at planning (`managedHerdrConfig` returns the error), where native
+  does all three. Labelled for the final gap review, no port: Go refuses a
+  Herdr target named `tmt` or the flavor's binary; on refresh and
+  uninstall of a non-UTF-8 configuration native rewrites the file lossily
+  (invalid bytes become U+FFFD) while Go skips the refresh and keeps every
+  other byte on uninstall; for an empty second line from `herdr config
+  check` native's reason is empty and Go says "herdr config check found
+  issues". The block's bytes are equal for a launcher path with `& < >`
+  (unit row in `TestInstallHerdrBlockUsesNativeShellQuoting`). Private tests cover precedence
   and preserve the namespace and bytes. After successful Core refresh
   and release of the managed installation lock, the worker refreshes the
   owned Pi bridge, then an existing Herdr block, following
@@ -7482,6 +7494,99 @@ both runtimes after receiving sync was added.
   native's `current_or_previous_repository` does: unchanged. New receipts
   are written with the current name on both sides. Open until a run is
   green; no pair writes an old receipt.
+- [ ] Command links on an ordinary upgrade (go-4; found by the install-area
+  sweep). Native finalizes EVERY publish with `ensure_links`
+  (`native_install/publication.rs` :262-312) and checks the links before
+  activating (:234-259): a missing `tmt` or `tmux-team` link is created,
+  one that still names the former installation is retargeted, bin is
+  synced, and a foreign command file refuses before anything is activated.
+  Go repaired links only in the layout move, the legacy handoff, the
+  unchanged-release handoff and the offline and PR activation; the ordinary
+  `publishNativeRelease` had no finalize, so a deleted link stayed deleted
+  after an upgrade. It now uses `nativePublishLinks` (the inspection check
+  with the confirm, `finalizeNativeMove` after activation) in the merged
+  build; the trial build never publishes and the isolated flavor owns one
+  link. Unit `TestOrdinaryPublishRepairsCommandLinksAsNative` (seven
+  shapes on a private prefix).
+  Open, its own line: a `tmt` link that names the former installation
+  while `lib/tmt` is current. Native's `check_links` allows the former
+  target and `ensure_links` retargets it. Go's publish confirm reads the
+  installation with `ReadNativeInstallation` (`native_managed.go`
+  `readNativeInstallation`, mode `nativeCurrentInstallation`), whose last
+  branch calls `checkNativeLauncher`: that accepts only an absent link or
+  the managed target, so the upgrade is refused before the stage with the
+  refusing-to-replace text and the repair never runs for the main link
+  (it does for `tmux-team`, which that reader does not look at).
+  Two outcomes users will see, both native's: an installation with only
+  the `tmt` link gains `tmux-team` at its next upgrade, and a foreign
+  `bin/tmux-team` (a real file or another link, such as an old package's)
+  now refuses the upgrade before anything is activated, where Go used to
+  upgrade and leave it alone.
+  Not a difference (checked after go-2's question, and a first reading of
+  mine that said otherwise is withdrawn): a prefix whose `bin` is itself a
+  link to a directory is refused on BOTH sides. Native's `Layout` reads
+  `<prefix>/bin` without following a link (`publication.rs` `directory`
+  :60-75, called for bin by `existing_identity` :103-115, `open_product`
+  :163 and the test-only `open_former`), so `inspect` answers unmanaged
+  (`managed.rs` :53-56 maps the layout failure), activation refuses,
+  `remove_product` validates "real directories, not symlink aliases"
+  (`remove.rs` :173-174) and repair's `safe_layout` checks bin the same
+  way (`repair.rs` :90-100). Go's `requireNativeDirectories` and
+  `checkNativeLauncher` are the same rule. Native's "ancestors may be
+  aliases" is about the ancestors of the prefix, which both sides resolve.
+  Same head: the three text files of a CLI release are written 0644
+  whatever the archive's mode bits say, as native does (:381-407); both
+  sides' later verification only requires the executable bit on
+  executables, so nothing depended on 0755. `uninstall` shows its data
+  note and closing hint for a data directory that is a link to a
+  directory, as native's `data_exists` does (`uninstall_command.rs` :222;
+  unit `TestUninstallDataNoteFollowsALinkToADirectory`); `--purge` still
+  refuses the link. Open until a run is green.
+  Open, no work: on a failed product verification native has written the
+  release directory without `receipt.json` and no `.current-<id>` pointer;
+  Go has written the receipt and created the pointer before it verifies.
+  Both remove what they created; they differ only in what a crash at that
+  moment leaves (Go: one more pointer file to clean).
+  Labelled divergence for the final gap review (Ben decides): `uninstall
+  --purge` of something that is not TMT's data directory is refused by Go
+  before anything is removed; native removes hooks, skills, products and
+  the setup record first and stops at the data with the same sentence. Go
+  also refuses a regular file or a dangling link there, which native
+  skips silently. Go-only refusals, unchanged: "Installation prefix must
+  be a real directory.", "The uninstall prefix does not own the selected
+  managed release.", "The data directory overlaps the managed release.",
+  "The data directory changed after planning.", "The selected data
+  directory is outside the uninstall scope.".
+- [ ] Labelled divergences in Claude's plain setup (go-4; sweep of
+  `setup/provider_mod.rs`; with Ben as a question, unchanged until he
+  answers). They came with the authorization of provider setup writes
+  (b9f40db48e, "no-write refusal for foreign or linked paths") and are
+  deliberate guards, not unported cases.
+  (1) Something that is not TMT's at `<claude>/skills/tmt-allowance`.
+  Native: `provider_mod::pending` gives Blocked, setup previews "Leaves
+  <target> as it is: it is not TMT's, so the claude mod is not installed."
+  (`setup_command.rs` :51-53), publishes hooks and settings, and warns
+  "Left <target> as it is: it is not TMT's, so the claude mod was not
+  installed" (:273-279); with usage off it says nothing. Go: the plan
+  reads `claudeSetupState` unconditionally (`setup_apply.go`) and fails
+  with "Refusing to change the unowned Claude allowance module: <target>",
+  exit 1, nothing written, also with usage off and for `--remove`
+  (`setup_status_test.go`). Go's GUIDED setup does the native thing in the
+  same state (`guided_setup_apply.go`, "Blocked the claude mod").
+  (2) Any linked component of the setup path refuses ("Refusing linked
+  Claude setup path: <component>"), including a configuration directory
+  that is itself a link, such as a dotfiles-managed `~/.claude` (unit
+  `TestPlainClaudeSetupRefusesALinkedConfigurationDirectory`). Native
+  declines only a linked parent or target of the mod as foreign
+  (`state_for_files`) and a settings file that is a link; a link higher
+  up it follows (by reading, not run).
+  (3) A linked or not-owned entry inside the installed copy is an error
+  ("Refusing linked or unowned Claude allowance entry") where native calls
+  the copy stale and replaces it; a state that changed between plan and
+  apply is an error where native's `apply` acts on the new state.
+  (4) Text: native wraps a mod file write failure as "Could not write
+  skill file <path>: <error>" (`skill_installation/files.rs` :129-138); Go
+  returns the bare error.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

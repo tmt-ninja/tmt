@@ -19,6 +19,12 @@ func TestInstallHerdrBlockUsesNativeShellQuoting(t *testing.T) {
 	if block, err := herdrBackKeyBlock("/a'b/tmt"); err != nil || !strings.Contains(block, "\"'/a'\\\\''b/tmt' ops squad back\"") {
 		t.Fatalf("Herdr escaped block = %q (%v)", block, err)
 	}
+	// Native's toml_edit leaves & < > as they are (setup/herdr_keys.rs
+	// block); an escaped form would make each build call the other's block
+	// stale.
+	if block, err := herdrBackKeyBlock("/a&b/<c>/tmt"); err != nil || !strings.Contains(block, "\ncommand = \"'/a&b/<c>/tmt' ops squad back\"\n") {
+		t.Fatalf("Herdr block with & < > = %q (%v)", block, err)
+	}
 }
 
 func TestInstallHerdrRechecksOriginalAndRemovesOnlyOwnedCandidate(t *testing.T) {
