@@ -3813,11 +3813,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     second read after the usage target's and not the same snapshot
     (go-2's read): a handover settled between the two is seen as settled;
     a failed read counts as not pending, so no reading is taken.
-  - [ ] Stays open, the second half of the woken turn (#6582): with no
-    path in the payload native falls back to the stored locator
-    (:2847-2859). Go takes no reading there. It needs an entry in each
-    driver's collector, which today takes the payload's path only
-    (Claude's is go-3's, Codex's another seat's).
+  - [x] The second half of the woken turn, for Claude (#6582; go-3,
+    12-08): with no path in the payload native falls back to the stored
+    locator for a woken turn start (:2847-2859) and samples it through
+    `sampling_turn`, which for Claude is `sampling::located`
+    (`runtime/sampling.rs` :49-57): the projects root joined with the
+    locator, taken only when that path gives the same locator back.
+    Ported: `drivers/claude` `CollectStoredUsage` (consent as for the
+    payload's path; `CollectQueuedUsage` keeps its rule of the payload's
+    path only, both share one tail) and `cli/hook_prompt_usage.go`, which
+    without a path reads only for a prompt with text whose handover is
+    pending and whose target holds a stored locator. Cost, as the lead
+    allowed: a prompt without a path now reads the usage target and asks
+    the pending handover, where it returned before touching the store.
+    Rows: `TestClaudeStoredLocatorIsSampledLikeThePayloadsPath` (the same
+    reading as the payload's path gives; five locators refused) and
+    `TestPromptUsageSampleReadsTheStoredLocatorForAWokenTurnWithoutAPath`
+    (six cases). Units only; no pair drives a woken prompt without a
+    path on both arms.
+  - [ ] Stays open, Codex (another seat's collector): a launched Codex
+    prompt without a path takes no reading on Go, woken or not. Native
+    discovers the rollout by session for ANY locator-less sample
+    (`sampling::codex_turn`, `runtime/sampling.rs` :59-, `drivers/codex.rs`
+    :846) and reads the stored locator for a woken one. What it needs:
+    a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
+    (as Claude's `CollectStoredUsage`), passed as the stored collector at
+    `cli/hook_codex_activity.go`, and the discovery by session.
 - [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
   integration run 47930377158, corrected 12-08): an independent Claude
   prompt can admit the session and then answer nothing, exit 0, empty
