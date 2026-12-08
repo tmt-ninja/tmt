@@ -4836,9 +4836,81 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
   );
   // The recipient is named, read-only: the page's creator.
   await expect(edit).toContainText('Answers go to gui-2');
-  // Enter on the title goes to a first choice; Enter on a choice adds the next.
+  // Enter on the title goes to the description. Done does not close a question without one; Esc
+  // does, and the card then tells a writer (never a reader) what is missing (#7436).
   await edit.getByLabel('Question').fill('先做哪一種？');
   await edit.getByLabel('Question').press('Enter');
+  await expect(edit.getByLabel('Description')).toBeFocused();
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit.getByRole('alert')).toHaveText(
+    'Add a description: the background for this decision.',
+  );
+  await expect(edit.getByLabel('Description')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(edit).toHaveCount(0);
+  const missing = block.locator('.tmt-block-question-description[data-missing]');
+  await expect(missing).toContainText('No description yet.');
+  await page.evaluate(() => window.stopEdits(true));
+  await expect(missing).toHaveCount(0);
+  await page.evaluate(() => window.stopEdits(false));
+  // A copy would ask without a description: the page says so and makes none.
+  const notice = host.locator('[data-slot="block-toast"]');
+  const questions = await host.locator('.tmt-block-question').count();
+  await block.hover();
+  await block.getByRole('button', { name: 'Block actions' }).click();
+  await page.getByRole('menuitem', { name: /Duplicate/ }).click();
+  await expect(notice).toHaveText(
+    'A question without a description cannot be duplicated. Add its description first.',
+  );
+  await expect(host.locator('.tmt-block-question')).toHaveCount(questions);
+  expect((await sent()).filter((op) => op.op === 'insert' && op.type === 'question')).toHaveLength(
+    1,
+  );
+  await missing.getByRole('button', { name: 'Add a description' }).click();
+  await expect(edit.getByLabel('Description')).toBeFocused();
+  await page.keyboard.type('兩種都有規格。');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('表格先做可以解鎖匯入。');
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit).toHaveCount(0);
+  const described = block.locator('.tmt-block-question-description');
+  await expect(described).toHaveText('兩種都有規格。\n表格先做可以解鎖匯入。', {
+    useInnerText: true,
+  });
+  // ⌘Z cannot take a first description back, since a question keeps it: the page says so and
+  // sends nothing, so the card never shows "No description yet". The next ⌘Z goes on to the step
+  // before it, the title, and ⌘⇧Z makes that again.
+  await host.evaluate((root, id) => {
+    new MutationObserver(() => {
+      if (root.hasAttribute('data-saw-missing')) return;
+      if (root.querySelector(`[data-block-id="${id}"] [data-missing]`))
+        root.setAttribute('data-saw-missing', '');
+    }).observe(root, { childList: true, subtree: true, attributes: true });
+  }, id);
+  await block.focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(notice).toHaveText('A question keeps its description. Edit it to change it.');
+  await expect(described).toHaveText('兩種都有規格。\n表格先做可以解鎖匯入。', {
+    useInnerText: true,
+  });
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => page.evaluate((id) => window.serveText(id), id)).toBe('');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(() => page.evaluate((id) => window.serveText(id), id)).toBe('先做哪一種？');
+  await expect(host).not.toHaveAttribute('data-saw-missing');
+  expect(await page.evaluate((id) => window.serveProps(id)?.description, id)).toBe(
+    '兩種都有規格。\n表格先做可以解鎖匯入。',
+  );
+  // Block actions reopen the editor; Esc closes it.
+  const reopen = async () => {
+    await block.hover();
+    await block.getByRole('button', { name: 'Block actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit question', exact: true }).click();
+    await expect(edit.getByLabel('Question')).toBeFocused();
+  };
+  await reopen();
+  // Add a choice makes the first; Enter on a choice adds the next.
+  await edit.getByRole('button', { name: 'Add a choice' }).click();
   await expect(edit.getByLabel('Choice 1', { exact: true })).toBeFocused();
   await page.keyboard.type('表格');
   await page.keyboard.press('Enter');
@@ -4859,18 +4931,43 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
   await expect(edit).toHaveCount(0);
   await expect
     .poll(() => page.evaluate((id) => window.serveProps(id), id))
-    .toEqual({ kind: 'multiple', choices: ['表格', '圖片'], other: true });
+    .toEqual({
+      kind: 'multiple',
+      choices: ['表格', '圖片'],
+      other: true,
+      description: '兩種都有規格。\n表格先做可以解鎖匯入。',
+    });
   expect(await page.evaluate((id) => window.serveText(id), id)).toBe('先做哪一種？');
-  // Block actions reopen the editor; Esc closes it.
+  // The card draws the description under the title, with its lines.
+  await expect(described).toHaveText('兩種都有規格。\n表格先做可以解鎖匯入。', {
+    useInnerText: true,
+  });
   await expect(block.getByRole('button', { name: 'Edit question' })).toHaveCount(0);
-  await block.hover();
-  await block.getByRole('button', { name: 'Block actions' }).click();
-  await page.getByRole('menuitem', { name: 'Edit question', exact: true }).click();
-  await expect(
-    host.getByRole('group', { name: 'Edit question' }).getByLabel('Question'),
-  ).toBeFocused();
+  await reopen();
   await page.keyboard.press('Escape');
-  await expect(host.getByRole('group', { name: 'Edit question' })).toHaveCount(0);
+  await expect(edit).toHaveCount(0);
+  // A title past its limit says so before any write and is not sent; the text stays in the field.
+  await reopen();
+  const long = '題'.repeat(201);
+  await edit.getByLabel('Question').fill(long);
+  await expect(edit.getByRole('alert')).toContainText(
+    'Keep the question to 200 characters (now 201).',
+  );
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit.getByLabel('Question')).toHaveValue(long);
+  expect(await page.evaluate((id) => window.serveText(id), id)).toBe('先做哪一種？');
+  await edit.getByLabel('Question').fill('先做哪一種？');
+  // A description the serve refuses stays in the editor, which stays open; Done sends it again.
+  await page.evaluate(() => window.refuseBatch('unavailable'));
+  await edit.getByLabel('Description').fill('改過的說明。');
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit.getByRole('alert')).toContainText('The description was not saved.');
+  await expect(edit.getByLabel('Description')).toHaveValue('改過的說明。');
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate((id) => window.serveProps(id)?.description, id))
+    .toBe('改過的說明。');
   // The answer card sends to the creator through the discussion.
   const card = block.getByRole('group', { name: '先做哪一種？' });
   await card.getByLabel('圖片', { exact: true }).check();
@@ -4916,6 +5013,22 @@ for (const width of [1440, 390])
       await shot('editor-empty');
       await edit.getByLabel('Question').fill('先做哪個區塊？');
       await edit.getByLabel('Question').press('Enter');
+      // Without a description: what Done says, then what a writer and a reader see at rest.
+      await edit.getByRole('button', { name: 'Done' }).click();
+      await expect(edit.getByRole('alert')).toBeVisible();
+      await shot('editor-required');
+      await page.keyboard.press('Escape');
+      await expect(block.getByRole('button', { name: 'Add a description' })).toBeVisible();
+      await shot('missing-writer');
+      await page.evaluate(() => window.stopEdits(true));
+      await expect(block.getByRole('button', { name: 'Add a description' })).toHaveCount(0);
+      await shot('missing-reader');
+      await page.evaluate(() => window.stopEdits(false));
+      await block.getByRole('button', { name: 'Add a description' }).click();
+      await page.keyboard.type('三個區塊都有規格。');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('表格先做可以解鎖匯入。');
+      await edit.getByRole('button', { name: 'Add a choice' }).click();
       for (const choice of ['表格', '圖片', '提示框']) {
         await page.keyboard.type(choice);
         await page.keyboard.press('Enter');
@@ -4994,7 +5107,11 @@ for (const width of [1440, 390])
             {
               op: 'props',
               id,
-              set: { choices: Array.from({ length: 20 }, (_, n) => `選項 ${n + 1}`) },
+              set: {
+                choices: Array.from({ length: 20 }, (_, n) => `選項 ${n + 1}`),
+                description:
+                  '背景：這一頁同時給 agent 和人編輯，所以區塊的順序會影響每個人第一眼看到的內容。\n表格：可以直接匯入現有的清單，但手機上需要橫向捲動。\n圖片：最容易看懂，但需要先決定上傳大小的上限。\nLong Latin text wraps too: the description keeps its line breaks and never widens the card, whatever the viewport is.',
+              },
               unset: [],
             },
           ]),

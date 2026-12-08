@@ -217,7 +217,12 @@ export function mountWorkPage(
           ['B2', 'todo', { checked: true }, 'List the risks'],
           ['B3', 'todo', { checked: false }, 'Sign off the plan'],
           ['D1', 'todo', { checked: false }, 'Pick the date'],
-          ['D2', 'question', { kind: 'short' }, 'Ship this week?'],
+          [
+            'D2',
+            'question',
+            { kind: 'short', description: 'The notes are ready.' },
+            'Ship this week?',
+          ],
         ] as const
       ).map(([pos, type, props, s], index) => [
         id(210 + index),

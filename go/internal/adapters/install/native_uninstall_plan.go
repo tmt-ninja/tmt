@@ -57,7 +57,7 @@ type nativeUninstallLauncher struct {
 
 func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home.Root, purge bool) (NativeUninstallPlan, error) {
 	plan := NativeUninstallPlan{Data: root.Dir, Entries: []NativeUninstallEntry{}, Kept: []NativeUninstallKeep{}}
-	current, currentErr := ReadNativeInstallation(executable)
+	current, currentErr := readNativeInstallationForRemoval(executable)
 	var prefix string
 	switch {
 	case requestedPrefix != "":
@@ -111,7 +111,7 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 
 	namespace := filepath.Join(absolute, "lib", flavor.Binary)
-	managed, managedErr := ReadNativeInstallation(filepath.Join(namespace, "current", flavor.Binary))
+	managed, managedErr := readNativeInstallationForRemoval(filepath.Join(namespace, "current", flavor.Binary))
 	if managedErr == nil {
 		if managed.receipt.Prefix != absolute {
 			return plan, errors.New("The uninstall prefix does not own the selected managed release.")

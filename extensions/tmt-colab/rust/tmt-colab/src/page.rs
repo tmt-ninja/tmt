@@ -53,6 +53,8 @@ pub enum Fault {
     /// `after` names a block that is not a child of `parent`.
     BlockBadAfter,
     QuestionGroup,
+    QuestionDescription,
+    QuestionTitle,
     TodoDue,
     DashboardPage,
     HtmlDashboardRead,
@@ -85,6 +87,8 @@ impl Fault {
             Self::BlockNotFound => "COLAB_BLOCK_NOT_FOUND",
             Self::BlockBadAfter => "COLAB_BLOCK_BAD_AFTER",
             Self::QuestionGroup
+            | Self::QuestionDescription
+            | Self::QuestionTitle
             | Self::TodoDue
             | Self::DashboardPage
             | Self::HtmlDashboardRead
@@ -161,6 +165,14 @@ impl std::fmt::Display for Fault {
                 return write!(f, "Dashboard summary {name} is limited to {limit} characters.");
             }
             Self::QuestionGroup => "Question blocks do not support the group prop. Use individual blocks or group questions on an HTML page.",
+            Self::QuestionDescription => "A question needs a description: keep the title to the decision in one line and put the background in props.description, for example --props '{\"description\":\"What this decides and what each choice means.\"}'. A description cannot be removed or left blank. Nothing was written.",
+            Self::QuestionTitle => {
+                return write!(
+                    f,
+                    "A question's title is at most {} characters. Keep it to the decision in one line and move the background to props.description. Nothing was written.",
+                    crate::limits::QUESTION_TITLE_POINTS
+                );
+            }
             Self::BlockBadAfter => {
                 "`after` must name a block that is a child of `parent` (or be null for the first place). Nothing was written."
             }
@@ -682,6 +694,12 @@ fn read_with_meta(
                     && let Some(prompt) = block["text"]["s"].as_str()
                 {
                     entry["title"] = serde_json::json!(prompt);
+                    // A question made before descriptions were required (#7436).
+                    if block.get("deleted").is_none()
+                        && !crate::blocks::questions::described(block["props"].get("description"))
+                    {
+                        entry["description"] = serde_json::json!("missing");
+                    }
                 }
             }
         }
@@ -922,6 +940,8 @@ pub enum PublicationPreparation {
 /// Exact sealed bytes are frozen once. Authority is still checked by the commit owner.
 pub struct FrozenPublication {
     pub reopened_questions: Vec<String>,
+    /// The question blocks a block batch wrote to that have no description after it.
+    pub undescribed_questions: Vec<String>,
     job: Box<crate::publication::SignedJob>,
     packet: Vec<u8>,
     chain: Vec<u8>,
@@ -1076,6 +1096,8 @@ impl From<crate::blocks::ops::Refusal> for Fault {
             Refusal::NotFound => Self::BlockNotFound,
             Refusal::BadAfter => Self::BlockBadAfter,
             Refusal::QuestionGroup => Self::QuestionGroup,
+            Refusal::QuestionDescription => Self::QuestionDescription,
+            Refusal::QuestionTitle => Self::QuestionTitle,
             Refusal::TodoDue => Self::TodoDue,
             Refusal::TextNotFound => Self::BlockTextNotFound,
             Refusal::TextAmbiguous => Self::BlockTextAmbiguous,
@@ -1200,9 +1222,13 @@ fn prepare_structured(
     )?;
     let reopened_questions =
         reopened_questions(store, key, page, &s, &prepared.projection, decoder)?;
+    let undescribed_questions = receipt.as_ref().map_or_else(Vec::new, |receipt| {
+        crate::blocks::questions::undescribed(&prepared.projection["blocks"], &receipt["ops"])
+    });
     Ok((
         PublicationPreparation::Write(FrozenPublication {
             reopened_questions,
+            undescribed_questions,
             ..frozen
         }),
         receipt,
@@ -1514,6 +1540,7 @@ fn freeze(
     Ok(FrozenPublication {
         job: Box::new(job),
         reopened_questions: Vec::new(),
+        undescribed_questions: Vec::new(),
         packet,
         chain,
         scale: crate::edit_scale::EditScale::NONE,

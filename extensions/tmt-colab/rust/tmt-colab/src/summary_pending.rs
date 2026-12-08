@@ -13,6 +13,11 @@ pub(crate) struct PendingItem {
     pub id: String,
 }
 
+pub(crate) struct Pending {
+    pub items: Vec<PendingItem>,
+    pub open_questions: Vec<String>,
+}
+
 fn device<'a>(comments: &'a [Comment], writers: &BTreeSet<String>) -> Vec<&'a Comment> {
     let mut values: Vec<_> = comments
         .iter()
@@ -104,8 +109,9 @@ pub(crate) fn items(
     view: &Conversations,
     writers: &BTreeSet<String>,
     questions: Option<&[serde_json::Value]>,
-) -> Vec<PendingItem> {
+) -> Pending {
     let mut pending = Vec::new();
+    let mut open_questions = Vec::new();
     let mut seen = BTreeSet::new();
     let mut add = |kind, id: &str| {
         // Keep the existing cross-kind deduplication for other passage types. Registered
@@ -140,6 +146,7 @@ pub(crate) fn items(
                 && let Some(id) = question["id"].as_str()
             {
                 add("answer", id);
+                open_questions.push(id.to_owned());
             }
         }
     } else {
@@ -148,8 +155,8 @@ pub(crate) fn items(
             if !group.questions.iter().all(|id| anchors.contains(id)) {
                 continue;
             }
-            let unanswered = group.questions.iter().any(|id| {
-                let Some(question) = report.questions.iter().find(|question| &question.id == id)
+            let unanswered = group.questions.iter().filter(|id| {
+                let Some(question) = report.questions.iter().find(|question| &question.id == *id)
                 else {
                     return true;
                 };
@@ -163,8 +170,11 @@ pub(crate) fn items(
                         .any(|comment| comment.body.starts_with(&prefix))
                 })
             });
-            if unanswered {
+            for id in unanswered {
                 add("answer", &group.id);
+                if !open_questions.contains(id) {
+                    open_questions.push(id.clone());
+                }
             }
         }
     }
@@ -202,7 +212,10 @@ pub(crate) fn items(
             add("review", &review.id);
         }
     }
-    pending
+    Pending {
+        items: pending,
+        open_questions,
+    }
 }
 
 #[cfg(test)]

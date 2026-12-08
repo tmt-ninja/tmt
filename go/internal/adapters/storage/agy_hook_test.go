@@ -455,7 +455,7 @@ func TestAgyWritersAcceptLegacyExternalBinding(t *testing.T) {
 									Target: *target, Runtime: runtime, Session: session, Invocation: 1, ObservedAtMs: now})
 							case "tool":
 								var period *uint64
-								period, err = repo.ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+								period, _, err = repo.ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 									Target: *target, Runtime: runtime, Session: session, Kind: ports.AgyApprovalPrompt, ObservedAtMs: now})
 								changed = period != nil && *period == now
 							case "continuation":
@@ -517,12 +517,12 @@ func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 					}
 					before := noticeChanges(t, store)
 					writeBindingTest(t, store, func(tx ports.StoreTx) error {
-						period, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+						period, observed, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 							Target: *target, Runtime: *target.Binding.Session.Runtime, Owner: target.Binding.Session.LaunchOwner,
 							Session: capture.ProviderSession, Kind: ports.AgyApprovalPrompt, ObservedAtMs: capture.ObservedAtMs,
 						})
-						if err != nil || (period != nil) != tc.want || period != nil && *period != capture.ObservedAtMs {
-							t.Fatalf("tool waiting period = %v: %v, want accepted %t", period, err, tc.want)
+						if err != nil || observed != tc.want || (period != nil) != tc.want || period != nil && *period != capture.ObservedAtMs {
+							t.Fatalf("tool waiting period = %v, observed = %t: %v, want accepted %t", period, observed, err, tc.want)
 						}
 						return err
 					})
@@ -843,12 +843,12 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 		Target: read(), Runtime: capture.Runtime, Session: capture.ProviderSession,
 		Kind: ports.AgyApprovalPrompt, ObservedAtMs: 13_000,
 	}
-	observe := func(event ports.AgyToolActivityObservation, want uint64) {
+	observe := func(t *testing.T, event ports.AgyToolActivityObservation, want uint64, observed bool) {
 		t.Helper()
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
-			got, err := tx.Bindings().ObserveAgyToolActivity(event)
-			if err != nil || want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
-				t.Fatalf("waiting period = %v, want %d: %v", got, want, err)
+			got, admitted, err := tx.Bindings().ObserveAgyToolActivity(event)
+			if err != nil || admitted != observed || want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
+				t.Fatalf("waiting period = %v, observed = %t, want period %d and observed %t: %v", got, admitted, want, observed, err)
 			}
 			return nil
 		})
@@ -856,34 +856,91 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	before := noticeChanges(t, store)
 	foreign := event
 	foreign.Session = "other"
-	observe(foreign, 0)
+	t.Run("wrong session", func(t *testing.T) { observe(t, foreign, 0, false) })
 	foreign = event
 	foreign.Runtime.StartIdentity = "other"
-	observe(foreign, 0)
+	t.Run("wrong runtime", func(t *testing.T) { observe(t, foreign, 0, false) })
 	foreign = event
 	foreign.ObservedAtMs = 11_999
-	observe(foreign, 0)
+	t.Run("clock rollback", func(t *testing.T) { observe(t, foreign, 0, true) })
 	requireNoNoticeWrites(t, store, before)
-	observe(event, 13_000)
+	t.Run("approval committed", func(t *testing.T) { observe(t, event, 13_000, true) })
 	before = noticeChanges(t, store)
-	observe(event, 0) // The first committed Waiting preference changed the snapshot.
+	t.Run("stale target", func(t *testing.T) { observe(t, event, 0, false) }) // The first committed Waiting preference changed the snapshot.
 	event.Target = read()
 	event.ObservedAtMs++
-	observe(event, 13_000)
+	t.Run("repeat approval", func(t *testing.T) { observe(t, event, 13_000, true) })
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyToolFinished
-	observe(event, 0)
+	t.Run("tool finish committed", func(t *testing.T) { observe(t, event, 0, true) })
 	event.Target = read()
 	before = noticeChanges(t, store)
-	observe(event, 0)
+	t.Run("tool finish while working", func(t *testing.T) { observe(t, event, 0, false) })
 	requireNoNoticeWrites(t, store, before)
 	event.Kind = ports.AgyApprovalPrompt
 	event.ObservedAtMs++
 	editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
 		VALUES (?,'codex','embedded','changed')`, capture.Expected.IdentityID)
 	before = noticeChanges(t, store)
-	observe(event, 0)
+	t.Run("preferences changed", func(t *testing.T) { observe(t, event, 0, false) })
 	requireNoNoticeWrites(t, store, before)
+}
+
+func TestAgyToolActivityObservationOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		seed      string
+		kind      ports.AgyToolActivityKind
+		observed  bool
+		wantError string
+	}{
+		{name: "unknown kind"},
+		{name: "approval without activity", seed: "json_remove(driver_state,'$.activity')", kind: ports.AgyApprovalPrompt, observed: true},
+		{name: "tool finish without activity", seed: "json_remove(driver_state,'$.activity')", kind: ports.AgyToolFinished},
+		{name: "approval while idle", seed: "json_set(driver_state,'$.activity.state','idle')", kind: ports.AgyApprovalPrompt, observed: true},
+		{name: "approval with a correlated turn", seed: "json_set(driver_state,'$.activity.turn','another-turn')", kind: ports.AgyApprovalPrompt, observed: true},
+		{name: "tool finish with a correlated waiting turn", seed: "json_set(driver_state,'$.activity.state','waiting','$.activity.turn','another-turn')", kind: ports.AgyToolFinished, observed: true},
+		{name: "read failed", kind: ports.AgyApprovalPrompt, wantError: "identity_session_preferences"},
+		{name: "write declined", kind: ports.AgyApprovalPrompt, wantError: "Antigravity preferences changed during activity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key, capture := agyActiveCaptureFixture(t)
+			if tc.seed != "" {
+				editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state="+tc.seed)
+			}
+			var target *ports.AgyHookTarget
+			err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			})
+			if err != nil || target == nil {
+				t.Fatalf("tool target = %+v, %v", target, err)
+			}
+			switch tc.name {
+			case "read failed":
+				editResumeFixture(t, store, "ALTER TABLE identity_session_preferences RENAME TO fixture_preferences")
+			case "write declined":
+				editResumeFixture(t, store, `CREATE TRIGGER decline_agy_activity BEFORE UPDATE ON identity_session_preferences
+					BEGIN SELECT RAISE(IGNORE); END`)
+			}
+			before := noticeChanges(t, store)
+			err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+				period, observed, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+					Target: *target, Runtime: capture.Runtime, Session: capture.ProviderSession,
+					Kind: tc.kind, ObservedAtMs: capture.ObservedAtMs,
+				})
+				if period != nil || observed != tc.observed {
+					t.Errorf("waiting period = %v, observed = %t, want no period and observed %t", period, observed, tc.observed)
+				}
+				return err
+			})
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("observation error = %v, want %q", err, tc.wantError)
+			}
+			requireNoNoticeWrites(t, store, before)
+		})
+	}
 }
 
 func TestReadAgyRememberedStartSelectsOnlyOneCurrentSavedIdentity(t *testing.T) {

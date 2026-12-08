@@ -4,7 +4,7 @@
 //! granular edits. One bad op refuses the whole batch. No Yjs, storage or authority here.
 use super::markdown::BlockMarker;
 use super::{
-    merge, pos,
+    merge, pos, questions,
     schema::{self, ROOT, ROW, TYPES},
     text::{RichText, plain_value},
 };
@@ -26,6 +26,10 @@ pub enum Refusal {
     /// `after` names a block that is not a child of `parent`.
     BadAfter,
     QuestionGroup,
+    /// A new question with a title has no description, or a change would take a description away.
+    QuestionDescription,
+    /// A question's title would grow past [`limits::QUESTION_TITLE_POINTS`] code points.
+    QuestionTitle,
     TodoDue,
     TextNotFound,
     TextAmbiguous,
@@ -330,6 +334,18 @@ impl Editing {
         if block_type == "question" && props.get("group").is_some() {
             return Err(Refusal::QuestionGroup);
         }
+        if block_type == "question" {
+            // A question is asked with its background and a one-line title (#7436).
+            if op["text"]
+                .as_str()
+                .is_some_and(|title| title.chars().count() > limits::QUESTION_TITLE_POINTS)
+            {
+                return Err(Refusal::QuestionTitle);
+            }
+            if questions::asks_without_description(op) {
+                return Err(Refusal::QuestionDescription);
+            }
+        }
         let (markdown, autolink) = (markdowning(op)?, autolinking(op)?);
         let mut block =
             json!({"type": block_type, "parent": parent, "pos": position, "props": props});
@@ -419,6 +435,20 @@ impl Editing {
         }
         if block_type == "question" && set.contains_key("group") {
             return Err(Refusal::QuestionGroup);
+        }
+        if block_type == "question" {
+            let taken = match set.get("description") {
+                Some(next) => !questions::described(Some(next)),
+                None => {
+                    op.get("unset")
+                        .and_then(Value::as_array)
+                        .is_some_and(|names| names.iter().any(|name| name == "description"))
+                        && questions::described(self.block(key)?["props"].get("description"))
+                }
+            };
+            if taken {
+                return Err(Refusal::QuestionDescription);
+            }
         }
         let unset: Vec<&str> = match op.get("unset") {
             None => Vec::new(),
@@ -721,8 +751,20 @@ impl Editing {
             .get("cell")
             .map(|v| string(v).map(str::to_owned))
             .transpose()?;
+        let key = id(&op["id"])?;
+        // A question's title is one line: it may not grow past the limit, while a longer one made
+        // before the limit can still be edited down (#7436).
+        let title = (column.is_none() && self.block_type(key)? == "question")
+            .then(|| self.text_of(key, None).map(|text| text.len()))
+            .transpose()?;
         self.text_edit(op, column.as_deref())?;
-        self.note("text", id(&op["id"])?);
+        if let Some(before) = title {
+            let after = self.text_of(key, None)?.len();
+            if after > limits::QUESTION_TITLE_POINTS && after > before {
+                return Err(Refusal::QuestionTitle);
+            }
+        }
+        self.note("text", key);
         Ok(())
     }
 

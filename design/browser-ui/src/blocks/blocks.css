@@ -913,6 +913,46 @@ a.tmt-block-mention:focus-visible {
   font: var(--tmt-ui-card-title-weight) var(--tmt-ui-card-title-size) /
     var(--tmt-ui-card-title-line-height) var(--tmt-ui-font-body);
 }
+/* A question's background (#7436): body text between the title and the choices, with the lines
+   its author wrote. The title then sits close above it. */
+.tmt-block-question .tmt-block-question-heading:has(+ .tmt-block-question-description),
+.tmt-block-question[data-editing] .tmt-block-question-heading {
+  margin-bottom: var(--tmt-ui-space-xs);
+}
+.tmt-block-question-description,
+.tmt-block-question-describe {
+  margin: 0 0 var(--tmt-ui-space-m);
+}
+.tmt-block-question-description {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+/* What a writer sees on a question that has none yet. The button gives back its inline padding,
+   so its label lines up with the text when it wraps under it; the column gap adds the same back,
+   which keeps the button's box 8 from the text when the two share a line. */
+.tmt-block-question-description[data-missing] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs) calc(var(--tmt-ui-space-s) + var(--tmt-ui-space-m));
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-block-question-description[data-missing] > button {
+  margin-inline-start: calc(-1 * var(--tmt-ui-space-m));
+}
+/* A field's count near its limit, or what stops it from being saved. */
+.tmt-block-question-note {
+  display: block;
+  color: var(--tmt-ui-color-secondary);
+  font: 400 var(--tmt-ui-host-field-label-size) / var(--tmt-ui-host-field-label-line-height)
+    var(--tmt-ui-font-body);
+}
+.tmt-block-question-note:empty {
+  display: none;
+}
+.tmt-block-question-note[data-invalid] {
+  color: var(--tmt-ui-color-blocked);
+}
 .tmt-block-question fieldset {
   border: 0;
   margin: 0;
@@ -953,7 +993,8 @@ a.tmt-block-mention:focus-visible {
 }
 /* The editor (#6194) keeps the waiting card's box: the title and choices are fields in the same
    type and rows, and the kind takes Send's row. */
-.tmt-block-question-title {
+.tmt-block-question-title,
+.tmt-block-question-description-field {
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -967,6 +1008,7 @@ a.tmt-block-mention:focus-visible {
   field-sizing: content;
 }
 .tmt-block-question-title::placeholder,
+.tmt-block-question-description-field::placeholder,
 .tmt-block-question-choice-edit input::placeholder {
   color: var(--tmt-ui-color-secondary);
 }
@@ -999,7 +1041,8 @@ a.tmt-block-mention:focus-visible {
   margin-inline-end: calc(-1 * var(--tmt-ui-space-xs));
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-block-question-title:focus-visible {
+.tmt-block-question-title:focus-visible,
+.tmt-block-question-description-field:focus-visible {
   outline-offset: var(--tmt-ui-focus-width);
 }
 /* The kind on its own row, then Done where the card's Send sits. */

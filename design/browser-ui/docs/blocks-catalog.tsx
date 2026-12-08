@@ -21,6 +21,7 @@ function QuestionDemo() {
   return (
     <QuestionBlock
       title="Which screen should we build first?"
+      description="Both are specified. Insert menu unblocks typing; Block handle unblocks reordering."
       agent="tmt-gui-lead"
       choices={['Insert menu', 'Block handle']}
       state={answer ? 'answered' : 'waiting'}
@@ -31,16 +32,21 @@ function QuestionDemo() {
 }
 function QuestionEditorDemo() {
   const [title, setTitle] = useState('Which screen should we build first?');
+  const [description, setDescription] = useState(
+    'Both are specified. Insert menu unblocks typing; Block handle unblocks reordering.',
+  );
   const [kind, setKind] = useState<'single' | 'multiple' | 'short'>('single');
   const [choices, setChoices] = useState(['Insert menu', 'Block handle']);
   return (
     <QuestionBlockEditor
       title={title}
+      description={description}
       kind={kind}
       choices={choices}
       recipient="tmt-gui-lead"
       autoFocus={false}
       onTitle={setTitle}
+      onDescription={setDescription}
       onKind={setKind}
       onChoices={setChoices}
       onDone={() => {}}
@@ -96,9 +102,9 @@ export const blockComponents: ComponentDoc[] = [
     slug: 'question-block',
     name: 'Question block',
     description:
-      'A presentational question with choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, kind and choices in the same box, with Other as the fixed last choice. In Colab, use tmt-question for persistent questions and answers.',
+      'A presentational question: a one-line title, a description with the background, then choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, description, kind and choices in the same box, with Other as the fixed last choice, and its Done asks for a missing description. In Colab, use a question block for persistent questions and answers.',
     preview: () => <QuestionDemo />,
-    usage: `${entry('QuestionBlock')}<QuestionBlock title="Which screen first?" agent="gui-lead" choices={['Insert', 'Handle']} onSend={sendAnswer} />`,
+    usage: `${entry('QuestionBlock')}<QuestionBlock title="Which screen first?" description="Both are specified; pick the one to build this week." agent="gui-lead" choices={['Insert', 'Handle']} onSend={sendAnswer} />`,
     variants: [
       [
         'Answered',
