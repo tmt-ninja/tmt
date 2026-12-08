@@ -1,0 +1,89 @@
+package install
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+)
+
+// Native has ONE inspection of a current layout, and it checks every
+// command link of the product (native_install/managed.rs inspect_layout
+// :112-119, publication.rs check_links :234-260): an absent link, a link to
+// the managed target and a link that still names the FORMER installation
+// pass; anything else is refused. Go's ReadNativeInstallation looked at the
+// tmt link alone and admitted only the managed target, so it refused the
+// state native's own migration leaves and never saw a foreign tmux-team.
+//
+// The release here has no receipt: the link check comes before the receipt
+// is read, so the row tells the two apart by which refusal answers. Every
+// path is below t.TempDir and the reader writes nothing.
+func TestInstallationReaderChecksBothCommandLinksAsNative(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("the merged build reads native's two command links")
+	}
+	const id = "11111111-1111-4111-8111-111111111111"
+	managed, former := nativeManagedLinkTarget(), nativeFormerLinkTarget()
+	for _, row := range []struct {
+		name    string
+		links   map[string]string // name -> link target; "" is a regular file
+		refused string
+	}{
+		{name: "tmt names the former installation", links: map[string]string{flavor.Binary: former, "tmux-team": former}},
+		{name: "both managed", links: map[string]string{flavor.Binary: managed, "tmux-team": managed}},
+		{name: "both absent", links: map[string]string{}},
+		{name: "foreign tmux-team file", links: map[string]string{flavor.Binary: managed, "tmux-team": ""}, refused: "tmux-team"},
+		{name: "foreign tmux-team link", links: map[string]string{flavor.Binary: managed, "tmux-team": "/usr/bin/true"}, refused: "tmux-team"},
+		{name: "foreign tmt link", links: map[string]string{flavor.Binary: "/usr/bin/true"}, refused: flavor.Binary},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			prefix, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, root := filepath.Join(prefix, "bin"), filepath.Join(prefix, "lib", flavor.Binary)
+			release := filepath.Join(root, "releases", id)
+			for _, dir := range []string{bin, release} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			executable := filepath.Join(release, flavor.Binary)
+			if err := os.WriteFile(executable, []byte("not run"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("releases", id), filepath.Join(root, "current")); err != nil {
+				t.Fatal(err)
+			}
+			for name, target := range row.links {
+				path := filepath.Join(bin, name)
+				if target == "" {
+					err = os.WriteFile(path, []byte("someone else's command"), 0755)
+				} else {
+					err = os.Symlink(target, path)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = ReadNativeInstallation(executable)
+			if err == nil {
+				t.Fatal("a release without a receipt was read")
+			}
+			refusing := strings.HasPrefix(err.Error(), "Refusing to replace ")
+			if row.refused == "" {
+				if refusing {
+					t.Fatalf("the links were refused: %v", err)
+				}
+				return
+			}
+			want := "Refusing to replace " + filepath.Join(bin, row.refused) +
+				". Remove it using its original package manager or choose another prefix."
+			if err.Error() != want {
+				t.Fatalf("reader = %v\n  want %s", err, want)
+			}
+		})
+	}
+}
