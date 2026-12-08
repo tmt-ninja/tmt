@@ -107,7 +107,7 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 				name = label + "/missing queue"
 			}
 			if provider.closedBatch {
-				want += " receipts-with-a-batch:0"
+				want += " receipts-with-a-batch:0 new-receipts:1 new-batches:1"
 			}
 			t.Run(name, func(t *testing.T) {
 				facts, transcript := usageStopCase(t, ctx, launcher, fake, provider, consented, row.missingQueue)
@@ -308,7 +308,21 @@ IFS= read -r keep
 		}
 		fmt.Fprintf(&observed, "  hook queue removed before the Stop\n")
 	}
+	var captureFacts string
+	var beforeStop usageStopCaptureCounts
+	if provider.closedBatch {
+		beforeStop = readUsageStopCaptureCounts(t, ctx, root.Database)
+		if beforeStop.open != 0 {
+			t.Fatalf("%s: %d capture batches reopened before the Stop", filepath.Base(launcher), beforeStop.open)
+		}
+	}
 	step(false, hook(stop))
+	if provider.closedBatch {
+		afterStop := readUsageStopCaptureCounts(t, ctx, root.Database)
+		fmt.Fprintf(&observed, "  capture counts before Stop: %+v; after Stop: %+v\n", beforeStop, afterStop)
+		captureFacts = fmt.Sprintf(" receipts-with-a-batch:%d new-receipts:%d new-batches:%d",
+			afterStop.batched, afterStop.receipts-beforeStop.receipts, afterStop.batches-beforeStop.batches)
+	}
 	if _, err := os.Lstat(filepath.Join(root.Dir, "hook-writes.db")); missingQueue && !os.IsNotExist(err) {
 		t.Errorf("the direct Stop created a hook queue: %v", err)
 	}
@@ -358,26 +372,33 @@ IFS= read -r keep
 		}
 		facts = "driver:" + resume.Driver + " model:" + model + " usage:" + usage
 	}
-	if provider.closedBatch {
-		var receipts, batched, open int
-		db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout%281000%29")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hook_capture_receipts),
-			(SELECT count(*) FROM hook_capture_receipts WHERE batch_id IS NOT NULL),
-			(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&receipts, &batched, &open); err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(&observed, "  capture receipts: %d, naming a batch: %d; open capture batches: %d\n", receipts, batched, open)
-		facts += fmt.Sprintf(" receipts-with-a-batch:%d", batched)
-	}
-	return facts, filepath.Base(launcher) + " " + provider.name + ":\n" + observed.String()
+	return facts + captureFacts, filepath.Base(launcher) + " " + provider.name + ":\n" + observed.String()
 }
 
-// editUsageStopStore runs one statement on an arm's own store between two
-// steps, when no process of the arm is running, and returns the rows changed.
+type usageStopCaptureCounts struct {
+	receipts, batched, batches, open int
+}
+
+func readUsageStopCaptureCounts(t *testing.T, ctx context.Context, database string) usageStopCaptureCounts {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+database+"?mode=ro&_pragma=busy_timeout%281000%29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var counts usageStopCaptureCounts
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hook_capture_receipts),
+		(SELECT count(*) FROM hook_capture_receipts WHERE batch_id IS NOT NULL),
+		(SELECT count(*) FROM capture_batches),
+		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).
+		Scan(&counts.receipts, &counts.batched, &counts.batches, &counts.open); err != nil {
+		t.Fatal(err)
+	}
+	return counts
+}
+
+// editUsageStopStore waits for transient writer contention between the arm's
+// completed commands and returns how many rows the fixture changed.
 func editUsageStopStore(t *testing.T, ctx context.Context, database, statement string) int64 {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+database+"?_pragma=busy_timeout%285000%29")
