@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -192,9 +193,9 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	var report output.Report
 	if err == nil && codexChannel && !worker {
 		// Native channel_hooks::wait_for_admission runs in the parent.
-		// Both locators are present here, and Store::read rejects an empty
+		// Both locators are present here, and Store::read rejects an invalid
 		// binding UUID before looking for a record.
-		if binding, _ := app.caller.lookup(codexChannelBindingEnv); binding == "" {
+		if binding, _ := app.caller.lookup(codexChannelBindingEnv); !channel.ValidCodexAdmissionBinding(binding) {
 			if event, decoded := codex.DecodeLifecycleHook(body); decoded && event.Transition != codex.HookEnded {
 				report = codexHookReport{}
 			} else if codex.IsChannelAdmissionPromptOrTurnEnd(body) {

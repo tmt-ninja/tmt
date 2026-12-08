@@ -121,11 +121,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Landed in `a8ef1c9569` and `2b7611713f`;
   `TestCodexStartWarnsForEmptyScopedBinding` and
   `TestCodexPromptAndTurnEndRejectEmptyScopedBinding` pin the paths.
-- [ ] Nonempty malformed Codex channel binding locators still take Go's
-  quiet missing-lease path. Native `record.rs:263–276` rejects binding
-  strings that its UUID parser cannot decode. That parser accepts formats
-  beyond Go's canonical lease validation; preserve that distinction when
-  porting the parent refusal.
+- [x] The Codex channel parent refuses malformed nonempty binding UUIDs
+  before lookup, as native `record.rs:263–276` and
+  `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
+  warnings, silent terminal failures, and valid uppercase, simple, braced
+  and URN forms.
+- [ ] Divergence for the final gap review (Ben decides): Codex lease lookup
+  requires canonical binding locators in Go. Native reads the literal valid
+  UUID spelling as the record filename (`codex/record.rs:263–276,300–304`).
+  Normal native operation creates canonical binding IDs
+  (`storage/bindings.rs:373`) and writes records under those IDs
+  (`codex/supervisor.rs:78`, `codex/record.rs:543–550`), so both find no record
+  when a differently spelled locator points at an otherwise normal install.
 - [x] Codex settings, launch permissions and caller-session proof use
   `invoke.HomeDir` for the default home
   (`skill_installation/providers.rs:29–40`, `config/paths.rs:153–175`).
@@ -133,8 +140,49 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   private test guard prevents account-home lookup in guarded fixtures.
   Landed in the `0c58d9915c` head, with
   `TestCodexHomeFallsBackToInvocationHome` covering the default.
-- [ ] Audit the remaining `invoke.UserHomeDir` callers against native
-  before switching each eligible path to `invoke.HomeDir`.
+- [x] The remaining `invoke.UserHomeDir` callers, audited against native
+  and moved (go-4; the lead's mandate for the home call sites). Native
+  reads the home with `std::env::home_dir` at every site these 29 callers
+  port: the root (`config/paths.rs` :160) for `cli.go` (the skill reminder
+  and the main entry), `api_entry.go` adapterRoot, `consumption_sample.go`,
+  `hook_flush_publish.go`, `upgrade_root_cutover_merged.go`; the shell
+  startup file (`paths.rs` :102) for `completion.go`; the default prefix
+  (`native_install/online.rs` :56) for `help.go`, `extension_install_entry.go`
+  and `extension_upgrade_complete.go`; the provider environment
+  (`skill_installation/providers.rs` :29-47) for `caller_session_worker.go`,
+  install's `guidance.go`, `native_former_references.go`, `owned_skills.go`
+  (two), `pi_extension.go`, `providers.go`, `setup_apply.go`,
+  `setup_status.go`, `setup_upgrade_plan.go` and skills'
+  `inventory_roots.go`; and the display sites that shorten a path to `~`
+  (`config_command.rs` :401, `storage_command.rs` :229,
+  `extension_command.rs` :118, `extension_command/missing.rs` :76,
+  `extension_install_command/{repair.rs :50, skills.rs :77, :181,
+  list_upgrade.rs :364, :404}`) for `config.go`, `help.go`, `storage.go`,
+  `extension_list.go`, `extension_missing_offer.go` and two in
+  `extension_install_entry.go`. Each package asks one variable,
+  `processHome = invoke.HomeDir`. What moves is HOME unset or empty only:
+  Go failed there (HOME_UNKNOWN from the root, or the caller's own
+  failure) or showed full paths; it now uses the account's entry, as
+  native. A HOME that is set and not empty changes nothing. Not moved,
+  because native reads the HOME variable itself there: the binding list
+  (`binding_command/presentation.rs` :761), Herdr's default path
+  (`setup/herdr_keys.rs` :32), workspace restore, the API's terminal
+  directory; and `test/clitest`, which wants the host account's home.
+  Rows, per package: `TestNoFileAsksTheHomeVariableAlone` (a scan of the
+  package's files; red on all 29), `TestProcessHomeIsTheOneOwner` (the
+  variable is `invoke.HomeDir` by function identity), and with a stand-in
+  for the account's entry, HOME unset and HOME empty:
+  `TestTheDefaultRootStartsFromTheProcessHomeWithoutHOME` and
+  `TestDisplayedPathsReadFromTheProcessHomeWithoutHOME` (cli),
+  `TestSetupStatusStartsFromTheProcessHomeWithoutHOME` (install),
+  `TestInventoryRootsStartFromTheProcessHomeWithoutHOME` (skills). The
+  guard forbids reading the real account entry in a test, so the owner
+  itself is held by `TestHomeDirTreatsAnEmptyHomeAsUnset` in invoke and the
+  sites by identity and the scan; routes without a row of their own (the
+  shell startup file, the default prefix, the consumption sample, the hook
+  flush, the cutover) are held by the scan alone. Not changed: the text
+  when neither HOME nor the account gives a home (Go passes its own
+  error where native says "Cannot determine the home directory").
 - [ ] Divergence for the final gap review (Ben decides): Go requires 0600
   on existing Codex records. Native can publish and read 0400 after a
   later invocation changes to umask 0200 under a previously private
@@ -1818,11 +1866,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Go took a present but empty `HOME` as the home, so an extension command
   without `--prefix` used `<working directory>/.local`, install included.
   `TestHomeDirTreatsAnEmptyHomeAsUnset` holds present, empty and absent.
-  - [ ] Label for the final gap review: every other default below the home
-    goes through `invoke.UserHomeDir`, Go's `os.UserHomeDir`, which FAILS
+  - [x] Ported with the audit of the remaining `invoke.UserHomeDir`
+    callers (see that item): every other default below the home went
+    through Go's `os.UserHomeDir`, which FAILS
     for an empty or unset `HOME` where native's `home_dir` reads the
-    account's home. Go refuses there and writes nothing; the callers that
-    ignore the error only shorten paths for display. The readers of `HOME`
+    account's home. The readers of `HOME`
     itself (binding list, Herdr and Codex settings, workspace restore, the
     API's terminal directory) are native's direct readers too and refuse a
     path that is not absolute.
@@ -3553,10 +3601,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   installed-observer arbitration. The paired child and exec-pane fixture
   pins NoAdmittedStart with an unbatched failure only for a supplied final,
   activity-only disposition, empty interrupt refusal and exact pane
-  interruption. **Parity divergence — Agy independent Stop adoption: native
-  accepts stored pane-start drift with an intact marker; Go refuses.**
-  `TestPrivateAgyInitialPromptAdoptionMatchesNative` pins both stored outcomes
-  with the same private child fixture and unchanged marker.
+  interruption. **Divergence for the final gap review (Ben decides): Agy
+  independent Stop with a conflicting stored tmux pane start.** Native's
+  scoped hook snapshot omits the observed pane start
+  (`provider_hook_command.rs:1180-1186`, `tmux/mod.rs:550-571`,
+  `tmux/evidence.rs:131-141`), so PID and marker can still prove the binding
+  (`binding/observation.rs:61-87`). Go's `ProbeBinding` observes the current
+  start and refuses a known conflict, preserving the guard against PID reuse.
+  The paired fixture creates that conflict by editing the stored token
+  while keeping the pane and marker intact, and pins both outcomes.
   First PreInvocation on an exact default unowned tmux binding with a
   current matching remembered Agy session follows native
   `observe_bound_main_event_with` into the Resumed lifecycle writer.
@@ -3663,10 +3716,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   attributed app-server supplies the new shared mode (`drivers/codex.rs:1075-1084`).
   The private pair covers embedded and legacy modes on the same key, a gone
   shared incumbent, and live and stopped refusal controls. Different-incarnation
-  Compact warns on both runtimes and leaves the key unchanged. Native also
-  records a fresh start refusal (`provider_hook_command.rs:1760-1839`);
-  persisting that refusal in Go remains open. Explicit channel lease routing
-  is separate.
+  Compact warns and records a fresh fenced refusal while keeping the stored
+  key and preferences. The private pair clears the refusal first and pins
+  `shared_runtime` for live and stopped incumbents and `admission_refused`
+  after Gone (`provider_hook_command.rs:1750-1757,1800-1838,2117-2126`;
+  `binding/session.rs:476-499`). Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
   harness carries the unreported model (`binding/session.rs:150-178`).
   `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
@@ -3792,12 +3846,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     with the form payloads of
     `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
     dispatch.
-  - [ ] Stays open, low (go-3, 12-08 review): a repeated envelope member
-    outside the eight the typed decoder knows is accepted by both arms;
-    not paired. Why open: equal by reading on both sides (serde's typed
-    struct and Go's decoder each keep the last value of a member they do
-    not name), so it is a missing row and not a difference; it belongs in
-    the envelope pair as one more input.
+  - [x] A repeated envelope member (go-3, 12-08): the typed envelope
+    refuses a repeat of a member it names and takes a repeat of one it
+    does not, on both arms (serde: `duplicate field` for a struct field,
+    an unknown member ignored each time; `hook_protocol.rs`
+    `decode_activity` :152-175; Go `repeatsActivityField`). Rows: the unit
+    `TestDecodeActivityNamesApprovalPromptsAndFinishedTools` holds both
+    halves for all eight named members (each shown red by one change of
+    the decoder's list), and the launched pair
+    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative` sends its
+    finished-tool payload with `cwd` twice, so both arms must still take
+    it (first run of that input declared).
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
@@ -4181,6 +4240,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
+  - [ ] Divergence for the final gap review (Ben decides): the rule that
+    turns a payload's path into a locator differs in two corners, both
+    needing a path a provider does not write. Native `sampling::locator`
+    (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
+    root by `strip_prefix`, every component normal, at most 4096 bytes, no
+    control character. Go `usage.RelativeLocator` and `ValidLocator`
+    (`runtime/usage/source.go` :65-83) add `filepath.Clean(path) == path`
+    and test the extension with `filepath.Ext`. (a) A path that is not
+    clean (`<root>/a//b.jsonl`, `<root>/a/./b.jsonl`): native has the
+    locator `a//b.jsonl` and samples that path; Go has none, so a woken
+    turn with a stored locator reads the stored one instead and every
+    other prompt or Stop takes no reading where native takes one. (b) A
+    file named exactly `.jsonl`: Rust's `extension()` is none and native
+    refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
+    payload's path where native falls back or reads nothing. Found on
+    go-2's read of the stored-locator fall-back; no row.
   - [ ] Stays open, Codex (another seat's collector): a launched Codex
     prompt without a path takes no reading on Go, woken or not. Native
     discovers the rollout by session for ANY locator-less sample
@@ -4189,31 +4264,36 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
     (as Claude's `CollectStoredUsage`), passed as the stored collector at
     `cli/hook_codex_activity.go`, and the discovery by session.
-- [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
-  integration run 47930377158, corrected 12-08): an independent Claude
-  prompt can admit the session and then answer nothing, exit 0, empty
-  stderr, with the session already recorded. The first reading said native
-  has no such shape because it admits and observes in one writer. That was
-  wrong. Native adopts in a write of its own before the prompt's writer
-  (`provider_hook_command.rs` `adopt_initial_session` :287-355, called at
-  :2595; `commit_initial_session` :357), then checks the binding, the
-  remembered session and the live probe again (:2630-2646) and stops with
-  `run.stopped(Stop::NotCurrent)` and an empty observation (:2685-2686;
-  also :2607-2611 when the activity process is not the caller's).
-  `stopped` writes only into a launch's learning (:1586-1592), which an
-  independent caller has not, so native is silent there too. Go's three
-  returns are the same class: after `AdoptInitialSession`
-  (`admitIndependentHookKey`, `cli/hook_context.go`), the first read of
-  `commitManagedPrompt`, and `ObserveDigestPrompt` returning false.
-  What is left, and why it is open and not a label: Go re-reads the
-  snapshot from the store after the adoption, native goes on with the
-  snapshot it holds in memory, updated by hand (:351-353). So a writer
-  that changes the binding between the two steps stops Go at the re-read
-  and lets native reach its prompt writer; what that writer does on its
-  lost fence (`commit_main_event_turn_with` :2804-2960) was not read to
-  the end. No difference is known on any input a test can make without a
-  second writer; none of the three is known to have fired; the pair's
-  failure message tells them from a dropped extension line.
+- [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
+  independent prompt whose binding another writer changes between its
+  adoption and its observation (go-3, read to the end 12-08; no code, no
+  row: it needs a second writer inside one hook). Both arms adopt the
+  session in a write of its own and then check again; a prompt that is no
+  longer current answers nothing, exit 0, empty stderr, with the session
+  already recorded, on both arms (native `provider_hook_command.rs`
+  `adopt_initial_session` :287-355, called at :2595; the checks
+  :2630-2646; `run.stopped(Stop::NotCurrent)` :2685-2686 and :2607-2611,
+  which writes only into a launch's learning, :1586-1592. Go
+  `admitIndependentHookKey` (`cli/hook_context.go`), the first read of
+  `commitManagedPrompt`, `ObserveDigestPrompt` returning false). The
+  first reading of integration run 47930377158 said native has no such
+  shape; that was wrong. The one difference: after the adoption Go
+  re-reads the snapshot from the store and native goes on with the one
+  it holds, updated by hand (:351-353). A writer that changes the binding
+  in that gap stops Go at the re-read: silent, before the context is
+  rendered, so no extension callback runs. Native renders the context
+  (the callback runs), then reads the stored context again because a
+  prompt or an adoption happened (:2725-2749) and returns `Err(())` when
+  the binding or the preferences are no longer the ones it holds (its
+  writer would refuse the same way, `commit_main_event_turn_with`
+  :2936-2960: `commit_observation` false, `return Err(())`); the hook
+  ends as a failed callback: no context, the lifecycle diagnostic of a
+  failed hook (execute, :150-162). Go has that second check too, with
+  the same failure (`commitManagedPrompt`'s recheck); the silent return
+  is the extra read before it. So in that race Go is quiet where native prints
+  its failure line and has run the extension. None of the three Go
+  returns is known to have fired; the pair's failure message tells them
+  from a dropped extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
@@ -6281,7 +6361,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `sys.FlockErrorText` is the one source, used by the driver registry lock
   (both branches; a failure other than contention used to return Go's raw
   error) and by the skill lock in `adapters/install` (both branches; its
-  other failures had Rust's io::Error text). nix's
+  other failures had Rust's io::Error text). The other locks of
+  `adapters/install` follow (go-4): the setup lock at publication
+  (`setup/publication.rs` :143) and at its removal (:222), the setup
+  record lock (`setup/record.rs` :258, :281) and the installation lock
+  (`native_install/mod.rs` :330) passed a failure other than contention on
+  bare; all five sites now take the lock through `takePublicationLock`,
+  the one place of the package that calls `sys.TryLockExclusive`.
+  `TestEveryFailedPublicationLockSaysNativesSentence` holds the sentence
+  for a failure that is not contention (a closed descriptor, the one a
+  unit can make without a second process; red before, "use of closed
+  file") and that no other file takes a lock itself. nix's
   descriptions are its own table, not libc's, and for the errnos flock(2)
   documents they are the same on macOS and Linux (nix 0.31.3 `errno.rs`
   desc :198-240): a held lock is `EAGAIN: Try again` on both, where Go had

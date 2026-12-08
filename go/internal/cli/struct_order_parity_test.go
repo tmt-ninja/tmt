@@ -119,6 +119,7 @@ func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
 // :118-137 ends with ackCommand and then roomId. Go wrote roomId second.
 func TestRoomIDFollowsTheLiteralMembersAsNative(t *testing.T) {
 	room := core.RoomID("room-1")
+	parent := core.RequestID("req-root")
 	for _, row := range []struct {
 		name     string
 		document any
@@ -128,6 +129,9 @@ func TestRoomIDFollowsTheLiteralMembersAsNative(t *testing.T) {
 		{"x show exchange", exchangeDetailDocument{exchangeItemDocument: exchangeItemDocument{RoomID: &room}},
 			`"retentionExpiresAtMs":0,"roomId":"room-1","prompt":{`},
 		{"x listen item", listenItem{RoomID: &room}, `"ackCommand":"","roomId":"room-1"}`},
+		// A thread's root comes after the room (presentation.rs :88-93).
+		{"x item with a root", exchangeItemDocument{RoomID: &room, ParentRequestID: &parent},
+			`"retentionExpiresAtMs":0,"roomId":"room-1","parentRequestId":"req-root"}`},
 	} {
 		body, err := json.Marshal(row.document)
 		if err != nil || !strings.Contains(string(body), row.want) || strings.Count(string(body), `"roomId"`) != 1 {

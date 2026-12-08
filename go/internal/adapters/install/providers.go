@@ -68,7 +68,7 @@ func detectGuidedSetupProviders(providers []guidanceProvider, cwd string, path [
 // captures the provider environment before publishing any of them. The name
 // is the operand as typed: native matches it without case and reports it as is.
 func InstallProviderGuidance(ctx context.Context, root home.Root, name string, force bool) (GuidanceReport, error) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
 	}

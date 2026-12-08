@@ -204,7 +204,7 @@ func verifyCallerSessionProof(ctx context.Context, candidate callerSessionCandid
 			userHome, err = invoke.HomeDir()
 		}
 	} else {
-		userHome, err = invoke.UserHomeDir()
+		userHome, err = processHome()
 	}
 	if err != nil {
 		return "provider-configuration"

@@ -149,12 +149,8 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
 		return "", errors.New("Publication lock is not a regular file owned by the current user.")
 	}
-	held, err := sys.TryLockExclusive(lock)
-	if err != nil {
+	if err := takePublicationLock(lock); err != nil {
 		return "", err
-	}
-	if !held {
-		return "", errors.New(publicationLockHeld())
 	}
 	confirm := p.confirm
 	if p.newScope {

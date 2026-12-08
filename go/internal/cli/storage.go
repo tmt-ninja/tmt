@@ -12,7 +12,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -81,7 +80,7 @@ func (r storageReport) JSON() any {
 func (r storageReport) Human(w io.Writer) error {
 	f := r.footprint
 	term := outputTerminal(w)
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	shown := func(path string) string { return clistyle.HomePath(path, userHome) }
 	if err := clistyle.WriteDetail(w, term, "Local storage", []clistyle.DetailField{{Label: "data root", Value: shown(f.DataRoot)}}); err != nil {
 		return err

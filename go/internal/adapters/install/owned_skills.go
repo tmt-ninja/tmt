@@ -164,7 +164,7 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 }
 
 func installOwnedSkills(root home.Root, owner string, input []OwnedSkill, policy ownedSkillPolicy) ([]OwnedPublication, error) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return nil, &SkillFault{"SKILL_INSTALL_FAILED", "Could not determine the home directory for agent skills."}
 	}
@@ -281,7 +281,7 @@ func OwnedSkillsCurrent(root home.Root, owner string, input []OwnedSkill) (bool,
 	if err := validateOwnedSkills(owner, input); err != nil {
 		return false, err
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return false, err
 	}

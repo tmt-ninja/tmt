@@ -18,7 +18,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -157,7 +156,7 @@ func (r configShow) Human(w io.Writer) error {
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	return clistyle.WriteDetail(w, term, "PATHS", []clistyle.DetailField{
 		{Label: "global", Value: clistyle.HomePath(r.paths["global"], userHome)},
 		{Label: "local", Value: clistyle.HomePath(r.paths["local"], userHome)},

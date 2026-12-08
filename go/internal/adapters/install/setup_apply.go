@@ -95,7 +95,7 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 	if err != nil {
 		return SetupPlan{}, err
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return SetupPlan{}, err
 	}
@@ -538,12 +538,8 @@ func withSetupRecordLock(root home.Root, work func(*os.Root, *os.File, usage.Set
 	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Publication lock is not a regular file.")
 	}
-	held, err := sys.TryLockExclusive(lock)
-	if err != nil {
+	if err := takePublicationLock(lock); err != nil {
 		return err
-	}
-	if !held {
-		return errors.New(publicationLockHeld())
 	}
 
 	record, err := usage.ReadSetupRecordIn(dir)

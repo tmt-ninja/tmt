@@ -106,7 +106,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 }
 
 func adapterRoot() (home.Root, *output.Failure) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return home.Root{}, &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 	}

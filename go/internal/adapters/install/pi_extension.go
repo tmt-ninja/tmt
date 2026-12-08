@@ -33,7 +33,7 @@ type PiExtensionReport struct {
 // PreparePiExtension reads the provider version and prepares the exact native
 // file. It does not create a settings or extensions directory.
 func PreparePiExtension(ctx context.Context) (PiExtension, error) {
-	home, err := invoke.UserHomeDir()
+	home, err := processHome()
 	if err != nil {
 		return PiExtension{}, err
 	}
