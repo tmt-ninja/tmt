@@ -3310,10 +3310,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     in native (check_command.rs :53-66), but Go's flush proves idleness
     through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
     still drops such a pane, so nothing is typed. No write.
-  - [ ] The built-in host is not read at resolution: a built-in member
-    whose supervisor shows another marker is still stored and refused
-    at send time, where native reconciles the supervisor's snapshot
-    first (`talkRecipientObservation`).
+  - [x] Named Talk reconciles a fresh built-in supervisor snapshot before
+    storing the request, as native `target.rs` :135-168 and `host/pty.rs`
+    :545-636 do. A different or missing marker detaches the binding and
+    returns NAME_NOT_FOUND. A snapshot error refuses without detaching
+    (`TestTalkResolutionReconcilesABuiltInSupervisorsSnapshot`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
     Ported, each

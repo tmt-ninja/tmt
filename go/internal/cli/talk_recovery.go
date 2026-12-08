@@ -165,6 +165,9 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	// reuses a status read.
 	probe, err := app.talkRecipientObservation(ctx, root, *binding)
 	if err != nil {
+		if binding.Server.Host == "pty" {
+			return nil, builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
+		}
 		return nil, recipientEndpointFailure(ctx, binding.Server, err)
 	}
 	// Native reconciles every snapshot it got (binding/observation.rs
@@ -208,19 +211,20 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 // start could not be sampled: dropped, it would read as a lost pane and the
 // reconcile would detach a binding that is there.
 //
+// The built-in host reads its recorded supervisor's snapshot
+// (host/pty.rs :545-636), including its observed marker.
+//
 // Go only: when no tmux client can be built the read proves nothing and
 // returns no error, a state native does not have (its host session always
 // exists); talk then goes on with the recorded binding and the send-time
-// checks decide. Open in PORTING: the built-in host is not read here, so a
-// built-in member is still resolved by its send-time checks.
+// checks decide.
 func (app application) talkRecipientObservation(ctx context.Context, root home.Root, binding core.Binding) (core.EndpointProbe, error) {
-	switch binding.Server.Host {
-	case "tmux":
-	case "pty":
-		return core.EndpointProbe{}, nil
-	default:
+	if binding.Server.Host != "tmux" {
 		if app.live.hostSnapshot != nil {
 			return app.live.hostSnapshot(ctx, root, binding)
+		}
+		if binding.Server.Host == "pty" {
+			return pty.SnapshotMember(ctx, root, binding)
 		}
 		return host.SnapshotExternalBinding(ctx, root, process.Runner{}, binding)
 	}
