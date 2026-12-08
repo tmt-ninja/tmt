@@ -3127,6 +3127,40 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
   the two unstopped rows): it needs an approved external host whose
   read cannot be stopped.
+- [ ] `tmt rm --force` of a built-in member whose marker is not active
+  (go-2). Divergence for the final gap review (Ben decides). Native closes
+  a removed member's kept terminal only for a binding observed Active:
+  core `binding/operations.rs` remove_entry :1373-1378 returns the binding
+  only then, and `verified_stop/identity.rs` close_kept_terminal :208-213
+  closes what it is given, on rm (:200) and on the API (:257-260). Go's
+  API remove follows native (`api_identity_action.go`, 'active &&'; pair
+  TestAPIRemoveKeptBuiltinMemberMatchesNative, mode
+  claude-marker-cleared-ended, socket=kept on both arms). Go's CLI rm
+  closes for ANY built-in binding (`binding_mutation.go`
+  'binding != nil && Host == "pty"'), so in that state native keeps a
+  supervisor serving a terminal nothing is bound to and Go's rm asks it
+  to close: Go differs from native and from its own API. No row holds
+  either answer on rm: TestRemoveKeptBuiltinMemberMatchesNative has no
+  marker-cleared mode.
+- [ ] What a removal leaves running without saying so, same on both arms
+  (go-2, read after run 48027610191's hung race shard; no port). (1) The
+  kept terminal's close is advisory: a supervisor that cannot be reached,
+  lacks the close capability or loses the Close reply is sent nothing
+  more, the wait is 3 s and its result is dropped (native `host/pty.rs`
+  close_terminal :351-372, `identity.rs` :211 'let _ ='; Go
+  `pty.CloseRemovedMember`, dropped by rm and the API). (2) An extra
+  terminal whose supervisor does not answer the ownership question in
+  time, or names no owner, is never asked to close and is not in
+  terminalsLeft (native `pty/terminal.rs` list_owned :293-323 feeding
+  close_all :801-837; Go `scanAuxiliaries`). A test that starts a real
+  supervisor must end it itself.
+  - [ ] Open, one condition, not ported: inside the 3 s wait native
+    returns an error at once when the process cannot be observed
+    (`host/pty.rs` wait_for_supervisor_end :784-785, map_err ... ?); Go's
+    loop keeps polling to the deadline. The result is dropped by every
+    production caller, so only the time spent differs. No row: the wait
+    builds its own observer and has no seam (go-2 writes adapters/pty
+    under the lead's mandate while its owner is on hold).
 - [x] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
   "Could not tell which host this command runs in: a process started to
   look for the caller's pane could not be stopped. Nothing was changed;
@@ -3152,8 +3186,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     RECONCILIATION_FAILED, native `host/external/session.rs` focus
     :805-807 (ActionError::Evidence); row
     `TestExternalFocusFailureIsTheDriversOwnText`, red first in its own
-    commit; open until a run is green. The other five sites are as
-    before: Go
+    commit; green in run 48027610191. Also ported, same function
+    (`externalFocusDriverFailure`): the pane route's two driver calls, the
+    target's resolution and its discovery (native target.rs :54-55,
+    resolve_servers through endpoint_failure and pane_presence through
+    binding_failure's Endpoint arm; focus_command.rs :176-180,
+    focus_external_pane through endpoint_failure); the row holds the
+    function, not the two call sites, which no unit can drive without a
+    driver; open until a run is green. The other three sites (the
+    caller's observation before an identity focus, the selection's other
+    failures, the implicit caller's probe) are as before: Go
     answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
     before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
     "Could not verify the selected pane. Inspect the client before

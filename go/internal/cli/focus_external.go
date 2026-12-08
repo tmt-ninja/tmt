@@ -82,7 +82,7 @@ func focusExternalTarget(ctx context.Context, root home.Root, selected host.Exte
 		var err error
 		paneID, err = host.ResolveExternalFocusTarget(ctx, root, runner, caller, text)
 		if err != nil {
-			return externalFocusFailure(err)
+			return externalFocusDriverFailure(err)
 		}
 		if paneID == "" {
 			return bindingPaneMissing(selector)
@@ -90,7 +90,7 @@ func focusExternalTarget(ctx context.Context, root home.Root, selected host.Exte
 	}
 	observation, err := host.DiscoverExternal(ctx, root, runner, caller.Server.Host, caller.Server.Socket, paneID)
 	if err != nil {
-		return externalFocusFailure(err)
+		return externalFocusDriverFailure(err)
 	}
 	if observation.Source != "ok" || observation.Truncated || observation.Socket != caller.Server.Socket ||
 		observation.Server.PID != caller.Server.PID || observation.Server.StartIdentity != caller.Server.StartTime {
@@ -154,15 +154,7 @@ func focusExternalBinding(ctx context.Context, root home.Root, selected *host.Ex
 
 func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 	if err != nil {
-		// Native's driver focus returns its error as ActionError::Evidence
-		// (host/external/session.rs focus :805-807), printed by
-		// endpoint_failure: the HostError's own Display, with its failed
-		// cleanup said in it. A host that cannot focus is asked first.
-		var driver *host.DriverFailure
-		if !errors.Is(err, host.ErrExternalFocusUnsupported) && errors.As(err, &driver) && driver.HostText() != "" {
-			return bindingFailure("RECONCILIATION_FAILED", driver.HostText(), 1)
-		}
-		return externalFocusFailure(err)
+		return externalFocusDriverFailure(err)
 	}
 	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)
 }
@@ -174,6 +166,22 @@ func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 func hostSelectionFailure(err error) *output.Failure {
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return bindingFailure("CLEANUP_ERROR", "Could not tell which host this command runs in: a process started to look for the caller's pane could not be stopped. Nothing was changed; run the command again.", 1)
+	}
+	return externalFocusFailure(err)
+}
+
+// externalFocusDriverFailure is native endpoint_failure for a driver call of
+// the focus itself: the HostError's own Display as RECONCILIATION_FAILED,
+// its failed cleanup said in it. The identity route's focus returns it as
+// ActionError::Evidence (host/external/session.rs focus :805-807); the pane
+// route maps resolve_servers and focus_external_pane with endpoint_failure
+// and pane_presence through binding_failure's Endpoint arm (target.rs
+// :54-55, focus_command.rs :176-180). A host that cannot focus is asked
+// first.
+func externalFocusDriverFailure(err error) *output.Failure {
+	var driver *host.DriverFailure
+	if !errors.Is(err, host.ErrExternalFocusUnsupported) && errors.As(err, &driver) && driver.HostText() != "" {
+		return bindingFailure("RECONCILIATION_FAILED", driver.HostText(), 1)
 	}
 	return externalFocusFailure(err)
 }
