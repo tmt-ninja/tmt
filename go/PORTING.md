@@ -7411,6 +7411,23 @@ both runtimes after receiving sync was added.
     owns.
   - OPEN, not compared: `tmt_extension_state::Document` (the lock and
     publication of the consent file) against `exthooks/update.go`.
+- [ ] A recorded directory that is no longer a real directory is a changed
+  inventory (go-4; sweep of tmt-adapters `native_install/receipt.rs`),
+  ported. Native looks at a recorded tree's root (`verify_identity`
+  :506-510, :518-521) and at what is below it (`verify_tree` :47-63)
+  without following: a link or a file there is "Installed release
+  inventory has changed.". Go opened it without following and returned the
+  open's or the read's own failure ("openat skills: too many levels of
+  symbolic links"), which is never damage. `verifyExtensionDirectory` now
+  answers the inventory sentence. The CLASS follows native's with no
+  further change: `repair.rs::required` (:41-75) offers the repair only
+  when `safe_layout` (:91-122) finds real files and directories, so a link
+  inside the release leaves the plain sentence (an `invalid` row), and a
+  plain file where the tree was is repairable damage; Go's
+  `extensionRepairLayoutSafe` gates the offer the same way. Unit
+  `TestALinkedRecordedTreeIsAChangedInventoryAsNative` holds the sentence
+  and the layout's answer for the three cases. Open until a run is green;
+  no hosted row damages a release this way.
 - [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
   `file_lock.rs`). Open until a run is green.
   - A lock another process holds is refused in native's words with the
