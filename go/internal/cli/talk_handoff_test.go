@@ -16,6 +16,7 @@ func TestTalkHandoffRechecksAttachmentAndDeadlineLikeNative(t *testing.T) {
 	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:owner"}
 	session := "55555555-5555-4555-8555-555555555555"
 	stored := core.Binding{ID: "11111111-1111-4111-8111-111111111111", IdentityID: recipient.ID, PaneID: "%7", PanePID: 12,
+		Server: core.ServerEvidence{Host: "tmux"},
 		Session: core.BindingSessionState{Runtime: &core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:agent"},
 			ProviderSessionID: &session, LaunchOwner: &owner}}
 	clock := time.Unix(1_000, 0)

@@ -23,6 +23,15 @@ func CommandDiagnostic(err error) (string, bool) {
 	if !IsCommandFailure(err) {
 		return "", false
 	}
+	return OperationDiagnostic(err), true
+}
+
+// OperationDiagnostic is the same Display for any cause native wraps as a
+// tmux operation's: besides a tmux command, the read of the pane processes
+// that follows a listing (tmux/binding.rs :288-291,
+// TmuxError::command(Evidence, error)). A cause with no class Go can name
+// prints the operation sentence alone.
+func OperationDiagnostic(err error) string {
 	text := "Could not execute tmux operation"
 	var exit *commandExit
 	switch {
@@ -45,5 +54,5 @@ func CommandDiagnostic(err error) (string, bool) {
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		text += " (cleanup failed)"
 	}
-	return text + ".", true
+	return text + "."
 }
