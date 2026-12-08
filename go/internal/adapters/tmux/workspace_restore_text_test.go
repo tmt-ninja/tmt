@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -175,6 +176,33 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		// both faults says the pane changed.
 		tmux.answers = []string{row("/dev/null", "relative-shell")}
 		require(t, host.StartRevival(t.Context(), target, "/tmp", []string{"agent", "run"}), pane)
+	})
+
+	// Native gone_or_late (:389-395): once the deadline has passed, a
+	// process that cannot be observed says the restore ran out of time, at
+	// each of the four places a process is observed.
+	t.Run("past the time limit", func(t *testing.T) {
+		const late = "The restore ran past its time limit and stopped part way. " +
+			"Run the restore again; it finishes only what is missing"
+		spent, cancel := context.WithCancel(t.Context())
+		cancel()
+		// The first server read.
+		tmux := &scriptedRestoreTmux{answers: []string{row(socket, self, "22")}}
+		host := &WorkspaceRestoreHost{client: Client{Path: scriptedTmuxPath, Process: tmux}, socket: socket,
+			observer: runtime.Observer{Process: tmux}, owned: make(map[string]RestoredTarget), merged: make(map[string]bool)}
+		require(t, host.pinServer(spent, []string{socket, self, "22"}), late)
+		// The created pane's process, on a host whose server is pinned.
+		host, _, err := begin(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = host.created(spent, created("$1", "@1", "%1", self, "0"))
+		require(t, err, late)
+		// A fenced write and a server-fenced write.
+		target := RestoredTarget{Session: "$1", Window: "@1", Pane: "%1"}
+		host.owned[target.Pane] = target
+		require(t, host.MarkSession(spent, target, "7/$1"), late)
+		require(t, host.ReleaseWindowSize(spent, target), late)
 	})
 
 	// Native inspect_live (:767, :771-773).

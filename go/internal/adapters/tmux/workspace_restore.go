@@ -51,6 +51,9 @@ var (
 	// native server_changed (:1202-1206)
 	errRestoreServerChanged error = restoreRefusal{"The tmux server restarted or exited while the workspace was being restored, " +
 		"so the restore stopped. Run the restore again once the server is up"}
+	// native timed_out (:1207-1211)
+	errRestoreTimedOut error = restoreRefusal{"The restore ran past its time limit and stopped part way. " +
+		"Run the restore again; it finishes only what is missing"}
 	// native pane_changed (:1223-1227)
 	errRestorePaneChanged error = restoreRefusal{"The restored pane changed or its shell is no longer idle, " +
 		"so no agent was started in it. Start the agent there yourself, or restore again"}
@@ -58,6 +61,16 @@ var (
 	errRestoreAgentCommand error = restoreRefusal{"The agent command to start is empty or holds a NUL byte, " +
 		"so no agent was started in the restored pane"}
 )
+
+// restoreGoneOrLate is native gone_or_late (:389-395): a process that cannot
+// be observed live says the restore ran out of time once its deadline has
+// passed, and that the server changed otherwise.
+func restoreGoneOrLate(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return errRestoreTimedOut
+	}
+	return errRestoreServerChanged
+}
 
 // restoreUnexpected is native unexpected(what) (:1218-1222).
 func restoreUnexpected(what string) error {
@@ -151,7 +164,7 @@ func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) erro
 	}
 	observed, err := h.observer.Observe(ctx, int(pid))
 	if pid == 0 || err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
-		return errRestoreServerChanged
+		return restoreGoneOrLate(ctx)
 	}
 	stamp, err := strconv.ParseUint(row[2], 10, 64)
 	if err != nil || !decimal(row[2]) {
@@ -179,7 +192,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 	}
 	current, err := h.observer.Observe(ctx, h.server.PID)
 	if err != nil || current.State != runtime.Alive || current.Incarnation != h.server {
-		return "", errRestoreServerChanged
+		return "", restoreGoneOrLate(ctx)
 	}
 	conditions := []string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}
 	invocation := []string{"if-shell", "-F"}
@@ -243,7 +256,7 @@ func (h *WorkspaceRestoreHost) created(ctx context.Context, body string) (Restor
 	}
 	live, err := h.observer.Observe(ctx, int(pid))
 	if pid == 0 || err != nil || live.State != runtime.Alive || !live.Incarnation.Valid() {
-		return RestoredTarget{}, errRestoreServerChanged
+		return RestoredTarget{}, restoreGoneOrLate(ctx)
 	}
 	index, err := strconv.ParseUint(row[7], 10, 31)
 	if err != nil || !decimal(row[7]) {
@@ -690,7 +703,7 @@ func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, ext
 		return "", false, errRestoreServerChanged
 	}
 	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || live != h.server {
-		return "", false, errRestoreServerChanged
+		return "", false, restoreGoneOrLate(ctx)
 	}
 	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)
 	invocation := []string{"if-shell", "-F"}
