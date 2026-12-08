@@ -68,7 +68,7 @@ func ReadSetupUpgradeOffers(root home.Root, prefix string) ([]SetupUpgradeOffer,
 // ReadSetupUpgradePlans freezes the whole inventory in native provider order.
 // Each shared guide path is allocated at most once before any apply.
 func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, error) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return nil, err
 	}

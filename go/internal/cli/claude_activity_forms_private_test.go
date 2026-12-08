@@ -330,7 +330,10 @@ func launchedClaudeFormOutcomes(t *testing.T, ctx context.Context, executable, r
 		// A repeated member reaches the hook as written (the fake sends the
 		// file's bytes): the summary keeps it once, first place, last value.
 		{"permission", hook("PermissionRequest", `,"tool_name":"Bash","tool_input":{"command":"ls","timeout":1.0,"command":"ls -l"}`)},
-		{"finished", hook("PostToolUse", `,"tool_name":"Bash"`)},
+		// An envelope member the typed decoder does not name, given twice:
+		// both arms take the event (serde ignores a member its struct has
+		// not, each time; hook_protocol.rs decode_activity :152-175).
+		{"finished", hook("PostToolUse", `,"tool_name":"Bash","cwd":"/first","cwd":"/second"`)},
 		{"plan", hook("PreToolUse", `,"tool_name":"ExitPlanMode","tool_use_id":"toolu_p","tool_input":{"plan":"1. write hello.txt"}`)},
 	}
 	for _, step := range steps {

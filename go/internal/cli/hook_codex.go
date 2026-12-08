@@ -123,7 +123,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		return hookReport{}
 	}
 	var attributed *runtime.CodexDigestHostEvidence
-	if launch == nil && (ownerlessSharedCodexStart(event.Transition) || event.Transition == codex.HookCompacted) &&
+	if launch == nil && ownerlessSharedCodexStart(event.Transition) &&
 		independentCodexLocatorsAbsent(app.caller.lookup) {
 		runner := app.caller.ancestry
 		if runner == nil {
@@ -232,7 +232,7 @@ func (app application) withAttributedIndependentCodex(ctx context.Context, root 
 
 func ownerlessSharedCodexStart(transition codex.HookTransition) bool {
 	return transition == codex.HookStarted || transition == codex.HookCleared ||
-		transition == codex.HookResumed || transition == codex.HookForked
+		transition == codex.HookResumed || transition == codex.HookForked || transition == codex.HookCompacted
 }
 
 // runOwnerlessSharedCodexLifecycle resolves the stored thread before looking
@@ -290,8 +290,10 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	compacted := event.Transition == codex.HookCompacted
 	var proposed bool
 	switch {
-	case compacted && state.RuntimeState == "running":
-		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+	case compacted && shared == *state.Runtime:
+		if state.RuntimeState == "running" {
+			write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+		}
 	case ownerlessSharedCodexStart(event.Transition) && shared == *state.Runtime:
 		proposed = proposeSameProcessSharedCodexStart(&write, shared, core.LaunchTransition(event.Transition))
 	case ownerlessSharedCodexStart(event.Transition) && shared != *state.Runtime:
@@ -344,7 +346,7 @@ func proposeSameProcessSharedCodexStart(write *ports.IndependentSessionCommit, s
 }
 
 // Prove the incumbent gone before considering admission of a different
-// runtime. Admit still refuses Cleared (binding/session.rs:476–499).
+// runtime. Admit still refuses Cleared and Compacted (binding/session.rs:476–499).
 func proposeMovedSharedCodexStart(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
 	prior runtime.Incarnation, observation runtime.Observation, transition core.LaunchTransition,
 ) bool {
