@@ -7459,15 +7459,28 @@ both runtimes after receiving sync was added.
   identity create, `extension ls` with its guidance actions, the upgrade
   skills report, guided setup's agentErrors and error, uninstall, the
   complete extension plan and both results, the hook launch wire and
-  hook output, the schema export record. Members native writes and Go
-  does not, store-backed, not ported here: `parentRequestId` on an `x`
-  item and `thread` in `x show` for a thread reply
-  (`presentation.rs` :91-93, :131-134; `core.XItem`/`XDetail` carry no
-  thread root), and `roomId` on an `inbox` row (`answer_command.rs`
-  :246-248; `core.InboxItem` carries no room). Not read: nested order
+  hook output, the schema export record. Three members native writes and
+  Go does not are the next item (store-backed). Not read: nested order
   below the top level of the 94 script-matched structs, the upgrade
   report, the workspace restore reports, the discovery display, the
   guarded add document, the native handoff result.
+- [ ] Three `--json` members native writes and Go does not, store-backed
+  (go-1; found by go-4's member-order audit, both sides' lines):
+  (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
+  native `exchange_command/presentation.rs` :91-93 appends it after
+  `roomId` from `exchange.thread_root_request_id`; Go's
+  `cli/exchange.go` `exchangeItemDocument` has no such member and
+  `core.XItem` no thread root. (2) `thread` in `x show`:
+  native :131-134 writes `{"line": thread_reply_line(root)}` between
+  `prompt` and `reply` when `detail.thread_root` is set; Go's
+  `exchangeDetailDocument` is the item, `prompt`, `reply` and
+  `core.XDetail` (`core/attention.go` :102-107) carries no root.
+  (3) `roomId` on an `inbox` row: native `answer_command.rs` :236-249
+  appends it after `preview` when `item.room_id` is set; Go's
+  `cli/incoming.go` `inboxItemDocument` ends at `preview` and
+  `core.InboxItem` (`core/attention.go` :19-26) carries no room. Each
+  needs the store's field first; the cli member then goes where native
+  appends it (last in the item; `thread` after `prompt`).
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
   One text differs: native `native_install/hosted_tree.rs` :22 refuses a
