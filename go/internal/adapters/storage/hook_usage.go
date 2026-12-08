@@ -27,17 +27,29 @@ func (s *Storage) ReadHookUsageTarget(ctx context.Context, event core.HookCaptur
 	var target *core.HookUsageTarget
 	var checked bool
 	err := s.readCaptureSnapshot(ctx, func(r records) error {
-		receipt, err := requireQueuedHookReceipt(r, event.ID, capture.Identity, capture.Batch)
+		receipt, err := requireHookReceipt(r, event.ID, capture.Identity)
 		if err != nil {
 			return err
 		}
+		adopt := capture.Provisional && capture.Admitted == core.HookCaptureCommitted &&
+			receipt.BatchID == nil && receipt.Outcome == core.HookCaptureCommitted
+		if !adopt && !equalOptionalText(receipt.BatchID, capture.Batch) {
+			return errQueuedHookReceipt
+		}
 		checked = true
-		current, err := currentHookUsage(r, capture)
+		var current *core.RuntimeUsageTarget
+		var adoptedBatch *string
+		if adopt {
+			current, adoptedBatch, err = adoptDirectHookUsageBatch(r, capture)
+		} else {
+			current, err = currentHookUsage(r, capture)
+		}
 		if err != nil || current == nil {
 			return err
 		}
 		target = &core.HookUsageTarget{
-			EventID: event.ID, Batch: receipt.BatchID, Provisional: capture.Provisional,
+			EventID: event.ID, Batch: receipt.BatchID, AdoptedBatch: adoptedBatch,
+			Provisional:        capture.Provisional && adoptedBatch == nil,
 			BindingFingerprint: capture.BindingFingerprint, Usage: *current,
 		}
 		if capture.Admitted == core.HookCaptureCommitted && hookUsageClosesWake(receipt.Outcome) {
@@ -80,7 +92,19 @@ func (s *Storage) CommitHookUsage(ctx context.Context, expected core.HookUsageTa
 			(!safeTime(*stopped) || !hookUsageClosesWake(receipt.Outcome)) {
 			return errUsageEvidence
 		}
-		current, err := currentHookUsage(r, &capture)
+		var current *core.RuntimeUsageTarget
+		if expected.AdoptedBatch != nil {
+			if expected.Batch != nil || expected.Provisional || expected.WakeEndedAtMs == nil ||
+				receipt.Outcome != core.HookCaptureCommitted {
+				return errUsageEvidence
+			}
+			capture.Batch = expected.AdoptedBatch
+			current, err = currentDirectHookUsage(r, &capture)
+		} else {
+			current, err = currentHookUsage(r, &capture)
+		}
+		// For an adopted batch, the whole snapshot includes the exact Idle
+		// activity document proved by the read. A newer turn cannot reuse it.
 		if err != nil || current == nil || !reflect.DeepEqual(*current, expected.Usage) {
 			return err
 		}
@@ -153,12 +177,50 @@ func currentDirectHookUsage(r records, capture *core.HookPendingCapture) (*core.
 	return hookUsageForCurrentBatch(r, capture, batch)
 }
 
+// adoptDirectHookUsageBatch mirrors native adopt_direct_batch. The batch
+// created by the direct writer has its own ID and is current only for the
+// exact Idle activity written by this Stop.
+func adoptDirectHookUsageBatch(r records, capture *core.HookPendingCapture) (*core.RuntimeUsageTarget, *string, error) {
+	batch, err := currentRememberedCaptureBatch(r, capture.Identity)
+	if err != nil || batch == nil {
+		return nil, nil, err
+	}
+	adopted := *capture
+	adopted.Batch, adopted.Provisional = batch, false
+	current, err := hookUsageForCurrentBatch(r, &adopted, batch)
+	if err != nil || current == nil || current.Binding.Session.LaunchOwner != nil {
+		return nil, nil, err
+	}
+	state := readDriverState(current.State)
+	if state == nil || state.activity == nil {
+		return nil, nil, nil
+	}
+	activity := state.activity
+	if activity.State != "idle" || activity.PID != capture.PID || activity.Start != capture.Start ||
+		activity.Session != capture.Session || !equalOptionalText(activity.Turn, capture.Turn) ||
+		activity.LastActivityMs != capture.NowMs {
+		return nil, nil, nil
+	}
+	return current, batch, nil
+}
+
 func requireQueuedHookReceipt(r records, id core.HookEventID, identity core.IdentityID, batch *string) (*core.HookCaptureReceipt, error) {
+	receipt, err := requireHookReceipt(r, id, identity)
+	if err != nil {
+		return nil, err
+	}
+	if !equalOptionalText(receipt.BatchID, batch) {
+		return nil, errQueuedHookReceipt
+	}
+	return receipt, nil
+}
+
+func requireHookReceipt(r records, id core.HookEventID, identity core.IdentityID) (*core.HookCaptureReceipt, error) {
 	receipt, err := readHookReceipt(r, id)
 	if err != nil {
 		return nil, err
 	}
-	if receipt == nil || receipt.IdentityID == nil || *receipt.IdentityID != identity || !equalOptionalText(receipt.BatchID, batch) {
+	if receipt == nil || receipt.IdentityID == nil || *receipt.IdentityID != identity {
 		return nil, errQueuedHookReceipt
 	}
 	return receipt, nil

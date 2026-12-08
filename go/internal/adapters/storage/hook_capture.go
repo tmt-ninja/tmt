@@ -148,11 +148,9 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 			recorded.Batch, recorded.Provisional = nil, false
 		}
 		now := uint64(time.Now().UnixMilli())
-		// The usage follow-up measures the wake turn only when it can find
-		// this capture again: on the batch recorded at preparation. A batch
-		// this writer has to create is not adopted yet (native
-		// adopt_direct_batch, PORTING), so that capture closes its wake here.
-		usage := event.FollowUp.Usage && recorded.Batch != nil
+		// Native adopts a new direct batch after commit for the usage
+		// follow-up. Keep that wake open until its sample can close it.
+		usage := event.FollowUp.Usage && (recorded.Batch != nil || c.Provisional && c.Admitted == core.HookCaptureCommitted)
 		outcome, err := commitIndependentDirect(r, recorded, p, usage, now)
 		if err != nil {
 			return err
