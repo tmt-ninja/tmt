@@ -199,6 +199,10 @@ func scanRows[T any](r records, query string, decode func(scanner) (T, error), a
 	if err != nil {
 		return nil, err
 	}
+	return collectRows(rows, decode)
+}
+
+func collectRows[T any](rows *sql.Rows, decode func(scanner) (T, error)) ([]T, error) {
 	defer rows.Close()
 	result := make([]T, 0)
 	for rows.Next() {
