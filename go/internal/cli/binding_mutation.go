@@ -1557,7 +1557,9 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 // refusal, a spent deadline whose child was reaped and every other failure
 // are not: the change stands, the command reports it, and rm goes on to
 // close the member's kept terminal. A marker left behind names a binding
-// that no longer exists, which every reader treats as stale.
+// that no longer exists; native leaves the same marker. Readers resolve
+// such a pane as unbound, except plain focus by pane ID, which answers
+// FOCUS_CHANGED in Go where native focuses it (a labelled divergence).
 func markerClearCleanupFailed(err error) bool {
 	return errors.Is(err, process.ErrChildCleanupUnconfirmed)
 }
