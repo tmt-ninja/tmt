@@ -79,7 +79,7 @@ ok("props at their edges", {
     bid(2): block("list", pos="W", props={"style": "number", "indent": 2}, text=rich("x")),
     bid(3): block("todo", pos="X", props={"checked": True, "assignee": "a" * 128, "due": "2026-12-31", "thread": bid(9), "indent": 0}, text=rich("t")),
     bid(4): block("card", pos="Y", props={"variant": "section", "title": "t" * 256, "meta": "m" * 128, "collapsible": True, "collapsed": False}),
-    bid(5): block("question", pos="Z", props={"kind": "multiple", "agent": "gui-4", "choices": ["a"] * 20, "other": True, "otherMax": 2000, "state": "answered", "answer": "yes"}, text=rich("?")),
+    bid(5): block("question", pos="Z", props={"kind": "multiple", "agent": "gui-4", "choices": ["a"] * 20, "other": True, "otherMax": 2000, "state": "answered", "answer": "yes", "description": "why\n" + "d" * 1996}, text=rich("?")),
     bid(6): block("callout", pos="a", props={"tone": "blocked", "label": "L", "heading": "H"}, text=rich("c")),
     bid(7): block("code", pos="b", props={"language": "rust", "filename": "lib.rs"}, text=rich("fn main() {}")),
     bid(8): block("work-bundle", pos="c", props={"page": bid(500), "number": 4294967295, "work": "w", "editable": True, "tickets": [{"label": "#1", "href": "https://github.com/tmt-ninja/tmt/issues/1"}] * 20}),
@@ -180,6 +180,9 @@ bad("a ticket outside github", {bid(1): block("work-bundle", props={"page": bid(
 bad("too many tickets", {bid(1): block("work-bundle", props={"page": bid(5), "tickets": [{"label": "x", "href": "https://github.com/a/b"}] * 21})})
 bad("too many choices", {bid(1): block("question", props={"choices": ["a"] * 21}, text=rich(""))})
 bad("an empty choice", {bid(1): block("question", props={"choices": [""]}, text=rich(""))})
+bad("a question description over its size", {bid(1): block("question", props={"description": "d" * 2001}, text=rich(""))})
+bad("a tab in a question description", {bid(1): block("question", props={"description": "a\tb"}, text=rich(""))})
+bad("a question description that is not text", {bid(1): block("question", props={"description": 1}, text=rich(""))})
 bad("duplicate column ids", {bid(1): block("table", props={"columns": [{"id": "a", "name": "A"}, {"id": "a", "name": "B"}]})})
 bad("a column id outside its grammar", {bid(1): block("table", props={"columns": [{"id": "a b", "name": "A"}]})})
 bad("a column without a name", {bid(1): block("table", props={"columns": [{"id": "a", "name": ""}]})})

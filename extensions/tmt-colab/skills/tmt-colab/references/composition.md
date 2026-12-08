@@ -99,7 +99,7 @@ Context, the options compared in one table, a recommendation, then the question.
   {"op":"insert","id":"30000000-0000-4000-8000-000000000004","type":"heading","props":{"level":2},"text":"Decision"},
   {"op":"insert","id":"30000000-0000-4000-8000-000000000005","type":"card","props":{"variant":"section","title":"Choose a layout"}},
   {"op":"insert","id":"30000000-0000-4000-8000-000000000006","type":"paragraph","parent":"30000000-0000-4000-8000-000000000005","text":"Recommended: **List**, the only option that reads well on a phone at a small cost."},
-  {"op":"insert","id":"30000000-0000-4000-8000-000000000007","type":"question","parent":"30000000-0000-4000-8000-000000000005","text":"Which layout should ship?","props":{"kind":"single","choices":["List","Grid","List and grid toggle"]}}
+  {"op":"insert","id":"30000000-0000-4000-8000-000000000007","type":"question","parent":"30000000-0000-4000-8000-000000000005","text":"Which layout should ship?","props":{"kind":"single","choices":["List","Grid","List and grid toggle"],"description":"The table above compares the three. List is recommended; the toggle costs the most."}}
 ]
 ```
 

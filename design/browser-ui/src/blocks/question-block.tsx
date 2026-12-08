@@ -12,7 +12,13 @@ import {
 import { Button, Textarea, UiTheme } from '../ui/index.js';
 
 export interface QuestionBlockProps {
+  /** The decision, in one line. */
   title: string;
+  /** The background under the title: what the answer decides and what each choice means. Its line
+   * breaks are kept. */
+  description?: string;
+  /** A page writer adds the description a question lacks; the card names what is missing. */
+  onDescribe?(): void;
   agent: string;
   kind?: 'single' | 'multiple' | 'short';
   choices?: readonly string[];
@@ -37,6 +43,8 @@ export interface QuestionBlockProps {
 /** The host owns answer persistence; this part owns only its in-progress selection and text. */
 export function QuestionBlock({
   title,
+  description,
+  onDescribe,
   agent,
   kind = 'single',
   choices = [],
@@ -180,6 +188,7 @@ export function QuestionBlock({
         className="tmt-block-question"
         role="group"
         aria-label={title}
+        aria-describedby={description ? `${id}-description` : undefined}
         onKeyDown={keys}
         onClick={(event) => {
           if (
@@ -222,6 +231,20 @@ export function QuestionBlock({
             )}
           </div>
           <h3 className="tmt-block-question-heading">{title}</h3>
+          {description ? (
+            <p className="tmt-block-question-description" id={`${id}-description`}>
+              {description}
+            </p>
+          ) : (
+            onDescribe && (
+              <p className="tmt-block-question-description" data-missing="">
+                No description yet.
+                <Button type="button" variant="ghost" size="sm" onClick={onDescribe}>
+                  Add a description
+                </Button>
+              </p>
+            )
+          )}
           {kind !== 'short' && (
             <fieldset className="tmt-ui-choices" data-layout="inline">
               <legend className="tmt-ui-choices-legend">Choices</legend>
@@ -354,6 +377,8 @@ export function QuestionBlock({
 
 export interface QuestionBlockEditorProps {
   title: string;
+  /** The background under the title. A question is not done without one. */
+  description?: string;
   kind?: 'single' | 'multiple' | 'short';
   choices?: readonly string[];
   /** Who receives the answers. Without one, `error` says why no one can be asked. */
@@ -365,18 +390,30 @@ export interface QuestionBlockEditorProps {
   error?: string;
   /** The most choices a question holds. */
   maxChoices?: number;
+  /** The longest title, in characters, and the longest description, in UTF-8 bytes. A longer title
+   * the question already has may stay and be shortened. */
+  maxTitle?: number;
+  maxDescriptionBytes?: number;
   /** Focus the title when the editor opens (the default). */
   autoFocus?: boolean;
   onTitle(title: string): void;
+  /** The description, never blank. A host that resolves `false` refused it: the editor then stays
+   * open with the text the person typed. */
+  onDescription(description: string): void | Promise<boolean>;
   onKind(kind: 'single' | 'multiple' | 'short'): void;
   onChoices(choices: string[]): void;
-  /** The editor closes: Done, Esc, or focus leaving it. Pending text is committed first. */
+  /** The editor closes: Done, Esc, or focus leaving it. Pending text is committed first. Done does
+   * not close a question without a description, and nothing closes over text that could not be
+   * saved. */
   onDone(): void;
 }
 
 /** A press on the editor's own buttons keeps the field focused, so focus never leaves the editor
  * in between (Safari does not focus a pressed button). */
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault();
+
+const points = (value: string) => Array.from(value).length;
+const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 const KIND_LABELS = [
   ['single', 'One choice'],
@@ -385,27 +422,41 @@ const KIND_LABELS = [
 ] as const;
 
 /**
- * A question block's editor: the waiting card's own box, type and rows, with the title and the
- * choices as fields, the answer kind in place of Send, and "Other…" kept as the fixed last choice.
- * The host commits each change; this part holds only the text being typed.
+ * A question block's editor: the waiting card's own box, type and rows, with the title, the
+ * description and the choices as fields, the answer kind in place of Send, and "Other…" kept as the
+ * fixed last choice. The host commits each change; this part holds only the text being typed.
  */
 export function QuestionBlockEditor({
   title,
+  description = '',
   kind = 'single',
   choices = [],
   recipient,
   recipientControl,
   error,
   maxChoices = 20,
+  maxTitle = 200,
+  maxDescriptionBytes = 2000,
   autoFocus = true,
   onTitle,
+  onDescription,
   onKind,
   onChoices,
   onDone,
 }: QuestionBlockEditorProps) {
+  const id = useId();
   const section = useRef<HTMLElement>(null);
   const titleField = useRef<HTMLTextAreaElement>(null);
+  const descriptionField = useRef<HTMLTextAreaElement>(null);
   const [titleDraft, setTitleDraft] = useState(title);
+  const [descriptionDraft, setDescriptionDraft] = useState(description);
+  /** Done was pressed without a description. */
+  const [attempted, setAttempted] = useState(false);
+  /** The host refused the description; the draft is what the person typed. */
+  const [refused, setRefused] = useState(false);
+  /** The page's description stays out of the field while a save of the draft is unsettled or was
+   * refused: the page then shows the earlier text, and the draft is the person's. */
+  const held = useRef(false);
   const [draft, setDraft] = useState<string[]>([...choices]);
   /** The choice field to focus next; -1 is the title. */
   const [focusAt, setFocusAt] = useState<number>();
@@ -420,7 +471,13 @@ export function QuestionBlockEditor({
     if (document.activeElement !== titleField.current) setTitleDraft(title);
   }, [title]);
   useEffect(() => {
-    if (autoFocus) titleField.current?.focus();
+    if (!held.current && document.activeElement !== descriptionField.current)
+      setDescriptionDraft(description);
+  }, [description]);
+  useEffect(() => {
+    // A titled question that lacks its description opens on what is missing.
+    if (autoFocus)
+      (title.trim() && !description.trim() ? descriptionField : titleField).current?.focus();
     // Only when the editor opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -433,16 +490,47 @@ export function QuestionBlockEditor({
   const commitChoices = (next: string[] = draft) => {
     onChoices(next.map((choice) => choice.trim()).filter(Boolean));
   };
+  // A title may not grow past the limit; one that was longer already may still be shortened.
+  const titlePoints = points(titleDraft);
+  const titleOver = titlePoints > maxTitle && titlePoints > points(title);
   const commitTitle = () => {
-    if (titleDraft !== title) onTitle(titleDraft);
+    if (titleDraft !== title && !titleOver) onTitle(titleDraft);
   };
-  const done = () => {
+  const described = descriptionDraft.trim();
+  const descriptionBytes = bytes(described);
+  const descriptionOver = descriptionBytes > maxDescriptionBytes;
+  /** Sends the description when it can be: `false` when the host refused it. A blank or too long
+   * one is not sent, and stays in the field. */
+  const commitDescription = async (): Promise<boolean> => {
+    if (!described || descriptionOver || described === description) return true;
+    held.current = true;
+    const saved = (await onDescription(described)) !== false;
+    held.current = !saved;
+    setRefused(!saved);
+    return saved;
+  };
+  /** Done asks for what is missing. Esc and focus leaving close without it, and the card then names
+   * it. Text that cannot be saved keeps the editor open either way. */
+  const done = async (asked = false) => {
     commitTitle();
     commitChoices();
-    onDone();
+    if (asked && !described) {
+      setAttempted(true);
+      descriptionField.current?.focus();
+      return;
+    }
+    if (titleOver) {
+      if (asked) titleField.current?.focus();
+      return;
+    }
+    if (descriptionOver) {
+      if (asked) descriptionField.current?.focus();
+      return;
+    }
+    if (await commitDescription()) onDone();
   };
   const leave = (event: FocusEvent<HTMLElement>) => {
-    if (!section.current?.contains(event.relatedTarget as Node | null)) done();
+    if (!section.current?.contains(event.relatedTarget as Node | null)) void done();
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -450,7 +538,7 @@ export function QuestionBlockEditor({
     event.stopPropagation();
     if (event.key === 'Escape') {
       event.preventDefault();
-      done();
+      void done();
     }
   };
   const choiceKeys = (event: KeyboardEvent<HTMLInputElement>, index: number) => {
@@ -517,16 +605,68 @@ export function QuestionBlockEditor({
               value={titleDraft}
               onChange={(event) => setTitleDraft(event.target.value.replace(/\n/g, ' '))}
               onBlur={commitTitle}
+              aria-invalid={titleOver || undefined}
+              aria-describedby={`${id}-title-note`}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 commitTitle();
-                if (kind === 'short') return;
-                if (!draft.length) add();
-                else setFocusAt(0);
+                descriptionField.current?.focus();
               }}
             />
           </h3>
+          <span
+            id={`${id}-title-note`}
+            className="tmt-block-question-note"
+            data-invalid={titleOver ? '' : undefined}
+            role={titleOver ? 'alert' : undefined}
+          >
+            {titleOver
+              ? `Keep the question to ${maxTitle} characters (now ${titlePoints}). Put the background in the description.`
+              : titlePoints >= maxTitle * 0.8
+                ? `${titlePoints} / ${maxTitle}`
+                : ''}
+          </span>
+          <div className="tmt-block-question-describe">
+            <textarea
+              ref={descriptionField}
+              className="tmt-block-question-description-field"
+              aria-label="Description"
+              aria-required="true"
+              aria-invalid={descriptionOver || refused || (attempted && !described) || undefined}
+              aria-describedby={`${id}-description-note`}
+              placeholder="Add the background: what this decides and what each choice means"
+              rows={2}
+              value={descriptionDraft}
+              onChange={(event) => {
+                setDescriptionDraft(event.target.value);
+                setRefused(false);
+              }}
+              onBlur={(event) => {
+                // Leaving the editor saves it through `leave`.
+                if (section.current?.contains(event.relatedTarget as Node | null))
+                  void commitDescription();
+              }}
+            />
+            <span
+              id={`${id}-description-note`}
+              className="tmt-block-question-note"
+              data-invalid={
+                descriptionOver || refused || (attempted && !described) ? '' : undefined
+              }
+              role={descriptionOver || refused || (attempted && !described) ? 'alert' : undefined}
+            >
+              {descriptionOver
+                ? `The description is too long: ${descriptionBytes} of ${maxDescriptionBytes} bytes. Shorten it to save it.`
+                : refused
+                  ? 'The description was not saved. Your text is kept here; press Done to try again.'
+                  : attempted && !described
+                    ? 'Add a description: the background for this decision.'
+                    : descriptionBytes >= maxDescriptionBytes * 0.8
+                      ? `${descriptionBytes} / ${maxDescriptionBytes} bytes`
+                      : ''}
+            </span>
+          </div>
           {kind !== 'short' ? (
             <fieldset className="tmt-ui-choices" data-layout="inline">
               <legend className="tmt-ui-choices-legend">Choices</legend>
@@ -607,7 +747,7 @@ export function QuestionBlockEditor({
               ))}
             </div>
           </div>
-          <Button type="button" onMouseDown={keepFocus} onClick={done}>
+          <Button type="button" onMouseDown={keepFocus} onClick={() => void done(true)}>
             Done
           </Button>
         </div>

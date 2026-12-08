@@ -5,7 +5,12 @@ import { QuestionRecipientPicker } from './question-recipient-picker.js';
 import { useQuestionRecipient } from './use-question-recipient.js';
 import type { PageBinding, PageView } from './transport.js';
 import type { BlockRecord } from './block-model.js';
-import { QUESTION_CHOICES, type QuestionEdit } from './block-ops.js';
+import {
+  QUESTION_CHOICES,
+  QUESTION_DESCRIPTION_BYTES,
+  QUESTION_TITLE_POINTS,
+  type QuestionEdit,
+} from './block-ops.js';
 import {
   questionCreator,
   type RegisteredQuestion,
@@ -50,10 +55,12 @@ export interface QuestionPage {
 export function StructuredQuestion({
   block,
   page,
+  onDescribe,
 }: {
   block: BlockRecord;
   page: QuestionPage;
-  /** A writer opens the question's editor. */
+  /** A page writer opens the editor of a question that has no description yet. */
+  onDescribe?(): void;
 }) {
   const question = useMemo(() => blockQuestion(block), [block]);
   const group = useMemo<QuestionGroup>(
@@ -133,6 +140,8 @@ export function StructuredQuestion({
       )}
       <QuestionBlock
         title={question.title}
+        description={question.description}
+        onDescribe={question.description ? undefined : onDescribe}
         agent={recipient ?? text.questionNoAgent}
         kind={question.kind === 'long' ? 'short' : question.kind}
         choices={choices}
@@ -188,8 +197,9 @@ export function StructuredQuestion({
 }
 
 /**
- * A question block's editor (#6194), open for a page writer: title, kind and choices, each change
- * one gesture through the same ops and serve validator as the CLI. The answers go where the answer
+ * A question block's editor (#6194), open for a page writer: title, description, kind and choices,
+ * each change one gesture through the same ops and serve validator as the CLI. The description's
+ * gesture reports whether the serve took it, so a refused one stays in the editor (#7436). The answers go where the answer
  * card sends them: the registry's agent, else the page's creator. The owner device picks that agent
  * on the recipient line (#6197); every other writer sees it as text.
  */
@@ -201,7 +211,7 @@ export function QuestionEditor({
 }: {
   block: BlockRecord;
   page?: QuestionPage;
-  onEdit(edit: QuestionEdit): void;
+  onEdit(edit: QuestionEdit): void | Promise<boolean>;
   onDone(): void;
 }) {
   const question = blockQuestion(block);
@@ -212,6 +222,7 @@ export function QuestionEditor({
   return (
     <QuestionBlockEditor
       title={question.title}
+      description={question.description}
       kind={question.kind === 'long' ? 'short' : question.kind}
       choices={question.choices.map(({ label }) => label)}
       recipient={recipient}
@@ -233,9 +244,12 @@ export function QuestionEditor({
       }
       error={recipient === undefined ? text.questionNoRecipient : undefined}
       maxChoices={QUESTION_CHOICES}
-      onTitle={(title) => onEdit({ title })}
-      onKind={(kind) => onEdit({ kind })}
-      onChoices={(choices) => onEdit({ choices })}
+      maxTitle={QUESTION_TITLE_POINTS}
+      maxDescriptionBytes={QUESTION_DESCRIPTION_BYTES}
+      onTitle={(title) => void onEdit({ title })}
+      onDescription={(description) => onEdit({ description })}
+      onKind={(kind) => void onEdit({ kind })}
+      onChoices={(choices) => void onEdit({ choices })}
       onDone={onDone}
     />
   );

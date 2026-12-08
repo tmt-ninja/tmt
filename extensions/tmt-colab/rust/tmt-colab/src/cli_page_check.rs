@@ -17,8 +17,8 @@ use tmt_colab::{
     limits::{
         ATTACHMENT_REFS, DATA_IMAGE_BYTES, DATA_IMAGES_TOTAL_BYTES, GROUP_LABEL_POINTS,
         GROUP_QUESTIONS, PAGE_DEPTH, QUESTION_AGENT_POINTS, QUESTION_CHOICE_DESCRIPTION_POINTS,
-        QUESTION_CHOICE_POINTS, QUESTION_CHOICES, QUESTION_PAGE, QUESTION_TITLE_POINTS,
-        READING_PAGE, REVIEW_PAGE,
+        QUESTION_CHOICE_POINTS, QUESTION_CHOICES, QUESTION_DESCRIPTION_POINTS, QUESTION_PAGE,
+        QUESTION_TITLE_POINTS, READING_PAGE, REVIEW_PAGE,
     },
     page_check::{self, Finding, Hint, Report},
     store::Store,
@@ -114,6 +114,8 @@ fn message(code: &str, tag: &str) -> String {
         "question-choice-too-long" => format!("A data-choice is over {QUESTION_CHOICE_POINTS} characters."),
         "question-choice-control" => "A data-choice contains a control character.".into(),
         "question-choice-description-invalid" => format!("A choice description must be one immediate span[data-choice-description], with non-empty plain text of at most {QUESTION_CHOICE_DESCRIPTION_POINTS} code points and no control characters. The description is dropped; the choice label is unchanged."),
+        "question-description-invalid" => format!("A question description must be one immediate p[data-question-description], with non-empty plain text of at most {QUESTION_DESCRIPTION_POINTS} code points and no control characters. The description is dropped; the question is unchanged."),
+        "question-description-required" => "A question block with a title needs props.description: the title is the decision in one line, the description is the background and what each choice means. The batch is refused as it is.".into(),
         "question-choice-duplicate" => "Two data-choice texts are the same once whitespace is normalized.".into(),
         "question-choices-missing" => "A single or multiple question needs at least one direct data-choice child.".into(),
         "question-choices-unexpected" => "A short or long question takes no data-choice children.".into(),
@@ -195,6 +197,12 @@ fn hint_message(code: &str) -> &'static str {
         "divider-marker-paragraph" => "Use a divider block for a horizontal break.",
         "space-design-unchecked" => {
             "Component checks were skipped. Run tmt colab serve and make sure the pinned draft or release is readable."
+        }
+        "question-description-missing" => {
+            "A question on this page has no description. Keep its title to the decision in one line and put the background in one <p data-question-description> child. New questions belong in question blocks (tmt colab skill questions)."
+        }
+        "block-question-description-missing" => {
+            "A question this write touched has no description. Add one with tmt colab block props PAGE BLOCK --set description=TEXT: the title is the decision in one line, the description is the background and what each choice means."
         }
         "own-style-only" => {
             "This page styles itself and carries neither the starter nor the design system. Start from a template (tmt colab template ls) or the starter (tmt colab skill page-style), and ask the reader to decide with tmt-question, not in prose (tmt colab skill questions)."
@@ -481,6 +489,37 @@ pub(crate) fn block_batch_hints(ops: &Value) -> Vec<Hint> {
     hints
 }
 
+/// What the serve refuses in a block batch that a file shows without the page: a titled question
+/// with no description (#7436). `line` is where the op's id is written.
+fn block_batch_findings(ops: &Value, source: &str) -> Vec<Finding> {
+    let mut questions = 0;
+    let mut findings = Vec::new();
+    for op in ops.as_array().into_iter().flatten() {
+        if op["op"] != "insert" || op["type"] != "question" {
+            continue;
+        }
+        questions += 1;
+        if !tmt_colab::blocks::questions::asks_without_description(op) {
+            continue;
+        }
+        let id = op["id"].as_str();
+        let line = id
+            .and_then(|id| source.find(&format!("\"{id}\"")))
+            .map_or(1, |at| source[..at].matches('\n').count() as u64 + 1);
+        findings.push(Finding {
+            fix: None,
+            element: "question".into(),
+            ordinal: questions,
+            id: id.map(str::to_owned),
+            line,
+            severity: page_check::Severity::Blocking,
+            code: "question-description-required",
+            questions_skipped: None,
+        });
+    }
+    findings
+}
+
 /// `tmt colab page check`; `store` is the local state, present only when `--page` needs it.
 pub fn run(state: Option<(&Store, &Keyring, &str, &mut Decoder)>, args: &ArgMatches) -> Result<()> {
     let file = args.get_one::<PathBuf>("file").expect("required file");
@@ -492,6 +531,7 @@ pub fn run(state: Option<(&Store, &Keyring, &str, &mut Decoder)>, args: &ArgMatc
             }];
             hints.extend(block_batch_hints(&ops));
             Report {
+                findings: block_batch_findings(&ops, &source),
                 hints,
                 ..Report::default()
             }

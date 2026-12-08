@@ -493,6 +493,10 @@ function columnNames(value: unknown) {
 function markup(value: unknown) {
   multiline(value, 64 * 1024);
 }
+/** A question's background: `QUESTION_DESCRIPTION_BYTES` in the serve's `limits.rs`. */
+function description(value: unknown) {
+  multiline(value, 2000);
+}
 
 const SCHEMA: Record<string, Record<string, Prop>> = {
   quote: {},
@@ -525,6 +529,7 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   },
   question: {
     kind: choice('single', 'multiple', 'short'),
+    description: custom(description),
     agent: line(128),
     choices: custom(choices),
     other: bool,

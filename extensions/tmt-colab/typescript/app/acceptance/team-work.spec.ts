@@ -48,7 +48,7 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
       '--text',
       prompt,
       '--props',
-      '{"kind":"short","state":"waiting"}',
+      '{"kind":"short","state":"waiting","description":"The lead decides this."}',
     ]);
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'team-owner');
