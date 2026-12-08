@@ -7,7 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -524,22 +525,37 @@ func CheckNativeGoExecutable(binary io.ReaderAt) error {
 	return nil
 }
 
+// nativeArchiveInventory is native artifact.rs inventory_bytes (:236-287)
+// for the CLI. It reads only the selected artifact's assets, raw: another
+// artifact of any shape is not looked at.
 func nativeArchiveInventory(manifest []byte, name string) ([]string, error) {
-	var document struct {
-		Artifacts map[string]struct {
-			Assets []struct{ Path string } `json:"assets"`
-		} `json:"artifacts"`
+	var document jsontext.Value
+	if jsonv2.Unmarshal(manifest, &document, jsontext.AllowDuplicateNames(true)) != nil {
+		// Go only: native passes serde_json's own error on.
+		return nil, errors.New("Native archive asset inventory is missing.")
 	}
-	if json.Unmarshal(manifest, &document) != nil || document.Artifacts[name].Assets == nil {
+	assets, ok := manifestElements(manifestMember(manifestMember(manifestMember(document, "artifacts"), name), "assets"))
+	if !ok {
 		return nil, errors.New("Native archive asset inventory is missing.")
 	}
 	expected := slices.Clone(nativeCLIInventory)
 	var found []string
-	for _, item := range document.Artifacts[name].Assets {
-		if item.Path == "skills" {
-			return nil, errors.New("The TMT CLI release carries no agent skills.")
+	skills := 0
+	for _, asset := range assets {
+		path, ok := manifestText(manifestMember(asset, "path"))
+		if !ok {
+			return nil, errors.New("Invalid archive asset path.")
 		}
-		found = append(found, item.Path)
+		if path == "skills" {
+			skills++
+		}
+		found = append(found, path)
+	}
+	if skills > 1 {
+		return nil, errors.New("Unexpected native archive asset inventory.")
+	}
+	if skills == 1 {
+		return nil, errors.New("The TMT CLI release carries no agent skills.")
 	}
 	if slices.Contains(found, "tmt-driver-herdr") {
 		expected = append(expected, "tmt-driver-herdr")

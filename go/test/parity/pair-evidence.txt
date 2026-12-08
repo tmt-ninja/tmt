@@ -30,3 +30,4 @@
 ./internal/cli TestExtensionListJSONBytesMatchNative
 ./internal/cli TestManagedExtensionInstallMovesTheDefaultRootFirst
 ./internal/adapters/install TestNativePRLockedTransferMatchesNative
+./internal/cli TestLaunchedPromptSampleFactsMatchNative

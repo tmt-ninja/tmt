@@ -181,9 +181,6 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 		})
 	}
 	wrong := event
-	wrong.Next.Runtime = current.PriorBinding.Session.Runtime
-	commit(wrong, false)
-	wrong = event
 	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
 	commit(wrong, false)
 	wrong = event
@@ -192,6 +189,15 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
 		t.Fatal("a refused shared Resume wrote")
 	}
+	// The preference fence includes the observed mode even though native's
+	// shared proposal accepts both modes on the exact thread.
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='shared' WHERE identity_id=?", binding.IdentityID)
+	drift := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	commit(event, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, drift) {
+		t.Fatal("a stale shared Resume changed the binding or preferences")
+	}
+	event.Fence = drift.Fence
 	commit(event, true)
 	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
 	if !reflect.DeepEqual(current.PriorBinding.Session, resumed) || current.Selected == nil ||
@@ -199,6 +205,9 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 		current.Selected.State.JSON != `{"model":"gpt-5"}` {
 		t.Fatalf("shared Resume = %+v, preference = %+v", current.PriorBinding.Session, current.Selected)
 	}
+	sharedPreference := current.Selected
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", binding.IdentityID)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
 	event.Expected, event.Fence = *current.PriorBinding, current.Fence
 	event.Next, ok = resumed.Transition(server, new(thread), core.LaunchTransitionCompacted, nil)
 	if !ok {
@@ -209,7 +218,7 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	commit(wrong, false)
 	commit(event, true)
 	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
-	if !reflect.DeepEqual(after.PriorBinding.Session, event.Next) || !reflect.DeepEqual(after.Selected, current.Selected) {
+	if !reflect.DeepEqual(after.PriorBinding.Session, event.Next) || !reflect.DeepEqual(after.Selected, sharedPreference) {
 		t.Fatalf("shared Compact = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
 	}
 
@@ -217,9 +226,8 @@ func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
 	stale.Next = resumed
 	commit(stale, false)
 	event.Expected, event.Fence, event.Next = *after.PriorBinding, after.Fence, resumed
-	wrong = event
-	wrong.Next.Runtime = &core.ProcessIncarnation{PID: 44, StartIdentity: "ps-v1:other"}
-	commit(wrong, false)
+	// The CLI proves Gone for moves even when the old mode says shared.
+	// The private pair checks live and stopped incumbents for that route.
 	wrong = event
 	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
 	commit(wrong, false)
