@@ -2892,6 +2892,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     terminal (adapters/api/ops_terminal_auxiliary.go, refused); and
     every reader that fences on the start itself (focus, delivery,
     adoption, discovery, the agent name).
+  - [ ] Divergence for the final gap review (Ben decides), Go stricter,
+    not changed: native's remove and guarded bind observe an external
+    binding with the PROBE (core binding/operations.rs remove_entry
+    :1361, bind_guarded :908, through ExternalDriver::probe), so a
+    recorded server whose process is gone is Dead and the command goes
+    on. Go's two callers read the snapshot form and turn its error into
+    unknown: the API remove refuses with AGENT_RUNNING (the host could
+    not be observed) and guarded add is unverified.
+  - [ ] Go stops one step earlier than native could: an external check
+    of an Active pane with no sampled start reaches the idle flush as
+    in native (check_command.rs :53-66), but Go's flush proves idleness
+    through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
+    still drops such a pane, so nothing is typed. No write.
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
