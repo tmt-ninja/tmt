@@ -129,7 +129,15 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 // PrepareDispatchMarker remembers a foreground extension across exec. Its
 // returned cleanup is called only if exec returns to the same process.
 func PrepareDispatchMarker(ctx context.Context, root home.Root, pane ports.PaneRef, pid int, name string, args []string, client tmux.Client) func() {
-	if !sys.TerminalForeground("/dev/tty", pid) {
+	return prepareDispatchMarker(ctx, root, pane, pid, name, args, client, sys.TerminalForeground)
+}
+
+// prepareDispatchMarker takes the terminal foreground check as native
+// prepare_dispatch does (adapters/src/workspace.rs), so a test can answer it.
+func prepareDispatchMarker(ctx context.Context, root home.Root, pane ports.PaneRef, pid int, name string, args []string,
+	client tmux.Client, foreground func(tty string, pid int) bool,
+) func() {
+	if !foreground("/dev/tty", pid) {
 		return nil
 	}
 	bounded, cancel := context.WithTimeout(ctx, CaptureBudget)
@@ -139,7 +147,7 @@ func PrepareDispatchMarker(ctx context.Context, root home.Root, pane ports.PaneR
 		return nil
 	}
 	tty, err := client.WorkspacePaneTTY(bounded, pane)
-	if err != nil || !sys.TerminalForeground(tty, pid) {
+	if err != nil || !foreground(tty, pid) {
 		return nil
 	}
 	process := runtime.Observer{Process: client.Process}

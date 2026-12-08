@@ -1,7 +1,6 @@
 package channel
 
 import (
-	"encoding/json"
 	"errors"
 	"net/netip"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -166,7 +166,7 @@ func validCodexOverride(value string) bool {
 }
 
 func (p *CodexPlan) serverConfig(key, value string) {
-	raw, _ := json.Marshal(value)
+	raw, _ := output.Marshal(value)
 	p.server = append(p.server, "-c", key+"="+string(raw))
 }
 

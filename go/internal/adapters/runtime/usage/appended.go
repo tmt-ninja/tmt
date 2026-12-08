@@ -20,7 +20,9 @@ type Message struct {
 	ID, Request string
 	Counts      core.UsageCounts
 	CacheWrite  *uint64
-	Model       *string
+	// CacheWrite1h is the part of CacheWrite written for one hour.
+	CacheWrite1h core.OneHourTokens
+	Model        *string
 }
 
 func HashID(id string) string {
@@ -180,12 +182,16 @@ func groupMessage(rows []core.UsageModel, msg *Message) []core.UsageModel {
 		row.OutputTokens += msg.Counts.Output
 		row.CachedInputTokens += msg.Counts.Cached
 		row.CacheWriteTokens = addCache(row.CacheWriteTokens, msg.CacheWrite)
+		if !MergeLongWrites(row, msg.CacheWrite1h) {
+			return nil
+		}
 		return rows
 	}
 	if len(rows) == 4 {
 		return nil
 	}
-	return append(rows, core.UsageModel{ModelID: *msg.Model, UsageTokens: msg.Counts.Tokens(), CacheWriteTokens: msg.CacheWrite})
+	return append(rows, core.UsageModel{ModelID: *msg.Model, UsageTokens: msg.Counts.Tokens(), CacheWriteTokens: msg.CacheWrite,
+		CacheWrite1hTokens: msg.CacheWrite1h})
 }
 
 func addCache(a, b *uint64) *uint64 {

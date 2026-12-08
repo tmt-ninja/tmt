@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/output"
+
 	"github.com/coder/websocket"
 )
 
@@ -192,7 +194,7 @@ func (c *codexClient) call(ctx context.Context, id string, request any) (map[str
 }
 
 func (c *codexClient) write(ctx context.Context, request any) error {
-	raw, err := json.Marshal(request)
+	raw, err := output.Marshal(request)
 	if err != nil || ctx.Err() != nil || !time.Now().Before(c.deadline) {
 		return errCodexUncertain
 	}

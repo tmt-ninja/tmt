@@ -110,7 +110,15 @@ func respondSkillRemove(root home.Root, raw jsontext.Value) (any, *Fault) {
 	if err != nil {
 		return nil, skillPublicationFault(err)
 	}
-	return map[string]any{"owner": *input.Owner, "removed": result.Removed, "kept": result.Kept}, nil
+	return skillsRemoved{*input.Owner, result.Removed, result.Kept}, nil
+}
+
+// skillsRemoved is native api/skills.rs remove (:128-132): owner, removed,
+// kept, in that order; a map would print kept first.
+type skillsRemoved struct {
+	Owner   string   `json:"owner"`
+	Removed []string `json:"removed"`
+	Kept    []string `json:"kept"`
 }
 
 func skillPublicationFault(err error) *Fault {

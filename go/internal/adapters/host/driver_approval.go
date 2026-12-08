@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -89,7 +90,7 @@ func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, pa
 		if err != nil {
 			return DriverApproval{}, err
 		}
-		approval.record.Locations, err = json.Marshal(locations)
+		approval.record.Locations, err = output.Marshal(locations)
 		if err != nil {
 			return DriverApproval{}, err
 		}
@@ -140,7 +141,7 @@ func describeDriver(ctx context.Context, runner ports.Process, path, expectedNam
 
 	op := driverprotocol.OpCapabilities
 	bounds := op.Bounds()
-	request, err := json.Marshal(driverprotocol.Request[struct{}]{
+	request, err := output.Marshal(driverprotocol.Request[struct{}]{
 		DeadlineMs: uint64(bounds.Deadline.Milliseconds()), Body: struct{}{},
 	})
 	if err != nil {
@@ -167,7 +168,7 @@ func describeDriver(ctx context.Context, runner ports.Process, path, expectedNam
 		caps.Env = append([]string{}, caps.Env...)
 		approval.runtime, approval.declaration = caps, declaration
 		d.record.Name = caps.Name
-		d.record.Capabilities, err = json.Marshal(caps)
+		d.record.Capabilities, err = output.Marshal(caps)
 	} else {
 		caps, grammar, decode := driverprotocol.DecodeCapabilities(result.Stdout)
 		if decode != nil {
@@ -176,7 +177,7 @@ func describeDriver(ctx context.Context, runner ports.Process, path, expectedNam
 		caps.CallerEnv = append([]string{}, caps.CallerEnv...)
 		approval.caps, approval.grammar = caps, grammar
 		d.record.Name = caps.Name
-		d.record.Capabilities, err = json.Marshal(caps)
+		d.record.Capabilities, err = output.Marshal(caps)
 	}
 	if err != nil {
 		return DriverApproval{}, err

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const (
@@ -145,7 +146,7 @@ func readBoundedFrame(reader *bufio.Reader, maxBytes int) ([]byte, error) {
 }
 
 func writeSocketFrame(conn net.Conn, frame any) error {
-	text, err := json.Marshal(frame)
+	text, err := output.Marshal(frame)
 	if err != nil {
 		return err
 	}
@@ -194,12 +195,12 @@ func claudeMCPResponse(line []byte, build string) (response []byte, initialized 
 	default:
 		envelope["error"] = map[string]any{"code": -32601, "message": "Method not found"}
 	}
-	response, _ = json.Marshal(envelope)
+	response, _ = output.Marshal(envelope)
 	return response, false
 }
 
 func claudeMCPNotification(content string) []byte {
-	text, _ := json.Marshal(map[string]any{
+	text, _ := output.Marshal(map[string]any{
 		"jsonrpc": "2.0", "method": claudeNotification, "params": map[string]string{"content": content},
 	})
 	return text

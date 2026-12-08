@@ -1,7 +1,6 @@
 package driverprotocol
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -125,7 +124,7 @@ type conformanceRun struct {
 }
 
 func marshalRequest[T any](body T) []byte {
-	b, err := json.Marshal(Request[T]{DeadlineMs: 250, Body: body})
+	b, err := marshalJSON(Request[T]{DeadlineMs: 250, Body: body})
 	if err != nil {
 		panic(fmt.Sprintf("conformance request marshal failed: %v", err))
 	}

@@ -31,6 +31,9 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		return strings.TrimSuffix(out.String(), "\n")
 	}
 	reply := "use <b> & go"
+	bound := boundIdentityDocument{Bound: true, Pane: "%4"}
+	// Under the report encoder (encoding/json over MarshalJSONTo).
+	const lazyNilSlice = `{"list":null}`
 	identity, recover := "11111111-1111-4111-8111-111111111111", "tmt channel recover"
 	for _, row := range []struct {
 		name string
@@ -48,6 +51,24 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		// The lazy setter (the upgrade and setup documents) keeps the Go
 		// value, replaces in place, and prints the same way here.
 		{"helper, lazy members", orderedDocument{{"a", "<x>"}}.set("b", orderedDocument{{"c", nil}}).set("a", 1).value(), `{"a":1,"b":{"c":null}}`},
+		// The two write paths: put freezes a nested document with bytes(),
+		// which writes a lazy member as the report encoder does (a nil slice
+		// is null); the same lazy document written by its own encoder is
+		// pinned beside it, so a change in either path shows here.
+		{"helper, lazy document frozen by put", (&orderedDocument{}).put("outer", orderedDocument{}.set("list", []string(nil))).value(),
+			`{"outer":{"list":null}}`},
+		{"helper, lazy document by its own encoder", orderedDocument{}.set("list", []string(nil)), lazyNilSlice},
+		// binding_command.rs Bound json :953-972 on an external host pane:
+		// warnings stands before session only when the agent name put it
+		// there; a session warning alone starts the array after session.
+		{"external bind, member and session warning", externalBoundDocument(bound, guardedAgentNaming{agentName: agentNameMember("not_linked", "", "")},
+			bindCompletion{warning: &bindCompletionWarning{"r", "f"}}),
+			`{"bound":true,"pane":"%4","agentName":{"status":"not_linked"},"session":{"unbound":null},"warnings":[{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}]}`},
+		{"external bind, agent-name warning and session warning", externalBoundDocument(bound, guardedAgentNaming{warnings: []map[string]string{{"code": "AGENT_NAME_NOT_READY", "message": "m"}}},
+			bindCompletion{warning: &bindCompletionWarning{"r", "f"}}),
+			`{"bound":true,"pane":"%4","warnings":[{"code":"AGENT_NAME_NOT_READY","message":"m"},{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}],"session":{"unbound":null}}`},
+		{"external bind, member only", externalBoundDocument(bound, guardedAgentNaming{agentName: agentNameMember("not_linked", "", "")}, bindCompletion{}),
+			`{"bound":true,"pane":"%4","agentName":{"status":"not_linked"},"session":{"unbound":null}}`},
 		// talk_command/presentation.rs json_document: a reply body is
 		// written as serde_json writes it, '<' and '&' included.
 		{"talk response", talkReport{RequestID: "req_1", Target: "Ada", Status: "completed", Response: &reply}, `{"requestId":"req_1","target":"Ada","status":"completed","response":"use <b> & go"}`},

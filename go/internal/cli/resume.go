@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -589,10 +588,7 @@ func (r resumeInspectReport) JSON() any {
 func (resumeInspectReport) HumanStream() output.Stream { return output.Stdout }
 func (resumeInspectReport) ExitStatus() int            { return 0 }
 func (r resumeInspectReport) Human(w io.Writer) error {
-	encoder := json.NewEncoder(w)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(r.JSON())
+	return output.EncodeJSON(w, r.JSON(), "  ")
 }
 
 func preflightResume(ctx context.Context, observe func(context.Context, int) (runtime.Observation, error), snapshot core.ResumeSnapshot) *output.Failure {

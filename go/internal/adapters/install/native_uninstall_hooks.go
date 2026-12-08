@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type hookStepKind uint8
@@ -179,11 +180,45 @@ func removeHooks(root home.Root, step hookStep) ([]string, error) {
 	if err != nil {
 		return removed, err
 	}
-	lock := filepath.Join(filepath.Dir(step.settings), ".tmt-setup.lock")
-	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return removed, err
+	return removed, removeSetupLock(step.settings)
+}
+
+// removeSetupLock is native setup/publication.rs remove_lock (:213-224): the
+// lock beside settings is unlinked while it is held, so it never disappears
+// under a publication that is still running.
+func removeSetupLock(settings string) error {
+	directory, err := os.Open(filepath.Dir(settings))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return removed, nil
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	lock, err := sys.OpenEntryNoFollow(directory, ".tmt-setup.lock", os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if info, err := lock.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("Publication lock is not a regular file.")
+	}
+	held, err := sys.TryLockExclusive(lock)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return errors.New(publicationLockHeld())
+	}
+	if err := os.Remove(filepath.Join(directory.Name(), ".tmt-setup.lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // removeSetupRecord deletes setup's record and its lock once every hook is

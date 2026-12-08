@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -41,6 +42,13 @@ type GuidanceReport struct {
 type guideIntent struct {
 	Version uint8    `json:"version"`
 	Targets []string `json:"targets"`
+}
+
+// publicationLockHeld is native file_lock.rs exclusive (:25-29) refusing a
+// lock another process holds; every lock it takes says this sentence, with
+// the errno text as native prints it (sys.FlockErrorText is its one source).
+func publicationLockHeld() string {
+	return "Cannot acquire publication lock; another installer may be running: " + sys.FlockContentionText()
 }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
@@ -243,7 +251,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockErrorText(err))
 	}
 	if !locked {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockContentionText())
+		return errors.New(refusal + publicationLockHeld())
 	}
 	return work(state, stateDir)
 }
@@ -275,7 +283,7 @@ func publishGuidanceDirectory(state *os.Root, report *GuidanceReport, directory 
 		target := filepath.Join(directory.directory, name)
 		changed, err := publishGuide(destination, name, filepath.Join(generation, name), replaceGuideDirectory)
 		if err != nil {
-			return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+			return fmt.Errorf("Could not publish skill at %s: %w", target, skillCause(err))
 		}
 		if prior := slices.IndexFunc(report.Installed, func(item GuidePublication) bool {
 			return item.Agent == "" && item.Target == target
@@ -401,8 +409,17 @@ func readGuideIntent(dir *os.File) ([]string, error) {
 			return nil, invalidIntent
 		}
 	}
-	slices.Sort(intent.Targets)
-	return slices.Compact(intent.Targets), nil
+	return sortedPathSet(intent.Targets), nil
+}
+
+// sortedPathSet is native's BTreeSet<PathBuf>: the paths in Rust's path
+// order (core.ComparePaths, by components), each once. The skill registry
+// (skill_installation/registry.rs read :27-54, remember :57-85) and
+// uninstall's candidates and retained targets (uninstall.rs :23-74) are
+// such sets.
+func sortedPathSet(paths []string) []string {
+	slices.SortStableFunc(paths, core.ComparePaths)
+	return slices.CompactFunc(paths, func(a, b string) bool { return core.ComparePaths(a, b) == 0 })
 }
 
 func rememberGuideIntent(state *os.Root, existing, targets []string) error {
@@ -410,9 +427,7 @@ func rememberGuideIntent(state *os.Root, existing, targets []string) error {
 }
 
 func mergedGuideIntent(existing, targets []string) []string {
-	retained := append(slices.Clone(existing), targets...)
-	slices.Sort(retained)
-	return slices.Compact(retained)
+	return sortedPathSet(append(slices.Clone(existing), targets...))
 }
 
 func writeGuideIntent(state *os.Root, existing, retained []string) error {
@@ -529,3 +544,20 @@ func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) err
 		return nil
 	})
 }
+
+// skillCause prints the OS error behind a skill publication as native's
+// io::Error does inside its sentences (skill_installation/files.rs link and
+// atomic_write: "{error}"): std's text, without Go's operation and path. An
+// error that is already a sentence keeps its text.
+func skillCause(err error) error {
+	switch err.(type) {
+	case *fs.PathError, *os.LinkError, *os.SyscallError:
+		return osCause{err}
+	}
+	return err
+}
+
+type osCause struct{ err error }
+
+func (c osCause) Error() string { return sys.IOErrorText(c.err) }
+func (c osCause) Unwrap() error { return c.err }

@@ -26,8 +26,12 @@ func (app application) activatedWorkerRoot(managed bool, failureCode string) (ho
 	if err != nil {
 		return home.Root{}, bindingFailure(failureCode, err.Error(), 1)
 	}
-	if _, err := install.PrepareManagedNativeRootCutover(invoke.LookupEnv, cwd, userHome, app.hookFlusherExecutable); err != nil {
+	former, current, moved, err := install.PrepareManagedNativeRootCutover(invoke.LookupEnv, cwd, userHome, app.hookFlusherExecutable)
+	if err != nil {
 		return home.Root{}, bindingFailure(failureCode, err.Error(), 1)
+	}
+	if moved {
+		writeRootMoveNotice(app.cutoverNotice, former, current)
 	}
 	root, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil {

@@ -52,6 +52,39 @@ type extensionListRow struct {
 	notes        []string
 }
 
+// MarshalJSON writes the row as native builds and then publishes it (setup.rs
+// Entry::facts, list_upgrade.rs :272-343): the facts, channel, pinned,
+// commands, onPath, shadowedBy, update when checked, a partial removal's
+// status and hint, then cli and uses, and last an issue's status, path,
+// detail and hint. Native then removes onPath from every row (:399-401);
+// under serde_json's preserve_order that is a swap remove, so the row's last
+// member stands where onPath stood.
+func (row extensionListRow) MarshalJSON() ([]byte, error) {
+	var document orderedDocument
+	document.put("name", row.Name).put("official", row.Official).put("installed", row.Installed).
+		put("version", row.Version).put("missing", row.Missing).put("dependencies", row.Dependencies).
+		put("channel", row.Channel).put("pinned", row.Pinned).put("commands", row.Commands).
+		put("onPath", row.onPath).put("shadowedBy", row.ShadowedBy)
+	if row.Update != "" {
+		document.put("update", row.Update)
+	}
+	partial := row.Status == "partiallyRemoved"
+	if partial {
+		document.put("status", row.Status).put("hint", row.Hint)
+	}
+	if row.CLI != nil {
+		document.put("cli", row.CLI)
+	}
+	if len(row.Uses) != 0 {
+		document.put("uses", row.Uses)
+	}
+	if row.Status != "" && !partial {
+		document.put("status", row.Status).put("path", row.Path).put("detail", row.Detail).put("hint", row.Hint)
+	}
+	document.swapRemove("onPath")
+	return document.bytes(), nil
+}
+
 type extensionAction struct {
 	ID          string   `json:"id"`
 	Kind        string   `json:"kind"`
@@ -212,9 +245,13 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 		} else if version, ok := confirmed[product.name]; ok && row.Version != nil && version == *row.Version {
 			row.Update = "current"
 		}
-		if row.Installed && (latest != nil || row.Update == "current") {
-			selected, found := invoke.FindExecutable(command, searchPath)
-			row.onPath = found && canonicalExtensionPath(selected) == canonicalExtensionPath(path)
+		// Native list_upgrade.rs :284-289: every row says whether the command
+		// PATH selects is this prefix's own, both sides canonical; a prefix
+		// with no such command is not on PATH.
+		if selected, found := invoke.FindExecutable(command, searchPath); found {
+			own, ownErr := filepath.EvalSymlinks(path)
+			chosen, chosenErr := filepath.EvalSymlinks(selected)
+			row.onPath = ownErr == nil && chosenErr == nil && canonicalExtensionPath(own) == canonicalExtensionPath(chosen)
 		}
 		report.Extensions = append(report.Extensions, row)
 	}

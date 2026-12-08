@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // SetupUpgradeOffer contains only the scope of an optional provider integration.
@@ -105,16 +107,36 @@ func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, e
 		case executable == "" && !setupProviderConfigExists(provider):
 			continue
 		}
-		var err error
+		// Native plans the skills first and stops on their I/O error
+		// (guided.rs plan_for :122), then tells a settings or hook plan
+		// error (upgrade.rs :76-78), and only then an occupied target
+		// (:88-96).
 		var hook *SetupPlan
+		skills, err := readUpgradeSkillScope(provider.directory, source, registered)
+		occupied := errors.Is(err, occupiedUpgradeSkill)
+		if err != nil && !occupied {
+			err = upgradeSkillScopeError(provider.directory, err)
+		}
+		// Then the owned-skill record (plan_for :126, plan_owned): its
+		// result is no part of an upgrade offer, its error is.
+		owned := false
+		if err == nil || occupied {
+			if ownedErr := upgradeOwnedScopeError(global, provider.directory); ownedErr != nil {
+				err, owned = ownedErr, true
+			}
+		}
 		if executable != "" && provider.settings != "" {
 			offer.Hint += " " + provider.agent
-			offer.Hooks, hook, err = readUpgradeHookScope(root, provider, launcher, record.Hooks)
+			if err == nil || occupied && !owned {
+				var hookErr error
+				if offer.Hooks, hook, hookErr = readUpgradeHookScope(root, provider, launcher, record.Hooks); hookErr != nil {
+					err = hookErr
+				}
+			}
 		}
-		if err == nil {
-			offer.Skills, err = readUpgradeSkillScope(provider.directory, source, registered)
-		}
+		offer.Skills = skills
 		if err != nil {
+			offer.Skills, offer.Hooks = nil, nil
 			offer.Status, offer.Message = "needsApproval", err.Error()
 			plans = append(plans, plan)
 			continue
@@ -138,6 +160,36 @@ func setupProviderConfigExists(provider guidanceProvider) bool {
 		info, err := os.Stat(path)
 		return err == nil && info.IsDir()
 	})
+}
+
+// upgradeSkillScopeError tells a skills plan failure as native does: the
+// error of looking at a target without following it (setup_plan.rs
+// core_state :115, files::exists), in std's text. A refusal only Go makes
+// keeps its own text.
+func upgradeSkillScopeError(directory string, refusal error) error {
+	for _, name := range skills.Names() {
+		if _, err := os.Lstat(filepath.Join(directory, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(sys.IOErrorText(err))
+		}
+	}
+	return refusal
+}
+
+// upgradeOwnedScopeError is the failure of native plan_owned
+// (skill_installation/setup_plan.rs :194-213) for one provider root: the
+// owner registry cannot be read, or the place of a recorded skill in the
+// root cannot be looked at.
+func upgradeOwnedScopeError(global, directory string) error {
+	owners, err := skills.ReadOwners(global)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(owners)) {
+		if _, err := os.Lstat(filepath.Join(directory, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(sys.IOErrorText(err))
+		}
+	}
+	return nil
 }
 
 func readUpgradeSkillScope(directory, source string, registered []string) ([]SetupUpgradeSkill, error) {

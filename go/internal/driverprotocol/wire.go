@@ -103,7 +103,7 @@ func (r Request[T]) MarshalJSON() ([]byte, error) {
 	// Native serde flattens the body after deadlineMs and keeps the body's
 	// own field order (tmt-driver-protocol Request), so the envelope is
 	// written in that order rather than re-encoded through a map.
-	bodyBytes, err := json.Marshal(r.Body)
+	bodyBytes, err := marshalJSON(r.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (r Request[T]) MarshalJSON() ([]byte, error) {
 	if _, clash := obj["deadlineMs"]; clash {
 		return nil, errors.New("driver request body must not carry deadlineMs")
 	}
-	dlBytes, err := json.Marshal(r.DeadlineMs)
+	dlBytes, err := marshalJSON(r.DeadlineMs)
 	if err != nil {
 		return nil, err
 	}
@@ -436,12 +436,12 @@ func (r ProbeResponse) MarshalJSON() ([]byte, error) {
 		if panes == nil {
 			panes = []Pane{}
 		}
-		return json.Marshal(struct {
+		return marshalJSON(struct {
 			State ProbeState `json:"state"`
 			Panes []Pane     `json:"panes"`
 		}{State: ProbeStateLive, Panes: panes})
 	case ProbeStateDead, ProbeStateUnknown:
-		return json.Marshal(struct {
+		return marshalJSON(struct {
 			State ProbeState `json:"state"`
 		}{State: r.State})
 	default:
@@ -1042,12 +1042,12 @@ func (r Response[T]) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("response cannot contain both ok and error")
 	}
 	if r.Ok != nil {
-		return json.Marshal(struct {
+		return marshalJSON(struct {
 			Ok *T `json:"ok"`
 		}{Ok: r.Ok})
 	}
 	if r.Error != nil {
-		return json.Marshal(struct {
+		return marshalJSON(struct {
 			Error *DriverError `json:"error"`
 		}{Error: r.Error})
 	}

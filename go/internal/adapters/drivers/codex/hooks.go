@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 type hookDocument map[string]json.RawMessage
@@ -147,11 +149,11 @@ func (t orderedTable) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			out.WriteByte(',')
 		}
-		key, err := json.Marshal(entry.key)
+		key, err := output.Marshal(entry.key)
 		if err != nil {
 			return nil, err
 		}
-		value, err := json.Marshal(entry.value)
+		value, err := output.Marshal(entry.value)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +192,7 @@ func (t *orderedTable) set(key string, value any) {
 }
 
 func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, includeDigest bool) (string, error) {
-	serialized, err := json.Marshal(hooks)
+	serialized, err := output.Marshal(hooks)
 	if err != nil {
 		return "", ErrHookSources
 	}

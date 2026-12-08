@@ -160,7 +160,7 @@ func TestListDetectedFiltersAndRendersNativeRows(t *testing.T) {
 	socket := "/tmp/agent host's.sock"
 	makeRow := func(host, socket, pane, driver string) discoveryRow {
 		return discoveryRow{Host: host, Socket: &socket, Pane: pane,
-			location: discoveryLocation{host, socket, pane}, Runtime: map[string]any{"driver": discoveryOptional(driver)}}
+			location: discoveryLocation{host, socket, pane}, Runtime: discoveryRuntime{Driver: discoveryOptional(driver)}}
 	}
 	held := makeRow("tmux", socket, "%1", "codex")
 	other := makeRow("tmux", "/other.sock", "%1", "codex")

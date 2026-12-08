@@ -1,12 +1,12 @@
 package codex
 
 import (
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -45,7 +45,7 @@ func (d Driver) launchCommand(launch ports.AgentLaunch, embedded bool) (ports.Pr
 	if launch.Effort != "" {
 		// Encode the value as a quoted TOML basic string rather than inserting
 		// caller text into the provider configuration expression.
-		effort, err := json.Marshal(launch.Effort)
+		effort, err := output.Marshal(launch.Effort)
 		if err != nil {
 			return ports.ProcessSpec{}, err
 		}

@@ -290,7 +290,14 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 	if fault := waitOpsFormClose(ctx, s.store, *form); fault != nil {
 		return nil, fault
 	}
-	return map[string]any{"formId": form.FormID, "delivered": true}, nil
+	return formAnswered{form.FormID, true}, nil
+}
+
+// formAnswered is native api/forms.rs :177 json!({"formId", "delivered"}),
+// in that order; a map would print delivered first.
+type formAnswered struct {
+	FormID    string `json:"formId"`
+	Delivered bool   `json:"delivered"`
 }
 
 func waitOpsFormClose(ctx context.Context, store ports.Store, form core.StoredProviderForm) *Fault {
