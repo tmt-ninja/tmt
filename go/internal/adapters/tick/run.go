@@ -40,10 +40,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	if options.Foreground {
 		mode = "run"
 	}
-	var pane *string
-	if value := os.Getenv("TMUX_PANE"); value != "" {
-		pane = &value
-	}
+	pane := leasePane(os.Getenv("TMUX_PANE"))
 	lease, err := Acquire(root, mode, options.Build, pane, clock.now().wallMs)
 	if err != nil {
 		return false, err
@@ -115,4 +112,14 @@ func Failure(err error) (code, message string, status int) {
 	default:
 		return "TICK_IO", fmt.Sprintf("Tick I/O failed: %v", err), 1
 	}
+}
+
+// leasePane is native tick/lease.rs :137-139: the pane is recorded only when
+// TMUX_PANE is UTF-8, not empty, at most 128 bytes and without a control
+// character; any other value acquires the lease without a pane.
+func leasePane(value string) *string {
+	if value == "" || !safeText(value, 128) {
+		return nil
+	}
+	return &value
 }

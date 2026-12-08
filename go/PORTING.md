@@ -9054,6 +9054,39 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] The environment native reads in install, release, config, skills and
+  tick (go-4; 21 names read at 32 native sites against Go's). Equal: TMT_HOME
+  and XDG_CONFIG_HOME for the root (an empty value is no value on both
+  sides), HOME (Rust 1.98.1 home_dir takes the account's home for an empty
+  HOME, by a probe; `invoke.HomeDir` the same), SHELL, ZDOTDIR and
+  XDG_CONFIG_HOME for the completion startup file, HERDR_CONFIG_PATH,
+  GH_TOKEN and GITHUB_TOKEN (not UTF-8 or empty is no token; both removed
+  from the handoff child), the providers' own directories (empty is unset),
+  TMT_HOOK_DELIVERY (set, even empty, is nested), PATH for the setup
+  launcher and the Digest command (unset is one empty entry).
+  - [x] TMUX_PANE for the tick lease: native records the pane only when it
+    is UTF-8, not empty, at most 128 bytes and without a control character,
+    and otherwise acquires without one (`tick/lease.rs` :137-139); Go passed
+    any non-empty value on and `Acquire` refused it as TICK_INPUT_INVALID.
+    Unit `TestLeasePaneDropsAnUnusableValueAsNative`.
+  - [x] PATH set and empty for provider detection: native has one empty
+    entry, the working directory (`skill_installation/providers.rs` :39-41,
+    :188-193); Go's `filepath.SplitList("")` had none in
+    `detectedOwnedSkillRoots` and the setup upgrade plan. Both read
+    `searchPath()` now. Unit `TestAnEmptyPathIsTheWorkingDirectoryAsNative`.
+  - [ ] OPEN, the lead's package: `home.CompanionEnv` gives every child
+    `TMT_HOME=<root>` also in the native-compatible build (extension
+    dispatch `extcmd/dispatch.go` :145, the hook probe `exthooks/probe.go`
+    :99, tick's jobs and Digest `tick/run.go` :63). Native gives an
+    extension only TMT_EXECUTABLE (`extension_command.rs` :69-78,
+    `extension_hooks.rs` :299-303) and tick's `api` child the caller's
+    environment unchanged (`tick/port.rs` :86-97, `clock.rs` :25-32). The
+    child resolves the same root; it differs where an explicit TMT_HOME
+    means something (the managed move of the default root, as
+    `extension_remote_status.go` :194-200 already says for the release
+    child) and for a child that reads TMT_HOME itself.
+  Not compared: a PATH that is not UTF-8 at timer installation (native
+  refuses with its PATH sentence, `tick/timer.rs` :103).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
