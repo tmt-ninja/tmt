@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -197,9 +198,15 @@ func (app application) installOfferedExtension(ctx context.Context, product, tar
 	}
 	// The preview is advisory. The ordinary installer selects the release and
 	// keeps the selected installation's channel if one is already present.
-	installed, err := install.InstallPublishedExtensionObserved(ctx, product, offer.prefix, "", "", Version,
+	// Native subscribes its interrupt for the installation alone (the
+	// offer runs the ordinary installer, extension_install_command
+	// install.rs :50): Ctrl-C is reported at the next checkpoint, and
+	// outside the installation it keeps its default action.
+	installing, stop := interrupt.NotifyTermination(ctx)
+	installed, err := install.InstallPublishedExtensionObserved(installing, product, offer.prefix, "", "", Version,
 		app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(),
 		func(event release.NativeProgress) { view.observeProduct(product, verb, event) })
+	stop()
 	if err != nil {
 		complete(true, false)
 		return extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err, false)
