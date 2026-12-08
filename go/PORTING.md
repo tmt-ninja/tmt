@@ -9549,7 +9549,9 @@ paired row or a port closes it.
   no-follow open and the handle's metadata (`config/document.rs` update
   :349-354; tmt-extension-state `document.rs` read :61-63;
   `bounded_file.rs` read_no_follow :40-66) and cannot say "changed".
-  `readAt` is now one `sys.OpenEntryNoFollow` and the handle's Stat; a
+  `readAt` is now one `sys.OpenEntryNoFollow` and the handle's Stat: the
+  kept handle is the thing judged and read, which is stronger than
+  judging the name and then comparing (core-opus's read); a
   link or another non-regular entry is refused with the same sentence as
   before; the conflict of a previewed write is still found by comparing
   bytes under the lock. Unit
