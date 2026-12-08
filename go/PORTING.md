@@ -5550,7 +5550,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   atomic registry replacement. Missing names and contention write no registry
   bytes. The paired fixture pins native host/runtime removal, shipped-name
   decline, and no driver execution; `TestRemoveDriverApprovalUsesNativeLock`
-  pins immediate contention.
+  pins immediate contention and its text.
+  A failed publication lock says native's sentence with nix's Display of
+  the errno for EVERY flock failure (`file_lock.rs` exclusive :24-29):
+  `sys.FlockErrorText` is the one source, used by the driver registry lock
+  (both branches; a failure other than contention used to return Go's raw
+  error) and by the skill lock in `adapters/install` (both branches; its
+  other failures had Rust's io::Error text). nix's
+  descriptions are its own table, not libc's, and for the errnos flock(2)
+  documents they are the same on macOS and Linux (nix 0.31.3 `errno.rs`
+  desc :198-240): a held lock is `EAGAIN: Try again` on both, where Go had
+  printed libc's macOS text there; read from nix's source, with no native
+  run on macOS behind it. An errno outside that list is its name with Go's
+  description: nix's table is not copied whole. `adapters/install`'s
+  `publicationLockHeld` (the Lock shapes item) takes its errno text from
+  the same source. Open, go-4's: the sites there that print
+  `sys.IOErrorText` after a failed flock other than contention. The driver's
+  `External command failed: Exit { … }` copy in
+  `adapters/host/external_driver.go` moves onto the shared process helper
+  once that helper is on the base.
   Fixed-path host `driver install` mirrors native `registry::inspect`,
   `process::probe` and `registry::commit`. The capability request advertises
   1000 ms with a 10 s approval wait and a 4 KiB output cap, inheriting cwd and

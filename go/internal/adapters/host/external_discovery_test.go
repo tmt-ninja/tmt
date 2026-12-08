@@ -287,7 +287,10 @@ func TestRemoveDriverApprovalUsesNativeLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	kind, err := RemoveDriverApproval(t.Context(), root, record.Name)
-	if err == nil || kind != "" || !strings.Contains(err.Error(), "Cannot acquire publication lock") {
+	// Native file_lock.rs exclusive (:24-29): the sentence, then nix's
+	// Display of the errno, the same text on macOS and Linux.
+	if err == nil || kind != "" ||
+		err.Error() != "Cannot acquire publication lock; another installer may be running: EAGAIN: Try again" {
 		t.Fatalf("withdraw while locked: kind=%q (%v)", kind, err)
 	}
 	after, err := os.ReadFile(registry)
