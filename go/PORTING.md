@@ -4972,12 +4972,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   form case and the two usage-hooks `samples ... before Stop` cases; the
   e2e legs were green in landing run 48002690628). The two claude-channel
   `a resumed channel=true|false Claude records activity and consumption
-  after an identity rename` cases have none. Their cause then, no
-  consumption row at :1927, is the first reading inside the prompt hook,
-  ported 12-08 (the `CLI-29` usage entry); whether they pass on Go now is
-  not known, because nothing runs them: a seat cannot run an unselected
-  case (the workflow takes no case input, and the selection is the
-  lead's file). Open with the lead: select the two for one run. Batch A (12-03):
+  after an identity rename` cases are selected too (b562c71022, 12-08)
+  and pass on both arms: their cause then, no consumption row at :1927,
+  was the first reading inside the prompt hook, ported 12-08 (the `CLI-29`
+  usage entry); the e2e legs that run them were green in the head's own
+  run and in landing run 48046483408. So all five run on both arms and
+  none is red. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
   manifest lacked pass as paired native/Go tests in
   `internal/adapters/api/api_native_parity_test.go` (outside `internal/cli`,
