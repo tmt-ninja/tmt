@@ -119,10 +119,15 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 	if _, err := choice.AcceptBuiltinRestoreChoice(root, rows); err != nil {
 		report.Failures = append(report.Failures, fmt.Sprintf("Restored, but %s could not record this as the recovery choice: %v. Check %s workspace ls --host pty before restoring again.", flavor.Binary, err, flavor.Binary))
 	}
-	if path, err := workspace.WriteBuiltinRestoreReport(root, report); err == nil {
-		report.Report = &path
-	}
+	report.settle(func(document any) (string, error) { return workspace.WriteBuiltinRestoreReport(root, document) })
 	return report
+}
+
+// settle writes the report file and fixes what is printed.
+func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
+	if path, err := write(*r); err == nil {
+		r.Report = &path
+	}
 }
 
 func (app application) observeWorkspaceRestoreBinding(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (bool, error) {
