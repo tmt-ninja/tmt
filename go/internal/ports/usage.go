@@ -35,7 +35,7 @@ type RuntimeUsageStore interface {
 	HandoverPending(ctx context.Context, id core.IdentityID, nowMs uint64) (bool, error)
 }
 
-// HookUsageStore brackets queued Stop telemetry with current-turn evidence.
+// HookUsageStore brackets Stop telemetry with current-turn evidence.
 type HookUsageStore interface {
 	// ReadHookUsageTarget takes the queued event's coordinates, with final
 	// text and transcript omitted. A nil target is a stale or inapplicable Stop.
@@ -43,4 +43,14 @@ type HookUsageStore interface {
 	// CommitHookUsage takes a nil sample when there was no read, or a sample
 	// with nil Reading when consented collection observed no counters.
 	CommitHookUsage(context.Context, core.HookUsageTarget, *core.RuntimeUsageObservation) (bool, error)
+
+	// ReadDirectUsageOnlyHookTarget takes a prepared turnless Stop's
+	// coordinates when its queue is definitely unavailable. Native skips
+	// capture and reads the current batch without a receipt
+	// (provider_hook_command.rs:586–604, :619–623, :648–683).
+	ReadDirectUsageOnlyHookTarget(context.Context, core.HookCaptureEvent) (*core.RuntimeUsageTarget, error)
+	// CommitDirectUsageOnlyHookSample rechecks that event and the sampled
+	// target. It records telemetry without a capture receipt or wake end
+	// (provider_hook_command.rs:586–604, :619–623, :648–683).
+	CommitDirectUsageOnlyHookSample(context.Context, core.HookCaptureEvent, core.RuntimeUsageObservation) (bool, error)
 }

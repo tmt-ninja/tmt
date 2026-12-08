@@ -39,9 +39,19 @@ type ClientView struct {
 }
 
 func (c Client) InvokerClient(ctx context.Context, claim TmuxCaller) (ClientView, error) {
+	return c.invokerClient(ctx, claim, false)
+}
+
+// SwapInvokerClient retains the caller's server and pane verification used
+// by swap, which native verifies before reading the visible layout.
+func (c Client) SwapInvokerClient(ctx context.Context, claim TmuxCaller) (ClientView, error) {
+	return c.invokerClient(ctx, claim, true)
+}
+
+func (c Client) invokerClient(ctx context.Context, claim TmuxCaller, swap bool) (ClientView, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if claim.ServerPID == 0 {
+	if swap && claim.ServerPID == 0 {
 		return ClientView{}, ErrInvokerClient
 	}
 	session := claim.SessionID
@@ -55,9 +65,11 @@ func (c Client) InvokerClient(ctx context.Context, claim TmuxCaller) (ClientView
 			return ClientView{}, err
 		}
 		if observed := strings.TrimSpace(raw); observed != "" {
-			pane, err := c.invokerPane(ctx, claim)
-			if err != nil || pane.SessionID != observed {
-				return ClientView{}, ErrInvokerClient
+			if swap {
+				pane, err := c.invokerPane(ctx, claim)
+				if err != nil || pane.SessionID != observed {
+					return ClientView{}, ErrInvokerClient
+				}
 			}
 			session = observed
 		}
@@ -65,7 +77,11 @@ func (c Client) InvokerClient(ctx context.Context, claim TmuxCaller) (ClientView
 	if !prefixedNumber(session, '$') {
 		return ClientView{}, ErrInvokerClient
 	}
-	return c.readClient(ctx, claim.Socket, claim.ServerPID, true, func(view ClientView) bool {
+	var serverPID uint64
+	if swap {
+		serverPID = claim.ServerPID
+	}
+	return c.readClient(ctx, claim.Socket, serverPID, true, func(view ClientView) bool {
 		return view.SessionID == session
 	})
 }
@@ -154,7 +170,7 @@ func (c Client) checkFocus(ctx context.Context, claim TmuxCaller, expected Clien
 	if target.Pane.Server != claim.Socket {
 		return PaneSnapshot{}, ErrFocusChanged
 	}
-	before, err := c.InvokerClient(ctx, claim)
+	before, err := c.SwapInvokerClient(ctx, claim)
 	if err != nil {
 		return PaneSnapshot{}, err
 	}
@@ -177,59 +193,42 @@ func samePaneSnapshot(a, b PaneSnapshot) bool {
 		reflect.DeepEqual(a.Marker, b.Marker)
 }
 
-// FocusPane revalidates the pinned caller client and the exact target, then
-// checks the selected view on that same client. An error after a switch is
-// never a reason to select a different client or repeat the action blindly.
-func (c Client) FocusPane(ctx context.Context, claim TmuxCaller, expected ClientView, target PaneSnapshot) (ClientView, error) {
+// FocusPane confirms the target exists, selects the invoking session's most
+// recent client, and returns that client's previous view when tmux accepts
+// the native switch/select command chain.
+func (c Client) FocusPane(ctx context.Context, claim TmuxCaller, pane string) (ClientView, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	current, err := c.checkFocus(ctx, claim, expected, target)
+	if !validPane(pane) {
+		return ClientView{}, ErrPaneNotFound
+	}
+	if _, err := c.run(ctx, claim.Socket, bindingOptionLimit, nil,
+		"display-message", "-p", "-t", pane, "#{pane_id}"); err != nil {
+		return ClientView{}, focusPaneCommandError(ctx, claim.Socket, err)
+	}
+	before, err := c.InvokerClient(ctx, claim)
 	if err != nil {
 		return ClientView{}, err
 	}
-	if err := c.verifyUnsharedFocus(ctx, expected, current.SessionID); err != nil {
-		return ClientView{}, err
+	if _, err := c.run(ctx, claim.Socket, bindingOptionLimit, nil,
+		"switch-client", "-c", before.Name, "-t", pane, ";",
+		"select-window", "-t", pane, ";", "select-pane", "-t", pane); err != nil {
+		return ClientView{}, focusPaneCommandError(ctx, claim.Socket, err)
 	}
-	id := current.Pane.PaneID
-	command := "switch-client -c " + tmuxCommandWord([]byte(expected.Name)) + " -t " + id +
-		" ; select-window -t " + id + " ; select-pane -t " + id
-	if err := c.runPaneAction(ctx, current, command); err != nil {
-		return ClientView{}, err
-	}
-	after, err := c.clientAfter(ctx, expected)
-	if err != nil || after.PaneID != id || after.WindowID != current.WindowID || after.SessionID != current.SessionID {
-		return ClientView{}, ErrFocusChanged
-	}
-	return after, nil
+	return before, nil
 }
 
-// select-window and select-pane change shared session state. Recheck that
-// no other client can see those changes before issuing the command sequence.
-func (c Client) verifyUnsharedFocus(ctx context.Context, expected ClientView, targetSession string) error {
-	format := fields("session_id", "client_name", "client_pid")
-	text, err := c.run(ctx, expected.Socket, evidenceMaxBytes, nil, "list-clients", "-F", format)
-	if err != nil {
-		return err
+func focusPaneCommandError(ctx context.Context, socket string, err error) error {
+	var exit *commandExit
+	if errors.As(err, &exit) && exit.status > 0 && !commandSocketPermissionDenied(ctx, socket, exit) {
+		return ErrPaneNotFound
 	}
-	found := false
-	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
-		row, valid := decodeRow(line, 3)
-		if !valid {
-			return ErrInvokerClient
-		}
-		if row[0] != expected.SessionID && row[0] != targetSession {
-			continue
-		}
-		if found || row[0] != expected.SessionID || row[1] != expected.Name ||
-			row[2] != strconv.FormatUint(expected.Process.PID, 10) {
-			return ErrInvokerClient
-		}
-		found = true
-	}
-	if !found {
-		return ErrInvokerClient
-	}
-	return nil
+	return err
+}
+
+func commandSocketPermissionDenied(ctx context.Context, socket string, exit *commandExit) bool {
+	path, ok := socketConnectDiagnosticPath(exit.diagnostic)
+	return ok && path == socket && confirmSocketPermissionDenied(ctx, path)
 }
 
 func (c Client) clientAfter(ctx context.Context, expected ClientView) (ClientView, error) {
@@ -320,9 +319,6 @@ func (c Client) SwapInto(ctx context.Context, claim TmuxCaller, expected ClientV
 			return SwapResult{}, ErrFocusChanged
 		}
 		if _, err := c.checkFocus(ctx, claim, expected, current); err != nil {
-			return SwapResult{}, err
-		}
-		if err := c.verifyUnsharedFocus(ctx, expected, current.SessionID); err != nil {
 			return SwapResult{}, err
 		}
 		if err := c.runPaneAction(ctx, neighbour, "swap-pane -d -s "+current.Pane.PaneID+" -t "+next); err != nil {

@@ -11,13 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -167,8 +167,8 @@ func TestPrivateFocusHelper(t *testing.T) {
 		}
 		stale := target
 		stale.Process.StartIdentity = "ps-v1:Sat Jan 1 00:00:00 2000"
-		if _, err := c.FocusPane(ctx, claim, client, stale); !errors.Is(err, ErrFocusChanged) {
-			return fmt.Errorf("stale focus = %v", err)
+		if _, err := c.SwapInto(ctx, claim, client, stale, SwapRight); !errors.Is(err, ErrFocusChanged) {
+			return fmt.Errorf("stale swap = %v", err)
 		}
 		beside, err := readPane(neighbour)
 		if err != nil {
@@ -210,9 +210,14 @@ func TestPrivateFocusHelper(t *testing.T) {
 		if err != nil || !samePaneSnapshot(unchanged, moved) || unchanged.PaneIndex != moved.PaneIndex {
 			return fmt.Errorf("already-beside changed the target: %+v, %v", unchanged, err)
 		}
-		view, err := c.FocusPane(ctx, claim, client, swapped)
+		before, err := c.FocusPane(ctx, claim, swapped.Pane.PaneID)
+		if err != nil || before != client {
+			return fmt.Errorf("focus previous view = %+v, %v", before, err)
+		}
+		// Observe the result in the fixture, not in the command under test.
+		view, err := c.InvokerClient(ctx, claim)
 		if err != nil || view.PaneID != neighbour || view.Process != client.Process {
-			return fmt.Errorf("focus = %+v, %v", view, err)
+			return fmt.Errorf("focused view = %+v, %v", view, err)
 		}
 		return nil
 	}
@@ -252,7 +257,7 @@ func TestKeyBindingJobUsesTheSessionInTmux(t *testing.T) {
 		{"piped control client", "$9", other + control, 100, 1, "client-14"},
 		{"wrong control client pid", "$9", wrongControlPID, 100, 1, ""},
 		{"tty missing from non-control client", "$9", missingTTY, 100, 1, ""},
-		{"wrong server pid", "$9", other + wanted, 101, 1, ""},
+		{"plain focus uses the session despite a stale server pid", "$9", other + wanted, 101, 1, "/dev/ttys002"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tmuxCalls, psCalls int
@@ -280,23 +285,67 @@ func TestKeyBindingJobUsesTheSessionInTmux(t *testing.T) {
 			}
 		})
 	}
+	t.Run("swap rejects a stale server PID", func(t *testing.T) {
+		client := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			if spec.Args[3] != "list-clients" {
+				t.Fatalf("unexpected swap client command: %v", spec.Args)
+			}
+			return ports.Bounded{Stdout: []byte(wanted)}, nil
+		})}
+		if _, err := client.SwapInvokerClient(t.Context(), TmuxCaller{Socket: socket, ServerPID: 101, SessionID: "$9"}); !errors.Is(err, ErrInvokerClient) {
+			t.Fatalf("swap selected a client despite the stale server PID: %v", err)
+		}
+	})
 }
 
-func TestFocusRefusesASecondViewerInEitherAffectedSession(t *testing.T) {
-	expected := ClientView{Socket: "/tmp/unit-only-socket", Name: "/dev/ttys001", SessionID: "$1",
-		Process: core.ProcessIncarnation{PID: 123}}
-	for _, session := range []string{"$1", "$2", "$3"} {
-		c := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			if spec.Args[3] != "list-clients" {
-				t.Fatalf("unexpected tmux effect: %v", spec.Args)
-			}
-			rows := "$1\t/dev/ttys001\t123\n" + session + "\t/dev/ttys002\t456\n"
-			return ports.Bounded{Stdout: []byte(rows)}, nil
-		})}
-		err := c.verifyUnsharedFocus(t.Context(), expected, "$2")
-		if session == "$3" && err != nil || session != "$3" && !errors.Is(err, ErrInvokerClient) {
-			t.Errorf("second client in %s: %v", session, err)
+func TestFocusSelectsTheMostRecentViewerAndDoesNotReread(t *testing.T) {
+	const socket = "/tmp/unit-only-socket"
+	const target = "%9"
+	pid := strconv.Itoa(os.Getpid())
+	commands := [][]string{
+		{"display-message", "-p", "-t", target, "#{pane_id}"},
+		{"display-message", "-p", "-t", "%1", "#{session_id}"},
+		{"list-clients", "-F"},
+		{"switch-client", "-c", "/dev/ttys002", "-t", target, ";", "select-window", "-t", target, ";", "select-pane", "-t", target},
+	}
+	calls := 0
+	client := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		if spec.Path == "/bin/ps" {
+			return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}, nil
 		}
+		if calls >= len(commands) || len(spec.Args) < 4 || !slices.Equal(spec.Args[:3], []string{"-u", "-S", socket}) {
+			t.Fatalf("unexpected tmux command %q", spec.Args)
+		}
+		args := spec.Args[3:]
+		want := commands[calls]
+		if calls == 2 {
+			if len(args) != len(want)+1 {
+				t.Fatalf("list-clients args = %q", args)
+			}
+			args = args[:2]
+		}
+		if !slices.Equal(args, want) {
+			t.Fatalf("command %d = %q, want %q", calls, args, want)
+		}
+		calls++
+		switch calls {
+		case 1:
+			return ports.Bounded{Stdout: []byte(target + "\n")}, nil
+		case 2:
+			return ports.Bounded{Stdout: []byte("$1\n")}, nil
+		case 3:
+			var rows strings.Builder
+			for _, name := range []string{"/dev/ttys001", "/dev/ttys002"} {
+				rows.WriteString(strings.Join([]string{name, name, pid, "$1", "@1", "%1", socket, "100", "20", "0"}, "\t") + "\n")
+			}
+			return ports.Bounded{Stdout: []byte(rows.String())}, nil
+		default:
+			return ports.Bounded{}, nil
+		}
+	})}
+	view, err := client.FocusPane(t.Context(), TmuxCaller{Socket: socket, PaneID: "%1", ServerPID: 99}, target)
+	if err != nil || view.Name != "/dev/ttys002" || view.PaneID != "%1" || calls != len(commands) {
+		t.Fatalf("previous view=%+v, calls=%d, err=%v", view, calls, err)
 	}
 }
 

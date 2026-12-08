@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -46,6 +47,24 @@ func recipientEndpointFailure(ctx context.Context, server core.ServerEvidence, e
 		failure = bindingFailure("RECONCILIATION_FAILED", text, 1)
 	}
 	failure.Suggestion = restoreServerAccess(server)
+	return failure
+}
+
+// builtInEndpointFailure words a failed observation of a built-in member:
+// the host error's own text (native HostError Display, host.rs :418-437)
+// when the adapter carries the cause, with the server to restore for a
+// recipient resolved by name (recipient_failure) and none for a pane target
+// (binding_failure). An error with no cause of the host's is one of Go's own
+// refusals, which native does not make, and keeps Go's sentence.
+func builtInEndpointFailure(err error, server *core.ServerEvidence, goOnly *output.Failure) *output.Failure {
+	var cause *pty.HostFailure
+	if !errors.As(err, &cause) {
+		return goOnly
+	}
+	failure := bindingFailure("RECONCILIATION_FAILED", cause.Error(), 1)
+	if server != nil {
+		failure.Suggestion = restoreServerAccess(*server)
+	}
 	return failure
 }
 

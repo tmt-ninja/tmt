@@ -28,10 +28,12 @@ type PasteHost interface {
 	Deliver(context.Context, ports.PaneRef, ports.DeliveryInput) (ports.DeliveryOutcome, error)
 }
 
-// UnboundPasteFence pins the server and pane process before request preparation.
+// UnboundPasteFence pins the server, pane process and any retained marker
+// observed when the pane was resolved without a current binding.
 type UnboundPasteFence struct {
 	Server  core.ServerEvidence
 	Process core.ProcessIncarnation
+	Marker  *core.BindingMarker
 }
 
 // PasteTarget carries the binding or exact unbound evidence selected by the caller.
@@ -72,9 +74,12 @@ func CheckPasteTarget(ctx context.Context, host PasteHost, runner ports.Process,
 		return nil, errors.New("could not verify the exact pane before paste")
 	}
 	pane := probe.Panes[0]
-	if expected := target.Unbound; expected != nil && (target.Binding != nil || probe.Server != expected.Server ||
-		pane.PID != expected.Process.PID || *pane.Incarnation != expected.Process.StartIdentity || pane.Marker != nil) {
-		return nil, errors.New("unbound pane changed before paste")
+	if expected := target.Unbound; expected != nil {
+		sameMarker := pane.Marker == expected.Marker || pane.Marker != nil && expected.Marker != nil && *pane.Marker == *expected.Marker
+		if target.Binding != nil || probe.Server != expected.Server || pane.PID != expected.Process.PID ||
+			*pane.Incarnation != expected.Process.StartIdentity || !sameMarker {
+			return nil, errors.New("unbound pane changed before paste")
+		}
 	}
 	var bindingID core.BindingID
 	if target.Binding != nil {
@@ -83,8 +88,8 @@ func CheckPasteTarget(ctx context.Context, host PasteHost, runner ports.Process,
 			return nil, errors.New("binding changed before paste")
 		}
 		bindingID = target.Binding.ID
-	} else if pane.Marker != nil {
-		// Direct paste must not bypass a newly attached binding's channel.
+	} else if target.Unbound == nil && pane.Marker != nil {
+		// Without an unbound observation, a marked pane requires bound delivery.
 		return nil, errors.New("the pane has a binding and must use bound delivery")
 	}
 	return CheckChannelEvidence(ctx, runner, root, channel.PaneAddress{

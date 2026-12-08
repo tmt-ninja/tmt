@@ -3,6 +3,7 @@ package install
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
@@ -98,16 +99,13 @@ func (a GuidedSetupAllowance) apply() (done, note string, err error) {
 		return "", "", errors.New("The approved Claude allowance target is invalid.")
 	}
 	mod.strictTree = true
-	if err := requireUnlinkedSetupPath(mod.target); err != nil {
-		return "", "", err
-	}
 	state, err := mod.state()
 	if err != nil {
 		return "", "", err
 	}
 	if a.Step == GuidedAllowanceRemove {
 		if state == modCurrent || state == modStale {
-			err = mod.removeClaudeSetup()
+			err = mod.removeClaudeSetup(true)
 		}
 		return "Removed the claude mod", "", err
 	}
@@ -117,11 +115,7 @@ func (a GuidedSetupAllowance) apply() (done, note string, err error) {
 	case modCurrent:
 		return "Installed the claude mod", a.ActivationNote(), nil
 	default:
-		parent, err := openOrCreateUnlinkedSetupRoot(filepath.Dir(filepath.Dir(mod.target)))
-		if err != nil {
-			return "", "", err
-		}
-		if err := parent.Close(); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Dir(mod.target)), 0755); err != nil {
 			return "", "", err
 		}
 		done = "Installed the claude mod"

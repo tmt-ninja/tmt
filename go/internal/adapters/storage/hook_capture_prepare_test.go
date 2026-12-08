@@ -1215,3 +1215,81 @@ func TestIndependentCodexUsageOnlyStopAdmitsNoCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnedCodexUsageOnlyStopAdmitsNoCapture(t *testing.T) {
+	store, intent, start := codexHookFixture(t)
+	ctx := t.Context()
+	createCodexHookIntent(t, store, intent)
+	observeCodexFixture(t, store, start, true)
+	binding := admitCodexFixture(t, store, intent, start.Runtime)
+	if binding == nil {
+		t.Fatal("Codex launch was not admitted")
+	}
+	turn := start
+	turn.Expected, turn.Kind, turn.Turn, turn.ObservedAtMs = *binding, core.CodexHookTurnStarted, "current-turn", 2850
+	observeCodexFixture(t, store, turn, true)
+	var batch string
+	if err := store.db.QueryRowContext(ctx, `SELECT id FROM capture_batches
+		WHERE identity_id=? AND binding_id=? AND provider_turn=? AND closed_ms IS NULL`,
+		binding.IdentityID, binding.ID, turn.Turn).Scan(&batch); err != nil {
+		t.Fatalf("read admitted turn batch: %v", err)
+	}
+	before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	transcript := "/private/codex/sessions/rollout.jsonl"
+	stop := ports.HookCapturePreparation{
+		Expected: *before.PriorBinding, Owner: start.Owner, Runtime: start.Runtime, Driver: core.DriverCodex,
+		ProviderSession: start.Session, ObservedAtMs: 2900, UsageOnly: true,
+		FollowUp: core.HookCaptureFollowUp{Usage: true, Transcript: &transcript},
+	}
+	event, err := store.PrepareHookCapture(ctx, stop)
+	if err != nil || event == nil || event.Capture == nil {
+		t.Fatalf("prepared owned usage-only event = %+v (%v)", event, err)
+	}
+	c := event.Capture
+	if c.Admitted != core.HookCaptureNotApplicable || c.Response != nil || c.Provisional || c.Turn != nil ||
+		c.Batch == nil || *c.Batch != batch || !reflect.DeepEqual(event.FollowUp, stop.FollowUp) {
+		t.Fatalf("owned usage-only capture = %+v, follow-up = %+v", c, event.FollowUp)
+	}
+	receipt, err := store.CommitCapture(ctx, *event)
+	if err != nil || receipt.Outcome != core.HookCaptureNotApplicable || receipt.BatchID == nil || *receipt.BatchID != batch {
+		t.Fatalf("owned usage-only receipt = %+v (%v)", receipt, err)
+	}
+	coordinates := *event
+	coordinates.FollowUp.Transcript = nil
+	if target, err := store.ReadHookUsageTarget(ctx, coordinates); err != nil || target == nil || target.WakeEndedAtMs != nil {
+		t.Fatalf("owned usage-only target = %+v (%v), want telemetry without a wake close", target, err)
+	}
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(before, after) {
+		t.Fatalf("usage-only Stop changed the running binding or preferences")
+	}
+	var open, total, finals int
+	if err := store.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM capture_batches WHERE id=? AND provider_turn=? AND closed_ms IS NULL),
+		(SELECT count(*) FROM capture_batches), (SELECT count(*) FROM recent_responses)`,
+		batch, turn.Turn).Scan(&open, &total, &finals); err != nil || open != 1 || total != 1 || finals != 0 {
+		t.Fatalf("batch/response state = open %d, total %d, finals %d (%v)", open, total, finals, err)
+	}
+
+	for _, row := range []struct {
+		name   string
+		change func(*ports.HookCapturePreparation)
+	}{
+		{"stale owner", func(p *ports.HookCapturePreparation) { p.Owner.StartIdentity = "reused-owner" }},
+		{"stale runtime", func(p *ports.HookCapturePreparation) { p.Runtime.StartIdentity = "reused-runtime" }},
+		{"other session", func(p *ports.HookCapturePreparation) { p.ProviderSession = "other-session" }},
+		{"interrupt", func(p *ports.HookCapturePreparation) { p.Interrupted = true }},
+		{"turn", func(p *ports.HookCapturePreparation) { p.Turn = &turn.Turn }},
+		{"final", func(p *ports.HookCapturePreparation) {
+			p.Final = &core.HookFinalText{Text: "ignored", OriginalBytes: 7}
+		}},
+		{"no usage", func(p *ports.HookCapturePreparation) { p.FollowUp = core.HookCaptureFollowUp{} }},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			other := stop
+			row.change(&other)
+			if event, err := store.PrepareHookCapture(ctx, other); err != nil || event != nil {
+				t.Fatalf("prepared refused usage-only Stop = %+v (%v)", event, err)
+			}
+		})
+	}
+}
