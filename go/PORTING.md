@@ -120,6 +120,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] With both Codex channel locators set and an empty binding, decoded
   starts and prompts warn, and decoded Stop and Interrupt take the silent
   parent failure path (`channel_hooks.rs:98–134`, `drivers/codex.rs:101–130`).
+  Landed in `a8ef1c9569` and `2b7611713f`;
+  `TestCodexStartWarnsForEmptyScopedBinding` and
+  `TestCodexPromptAndTurnEndRejectEmptyScopedBinding` pin the paths.
 - [x] The Codex channel parent refuses malformed nonempty binding UUIDs
   before lookup, as native `record.rs:263–276` and
   `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
@@ -132,16 +135,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   (`storage/bindings.rs:373`) and writes records under those IDs
   (`codex/supervisor.rs:78`, `codex/record.rs:543–550`), so both find no record
   when a differently spelled locator points at an otherwise normal install.
-- [ ] Move Codex settings and Core callers that need native HOME behavior
-  to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
-  account home on Unix, with the private test guard intact.
-- [ ] Codex channel admission warns on a start with both locators set and an
-  empty binding, as native `drivers/codex/channel_hooks.rs:108–137` does.
 - [x] Codex settings, launch permissions and caller-session proof use
   `invoke.HomeDir` for the default home
   (`skill_installation/providers.rs:29–40`, `config/paths.rs:153–175`).
   Explicit `CODEX_HOME` and nonempty child HOME retain precedence; the
   private test guard prevents account-home lookup in guarded fixtures.
+  Landed in the `0c58d9915c` head, with
+  `TestCodexHomeFallsBackToInvocationHome` covering the default.
 - [x] The remaining `invoke.UserHomeDir` callers, audited against native
   and moved (go-4; the lead's mandate for the home call sites). Native
   reads the home with `std::env::home_dir` at every site these 29 callers
@@ -4250,20 +4250,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     the reading with no turn boundary (`binding/session/activity.rs`
     :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
     only when the first delivery of that turn had no readable source and
-    the replay has one. What native prints for the replay (go-3, read
-    12-08): the prompt's context again. `commit_main_event_turn_with`
-    commits only when there is a next state, a reading or a source
-    (:2936), returns Ok either way, and its caller then encodes and
-    returns the context it rendered (:2759-2784), with no test of whether
-    the turn changed. Go's launched path prints none: `ObserveCodexHook`
-    answers "not committed" for an unchanged turn of a launched binding
-    (`storage/codex_activity.go`, `return independent, nil`, whose comment
-    gives native's context to the independent caller only) and
-    `runCodexActivity` prints the context only when committed. So the
-    replay differs in what the provider is shown, not only in the
-    reading; whether Codex ever delivers one prompt twice for one turn,
-    and whether native's launched entry reaches this function for it,
-    were not established.
+    the replay has one. Native returns the already rendered context after
+    the observation (`provider_hook_command.rs:2757–2784`). The separate
+    context fix `c78d798f84` was offered after run `48035171980` passed
+    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`; it
+    deliberately leaves replay usage unwritten.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
@@ -8953,18 +8944,11 @@ both runtimes after receiving sync was added.
   reply removal, the kept replies page and its cursor
   (`storage/requests/kept.rs` :126-147), the digest flush answer
   (`api/digest.rs` :372-394).
-  - [ ] Port still open (go-1, storage), what it needs: the stored job
-    schedule text is written by `storage/orchestration_job_write.go`
-    `encodeJobWriteSchedule` from a map, so a job Go stores has its
-    schedule members sorted where native stores kind, zone, … (native
-    `orchestration/jobs.rs` `JobScheduleDocument` :14-30). Both sides
-    parse either; the bytes in the database differ. It needs the struct
-    in native's field order, as `jobcalendar.Schedule` already has.
   - [ ] Port still open, what it needs: no pair holds a delivered
     forms.answer or a skills.remove result as text
     (`TestAPIValidInputAnswersMatchNativeBytes` reaches the first only as
     a refusal); a both-arm row for each.
-  Ported (go-1): `storage/orchestration_job_write.go`
+  Ported in `9d7d096f9b` (go-1): `storage/orchestration_job_write.go`
   `encodeJobWriteSchedule` writes kind, zone and the variant members in
   native `orchestration/jobs.rs:14–56` order, with explicit null from/on
   and the supplied cron expression. `TestStoredJobScheduleUsesNativeOrderAndReadsOldRows`
