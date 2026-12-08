@@ -1758,10 +1758,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     itself (binding list, Herdr and Codex settings, workspace restore, the
     API's terminal directory) are native's direct readers too and refuse a
     path that is not absolute.
-  - [ ] A static Go build has no user database on macOS, so with an empty
-    or unset `HOME` there the account's home cannot be found and the
-    command fails with native's sentence instead of using it. Under the
-    private test guard the account's home is never read.
+  - [x] macOS, a static build (core-opus; measured, not read): with
+    `HOME` unset or empty `invoke.HomeDir` returns the account's home, as
+    native's `home_dir` (getpwuid_r). A probe of the same call,
+    `user.LookupId(uid)`, built with the repository's toolchain (go1.27.4
+    darwin/arm64) and `CGO_ENABLED=0` and run under `env -i` and with
+    `HOME=` found a non-empty absolute home both times: on darwin
+    `os/user` asks libSystem without cgo. An earlier line here said a
+    static build has no user database on macOS; that is true only of a
+    build with the pure-Go user lookup tag, which reads `/etc/passwd`
+    alone ("unknown userid" in the same probe). No build sets it, and
+    `TestNoBuildSetsThePureGoUserLookup` (archtest) keeps it so. A darwin
+    binary cross-built on Linux takes the same path by how Go links
+    darwin; that half is not measured. Under the private test guard the
+    account's home is never read.
+  - [ ] Divergence for the final gap review (Ben decides): Linux static
+    build, `HOME` unset or empty, an account that exists only through
+    NSS (LDAP, sssd, systemd-homed). Go's `os/user` without cgo reads
+    `/etc/passwd` alone and refuses with native's sentence; native's
+    `home_dir` asks libc (getpwuid_r), which asks the name service, and
+    resolves. A local account is found on both. Not measured on Linux:
+    from `os/user`'s documented behaviour without cgo. A port without
+    cgo would cost a bounded `getent passwd <uid>` child at the one
+    place `accountHomeDir` reads the account; not ported.
   Rerun `native_forms_wire.py` with those binaries and the same main-derived
   `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
   and Orchestration and exited 0, and all 13 form outcomes matched.
@@ -9008,15 +9027,15 @@ both runtimes after receiving sync was added.
     cases of `failure()` first (:200-210): CLI-required with no suffix,
     repair-required with its repair
     (`TestReleaseSkillsFailureKeepsNativeEarlierCases`).
-  - [ ] Divergence for the final gap review (Ben decides), tampered or
-    hand-edited records only, not claimed as visible in normal
-    operation (native `setup/record.rs`): a record with
-    a repeated member name is read by native (the last wins) and refused by
-    Go; native sorts and deduplicates what it reads, Go only under the
-    update lock and in the refresh plan; Go refuses to write a record over
-    64 KiB, native writes it and cannot read it back; native compares
-    settings paths by components when it replaces or forgets an entry, Go
-    as text.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native, tampered or hand-edited records only (native
+    `setup/record.rs`): a record with a repeated member name is read by
+    native (the last wins) and refused by Go; Go refuses to write a
+    record over 64 KiB, native writes it and cannot read it back.
+  - [ ] Port still open (go-4), what it needs: a red row each. Native
+    sorts and deduplicates what it READS, Go only under the update lock
+    and in the refresh plan; native compares settings paths by
+    components when it replaces or forgets an entry, Go as text.
 - [ ] Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
