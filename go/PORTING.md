@@ -7505,8 +7505,20 @@ both runtimes after receiving sync was added.
   report file is a map (`workspace_restore.go` :196), written error,
   status, version where native writes version, status, error
   (`workspace_restore_command.rs` :561-562).
-  Not read: nested struct-typed members below the top level of the 94
-  script-matched structs.
+  Nested order: every nested object in a cli document is itself one of
+  the 133 structs, so the question was the script's match; 54 of its 94
+  verdicts matched a literal with the same key set and 45 only partly.
+  The 45 were read by hand against the right native builder and are
+  equal: whoami context, reply and result, answer, `x` withdraw, ack
+  and list, check, stop, host ls, the resume document, identity show,
+  guided setup's document with integrations, plan actions and error,
+  setup's per-launch document, workspace ls, save and rm, the extension
+  progress event, the extension upgrade plan and apply rows with their
+  error, the skills refresh failure, the activity document. Left to the
+  next line (their native side is `tmt-adapters` `api/`, which the cli
+  passes on or decodes): the terminal row, the room document, the
+  identity action result; and `core.ConsumptionReading` inside the
+  resume document, whose order is the store's (go-1).
 - [ ] Three `--json` members native writes and Go does not, store-backed
   (go-1; found by go-4's member-order audit, both sides' lines):
   (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
