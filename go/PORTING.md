@@ -4037,9 +4037,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     the reading with no turn boundary (`binding/session/activity.rs`
     :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
     only when the first delivery of that turn had no readable source and
-    the replay has one. Still unread: what native prints for the replay,
-    which decides the result shape (Go answers "not committed" there and
-    prints no context).
+    the replay has one. What native prints for the replay (go-3, read
+    12-08): the prompt's context again. `commit_main_event_turn_with`
+    commits only when there is a next state, a reading or a source
+    (:2936), returns Ok either way, and its caller then encodes and
+    returns the context it rendered (:2759-2784), with no test of whether
+    the turn changed. Go's launched path prints none: `ObserveCodexHook`
+    answers "not committed" for an unchanged turn of a launched binding
+    (`storage/codex_activity.go`, `return independent, nil`, whose comment
+    gives native's context to the independent caller only) and
+    `runCodexActivity` prints the context only when committed. So the
+    replay differs in what the provider is shown, not only in the
+    reading; whether Codex ever delivers one prompt twice for one turn,
+    and whether native's launched entry reaches this function for it,
+    were not established.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
@@ -4142,11 +4153,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   it holds, updated by hand (:351-353). A writer that changes the binding
   in that gap stops Go at the re-read: silent, before the context is
   rendered, so no extension callback runs. Native renders the context
-  (the callback runs), reaches its prompt writer, loses the fence there
-  (`commit_main_event_turn_with` :2936-2960: `commit_observation`
-  returns false, `return Err(())`), and the hook ends as a failed
-  callback: no context, the lifecycle diagnostic of a failed hook
-  (execute, :150-162). So in that race Go is quiet where native prints
+  (the callback runs), then reads the stored context again because a
+  prompt or an adoption happened (:2725-2749) and returns `Err(())` when
+  the binding or the preferences are no longer the ones it holds (its
+  writer would refuse the same way, `commit_main_event_turn_with`
+  :2936-2960: `commit_observation` false, `return Err(())`); the hook
+  ends as a failed callback: no context, the lifecycle diagnostic of a
+  failed hook (execute, :150-162). Go has that second check too, with
+  the same failure (`commitManagedPrompt`'s recheck); the silent return
+  is the extra read before it. So in that race Go is quiet where native prints
   its failure line and has run the extension. None of the three Go
   returns is known to have fired; the pair's failure message tells them
   from a dropped extension line.
