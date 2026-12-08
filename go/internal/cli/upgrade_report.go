@@ -121,12 +121,16 @@ func failedUpgrade(err error) upgradeReport {
 	if errors.Is(err, install.ErrNativeHandoffUnsupported) {
 		code = "NATIVE_UPGRADE_INSTALLER_UNSUPPORTED"
 	}
+	message := err.Error()
 	if errors.Is(err, context.Canceled) {
-		status = 130
+		// Native's checkpoint has one sentence for an interrupt before
+		// activation, wherever it is noticed (native_upgrade_command.rs
+		// :86-95), and it is also the failure's cause (:694-703).
+		status, message = 130, "Native update interrupted."
 	}
-	failure := &upgradeFailure{Code: code, Message: err.Error()}
+	failure := &upgradeFailure{Code: code, Message: message}
 	if code == "NATIVE_UPGRADE_FAILED" {
-		failure.Cause = err.Error()
+		failure.Cause = message
 	}
 	return upgradeReport{failure: failure, exitStatus: status}
 }
