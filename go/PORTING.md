@@ -3520,7 +3520,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   previous key also confirms its continuation.
   `TestManagedAgyAwaitingContinuationMatchesNative` compares the paired
   callback paths and `TestAgyContinuationFencesScopeAndRemembersWithoutSelecting`
-  pins the writer. Ordinary managed Stop also continues the exact session
+  pins the writer. Approved external Agy callbacks accept a NULL recorded
+  pane start after the live ancestry, pane PID and marker proof
+  (`binding/observation.rs:61-85`). The provider at the pane PID still has
+  to match the observed start. `TestAgyWritersAcceptLegacyExternalBinding`
+  pins startup, start refusal, prompt, tool activity, continuation and
+  Stop, with an exact-binding drift refusal in each writer.
+  `TestRunAgyInHerdrPaneMatchesNative` pins callback admission with NULL
+  and refusal when the known start conflicts with the live pane.
+  Ordinary managed Stop also continues the exact session
   before capture. `TestManagedAgyAwaitingStopMatchesNative` compares same
   and changed keys, interrupt, installed-observer refusal and publication
   failure after continuation, including the definite-unpublished failure

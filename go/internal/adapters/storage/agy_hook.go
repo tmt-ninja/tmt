@@ -126,8 +126,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	// fences below stay exact.
 	externalManaged := externalAgyBinding(expected) && event.Owner != nil
 	if (expected.Server.Host != "tmux" && !ptyStartup && !externalStartup && !externalManaged) || !event.IncumbentEvidence.Valid() ||
-		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
-			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
+		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || !expected.MatchesPaneProcessStart(event.Runtime.StartIdentity)) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
 		return false, nil
@@ -291,7 +290,7 @@ func independentHookHost(binding *core.Binding) bool {
 
 func externalAgyBinding(binding *core.Binding) bool {
 	host := binding.Server.Host
-	return host != "" && host != "tmux" && host != "pty" && binding.PaneIncarnation != nil
+	return host != "" && host != "tmux" && host != "pty"
 }
 
 // RecordAgyStartRefusal mirrors native record_start_refusal and set_session_state.
@@ -301,7 +300,8 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 	session.StartRefusal = nil
 	ptyStartup := expected.Server.Host == "pty" &&
 		(session.Runtime != nil || session == (core.BindingSessionState{RuntimeState: "unknown"}))
-	if (expected.Server.Host != "tmux" && !ptyStartup && !externalAgyBinding(expected)) || expected.PaneIncarnation == nil ||
+	external := externalAgyBinding(expected)
+	if (expected.Server.Host != "tmux" && !ptyStartup && !external) || expected.PaneIncarnation == nil && !external ||
 		!event.Reason.Valid() || !validStart(event.Session) || !safeTime(event.ObservedAtMs) {
 		return false, nil
 	}
@@ -431,7 +431,7 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 	if !hostSupported || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) && (owner != nil || expected.Server.Host == "pty") ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
-		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||
+		runtime.PID == expected.PanePID && (owner != nil || !expected.MatchesPaneProcessStart(runtime.StartIdentity)) ||
 		!safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
 		!validStart(providerSession) || !safeTime(now) || model != nil && !validHookModel(*model) {
 		return nil, nil

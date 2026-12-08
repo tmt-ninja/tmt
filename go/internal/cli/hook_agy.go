@@ -167,9 +167,11 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
+	// The approved external caller pins the live pane start against its
+	// ancestry. Native EvaluateBinding allows a missing recorded start there.
 	state, pane := core.EvaluateBinding(*identity, &binding, probe)
-	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
-		*pane.Incarnation != *binding.PaneIncarnation {
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil ||
+		binding.PaneIncarnation == nil && caller.external == nil {
 		return hookReport{}
 	}
 	refuse := func(session string, reason ports.StartRefusalReason) output.Report {
@@ -213,7 +215,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	allowPaneProcess := independentStart || launch == nil &&
 		(isPrompt || isStop || isTool && (independentPTY || caller.external != nil))
 	if uint64(proved.PID) == binding.PanePID &&
-		(!allowPaneProcess || proved.Start != *binding.PaneIncarnation) {
+		(!allowPaneProcess || proved.Start != *pane.Incarnation) {
 		return hookReport{}
 	}
 	if !independentStart {

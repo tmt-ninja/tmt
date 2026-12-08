@@ -279,7 +279,40 @@ func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 	launch := herdrLaunch{argv: "Member agy", started: "ag/provider-ready", running: true, typed: true, replies: true, session: true,
 		env: []string{"TMT_GO_AGY_DIGEST_FIXTURE=<world>/ag", "TMT_GO_AGY_MANAGED_SCOPE=" + hookLaunchEnv,
 			"ANTIGRAVITY_APP_DATA_DIR=<world>/agy-home"},
-		steps: []string{"ag/managed-forged", "ag/startup", "ag/managed-first", "ag/stop-activity-owned"}, stop: "ag/quit"}
+		steps: []string{"ag/managed-forged", "ag/startup", "ag/managed-first", "ag/stop-activity-owned"}, stop: "ag/quit",
+		afterSteps: func(t *testing.T, root home.Root, _ string, callback func(string) string) string {
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			write := func(query string, args ...any) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recorded := herdrDigestRow(t, ctx, db, "SELECT pane_incarnation FROM bindings")
+			defer write("UPDATE bindings SET pane_incarnation=?", recorded)
+			const activity = "SELECT CAST(json_extract(driver_state,'$.activity.lastActivityMs') AS TEXT) FROM identity_session_preferences"
+			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,
+				'$.activity.lastActivityMs',1,'$.activity.sinceMs',1)`)
+			write("UPDATE bindings SET pane_incarnation='conflicting-pane-start'")
+			callback("managed-repeat")
+			if got := herdrDigestRow(t, ctx, db, activity); got != "1" {
+				t.Fatalf("Agy callback wrote with a conflicting recorded start: %s", got)
+			}
+			write("UPDATE bindings SET pane_incarnation=NULL")
+			callback("managed-repeat")
+			if got := herdrDigestRow(t, ctx, db, activity); got == "1" {
+				t.Fatal("Agy callback did not write for the verified legacy pane")
+			}
+			if got := herdrDigestRow(t, ctx, db, "SELECT typeof(pane_incarnation) FROM bindings"); got != "null" {
+				t.Fatalf("Agy callback filled the legacy pane start: %s", got)
+			}
+			return " legacy-pane=admitted,conflict=refused"
+		},
+	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = herdrRunOutcome(t, ctx, rt.executable, rt.rootKey, bin, "--no-channel", launch, herdrPlainMarker)
