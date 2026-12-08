@@ -1226,8 +1226,8 @@ func TestExternalHostTalkNeverTypesIntoAPlainProgram(t *testing.T) {
 	}
 	// No pane incarnation: preparation cannot prove presence.
 	app := application{}
-	if app.talkBindingPresent(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, binding) {
-		t.Fatal("preparation proved a presence it cannot observe")
+	if present, lost := app.talkBindingStatus(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, &binding); present || lost {
+		t.Fatalf("preparation proved what it cannot observe: present %t, lost %t", present, lost)
 	}
 	report := talkReport{RequestID: "req_1", Target: string(recipient.Name), Pane: binding.PaneID,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
@@ -1328,7 +1328,7 @@ func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return tc.probe, nil }}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding)
+			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, &binding)
 			if failure != nil || resolved == nil || resolved.ID != binding.ID {
 				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
 			}
@@ -1377,7 +1377,7 @@ func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: tc.row, writes: &writes}}
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return listed, nil }}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), "Worker", *recipient, &binding)
+			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, "Worker", *recipient, &binding)
 			if resolved != nil || !reflect.DeepEqual(failure, tc.want) {
 				t.Fatalf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.want)
 			}
@@ -1580,8 +1580,11 @@ func TestNamedTalkReadsTheRecipientAsNativeDoes(t *testing.T) {
 		{name: "pane gone", reads: []read{{probe: gone}}, offline: true},
 		{name: "unreachable", reads: []read{{err: failed}, {err: failed}}, refused: true},
 		// The first sample is never the final answer: a pane lost between
-		// the two status reads is undecided, and resolution's read decides.
-		{name: "lost after the first status read", reads: []read{{probe: live}, {probe: gone}, {probe: gone}}},
+		// the two status reads is undecided by status, and resolution's
+		// read decides: its snapshot is reconciled (the binding detached)
+		// and the recipient refused before anything is stored.
+		{name: "lost after the first status read", reads: []read{{probe: live}, {probe: gone}, {probe: gone}},
+			refused: true, writes: []string{"detach"}},
 		{name: "unreachable only at the first status read", reads: []read{{err: failed}, {probe: live}}, writes: []string{"touch"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1603,7 +1606,7 @@ func TestNamedTalkReadsTheRecipientAsNativeDoes(t *testing.T) {
 				t.Fatalf("availability = %+v, %v; want offline %t", availability, err, tc.offline)
 			}
 			if !availability.offline {
-				_, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, current)
+				_, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, current)
 				if (failure != nil) != tc.refused {
 					t.Fatalf("resolution failure = %+v, want refused %t", failure, tc.refused)
 				}
