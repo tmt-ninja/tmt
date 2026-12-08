@@ -59,7 +59,13 @@ for (const width of [1440, 390]) {
       .evaluateAll((pins) => pins.map((pin) => pin.getBoundingClientRect().top));
     expect(new Set(pinLine).size).toBe(1);
     if (width === 390) {
-      expect(await pinned.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      const pinScroll = landing.locator('.work-landing-pin-bar [data-slot="tabs-bar-scroller"]');
+      expect(await pinScroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await expect(pinScroll).toHaveAttribute('data-fade-end', 'true');
+      await expect(pinScroll).toHaveCSS('mask-image', /32px/);
+      await pinScroll.evaluate((node) => node.scrollTo(node.scrollWidth, 0));
+      await expect(pinScroll).not.toHaveAttribute('data-fade-end');
+      await expect(pinScroll).toHaveAttribute('data-fade-start', 'true');
       expect(titleBox.y + titleBox.height).toBeLessThan(barBox.y);
       expect(badgeBox.y + badgeBox.height).toBeLessThan(barBox.y);
       expect(barBox.y + barBox.height).toBeLessThan(sectionBox.y);
@@ -771,6 +777,11 @@ for (const width of [1440, 390])
       await showWorkView(page, 'pages');
       await expect(fixture.locator('[data-work-home]')).toBeVisible();
       expect(await measure()).toEqual(list);
+      const lastPin = await pins.locator('.tmt-page-list-pin').last().boundingBox();
+      const projectFilters = await fixture.locator('.work-home-projects').boundingBox();
+      expect(lastPin).not.toBeNull();
+      expect(projectFilters).not.toBeNull();
+      expect(projectFilters!.y - (lastPin!.y + lastPin!.height)).toBe(12);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
     });
@@ -880,9 +891,23 @@ for (const width of [1440, 390]) {
       'aria-current',
       'page',
     );
+    const shortcutRow = host.locator('.page-list-shortcut-chip');
     await expect(
-      host.getByRole('button', { name: 'Remove shortcut Colab in progress' }),
+      shortcutRow.getByRole('button', { name: 'Remove shortcut Colab in progress', exact: true }),
     ).toBeVisible();
+    const edit = shortcutRow.getByRole('button', { name: 'Edit shortcut', exact: true });
+    await expect(edit).toBeVisible();
+    await expect(host.locator('.page-list-actions')).toHaveCount(0);
+    const [chip, pencil] = await Promise.all([
+      shortcutRow.locator('.tmt-ui-chip').boundingBox(),
+      edit.boundingBox(),
+    ]);
+    expect(chip).not.toBeNull();
+    expect(pencil).not.toBeNull();
+    expect(pencil!.x - (chip!.x + chip!.width)).toBe(8);
+    expect(
+      Math.abs(pencil!.y + pencil!.height / 2 - (chip!.y + chip!.height / 2)),
+    ).toBeLessThanOrEqual(1);
     await expect(host.getByRole('button', { name: 'Remove project filter Colab' })).toBeVisible();
     await expect(host.locator('.page-list-search-box')).toContainText('In progress');
     await page.goBack();

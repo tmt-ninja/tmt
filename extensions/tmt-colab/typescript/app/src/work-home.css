@@ -36,9 +36,9 @@
   display: flex;
   flex: none;
   gap: var(--tmt-ui-space-s);
-  overflow-x: auto;
 }
 .work-landing-pins {
+  inline-size: max-content;
   margin: 0;
   padding: var(--tmt-ui-ref-space-1) 0;
   list-style: none;
@@ -61,6 +61,7 @@
 }
 .work-frame-tabs {
   gap: var(--tmt-ui-space-l);
+  overflow-x: auto;
   border-block-end: 1px solid var(--tmt-ui-surface-rule);
 }
 .work-frame-tabs a {
@@ -275,6 +276,9 @@
 }
 .work-frame > .work-catalog-pins {
   flex: none;
+  margin-block-start: var(--tmt-ui-space-m);
+}
+.work-frame > .work-catalog-pins + .work-home-head[data-view='pages'] {
   margin-block-start: var(--tmt-ui-space-m);
 }
 .work-home-projects {

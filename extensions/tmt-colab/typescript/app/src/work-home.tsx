@@ -22,6 +22,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  TabsBar,
   UiTheme,
 } from '@tmt/browser-ui/ui';
 import { getTheme, subscribeTheme } from './theme.js';
@@ -385,16 +386,18 @@ function WorkLanding({
   return (
     <div className="work-landing">
       {pinned.length > 0 && (
-        <ul className="work-landing-pins" aria-label={t.pinnedHeading}>
-          {pinned.map((page) => (
-            <li key={page.id} className="tmt-ui-chip">
-              <Pin aria-hidden="true" />
-              <span className="tmt-ui-chip-label">
-                <HomeTitleLink page={page} hints={hints} />
-              </span>
-            </li>
-          ))}
-        </ul>
+        <TabsBar className="work-landing-pin-bar">
+          <ul className="work-landing-pins" aria-label={t.pinnedHeading}>
+            {pinned.map((page) => (
+              <li key={page.id} className="tmt-ui-chip">
+                <Pin aria-hidden="true" />
+                <span className="tmt-ui-chip-label">
+                  <HomeTitleLink page={page} hints={hints} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </TabsBar>
       )}
       <WorkLandingSection title={t.needsHeading} count={waiting.length}>
         {waiting.map(({ page, question }) => {
@@ -645,7 +648,7 @@ export function WorkHome() {
         />
       )}
       {hasProjectFilter && (
-        <div className="work-home-head">
+        <div className="work-home-head" data-view={view}>
           {/* The team tree spans every project (#7314): its view has no project filter. */}
           {hasProjectFilter && (
             <div className="work-home-projects" role="group" aria-label={t.projectFilter}>

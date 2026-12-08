@@ -207,18 +207,18 @@ test('Save current filters, edit the shortcut, retain drafts on failed storage a
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My work');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  const hero = page.locator('.page-list-actions:visible');
+  const shortcutRow = page.locator('.page-list-shortcut-chip');
   await expect(
-    page
-      .locator('#list-fixture')
-      .getByRole('button', { name: 'Remove shortcut My work', exact: true }),
+    shortcutRow.getByRole('button', { name: 'Remove shortcut My work', exact: true }),
   ).toBeVisible();
   await expect(page.locator('#list-fixture .tmt-ui-topbar')).not.toContainText('My work');
   await expect(page.locator('#list-fixture .page-list-search-box')).toContainText(
     'Include archived',
   );
   await expect(
-    hero.getByRole('button', { name: 'Edit shortcut', exact: true }).locator('svg.lucide-pencil'),
+    shortcutRow
+      .getByRole('button', { name: 'Edit shortcut', exact: true })
+      .locator('svg.lucide-pencil'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Edit shortcut', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit shortcut', exact: true });

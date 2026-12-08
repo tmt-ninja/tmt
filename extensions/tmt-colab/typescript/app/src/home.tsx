@@ -882,30 +882,30 @@ export function Home() {
       />
     </>
   );
-  const listActions = (
-    <div className="page-list-actions">
-      {port && (
-        <Button
-          type="button"
-          variant="outline"
-          collapseLabel={currentShortcut ? text.shortcuts.edit : text.shortcuts.saveAs}
-          disabled={!shortcuts.store}
-          onClick={(event) => {
-            if (!event.nativeEvent.isTrusted) return;
-            shortcutFromMenu.current = false;
-            setShortcutTarget(undefined);
-            setShortcutDialog(currentShortcut ? 'edit' : 'save');
-          }}
-        >
-          {currentShortcut ? <Pencil aria-hidden="true" /> : <Bookmark aria-hidden="true" />}
-        </Button>
-      )}
-    </div>
+  const shortcutAction = port && (
+    <Button
+      type="button"
+      variant="outline"
+      collapseLabel={currentShortcut ? text.shortcuts.edit : text.shortcuts.saveAs}
+      disabled={!shortcuts.store}
+      onClick={(event) => {
+        if (!event.nativeEvent.isTrusted) return;
+        shortcutFromMenu.current = false;
+        setShortcutTarget(undefined);
+        setShortcutDialog(currentShortcut ? 'edit' : 'save');
+      }}
+    >
+      {currentShortcut ? <Pencil aria-hidden="true" /> : <Bookmark aria-hidden="true" />}
+    </Button>
   );
   const content = (
     <>
       {controls}
-      {port && <UiTheme theme={theme}>{listActions}</UiTheme>}
+      {port && !currentShortcut && (
+        <UiTheme theme={theme}>
+          <div className="page-list-actions">{shortcutAction}</div>
+        </UiTheme>
+      )}
 
       {showNeeds && !port ? (
         <button
@@ -1247,6 +1247,7 @@ export function Home() {
             removeLabel={text.shortcuts.removeShortcut(currentShortcut.name)}
             onRemove={() => setSearch({ shortcut: undefined })}
           />
+          {port && <UiTheme theme={theme}>{shortcutAction}</UiTheme>}
         </div>
       )}
       {shortcutDialog && shortcuts.store && (
