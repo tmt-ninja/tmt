@@ -3624,13 +3624,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     and carries the receipt batch and the adopted batch as separate
     coordinates rechecked in `CommitHookUsage`. That capture closes its wake
     turn unmeasured meanwhile.
-  - [ ] Route of a turn end with no follow-up, older than the usage port
-    (seen in seat run 47906141008): native commits it directly and queues
-    nothing (`provider_hook_command.rs:586-600`); Go publishes it through
-    the hook queue, so a no-consent Claude Stop showed one queued write on
-    Go and none on native. The event carries no follow-up
-    (`TestTurnEndFollowUpCarriesUsageOnlyWithConsent`); the route itself is
-    unread and has to be held against the queue-count rule.
+  - [x] Route of a turn end with no follow-up (go-3, 12-08 review: read,
+    equal; the premise of this line was wrong). It said native commits such
+    an event directly and queues nothing (`provider_hook_command.rs:586-600`).
+    Those lines are the direct path of an UNAVAILABLE queue only
+    (`Unpublished` with `IncompatibleSchema`, :583-623). Every prepared
+    turn end, with or without a follow-up, goes through `enqueue` (:572):
+    `hook_flush_command.rs` enqueue :27-42 opens the queue, calls
+    `enqueue_observed` (`storage/hook_queue.rs` :440-452) and starts the
+    flusher; `enqueue` (:395-430) inserts the `hook_writes` row for any
+    valid event and has no early return for an empty follow-up. Go
+    publishes it through the hook queue the same way. The one queued write
+    seen on Go and none on native in seat run 47906141008 is therefore
+    when the row was counted (native's flusher had drained it), not a
+    different route; that run's count was not re-read.
   - First run declared (go-3, 12-08): usage-hooks `records claude usage only
     for the remembered conversation` is selected; it also asserts the
     consumption record, which this port did not touch, so a red there names
@@ -3799,8 +3806,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     The reading's bound drops a late answer: a collector that returns
     after the bound leaves the prompt to commit without a reading. It does
     not make a collector return; one that blocks past the hook's deadline
-    still fails the hook, as on native, and that every collector returns
-    when its context ends is unverified (go-3's open line).
+    still fails the hook, as on native. Whether a collector returns when
+    its context ends (go-3, 12-08 review, by reading, no row): the Claude
+    collector and the shared usage reader (`runtime/usage` `source.go`,
+    `appended.go`, `drivers/claude/usage.go`, `account_limits.go`
+    `readAllowanceInput`) start no process, open no socket and take no
+    lock; every open is `O_NOFOLLOW|O_NONBLOCK` and refuses what is not a
+    regular file (`sys.OpenEntryNoFollow`, `sys.OpenReadOnlyNoFollow`), as
+    native `bounded_file.rs` `read_no_follow` :40-42, so a named pipe at
+    the path cannot hold them; reads are capped (the tail limit, the
+    allowance limit) and the line scan checks the context per line. What
+    is left is a regular-file read on a filesystem that does not answer,
+    which no context ends on either arm. Codex's collector reads through
+    the same shared reader; its own file and Pi's and Agy's collectors
+    are other seats' and were not read here.
   - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
     lead, 12-08): a launched Codex prompt delivered a second time for the
     SAME turn takes no reading. Go returns at the unchanged turn before the
@@ -3816,21 +3835,45 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     after the first has landed: a prompt that starts a turn with a wake
     pending takes a reading too (`woken_turn_start` :2839), and falls back
     to the stored locator when the payload carries none (:2847-2859,
-    #6582). Go has neither.
-- [ ] `CLI-29` Open, no code (go-3 reading of integration run 47930377158,
-  12-08): an independent Claude prompt can admit the session and then answer
-  nothing, silently, in three shapes native does not have. Native admits and
-  observes the prompt in one writer (`provider_hook_command.rs`
-  `commit_main_event_turn_with` :2804-2960); Go admits in one commit
-  (`admitIndependentHookKey`, `cli/hook_context.go`) and renders and commits
-  the prompt after it, so these return an empty answer with exit 0 and an
-  empty stderr although the session is already recorded: the re-read after
-  `AdoptInitialSession` gives no snapshot or another binding; the first read
-  of `commitManagedPrompt` gives no snapshot (binding not equal, selection,
-  mode, binding not active on the probe); `ObserveDigestPrompt` returns
-  false. All three are deterministic on the pair's fixture and none is known
-  to have fired; the pair's failure message now tells them from a dropped
-  extension line.
+    #6582). Go has neither. Read for the port (go-3, 12-08): "a wake
+    pending" is `stored.requests.pending_wake`, which is
+    `requests::turns::has_pending` (`storage/context.rs` :430,
+    `storage/requests/turns.rs` :7-35): an inbox request handed to this
+    identity inside the bound window, sent, not withdrawn, with no
+    response, no passthrough and no turn yet. It is not the
+    `orchestration_pending_wakes` row that Go's `WakePending` reads. Go
+    has the same selection only inside the prompt's write
+    (`storage/hook_prompt.go`, the `request_turns` insert). The port
+    needs that selection as a read before the reading is taken, so a new
+    member on the usage target or a new port method (core or ports: the
+    lead's scope line first), then the term in `cli/hook_prompt_usage.go`;
+    the locator fallback needs an entry in each driver's collector, which
+    today takes the payload's path only.
+- [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
+  integration run 47930377158, corrected 12-08): an independent Claude
+  prompt can admit the session and then answer nothing, exit 0, empty
+  stderr, with the session already recorded. The first reading said native
+  has no such shape because it admits and observes in one writer. That was
+  wrong. Native adopts in a write of its own before the prompt's writer
+  (`provider_hook_command.rs` `adopt_initial_session` :287-355, called at
+  :2595; `commit_initial_session` :357), then checks the binding, the
+  remembered session and the live probe again (:2630-2646) and stops with
+  `run.stopped(Stop::NotCurrent)` and an empty observation (:2685-2686;
+  also :2607-2611 when the activity process is not the caller's).
+  `stopped` writes only into a launch's learning (:1586-1592), which an
+  independent caller has not, so native is silent there too. Go's three
+  returns are the same class: after `AdoptInitialSession`
+  (`admitIndependentHookKey`, `cli/hook_context.go`), the first read of
+  `commitManagedPrompt`, and `ObserveDigestPrompt` returning false.
+  What is left, and why it is open and not a label: Go re-reads the
+  snapshot from the store after the adoption, native goes on with the
+  snapshot it holds in memory, updated by hand (:351-353). So a writer
+  that changes the binding between the two steps stops Go at the re-read
+  and lets native reach its prompt writer; what that writer does on its
+  lost fence (`commit_main_event_turn_with` :2804-2960) was not read to
+  the end. No difference is known on any input a test can make without a
+  second writer; none of the three is known to have fired; the pair's
+  failure message tells them from a dropped extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
@@ -4428,7 +4471,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   consumption after an identity rename` (no consumption row, :1927);
   usage-hooks `samples claude before Stop and seeds closed history without
   recounting` (the foreground counter never advances, :421) and `samples
-  codex before Stop without recounting` (output stays 0, :534). Batch A (12-03):
+  codex before Stop without recounting` (output stays 0, :534).
+  State of those five (go-3, 12-08 review): three have a selection row now
+  and run on both arms (`.github/workflows/go.yml`: the activity-hooks
+  form case and the two usage-hooks `samples ... before Stop` cases; the
+  e2e legs were green in landing run 48002690628). The two claude-channel
+  `a resumed channel=true|false Claude records activity and consumption
+  after an identity rename` cases have none. Their cause then, no
+  consumption row at :1927, is the first reading inside the prompt hook,
+  ported 12-08 (the `CLI-29` usage entry); whether they pass on Go now is
+  not known, because nothing runs them: a seat cannot run an unselected
+  case (the workflow takes no case input, and the selection is the
+  lead's file). Open with the lead: select the two for one run. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
   manifest lacked pass as paired native/Go tests in
   `internal/adapters/api/api_native_parity_test.go` (outside `internal/cli`,
@@ -5038,11 +5092,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [x] Decided (Ben, 2026-12-07, Colab question): per native. Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) no longer requires the window's `window-size` to still be `manual`; the condition was removed because the decided behaviour is impossible with it (lead reading, reported to Ben): it is evaluated at the created pane, and once that pane sits in another window the release would still be refused. The release is native `release_window_size` (`tmux/workspace_restore.rs:983-998`): one unset with no condition of its own, so a release of an override that is gone unsets again and changes nothing. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the exact words, the unset, the repeat and the untouched global option.
   - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.
   - [x] A recorded directory with no existing parent follows native nearest_directory (go-5, 12-07; `tmux/workspace_restore.rs:802-813`, `:1245-1257`): `adapters/workspace/restore.go` `restoreDirectory` gives HOME when it is a directory, else `/`, for an empty or relative record (Go returned `.`, the server's own directory), and `parentPath` is Rust's `Path::parent`, so `..` is never resolved. `TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot` covers empty, relative, missing, empty, file and unset HOME.
-  - [ ] Traceability table below: its N rows were read on both sides (go-3,
+  - [x] Traceability table below: its N rows were read on both sides (go-3,
     12-08, at 7a0c4971dd; nothing run). The reading replaces the N marks:
     Y = the Go row holds every assertion of the native test; P = it holds
     part, the gap named; G = the cited Go row is about something else.
-    This line stays open until the P and G gaps have rows or a decision.
+    This line stayed open until the P and G gaps had rows or a decision.
+    Closed 12-08: every P and G gap has a row or a label (the list ends
+    with that sentence below), and the rows are in `poc/go` (the six pure
+    rows and the ten gap rows, landed with 2d1be6c9fd; each gap row was
+    shown able to fail, and the hosted suites that hold them were green
+    in landing run 47995593813). The marks in the table itself are the
+    12-08 reading and were not rewritten.
     Rows written since (go-3, 12-08, pure, no tmux): `:541` is
     `adapters/workspace` `TestWorkspaceTmuxStoreBytesAreNativeBytes`
     (native's digest over the store's files for its sample's four
@@ -5229,7 +5289,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     session.
   - [ ] Divergence for the final gap review (Ben decides): a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
-  - [ ] Open: macOS `fork failed: Device not configured` (ENXIO) from tmux
+  - [ ] Stays open as a record, not a port item (go-3, 12-08 review): it
+    is tmux and the macOS kernel under load on a hosted runner, the same
+    on both arms, so it ends neither as a port nor as a label for Ben; a
+    new sighting is reported to the lead with its leg and lines and not
+    rerun by a seat. Whether it has been seen since the runs named here
+    was not checked for this review.
+    macOS `fork failed: Device not configured` (ENXIO) from tmux
     on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
     replaced by a rerun), 47198759353 job 144584179438
     (`TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go,
