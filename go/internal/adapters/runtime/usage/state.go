@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const MaxInteger = 1<<53 - 1
@@ -62,7 +63,7 @@ func Previous(raw json.RawMessage) *core.UsageCounterState {
 		return nil
 	}
 	delete(stored.Value, "deltaByModel")
-	object, err := json.Marshal(stored.Value)
+	object, err := output.Marshal(stored.Value)
 	var reading core.ConsumptionReading
 	if err != nil || json.Unmarshal(object, &reading) != nil || !core.ValidUUID(reading.Epoch) ||
 		reading.Sequence == 0 || reading.Sequence > MaxInteger ||
@@ -129,7 +130,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 		var held ContextReading
 		if json.Unmarshal(fields["usage"], &held) != nil || held.Tokens != context.Tokens ||
 			!sameUsageWindow(held.Window, context.Window) || held.ObservedAtMs == 0 || held.ObservedAtMs > context.ObservedAtMs {
-			fields["usage"], _ = json.Marshal(context)
+			fields["usage"], _ = output.Marshal(context)
 		}
 	}
 	var value *core.ConsumptionReading
@@ -146,7 +147,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 				version = uint16(i + 1)
 			}
 		}
-		document, err := json.Marshal(fields)
+		document, err := output.Marshal(fields)
 		if err == nil && len(document) <= maxStateBytes {
 			return &core.ResumeDriverState{Version: version, JSON: string(document)}, value
 		}
@@ -160,7 +161,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 			} {
 				drop(&compact.Value)
 				fields["consumption"] = CounterDocument(&compact)
-				document, err := json.Marshal(fields)
+				document, err := output.Marshal(fields)
 				if err == nil && len(document) <= maxStateBytes {
 					return &core.ResumeDriverState{Version: 4, JSON: string(document)}, &compact.Value
 				}
@@ -176,17 +177,17 @@ func CounterDocument(reading *core.UsageCounterState) json.RawMessage {
 	counter := reading.Value
 	rows := counter.DeltaByModel
 	counter.DeltaByModel = nil
-	encoded, _ := json.Marshal(counter)
+	encoded, _ := output.Marshal(counter)
 	var value map[string]json.RawMessage
 	_ = json.Unmarshal(encoded, &value)
 	if rows != nil {
-		value["deltaByModel"], _ = json.Marshal(CounterModelTuples(rows))
+		value["deltaByModel"], _ = output.Marshal(CounterModelTuples(rows))
 	}
 	document := map[string]any{"value": value, "cursor": reading.Cursor}
 	if reading.Family != nil {
 		document["family"] = reading.Family
 	}
-	raw, _ := json.Marshal(document)
+	raw, _ := output.Marshal(document)
 	return raw
 }
 
