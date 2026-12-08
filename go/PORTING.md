@@ -3198,6 +3198,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native's focus route asks the caller's pane only for a swap
     (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
     external identity focus goes straight to session.focus (:190-199).
+    - [x] Closed as READ, not ported (go-2): the selection's other
+      failures, next sentence.
     Read to the end and settled: the selection's other failures do not
     exist on either arm (native Host::for_caller, `host.rs` :684-695,
     'only a failed cleanup is an error'; Go's `SelectFocus` returns an
@@ -5532,6 +5534,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Codex hook paths name their committed observation's server (2a530ac828,
   paired by 4227fa1a23). Agy tool activity is the open sub-line
   below. `__hook --caller-session` is native
+  paired by 4227fa1a23). Open, a PORT in three owners' hands (lead,
+  2026-12-08): Agy tool activity names none. Native names the bound server
+  for every bound main event, activity included, that was verified and
+  either committed or needed no change, and not when the write was
+  declined (`provider_hook_command.rs` observe_bound_main_event_with
+  `:2755-2758`, commit_main_event_turn_with `:2910-2937`); a finished tool
+  whose remembered state is not Waiting returns the default observation,
+  no server (observe_activity_event `:2484-2507`). Go's Agy route names it
+  at its startup, prompt, stop and continuation but not in
+  `recordAgyToolActivity` (`cli/hook_agy.go`), because storage's
+  ObserveAgyToolActivity returns only waitingSince and so cannot tell
+  declined from unchanged. Port: that call gains `observed bool` (ports:
+  lead; storage: go-1), then one line in cli with a unit (go-2).
+  Also open, found by the same reading, not fixed (go-2; go-3 owns the
+  storage side): Go's CLAUDE activity route names the server whenever its
+  commit returned no error (`cli/hook_claude_activity.go`
+  recordClaudeActivity), and ObserveClaudeActivity answers (nil, nil) for a
+  declined or unmatched observation too, so Go names it where native does
+  not; its comment 'changed or not' is right for unchanged and wrong for
+  declined. No check for the finished-tool shortcut is seen above that
+  call in the cli. The same bool is its likely port. `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
