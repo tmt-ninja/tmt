@@ -371,7 +371,7 @@ func privatePath(path string) (string, error) {
 			return "", errors.New("path is inside the account home")
 		}
 	}
-	for _, base := range []string{tempBase, "/tmp", "/private/tmp"} {
+	for _, base := range temporaryBases {
 		real, err := filepath.EvalSymlinks(base)
 		if err != nil {
 			continue
@@ -410,6 +410,10 @@ func privateDescendant(base, relative string) (string, error) {
 	return filepath.Join(base, relative), nil
 }
 
+// temporaryBases are the system temporary directories privatePath admits
+// descendants of.
+var temporaryBases = []string{tempBase, "/tmp", "/private/tmp"}
+
 var errCrossesLink = errors.New("temporary path crosses a symlink or non-directory")
 
 // linkedInsideWorld is the one narrowed acceptance beside privatePath, for
@@ -424,7 +428,19 @@ var errCrossesLink = errors.New("temporary path crosses a symlink or non-directo
 // chain that leaves the world is refused at the hop that leaves even when a
 // later hop would come back. Every hop's target must be inside the world
 // and exist as a directory; the walk continues from the resolved place.
+//
+// A HOME that is a direct child of a system temporary directory has no
+// world of its own: its parent is the whole temporary directory, shared
+// with every other process, and nothing is admitted there.
 func linkedInsideWorld(world, path string) error {
+	for _, base := range temporaryBases {
+		if world == filepath.Clean(base) {
+			return errCrossesLink
+		}
+		if real, err := filepath.EvalSymlinks(base); err == nil && world == real {
+			return errCrossesLink
+		}
+	}
 	pending, err := filepath.Rel(world, path)
 	if err != nil || pending == "." || !filepath.IsLocal(pending) {
 		return errCrossesLink

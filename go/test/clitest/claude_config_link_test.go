@@ -96,3 +96,38 @@ func TestClaudeConfigDirMayCrossALinkInsideTheTestsWorldOnly(t *testing.T) {
 		}
 	}
 }
+
+// A HOME directly below a system temporary directory makes that whole
+// directory the "world": the acceptance does not apply there, or it would
+// admit a link to anything any process keeps in the temporary directory.
+func TestClaudeConfigDirLinkIsRefusedWhenTheWorldIsTheTemporaryDirectory(t *testing.T) {
+	base, err := filepath.EvalSymlinks(tempBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.MkdirTemp(base, "clitest-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	target, err := os.MkdirTemp(base, "clitest-claude-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(target) })
+	link := target + "-link"
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	_, err = Environment([]string{"HOME=" + home, "TMT_HOME=" + filepath.Join(home, "db"), "PATH=/usr/bin:/bin",
+		"CLAUDE_CONFIG_DIR=" + link})
+	if want := "Core test CLAUDE_CONFIG_DIR: temporary path crosses a symlink or non-directory"; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	// The same directory without the link is the gate's ordinary answer.
+	if _, err := Environment([]string{"HOME=" + home, "TMT_HOME=" + filepath.Join(home, "db"), "PATH=/usr/bin:/bin",
+		"CLAUDE_CONFIG_DIR=" + target}); err != nil {
+		t.Fatalf("a real directory was refused: %v", err)
+	}
+}
