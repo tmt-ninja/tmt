@@ -28,6 +28,11 @@ type RuntimeUsageStore interface {
 	// A nil locator preserves a locator already stored for the same source key.
 	RememberRuntimeUsageSource(ctx context.Context, expected core.RuntimeUsageTarget, locator *string) (bool, error)
 	CommitRuntimeUsage(context.Context, core.RuntimeUsageObservation) (bool, error)
+	// HandoverPending is native has_pending (storage/requests/turns.rs
+	// :23-35): whether a request handed to the identity inside the bound
+	// window before nowMs has no turn yet. Only a prompt's usage reading
+	// asks it; it is no part of a target or of its fence.
+	HandoverPending(ctx context.Context, id core.IdentityID, nowMs uint64) (bool, error)
 }
 
 // HookUsageStore brackets Stop telemetry with current-turn evidence.

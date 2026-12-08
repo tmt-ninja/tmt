@@ -443,7 +443,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 				text, err := renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
 				if err == nil {
 					observation.Usage = promptUsageSample(ctx, root, store, target.binding, core.DriverClaude, promptSession,
-						promptTranscript(body), claude.CollectQueuedUsage)
+						promptTranscript(body), observation.Prompt != nil, claude.CollectQueuedUsage)
 				}
 				return text, err
 			},

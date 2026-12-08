@@ -137,14 +137,27 @@ func oldestMatchingPassthroughPrompt(r records, id core.IdentityID, prompt strin
 	return "", rows.Err()
 }
 
-func openPromptRequestTurns(r records, id core.IdentityID, now uint64) (bool, error) {
-	result, err := r.exec(`INSERT INTO request_turns(request_id,started_ms)
-		SELECT a.request_id,?2 FROM request_attempts a
+// handoverPendingFrom is native PENDING_FROM (storage/requests/turns.rs
+// :7-13): the requests handed to identity ?1 that the turn starting at ?2
+// accompanies, ?3 the floor of the bound window. The prompt's write and the
+// read before it share it, so they cannot select differently.
+const handoverPendingFrom = `FROM request_attempts a
 		WHERE a.recipient_identity_id=?1 AND a.route_kind='inbox' AND a.request_kind='request'
 			AND a.wake_state='sent' AND a.withdrawn_at_ms IS NULL AND a.prepared_at_ms BETWEEN ?3 AND ?2
 			AND NOT EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
 			AND NOT EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id)
-			AND NOT EXISTS (SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id)`,
+			AND NOT EXISTS (SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id)`
+
+// handoverPending is native has_pending (turns.rs :23-35).
+func handoverPending(r records, id core.IdentityID, now uint64) (bool, error) {
+	var pending bool
+	err := r.one("SELECT EXISTS(SELECT 1 "+handoverPendingFrom+")", id, now, now-min(now, core.DeliveryTurnWindowMs)).Scan(&pending)
+	return pending, err
+}
+
+func openPromptRequestTurns(r records, id core.IdentityID, now uint64) (bool, error) {
+	result, err := r.exec(`INSERT INTO request_turns(request_id,started_ms)
+		SELECT a.request_id,?2 `+handoverPendingFrom,
 		id, now, now-min(now, core.DeliveryTurnWindowMs))
 	if err != nil {
 		return false, err
