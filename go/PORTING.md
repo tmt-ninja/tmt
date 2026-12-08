@@ -2114,12 +2114,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   process lives (native's text on every platform: `current_snapshot` fails
   the command, `tmux/binding.rs` :279-285, with no look at that process;
   the row names its server process, since a fixed PID is a live process on
-  a macOS runner and none on Linux). Open, owner go-2 (go-1 reviews): a probe that
-  answers Dead or Unknown WITHOUT an error keeps Go's fixed sentence and
-  no suggestion (a missing socket with a gone server process; rows that
-  cannot be read), where native has no death probe on this path and would
-  report the failed command; and the both-arm hidden-socket pair has had
-  no run.
+  a macOS runner and none on Linux). `check` has its own observation, as
+  native (`Client.ObserveBindings`, the commands and count of
+  `ProbeBindings`): a failed command is the error whatever became of the
+  socket or the recorded server process, so the no-socket rows with the
+  process alive and gone both print native's text. Open, owner go-2
+  (core-codex reads the row parser): rows that cannot be read still answer
+  Unknown (server process alive) or Dead (gone) without an error and keep
+  Go's fixed sentence with no suggestion, where native `evidence.rs`
+  parse_snapshot returns a sentence of its own, printed with the same
+  suggestion: "tmux endpoint snapshot contains inconsistent server
+  evidence." (a row under 13 fields :114-117, server fields that disagree
+  :77), "tmux endpoint snapshot contains incomplete pane evidence." (pane
+  pid, pane id or window index :119-127), "tmux server evidence is empty."
+  (:75); `:153-198` are not mapped. Open too: `talk <name>` resolves its
+  recipient through `ProbeBindings` (`talk_recovery.go` resolveTalkRecipient),
+  so a failed listing with no socket and a gone server process, and rows
+  that cannot be read, are not an error there and talk goes on with the
+  recorded binding, where native's resolve_identity refuses with the same
+  recipient failure; and the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
@@ -3127,15 +3140,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   shared Resume uses the existing exact-key transition, admits again from
   Unknown after the provider end, and records a fenced refusal for an Ended
   runtime (`drivers/codex.rs:199-225`, `provider_hook_command.rs:1825-1839`).
-  Unscoped Started and Cleared also use the exact stored thread. Started
-  admits on the same key or moves a gone embedded key; Cleared acts only
-  on the same process and refuses a competing incumbent
+  Unscoped Started, Cleared and Forked also use the exact stored thread.
+  Started and Forked admit on the same key or move a gone embedded key.
+  Cleared acts only on the same process and refuses a competing incumbent
   (`drivers/codex.rs:188-242`, `binding/session.rs:476-499`). The extended
   private pair includes these and the refusal controls. Other remembered-mode
   handoff remains open. Explicit channel lease routing is separate.
   Independent keyless Started with a different remembered thread of the same
-  harness still needs native's unreported-model carry
-  (`binding/session.rs:150-178`).
+  harness carries the unreported model (`binding/session.rs:150-178`).
+  `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
+  pins the Claude and Codex documents and the unchanged admission CAS.
 - [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
   provider hooks on a pure external host. The entry of every independent
   Claude and Codex hook now serves a caller with no tmux locator when its
@@ -5211,15 +5225,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   candidate comparisons cover Bash and Zsh. The interactive missing-product
   offer is tracked below; managed receipt guidance is under
   CLI-40.
-  - [ ] The Zsh half has never passed in hosted CI. The runner had no
-    `/bin/zsh`, so it skipped unseen until the pairs step listed its skips;
-    with zsh installed (run 47914940039) all six cases end
-    `context deadline exceeded` after the helper's 8 s with empty stdout and
-    stderr, on the native arm, which runs first, so the Go arm did not run:
-    the zsh driver hangs with either binary untested, and it is not yet a
-    Go/native difference. `compinit` waiting on a question is suspected, not
-    verified. Until the driver is fixed the runner has no zsh and
-    `test/parity/pair-skip-allow.txt` lists that one skip.
+  The Zsh half skipped unseen in hosted CI until the pairs step listed its
+  skips (the runner had no `/bin/zsh`), and with zsh installed its driver
+  hung for the helper's 8 s on the first arm (run 47914940039). `compinit`
+  stops to ask a question when a completion directory is writable by
+  others, and the driver's blocking pty read then waited for a marker that
+  never came. The fixture now runs `compinit -u`, and the driver reads the
+  pty without blocking and fails after 6 s with what the pty showed. The
+  runner installs zsh and prints `compaudit`'s list; the allow-list is empty.
 - [x] Isolated installation fences. Slice 1 requires a disjoint explicit
   extension writer prefix in default builds and rejects canonical overlap
   with the native prefix. Isolated self-upgrade keeps its own release
@@ -6654,14 +6667,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
     `command.Env`), so they see the file's variables.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
-    native: when session-only Digest hook preparation fails, native
-    `run.rs` prints "session-only Digest hooks unavailable for this launch:
-    <reason>; continuing with the original command." (reason masked as
-    "provider launch preparation failed" when providers.toml supplied the
-    command or environment) and launches without the hooks; Go
-    (`run_foreground.go`, `prepareHookLaunchWithResume`) refuses with
-    RUN_LAUNCH_FAILED and launches nothing. This predates #7316.
+  - [ ] Open, text only (corrected 12-08; this line used to say Go refuses
+    with RUN_LAUNCH_FAILED, which is no longer true): when session-only
+    Digest hook preparation fails, Go now does what native `run.rs`
+    :643-655 does (`run_foreground.go` :94-101): it prints "session-only
+    Digest hooks unavailable for this launch: <reason>; continuing with the
+    original command." (reason masked as "provider launch preparation
+    failed" when providers.toml supplied the command or environment) and
+    launches the original command without the hooks. What still differs is
+    the <reason>: native prints the sentence of the failed rule (about
+    fourteen for Claude in `drivers/claude/digest.rs` and the setup
+    PlanErrors, two PlanError sentences for Codex), Go prints one sentence
+    per provider. Port in progress (go-2). No TypeScript row compares the
+    reason.
 - [x] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
   (go-2, Phase 2; native afc79fafb1).
   - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an

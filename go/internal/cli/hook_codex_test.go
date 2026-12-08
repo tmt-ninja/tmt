@@ -258,7 +258,9 @@ func TestSharedCodexResumeRequiresGoneIncarnation(t *testing.T) {
 
 func TestSameProcessSharedCodexStartProposal(t *testing.T) {
 	runtime := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:app-server"}
-	for _, transition := range []core.LaunchTransition{core.LaunchTransitionResumed, core.LaunchTransitionStarted, core.LaunchTransitionCleared} {
+	for _, transition := range []core.LaunchTransition{
+		core.LaunchTransitionResumed, core.LaunchTransitionStarted, core.LaunchTransitionCleared, core.LaunchTransitionForked,
+	} {
 		for _, row := range []struct {
 			state, last string
 			want        bool
@@ -291,7 +293,7 @@ func TestSameProcessSharedCodexStartProposal(t *testing.T) {
 	}
 }
 
-func TestMovedSharedCodexStartedAndClearedRequireGoneIncumbent(t *testing.T) {
+func TestMovedSharedCodexStartRequiresGoneIncumbent(t *testing.T) {
 	prior := runtime.Incarnation{PID: 42, Start: "ps-v1:Mon Jan 1 00:00:00 2024"}
 	shared := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:Tue Jan 2 00:00:00 2024"}
 	thread := "thread"
@@ -305,6 +307,8 @@ func TestMovedSharedCodexStartedAndClearedRequireGoneIncumbent(t *testing.T) {
 	}{
 		{"Started after Gone", core.LaunchTransitionStarted, runtime.Observation{State: runtime.Gone}, ""},
 		{"Started over suspended", core.LaunchTransitionStarted, runtime.Observation{State: runtime.Suspended, Incarnation: prior}, ports.StartRefusalSharedRuntime},
+		{"Forked after Gone", core.LaunchTransitionForked, runtime.Observation{State: runtime.Gone}, ""},
+		{"Forked over live", core.LaunchTransitionForked, runtime.Observation{State: runtime.Alive, Incarnation: prior}, ports.StartRefusalSharedRuntime},
 		{"Cleared over live", core.LaunchTransitionCleared, runtime.Observation{State: runtime.Alive, Incarnation: prior}, ports.StartRefusalSharedRuntime},
 		{"Cleared after Gone", core.LaunchTransitionCleared, runtime.Observation{State: runtime.Gone}, ports.StartRefusalAdmissionRefused},
 	} {
@@ -320,7 +324,7 @@ func TestMovedSharedCodexStartedAndClearedRequireGoneIncumbent(t *testing.T) {
 			} else if write.Refusal != nil || write.Next.Runtime == nil || *write.Next.Runtime != shared ||
 				write.Next.LastTransition == nil || *write.Next.LastTransition != string(row.transition) ||
 				write.Next.ProviderSessionID == nil || *write.Next.ProviderSessionID != thread {
-				t.Fatalf("Started did not move the exact thread: %+v", write)
+				t.Fatalf("%s did not move the exact thread: %+v", row.transition, write)
 			}
 		})
 	}

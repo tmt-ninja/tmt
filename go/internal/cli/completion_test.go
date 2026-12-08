@@ -526,7 +526,10 @@ TMOUT=6
 PROMPT='fixture> '
 RPROMPT=''
 autoload -Uz compinit
-compinit -D
+# -u: a completion directory that others can write (a hosted runner's are)
+# makes compinit ask whether to go on and wait for a key; this fixture reads
+# no completion file but its own, so it takes them as they are.
+compinit -u -D
 source "$FIXTURE_COMPLETION"
 
 compadd() {
@@ -551,10 +554,30 @@ print -r -- '__FIXTURE_READY__'
 `
 const zshCompletionDriver = `
 zmodload zsh/zpty || exit 3
-zpty fixture /bin/zsh -f || exit 4
+zmodload zsh/zselect || exit 3
+typeset -F SECONDS
+zpty -b fixture /bin/zsh -f || exit 4
 trap 'zpty -d fixture 2>/dev/null' EXIT
+# Reads the pty until the marker appears. A shell that never prints it is
+# reported with what it did print, within the caller's bound: a blocking read
+# would wait for the marker until the caller killed this driver, and say nothing.
+fixture_wait() {
+    local chunk
+    local -F limit=$(( SECONDS + 6 ))
+    device=''
+    while (( SECONDS < limit )); do
+        if zpty -r fixture chunk; then
+            device+=$chunk
+            [[ $device == *$1* ]] && return 0
+        else
+            zselect -t 2
+        fi
+    done
+    print -r -- "no $1 within 6 s; the pty showed: ${(qqqq)device}" >&2
+    return 1
+}
 zpty -w fixture 'source "$FIXTURE_INIT"'
-zpty -r -m fixture device '*__FIXTURE_READY__*' || { print -r -- "$device" >&2; exit 5; }
+fixture_wait __FIXTURE_READY__ || exit 5
 zpty -w -n fixture "$1"$'\t'
-zpty -r -m fixture device '*__FIXTURE_DONE__*' || { print -r -- "$device" >&2; exit 6; }
+fixture_wait __FIXTURE_DONE__ || exit 6
 `

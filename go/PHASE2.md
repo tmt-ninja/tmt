@@ -243,8 +243,12 @@ discovered inventory exactly once. The gate compares their top-level
 skips with the ordinary Ubuntu and workspace-budget results from the
 same run. The detector instruments in-process Go code. Executables
 built by child fixtures use their normal build without the detector.
-Merged `nativecompat` race coverage is deferred to a separate measured
-change that derives its selection from the standalone receipts.
+The merged `nativecompat` race job derives its selection from the
+standalone runtime skips in the same run. It races the discovered
+complement with the native oracle unset and checks exact execution.
+The gate reports identities absent from the merged build and prints
+residual runtime skips with any diagnostic emitted by the test.
+Neither category counts as executed coverage.
 
 Download the run's `go-race-*` artifacts into one directory, keeping
 the per-artifact folders, and check out the tested revision. Replay the
@@ -255,9 +259,10 @@ python3 go/scripts/race-shards.py verify <receipt-dir>
 ```
 
 If it fails, inspect the named package and test in the ordinary and
-race logs. Fix a selection or fixture discrepancy at its source. If a
-test deliberately differs under the detector, bring that identity and
-both outcomes to review before changing the comparison.
+race logs. For a missing receipt, check the named producer job and its
+artifact upload. Fix a selection or fixture discrepancy at its source.
+If a test deliberately differs under the detector, bring that identity
+and both outcomes to review before changing the comparison.
 
 Done condition:
 
