@@ -291,7 +291,7 @@ func publishGuidanceDirectory(state *os.Root, report *GuidanceReport, directory 
 		target := filepath.Join(directory.directory, name)
 		changed, err := publishGuide(destination, name, filepath.Join(generation, name), replaceGuideDirectory)
 		if err != nil {
-			return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+			return fmt.Errorf("Could not publish skill at %s: %w", target, skillCause(err))
 		}
 		if prior := slices.IndexFunc(report.Installed, func(item GuidePublication) bool {
 			return item.Agent == "" && item.Target == target
@@ -545,3 +545,20 @@ func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) err
 		return nil
 	})
 }
+
+// skillCause prints the OS error behind a skill publication as native's
+// io::Error does inside its sentences (skill_installation/files.rs link and
+// atomic_write: "{error}"): std's text, without Go's operation and path. An
+// error that is already a sentence keeps its text.
+func skillCause(err error) error {
+	switch err.(type) {
+	case *fs.PathError, *os.LinkError, *os.SyscallError:
+		return osCause{err}
+	}
+	return err
+}
+
+type osCause struct{ err error }
+
+func (c osCause) Error() string { return sys.IOErrorText(c.err) }
+func (c osCause) Unwrap() error { return c.err }

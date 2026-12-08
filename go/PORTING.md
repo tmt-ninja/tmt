@@ -5502,7 +5502,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   caller's read and the plan. Open line: the setup record's entry for a
   settings file is found by path equality, by components on native and by
   text on Go; TMT writes that path itself, so no spelling is known that
-  makes them differ. Private fake homes
+  makes them differ. Between the skills and the hooks native's plan reads
+  the owned-skill record (`guided.rs` `plan_for` :126, `plan_owned`): its
+  result is no part of an upgrade offer, but when the record cannot be
+  read, or a recorded skill's place in the provider's root cannot be
+  looked at, the provider's row needs approval with that error. Go read no
+  record there and OFFERED ON; `upgradeOwnedScopeError` is that read
+  through `skills.ReadOwners`.
+  `TestProviderOfferNeedsApprovalWhenTheOwnerRecordCannotBeRead` holds two
+  rows, red first; native's half is its lines. The OS cause inside "Could
+  not publish skill at <target>: <cause>" and "Could not write skill file
+  <path>: <cause>" is std's text as native's `{error}`
+  (`skill_installation/files.rs` `link`, `atomic_write`), "Permission
+  denied (os error 13)", not Go's wrapped call ("symlinkat /nowhere tmt:
+  permission denied"): seven places through `skillCause`, which still
+  unwraps to the OS error and leaves a sentence as it is. Unit
+  `TestSkillPublicationCauseIsStdText` holds the form on the call
+  `owned_skills.go` makes; the whole publications are hosted rows, unrun
+  here. Open line: six sentences of `files.rs` have no holder on Go; five
+  need a path without a parent or a name ("Cannot resolve installation
+  path.", "Skill target has no parent.", "Skill target has no name.",
+  "Skill backup location has no parent.", "Publication path has no
+  parent."), which TMT's own targets never are; "Could not release skill
+  installation lock" is the flock family above. Private fake homes
   pin scope order, shared roots, recorded targets, and matching native
   hook digests. Bounded v2 encoding follows `complete.rs::Plan::document`.
   Private frozen product and provider fixtures compare the whole document
