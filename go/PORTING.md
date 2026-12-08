@@ -9356,6 +9356,30 @@ both runtimes after receiving sync was added.
   managed release.", "The data directory overlaps the managed release.",
   "The data directory changed after planning.", "The selected data
   directory is outside the uninstall scope.".
+- [ ] Divergence for the final gap review (Ben decides), the same class
+  as the purge one above (go-4; a read, both sides by their lines, nothing
+  run): `uninstall` under a prefix whose `lib` is a link to a directory.
+  NATIVE plans it and stops half way through the removal. Its plan does
+  not admit the layout: `plan_product_removal` (`native_install/remove.rs`
+  :113-160) reads the links and lists `lib/<product>` for removal when
+  that path is a directory, which it is through the link; the preview
+  shows a full removal. `uninstall --yes` then runs the fixed order
+  (tmt-cli `uninstall_command.rs` remove :304-340): the hooks and their
+  mods, the Pi extension, the Herdr keys and the skills are REMOVED
+  first; the products come next, extensions before the CLI (:33-38), and
+  the first product whose directory is to be removed stops at
+  `remove_product`'s `Layout::existing_product` (`remove.rs` :166-176)
+  with "Native installation directory is occupied by another entry.";
+  the setup record, its lock and the data stay. (With a former
+  `lib/tmux-team` under that link native stops at the plan instead,
+  `former_product_removal` :16-23 admitting that layout, and removes
+  nothing.) GO stops at the plan and removes nothing: its plan reads the
+  managed release through the link, which resolves to another prefix, so
+  the read ends in "Native receipt ownership does not match its
+  installation." or the plan in "The uninstall prefix does not own the
+  selected managed release." (`native_uninstall_plan.go` :114-121). Not
+  read: what Go's plan answers for an extension product under that link
+  before it reaches the CLI's release, and either side's exact output.
 - [x] Claude setup over a path that is not TMT's, and through a linked
   configuration directory: ported by Ben's decision 12-08 ("照原生：保留
   那個資料夾不動，其餘照常寫入並警告"), go-4. These were Go's guards
