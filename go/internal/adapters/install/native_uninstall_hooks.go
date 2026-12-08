@@ -208,12 +208,8 @@ func removeSetupLock(settings string) error {
 	} else if !info.Mode().IsRegular() {
 		return errors.New("Publication lock is not a regular file.")
 	}
-	held, err := sys.TryLockExclusive(lock)
-	if err != nil {
+	if err := takePublicationLock(lock); err != nil {
 		return err
-	}
-	if !held {
-		return errors.New(publicationLockHeld())
 	}
 	if err := os.Remove(filepath.Join(directory.Name(), ".tmt-setup.lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

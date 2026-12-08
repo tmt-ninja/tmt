@@ -6370,7 +6370,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `sys.FlockErrorText` is the one source, used by the driver registry lock
   (both branches; a failure other than contention used to return Go's raw
   error) and by the skill lock in `adapters/install` (both branches; its
-  other failures had Rust's io::Error text). nix's
+  other failures had Rust's io::Error text). The other locks of
+  `adapters/install` follow (go-4): the setup lock at publication
+  (`setup/publication.rs` :143) and at its removal (:222), the setup
+  record lock (`setup/record.rs` :258, :281) and the installation lock
+  (`native_install/mod.rs` :330) passed a failure other than contention on
+  bare; all five sites now take the lock through `takePublicationLock`,
+  the one place of the package that calls `sys.TryLockExclusive`.
+  `TestEveryFailedPublicationLockSaysNativesSentence` holds the sentence
+  for a failure that is not contention (a closed descriptor, the one a
+  unit can make without a second process; red before, "use of closed
+  file") and that no other file takes a lock itself. nix's
   descriptions are its own table, not libc's, and for the errnos flock(2)
   documents they are the same on macOS and Linux (nix 0.31.3 `errno.rs`
   desc :198-240): a held lock is `EAGAIN: Try again` on both, where Go had
