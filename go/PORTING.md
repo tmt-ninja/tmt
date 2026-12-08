@@ -3315,11 +3315,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestCheckOfADriverWithoutACaptureOpMatchesNative`, check by name
     and by target on both arms). Go only: a pane ID outside the
     driver's declared syntax is still refused before the call.
-  - [ ] Go stops one step earlier than native could: an external check
-    of an Active pane with no sampled start reaches the idle flush as
-    in native (check_command.rs :53-66), but Go's flush proves idleness
-    through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
-    still drops such a pane, so nothing is typed. No write.
   - [x] Named Talk reconciles a fresh built-in supervisor snapshot before
     storing the request, as native `target.rs` :135-168 and `host/pty.rs`
     :545-636 do. A different or missing marker detaches the binding and
@@ -3334,10 +3329,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     final sender gets a fresh start sample. A conflicting start or marker
     refuses before runtime proof. The host input guard still requires its
     own fresh evidence.
-  - [ ] The built-in host is not read at resolution: a built-in member
-    whose supervisor shows another marker is still stored and refused
-    at send time, where native reconciles the supervisor's snapshot
-    first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
     Ported, each
