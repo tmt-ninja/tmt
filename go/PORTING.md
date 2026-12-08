@@ -9081,6 +9081,13 @@ paired row or a port closes it.
     (`setup_upgrade_plan.go`): Go is the stricter, and does not find a
     provider binary in whatever directory the user stands in. An unset
     PATH (no entry) and an empty entry inside a list are equal.
+    The package is split on it (core-opus's read): the other readers of
+    PATH already take the empty value as the working directory, as native
+    does: the skill installation's own detection (`providers.go` :79, the
+    same `provider.detected`), the launcher for Herdr and Pi
+    (`herdr_keys.go` :64, :134, `pi_extension.go` :44), the Claude picker
+    (`picker.go` :22) and the setup launcher (`setup_apply.go` :89). Only
+    these two sites refuse it, so the review decides one rule for all.
   - [ ] OPEN, the lead's package: `home.CompanionEnv` gives every child
     `TMT_HOME=<root>` also in the native-compatible build (extension
     dispatch `extcmd/dispatch.go` :145, the hook probe `exthooks/probe.go`
