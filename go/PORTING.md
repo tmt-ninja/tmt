@@ -3720,15 +3720,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] Session-open diagnostics stay open. Native opens the writer after
     caller proof (`provider_hook_command.rs:1844–1852`); Go's
     `openExistingHookStore` also serves the earlier caller read.
-  - [ ] Found after the freeze (final gap review, not ported):
-    session-refresh diagnostics. The entry said native distinguishes a
-    storage error from a missing context (`provider_hook_command.rs:1885–1900`);
-    Go's `claudeStartContext` (`cli/hook_callback.go`) returns the same
-    unavailable result for a failed read, no committed binding, another
-    binding and no session. Looked for (go-2, 2026-12-08): the Claude
-    session-refresh read that tells the two apart; the citation now lands
-    on the usage-locator fallback, and two greps by name found no single
-    function. Not compared further.
+  - Moved to "Found after the freeze" at the end of this file (session-refresh diagnostics).
 - [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
   Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity
@@ -11119,3 +11111,12 @@ each holds a commit that is not on `poc/go` by patch id.
   `native_managed.go` checkNativeCommandLink, "Refusing to replace %s.
   Remove it using its original package manager or choose another
   prefix.", through the removal read, so the whole plan stops.
+- (go-2) Session-refresh diagnostics (from the `CLI-29` #7373 hook storage
+  diagnostics entry): session-refresh diagnostics. The entry said native
+  distinguishes a storage error from a missing context
+  (`provider_hook_command.rs:1885–1900`); Go's `claudeStartContext`
+  (`cli/hook_callback.go`) returns the same unavailable result for a failed
+  read, no committed binding, another binding and no session. Looked for
+  (go-2, 2026-12-08): the Claude session-refresh read that tells the two
+  apart; the citation now lands on the usage-locator fallback, and two greps
+  by name found no single function. Not compared further.
