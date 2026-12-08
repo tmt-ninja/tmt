@@ -127,6 +127,7 @@ for (const width of [1440, 390])
     const q = block('q1');
     const eyebrow = await box(page, q, '.tmt-block-question-eyebrow');
     const heading = await box(page, q, '.tmt-block-question-heading');
+    const description = await box(page, q, '.tmt-block-question-description');
     const choices = await page.evaluate(
       (q) =>
         [...document.querySelectorAll(`${q} .tmt-block-question-choices > label`)].map((el) => {
@@ -141,9 +142,11 @@ for (const width of [1440, 390])
       'Other…',
     );
     const round = (n: number) => Math.round(n * 10) / 10;
-    // Eyebrow to question 8, question to the choices 12 (no visible Choices legend between).
+    // Eyebrow to question 8, question to its description 4 (#7436), description to the choices 12
+    // (no visible Choices legend between).
     expect(round(heading.top - eyebrow.bottom)).toBe(8);
-    expect(round(choices[0]!.top - heading.bottom)).toBe(12);
+    expect(round(description.top - heading.bottom)).toBe(4);
+    expect(round(choices[0]!.top - description.bottom)).toBe(12);
     // The choices are 8 apart, in a row or stacked.
     const next = choices[1]!;
     const stacked = next.top >= choices[0]!.bottom - 1;
@@ -153,4 +156,11 @@ for (const width of [1440, 390])
     // The legend stays for assistive technology.
     await expect(page.locator(`${q} legend`)).toHaveText('Choices');
     expect((await box(page, q, 'legend')).width).toBeLessThanOrEqual(1);
+    // A question made before descriptions (#7436) keeps question to the choices 12. This fixture
+    // page gives its questions no answer path, so none shows the writer's "No description yet" row.
+    const old = block('q2');
+    await expect(page.locator(`${old} .tmt-block-question-description`)).toHaveCount(0);
+    const title = await box(page, old, '.tmt-block-question-heading');
+    const first = await box(page, old, '.tmt-block-question-choices > label');
+    expect(round(first.top - title.bottom)).toBe(12);
   });

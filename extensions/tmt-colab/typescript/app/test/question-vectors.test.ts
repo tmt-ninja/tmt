@@ -5,6 +5,7 @@ import {
   QUESTION_LABEL_POINTS,
   QUESTION_CHOICE_POINTS,
   QUESTION_CHOICE_DESCRIPTION_POINTS,
+  QUESTION_DESCRIPTION_POINTS,
   QUESTION_CHOICES,
   QUESTION_FINDING_CODES,
   QUESTION_LIMIT,
@@ -45,6 +46,7 @@ it('the vector limits equal the named constants, so a number cannot drift', () =
     choices: limits.choices,
     choicePoints: limits.choicePoints,
     choiceDescriptionPoints: limits.choiceDescriptionPoints,
+    descriptionPoints: limits.descriptionPoints,
     agentPoints: limits.agentPoints,
   }).toEqual({
     pageQuestions: QUESTION_LIMIT,
@@ -56,6 +58,7 @@ it('the vector limits equal the named constants, so a number cannot drift', () =
     choices: QUESTION_CHOICES,
     choicePoints: QUESTION_CHOICE_POINTS,
     choiceDescriptionPoints: QUESTION_CHOICE_DESCRIPTION_POINTS,
+    descriptionPoints: QUESTION_DESCRIPTION_POINTS,
     agentPoints: QUESTION_AGENT_POINTS,
   });
 });
