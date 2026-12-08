@@ -8021,6 +8021,56 @@ both runtimes after receiving sync was added.
     skill is 0700 on Go (the stage directory renamed into place) and 0755
     under the usual umask on native (:432-449); files and inner directories
     agree.
+- [ ] The upgrade progress screen's order and layouts (go-4; read of
+  tmt-cli-style `progress.rs` Live :284-562 and `native_progress.rs`
+  Screen/View :15-245), ported into `clistyle.ProgressRegion`. (S1) A
+  product's block takes its place in the plan whatever order the products
+  start in (`add_ranked` :350-366, from `native_upgrade_command`
+  `complete.rs` :146-175 and `extensions.rs` :124-130); Go appended it at
+  the product's first event. (S2) The terminal's rows are read before
+  every frame (:78-80) and the region lays out full blocks when they fit in
+  rows-1, one row per product when only that fits, and otherwise, or with
+  no known height, stops redrawing and appends one plain row per step a
+  block reaches (`layout` :419-431; the #7066 fix). Go had no height and
+  always moved the cursor up four lines a block, which leaves stale copies
+  on a terminal shorter than the region. Units, mirroring
+  `native_progress/screen_tests.rs` through a least terminal model (plan
+  order and "once on screen" are facts about the screen, not one frame's
+  bytes): `TestShortRegionShowsEachProductOnceInPlanOrder`,
+  `TestTallRegionKeepsTheFullBlocks`,
+  `TestRegionTooShortOrOfUnknownHeightAppends`; the first and third fail
+  with the layouts or the rank switched off. In `cli`,
+  `TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows`. The
+  single Core block is drawn through the same region, as native's
+  `InstallProgress::new` makes a Screen of its own (:239-242); it had the
+  same defect on a short terminal
+  (`TestCoreUpgradeProgressFitsAShortTerminal`, seen failing first). Two
+  existing tests give the region a height in their setup, since a buffer
+  has none. `clistyle.Progress.Write` is now a still capture, as native's
+  `Progress::write`; its old live repaint had no caller left and is
+  removed, its test moved to the region. The plain text of a block is
+  written only when it changed, as native `plain()` (:519-541): no
+  TypeScript test and no pure Go test counts repeats of the Core block;
+  the hosted parent tests with frame constants
+  (`extension_upgrade_parent_test.go`) hold region frames and have not run
+  on this head. Not ported: `note()`, which has no production caller on
+  native.
+  Open until a run is green; no pair exists for the screen.
+- [ ] Divergence, labelled: WHERE the progress screen's height comes from
+  (go-4; go-2's read). Native asks `crossterm::terminal::size()`
+  (`native_progress.rs` :80), which in crossterm 0.29 (`terminal/sys/unix.rs`
+  :61-105) asks the process's CONTROLLING terminal (`/dev/tty`), falls back
+  to standard output when there is none, and to `tput lines` when the
+  ioctl fails. Go asks the stream it draws on (`clistyle.ProbeRows`), and
+  nothing else. What a user sees: with standard output piped, into a pager
+  or a file, nothing differs, since neither side draws live and neither
+  uses a height. They differ only while drawing live on a terminal that is
+  not the controlling one (output redirected to another terminal device, or
+  a wrapper's pty): native lays the blocks out for the controlling
+  terminal's height, which may be the wrong screen, and Go for the screen
+  it draws on; and where that ioctl fails Go appends plain rows while
+  native may still get a height from `tput`. Go's source is the screen
+  being drawn, so this is kept; no row, it needs two terminals.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

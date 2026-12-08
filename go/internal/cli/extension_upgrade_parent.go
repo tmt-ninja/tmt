@@ -455,6 +455,14 @@ func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active 
 	return out, nil
 }
 
+func pendingExtensionProducts(pending []extensionUpgradePlanPending) []string {
+	products := make([]string, 0, len(pending))
+	for _, row := range pending {
+		products = append(products, row.Product)
+	}
+	return products
+}
+
 // finishCompleteExtensionUpgrade owns the post-activation phase. Only the
 // read-only protocol probe may select the installed-only path.
 func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable, prefix string,
@@ -483,7 +491,15 @@ func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, e
 	if revalidated.legacy != nil || revalidated.legacyErr != nil {
 		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, revalidated.legacy, revalidated.legacyErr, stdout, stderr, asJSON)
 	}
-	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
+	// Blocks keep the plan's order, as the child applies it: installed
+	// products, then missing (complete.rs :146-158).
+	order := pendingExtensionProducts(approved.installed.Pending)
+	for _, row := range approved.missing {
+		if product, ok := row["product"].(string); ok {
+			order = append(order, product)
+		}
+	}
+	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON).planned(order))
 	if err != nil {
 		message := errCompleteApplyUnconfirmed.Error()
 		for _, outcome := range []error{errCompleteApplyProgress, errCompleteApplyReport} {
@@ -526,7 +542,8 @@ func finishCompleteUpgradeLegacy(ctx context.Context, runner ports.Process, env 
 		input, err := jsonv2.Marshal(approved.installedDocument())
 		if err == nil {
 			var body []byte
-			body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, *legacy, newExtensionUpgradeProgress(stdout, asJSON))
+			body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, *legacy,
+				newExtensionUpgradeProgress(stdout, asJSON).planned(pendingExtensionProducts(legacy.plan.Pending)))
 			if err == nil {
 				products = append(products, extensionUpgradeProductRows(body)...)
 			}
