@@ -3237,12 +3237,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   adopts an ended session and records its next turn` rows green on both
   arms, with the twelve `completes its own session before any hook` external
   rows and the nested-host rows unchanged.
-  - [ ] Legacy external bindings with a NULL pane incarnation: native's
-    optional-start check allows a matching PID and marker
-    (`binding/observation.rs:61-76`), and its Compact commit has no host gate
-    (`provider_hook_command.rs:2384-2416`). Go previously left this Compact
-    unhandled. It now reports lifecycle context unavailable without writing
-    state. The interim output for these rows is a lead decision.
+  - [x] Legacy external bindings with a NULL pane incarnation use the
+    verified caller's matching PID and marker
+    (`binding/observation.rs:61-76`). Compact commits the exact running key
+    under the binding and preference fence (`provider_hook_command.rs:2384-2416`)
+    and leaves the saved pane incarnation NULL. The storage regression
+    covers Claude and Codex, and refuses a different runtime and built-in PTY.
+    The same optional-start proof reaches independent lifecycle, prompt,
+    Claude activity and Stop preparation/direct writers (native
+    `provider_hook_command.rs:424-474`, `:551-589`, `:1636-1673`,
+    `:1728-1735`, `:2473-2573`, `:2629-2644`).
+    `TestIndependentWritersAcceptLegacyExternalBinding` pins admission in all
+    seven writers and refuses a known conflicting pane start on both Stop
+    paths, including when the provider runs at the recorded pane PID.
 - [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
   session's approval prompt (a `Notification` of a permission prompt, a
   `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`
@@ -3404,6 +3411,39 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     history baseline and the consumption bucket were already ported and were
     unreachable only while no hand-run Stop queued its usage. The two rows
     left, `samples <provider> before Stop`, wait for the item below.
+  - [x] A model row carries the one-hour cache write count (go-3, 12-08;
+    found by go-4). Native `ModelUsage.cache_write_1h_tokens`
+    (`runtime/consumption/attribution.rs:8-63`): written as
+    `cacheWrite1hTokens` when not zero, a sixth member of the stored
+    compact row (`consumption.rs` `State::document` :323-343, `State::read`
+    :296-305), valid only inside a known write count, merged with the
+    writes and zeroed when the write count is unknown, read from Claude's
+    `cache_creation.ephemeral_1h_input_tokens` (:428-435) and taken out of
+    a wake turn's share (`storage/consumption_history/wake_turns.rs`
+    :199-221). Go had no such member: `usage.ReadCounterModels` wanted
+    exactly five members, so a state native wrote for a Claude session
+    with one-hour writes read as no state at all. The sampler then began a
+    new epoch at sequence 1 with zero totals at the transcript's end,
+    marked as a gap (`runtime/usage/appended.go`, `usage_admission.go`),
+    once per session; the resume document's reader dropped that
+    consumption from the listing (`storage/resume_state.go`
+    `readResumeConsumption`), and a family member's stored state with such
+    a row failed the whole family read (`storage/usage_family.go`,
+    `errUsageFamily`; only Claude fills the count, so not reached by a
+    Codex family today). Ported: `core.UsageModel.CacheWrite1hTokens`,
+    the reader and writer of five or six members, `usage.LongWritesFit`
+    and `usage.MergeLongWrites`, the Claude parse, the resume row, and the
+    store's validity, bucket merge and wake-turn subtraction. Units, red
+    first: `runtime/usage` `TestCounterModelsReadNativeOneHourRow`
+    (go-4's row, tightened), `TestCounterModelTuplesWriteTheOneHourCountOnlyWhenNotZero`,
+    `TestGroupMessageMergesOneHourWrites`; `drivers/claude`
+    `TestClaudeUsageMessageReadsOneHourCacheWrites`; `storage`
+    `TestResumeConsumptionReadsNativeOneHourRow`,
+    `TestUsageModelsRequireOneHourWritesInsideKnownWrites`,
+    `TestMergeUsageModelsAddsOneHourWrites`,
+    `TestSubtractWakeModelsTakesOutOneHourWrites`. Open: no pair carries a
+    transcript with a one-hour write on both arms yet, and Digest's
+    pricing of the count (`extensions/tmt-digest`) was not read.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
@@ -4633,6 +4673,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Y = the Go row holds every assertion of the native test; P = it holds
     part, the gap named; G = the cited Go row is about something else.
     This line stays open until the P and G gaps have rows or a decision.
+    Rows written since (go-3, 12-08, pure, no tmux): `:541` is
+    `adapters/workspace` `TestWorkspaceTmuxStoreBytesAreNativeBytes`
+    (native's digest over the store's files for its sample's four
+    captures; through `PublishRecorded`, not a capture, the directory made
+    by the test); `:115` and `:188` are
+    `TestWorkspaceDispatchMarkerReadsOnlyTheSelectedTTYAndOwnerThenWritesTheMarker`
+    and `…RefusesAForeignOrUnknownSelectedTTYAfterItsOneRead`, through a
+    foreground check handed to `prepareDispatchMarker` as native's test
+    hands it (native's start read is a ps, Go's is in process); `:892`,
+    `:935`, `:987` are `adapters/tmux`
+    `TestWorkspaceRestorePlaceholderIsProvenWithoutItsShellName`,
+    `…RefusedPlaceholderRemovalNamesWhatNoLongerHolds` and
+    `…AcceptedPlaceholderRemovalKillsItUnderEveryCondition` on a scripted
+    tmux. The marks below for those six are superseded by these rows.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
@@ -6434,7 +6488,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   continuation. BeforeDigest also uses the approved external caller and
   recorded pane, reusing the unscoped Stop capture with the exact runtime,
   session and retained owner fenced in the binding. External legacy parent
-  launch admission remains open.
+  launch admission remains open, including the legacy external binding
+  with a NULL pane start. Native uses the optional-start endpoint proof
+  before the continuation write and after rereading the binding
+  (`provider_hook_command.rs:2277-2325`, `:1313-1347`). In Go the Claude
+  Digest continuation route, embedded Codex Digest admission, managed
+  prompt continuation and Claude/Codex continuation writer are tmux-only,
+  so a legacy external row never reaches the shared Digest reread's
+  recorded-start check.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.

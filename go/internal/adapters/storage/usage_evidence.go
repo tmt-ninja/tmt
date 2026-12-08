@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"math"
 	"strings"
 
@@ -24,7 +25,8 @@ func validUsageModels(rows []core.UsageModel, total core.UsageTokens) bool {
 	}
 	var sum core.UsageTokens
 	for i, row := range rows {
-		if !validHookModel(row.ModelID) || !validUsageTokens(row.UsageTokens) || !validCacheWrite(row.CacheWriteTokens, row.InputTokens) {
+		if !validHookModel(row.ModelID) || !validUsageTokens(row.UsageTokens) || !validCacheWrite(row.CacheWriteTokens, row.InputTokens) ||
+			!usage.LongWritesFit(row) {
 			return false
 		}
 		for _, other := range rows[:i] {

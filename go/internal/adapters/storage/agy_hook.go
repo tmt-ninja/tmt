@@ -281,9 +281,12 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 // hooks carry no host condition at all (provider_hook_command.rs
 // commit_session :2384-2470, commit_main_event_turn_with :2804-2960,
 // storage/responses/capture.rs capture_turn_end :60-260); the built-in PTY
-// host keeps its own launched paths here.
+// host keeps its own launched paths here. The caller proves the pane PID and
+// marker. Native allows a missing recorded pane start on that proof
+// (binding/observation.rs:61–76).
 func independentHookHost(binding *core.Binding) bool {
-	return binding.Server.Host == "tmux" || externalAgyBinding(binding)
+	host := binding.Server.Host
+	return host != "" && host != "pty"
 }
 
 func externalAgyBinding(binding *core.Binding) bool {
