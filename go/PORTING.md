@@ -9539,6 +9539,23 @@ paired row or a port closes it.
     cancels on SIGINT and SIGTERM and swallows later ones: it finishes
     its checkpoint, cleans up, reports and exits 130. Go the more
     careful side.
+- [x] A direct config update no longer reports "configuration changed
+  since preview" from its read BEFORE the lock (go-4; #7400, seen once in
+  the hosted race run 48000793117, `TestDirectConfigUpdatesKeepBothKeysAndRefuseAnOlderPreview`).
+  `adapters/config` `readAt` looked at the name twice (Lstat, open, then
+  `os.SameFile`) and called a concurrent update's rename between the two
+  looks a change, so a direct edit, which is meant to apply to the latest
+  document under the lock, could be refused. Native's preflight is one
+  no-follow open and the handle's metadata (`config/document.rs` update
+  :349-354; tmt-extension-state `document.rs` read :61-63;
+  `bounded_file.rs` read_no_follow :40-66) and cannot say "changed".
+  `readAt` is now one `sys.OpenEntryNoFollow` and the handle's Stat; a
+  link or another non-regular entry is refused with the same sentence as
+  before; the conflict of a previewed write is still found by comparing
+  bytes under the lock. Unit
+  `TestDirectConfigUpdateReadBeforeTheLockNeverReportsAChange` (one writer
+  renaming 300 times while three readers take that read): red three times
+  of three before, green after.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.

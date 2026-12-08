@@ -301,20 +301,28 @@ func read(path string) (snapshot, error) {
 	return readAt(dir, filepath.Base(path))
 }
 
+// readAt takes one look at the name: a single open that follows no link,
+// then the handle's own metadata, as native's preflight and locked reads do
+// (tmt-extension-state document.rs read :61-63; bounded_file.rs
+// read_no_follow :40-66). It cannot say that the file changed: an update
+// that renames a newer document over the name between two looks is not a
+// conflict for a reader, and a writer compares bytes under the lock.
 func readAt(dir *os.Root, name string) (snapshot, error) {
-	info, err := dir.Lstat(name)
+	path := filepath.Join(dir.Name(), name)
+	directory, err := dir.Open(".")
+	if err != nil {
+		return snapshot{}, err
+	}
+	defer directory.Close()
+	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return snapshot{mode: 0600}, nil
 	}
 	if err != nil {
-		return snapshot{}, err
-	}
-	path := filepath.Join(dir.Name(), name)
-	if !info.Mode().IsRegular() {
-		return snapshot{}, fmt.Errorf("configuration is not a regular file: %s", path)
-	}
-	file, err := dir.Open(name)
-	if err != nil {
+		// A link is not followed; say what the entry is, as before.
+		if info, statErr := dir.Lstat(name); statErr == nil && !info.Mode().IsRegular() {
+			return snapshot{}, fmt.Errorf("configuration is not a regular file: %s", path)
+		}
 		return snapshot{}, err
 	}
 	defer file.Close()
@@ -322,8 +330,8 @@ func readAt(dir *os.Root, name string) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	if !os.SameFile(info, opened) {
-		return snapshot{}, fmt.Errorf("%w: %s", ErrChanged, path)
+	if !opened.Mode().IsRegular() {
+		return snapshot{}, fmt.Errorf("configuration is not a regular file: %s", path)
 	}
 	content, err := io.ReadAll(file)
 	// Distinguish an empty file (invalid JSON) from a missing one.
