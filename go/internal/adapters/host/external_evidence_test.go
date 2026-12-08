@@ -174,3 +174,51 @@ func TestExternalRecipientReadsKeepAPaneWithNoSampledStart(t *testing.T) {
 		}
 	}
 }
+
+// The read of the server's and panes' process starts that follows a driver's
+// snapshot is the driver's own failure in native: observe maps it with
+// driver_process (host/external/session.rs :524-525, :298-306) to
+// CallError::Process, "Driver <name>: External command failed: <kind>"
+// (driver_protocol/process.rs :56). It must reach its readers as that
+// DriverFailure, not as a bare error they answer with a sentence of Go's.
+func TestExternalObservationProcessReadFailureIsTheDriversAsNative(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ps   error
+		want string
+	}{
+		{"past its deadline", context.DeadlineExceeded, "Driver fixture: External command failed: Timeout"},
+		{"over its bound", process.ErrOutputLimit, "Driver fixture: External command failed: OutputLimit"},
+		{"not started", process.ErrChildNotStarted, "Driver fixture: External command failed: Spawn"},
+		{"cleanup not confirmed", errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),
+			"Driver fixture: External command failed: Timeout (cleanup failed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, entry := fixtureDriverApproval(t)
+			runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/bin/ps" {
+					return ports.Bounded{}, tc.ps
+				}
+				if op := fixtureCheckDriverCall(t, spec, entry); op != "snapshot" {
+					t.Fatalf("unexpected driver call %s", op)
+				}
+				return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{
+					{ID: "fixture_1", PanePID: uint64(os.Getpid()), Command: "sh"},
+				}}), nil
+			})
+			binding := core.Binding{PaneID: "fixture_1", Server: core.ServerEvidence{Host: "fixture",
+				ID: "11111111-1111-4111-8111-111111111111", Socket: discoverySocket, PID: uint64(os.Getpid()),
+				StartTime: "ps-v1:Mon Jan 1 00:00:00 2001"}}
+			for name, read := range map[string]func() error{
+				"probe":    func() error { _, err := ProbeExternalBinding(t.Context(), root, runner, binding); return err },
+				"snapshot": func() error { _, err := SnapshotExternalBinding(t.Context(), root, runner, binding); return err },
+			} {
+				err := read()
+				var failure *DriverFailure
+				if !errors.As(err, &failure) || failure.HostText() != tc.want || !errors.Is(err, tc.ps) {
+					t.Errorf("%s: %v (%T), want a driver failure %q that keeps its cause", name, err, err, tc.want)
+				}
+			}
+		})
+	}
+}

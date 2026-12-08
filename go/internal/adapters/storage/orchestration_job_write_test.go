@@ -33,6 +33,64 @@ func applyJobWriteFixture(t *testing.T, store *Storage, expected core.OrchJobWri
 	return result
 }
 
+func TestStoredJobScheduleUsesNativeOrderAndReadsOldRows(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, row := range []struct {
+		name      string
+		schedule  core.OrchJobSchedule
+		want, old string
+	}{
+		{"every from", core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 3600, AnchorMs: 60000, From: new("09:00")},
+			`{"kind":"every","zone":"UTC","seconds":3600,"anchorMs":60000,"from":"09:00"}`,
+			`{"anchorMs":60000,"from":"09:00","kind":"every","seconds":3600,"zone":"UTC"}`},
+		{"every null from", core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 60},
+			`{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0,"from":null}`,
+			`{"anchorMs":0,"from":null,"kind":"every","seconds":60,"zone":"UTC"}`},
+		{"at on weekdays", core.OrchJobSchedule{Kind: core.OrchJobAt, Zone: "UTC", At: "08:30", On: new("weekdays")},
+			`{"kind":"at","zone":"UTC","at":"08:30","on":"weekdays"}`,
+			`{"at":"08:30","kind":"at","on":"weekdays","zone":"UTC"}`},
+		{"at null on", core.OrchJobSchedule{Kind: core.OrchJobAt, Zone: "UTC", At: "08:30"},
+			`{"kind":"at","zone":"UTC","at":"08:30","on":null}`,
+			`{"at":"08:30","kind":"at","on":null,"zone":"UTC"}`},
+		{"cron preserves expression", core.OrchJobSchedule{Kind: core.OrchJobCron, Zone: "UTC", Expression: "0  9 * * 1"},
+			`{"kind":"cron","zone":"UTC","expression":"0  9 * * 1"}`,
+			`{"expression":"0  9 * * 1","kind":"cron","zone":"UTC"}`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			definition := jobDefinitionFixture("write a schedule")
+			definition.Schedule = row.schedule
+			created := applyJobWriteFixture(t, store, readJobWriteFixture(t, store, core.OrchJobWriteQuery{}), &definition)
+			if created.Job == nil {
+				t.Fatal("job was not created")
+			}
+			id := created.Job.ID
+			assertStored := func(want string) {
+				t.Helper()
+				var got string
+				if err := store.db.QueryRowContext(t.Context(), "SELECT schedule FROM orchestration_jobs WHERE id=?", id).Scan(&got); err != nil || got != want {
+					t.Errorf("stored schedule = %s (%v), want %s", got, err, want)
+				}
+			}
+			assertStored(row.want)
+			editResumeFixture(t, store, "UPDATE orchestration_jobs SET schedule=? WHERE id=?", row.old, id)
+			fence := readJobWriteFixture(t, store, core.OrchJobWriteQuery{JobID: &id})
+			if fence.Job == nil || !reflect.DeepEqual(fence.Job.Schedule, row.schedule) {
+				t.Fatalf("old sorted schedule decoded differently: %+v", fence.Job)
+			}
+			if got := applyJobWriteFixture(t, store, fence, &definition); got.Changed {
+				t.Fatal("reapplying the same schedule rewrote a legacy row")
+			}
+			assertStored(row.old)
+			definition.Message = "update the job"
+			if got := applyJobWriteFixture(t, store, fence, &definition); !got.Changed {
+				t.Fatal("job edit did not write")
+			}
+			assertStored(row.want)
+		})
+	}
+}
+
 func TestJobWriteFencesExactDefinitionGlobalRevisionAndHeldSlot(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
