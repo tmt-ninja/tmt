@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -118,20 +121,42 @@ func TestCodexLifecycleProviderReportAndExistingStoreGate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "absent")
 	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
 	for _, tc := range []struct {
-		name       string
-		body       string
-		wantErr    bool
-		wantProbes int
+		name          string
+		body          string
+		wantErr       bool
+		wantProbes    int
+		codexAncestor bool
 	}{
-		{"invalid SessionStart", `{"hook_event_name":"SessionStart","source":"future","session_id":"fixture"}`, true, 0},
-		{"malformed Stop", `{"hook_event_name":"Stop"}`, false, 0},
-		{"deferred prompt", `{"hook_event_name":"UserPromptSubmit","session_id":"fixture","turn_id":"turn"}`, false, 0},
-		{"missing store", `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`, false, 1},
+		{"invalid SessionStart", `{"hook_event_name":"SessionStart","source":"future","session_id":"fixture"}`, true, 0, false},
+		{"malformed Stop", `{"hook_event_name":"Stop"}`, false, 0, false},
+		{"deferred prompt", `{"hook_event_name":"UserPromptSubmit","session_id":"fixture","turn_id":"turn"}`, false, 0, false},
+		{"missing store without Codex ancestor", `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`, false, 1, false},
+		{"missing store with Codex ancestor", `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`, false, 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{"TMUX": "/tmp/private-test,42,0", "TMUX_PANE": "%9"}
-			probes := 0
+			probes, inventoryReads, argvReads := 0, 0, 0
+			self := os.Getpid()
+			ancestor := self + 1
+			rows := fmt.Sprintf("%d 1 tmt\n", self)
+			if tc.codexAncestor {
+				rows = fmt.Sprintf("%d %d tmt\n%d 1 codex\n", self, ancestor, ancestor)
+			}
 			app := application{caller: callerSelector{
+				ancestry: digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					switch {
+					case spec.Path == "/bin/ps" && slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}):
+						inventoryReads++
+						return ports.Bounded{Stdout: []byte(rows)}, nil
+					case tc.codexAncestor && spec.Path == "/bin/ps" &&
+						slices.Equal(spec.Args, []string{"-o", "args=", "-p", strconv.Itoa(ancestor)}):
+						argvReads++
+						return ports.Bounded{Stdout: []byte("codex --profile fixture")}, nil
+					default:
+						t.Fatalf("unexpected caller ancestry probe: %s %v", spec.Path, spec.Args)
+						return ports.Bounded{}, nil
+					}
+				}),
 				lookup: func(key string) (string, bool) {
 					value, ok := env[key]
 					return value, ok
@@ -155,7 +180,72 @@ func TestCodexLifecycleProviderReportAndExistingStoreGate(t *testing.T) {
 			if status != 0 || stdout.Len() != 0 || stderr.String() != want || probes != tc.wantProbes {
 				t.Fatalf("status = %d, stdout = %q, stderr = %q, probes = %d", status, &stdout, &stderr, probes)
 			}
+			wantInventory, wantArgv := 0, 0
+			if tc.wantProbes != 0 {
+				wantInventory = 1
+			}
+			if tc.codexAncestor {
+				wantArgv = 1
+			}
+			if inventoryReads != wantInventory || argvReads != wantArgv {
+				t.Fatalf("fixture ancestry reads = %d inventory, %d argv, want %d and %d", inventoryReads, argvReads, wantInventory, wantArgv)
+			}
 			if _, err := os.Stat(root.Dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("callback created the missing state root: %v", err)
+			}
+		})
+	}
+}
+
+func TestCodexStartWarnsForEmptyScopedBinding(t *testing.T) {
+	const (
+		start      = `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`
+		resume     = `{"hook_event_name":"SessionStart","source":"resume","session_id":"fixture"}`
+		end        = `{"hook_event_name":"SessionEnd","session_id":"fixture"}`
+		generation = "40000000-0000-4000-8000-000000000001"
+	)
+	for _, row := range []struct {
+		name, body string
+		env        map[string]string
+		warn       bool
+	}{
+		{"start with empty binding", start, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: generation}, true},
+		{"resume with both empty", resume, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: ""}, true},
+		{"empty binding without generation", start, map[string]string{codexChannelBindingEnv: ""}, false},
+		{"generation without binding", start, map[string]string{codexChannelGenerationEnv: generation}, false},
+		{"known binding with empty generation", start, map[string]string{codexChannelBindingEnv: generation, codexChannelGenerationEnv: ""}, false},
+		{"end with empty binding", end, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: generation}, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			_, writeErr := writer.WriteString(row.body)
+			if err := errors.Join(writeErr, writer.Close()); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "absent")
+			t.Setenv(home.EnvHome, dir)
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+			app := application{stdin: reader, caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := row.env[key]; return value, ok },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatal("invalid channel scope reached a host probe")
+					return core.EndpointProbe{}, nil
+				},
+			}}
+			var stdout, stderr bytes.Buffer
+			status := app.runHookParent(t.Context(), root, invocation{operands: []string{"codex"}}, &stdout, &stderr)
+			want := ""
+			if row.warn {
+				want = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+			}
+			if status != 0 || stdout.Len() != 0 || stderr.String() != want {
+				t.Fatalf("status %d, stdout %q, stderr %q, want stderr %q", status, &stdout, &stderr, want)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("callback created the missing state root: %v", err)
 			}
 		})

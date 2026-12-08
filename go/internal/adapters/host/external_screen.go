@@ -98,10 +98,14 @@ func prepareExternalScreen(ctx context.Context, root home.Root, runner ports.Pro
 }
 
 // CaptureExternalPane is native Host::capture on an external host
-// (host/external/session.rs capture): the last lines of an explicit pane
-// through the approved driver's `capture`, within the op's own deadline. A
-// driver that is not approved or offers no capture is ErrDriverUnavailable
-// (native HostError::Unavailable); its refusal is a DriverRefused DriverFailure.
+// (host/external/session.rs capture :923-945): the last lines of an explicit
+// pane through the approved driver's `capture`, within the op's own
+// deadline. Native asks nothing of the driver's capabilities here: a host
+// with no approved driver is ErrDriverUnavailable (HostError::Unavailable),
+// and any approved driver is called, so one that declares no capture op
+// answers for itself (its refusal is a DriverRefused DriverFailure, its
+// failed run a process one). Go only: a pane ID outside the driver's
+// declared syntax is refused before the call.
 func CaptureExternalPane(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence,
 	paneID string, lines uint64,
 ) (string, error) {
@@ -109,7 +113,7 @@ func CaptureExternalPane(ctx context.Context, root home.Root, runner ports.Proce
 	if err != nil {
 		return "", err
 	}
-	if driver == nil || !driver.supports(driverprotocol.OpCapture) || !driver.grammar.IsPaneID(paneID) {
+	if driver == nil || !driver.grammar.IsPaneID(paneID) {
 		return "", ErrDriverUnavailable
 	}
 	reply, err := callExternalDriver[driverprotocol.CaptureRequest, driverprotocol.CaptureResponse](

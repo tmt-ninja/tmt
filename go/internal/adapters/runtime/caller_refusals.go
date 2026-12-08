@@ -225,6 +225,10 @@ func (r CallerRefusals) Remember(key CallerRefusalKey, layer string, nowMs uint6
 	if err != nil || len(body) > callerRefusalBytes {
 		return
 	}
+	// Native private_file::replace creates the directory first.
+	if os.MkdirAll(filepath.Dir(r.path), hintDirectoryMode) != nil {
+		return
+	}
 	_ = replacePrivateFile(r.path, body)
 }
 

@@ -189,7 +189,20 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 				turnEnd: hookTurnEnd(provider, body), publication: publication}
 		}
 	}
-	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
+	var report output.Report
+	if err == nil && codexChannel && !worker {
+		// Native channel_hooks::wait_for_admission runs in the parent.
+		// Both locators are present here, and Store::read rejects an empty
+		// binding UUID before looking for a record.
+		if binding, _ := app.caller.lookup(codexChannelBindingEnv); binding == "" {
+			if event, decoded := codex.DecodeLifecycleHook(body); decoded && event.Transition != codex.HookEnded {
+				report = codexHookReport{}
+			}
+		}
+	}
+	if report == nil {
+		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
+	}
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a

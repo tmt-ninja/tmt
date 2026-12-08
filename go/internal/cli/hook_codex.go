@@ -125,7 +125,11 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	var attributed *runtime.CodexDigestHostEvidence
 	if launch == nil && (ownerlessSharedCodexStart(event.Transition) || event.Transition == codex.HookCompacted) &&
 		independentCodexLocatorsAbsent(app.caller.lookup) {
-		observer := runtime.Observer{Process: process.Runner{}}
+		runner := app.caller.ancestry
+		if runner == nil {
+			runner = process.Runner{}
+		}
+		observer := runtime.Observer{Process: runner}
 		host, err := observer.ObserveCodexDigestHost(ctx, os.Getpid())
 		if err != nil {
 			// An independent startup already treats failed attribution as
