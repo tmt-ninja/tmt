@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { identities, verify } from './colab-parity-identities.mjs';
+import { acceptanceCasesPerShard, acceptancePartitions, identities, plan, verify } from './colab-parity-identities.mjs';
+import { acceptanceShardFiles, listAcceptanceFiles } from '../../typescript/scripts/colab-acceptance-shards.mjs';
 
 const complete = { state: 'completed', exitCode: 0 };
 const held = 'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)';
@@ -99,5 +100,18 @@ test('refuses an unfinished receipt and a failing child exit', () => {
   const { plan, run } = reports();
   for (const receipt of [{ state: 'running' }, { state: 'completed', exitCode: 1 }]) {
     assert.throws(() => verify(plan, run, receipt), /child did not complete successfully/);
+  }
+});
+
+test('keeps the shared four-shard assignment and partitions every file once with six', () => {
+  assert.deepEqual(acceptancePartitions(4), [1, 2, 3, 4].map((shard) => acceptanceShardFiles(shard, 4)));
+  const six = acceptancePartitions(6);
+  assert.equal(six.length, 6);
+  assert.ok(six.every((files) => files.length));
+  assert.deepEqual(six.flat().sort(), listAcceptanceFiles().map((file) => 'acceptance/' + file));
+  assert.throws(() => acceptancePartitions(5), /four or six/);
+  for (const count of [4, 6]) {
+    assert.equal(acceptanceCasesPerShard(count).reduce((sum, cases) => sum + cases, 0), 259);
+    assert.throws(() => plan(reports().discovery, 1, count), /differs from the source spec inventory/);
   }
 });
