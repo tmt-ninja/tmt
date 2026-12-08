@@ -4354,6 +4354,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
+- [x] The learning failure a LAUNCHED session's hook saves when its
+  observation fails is already Go's, for the Claude activity route too
+  (go-3, 12-08, by reading; the offer of 9e882dfd61 said "not ported and
+  not checked", which was wrong on the first count). Native `execute`
+  (`provider_hook_command.rs` :168-182): on a failed result with a launch's
+  learning it calls `learning.fail`, prints `tmt: session-learning
+  diagnostic could not be saved.` when that fails outside a worker, and
+  enqueues the learning's terminal, which `enqueue_terminal`
+  (`session_learning.rs` :250-253) does only for a deferred learning, a
+  turn end. Go's hook wrapper does the first two for EVERY failed
+  callback with a launch scope (`cli/hook_callback.go` :209-228: `run.failed`
+  is the budget's `failed`, which `noteHookFailure` sets, or a failed
+  report; then `recordHookLearningFailure`, `worker_error` or
+  `budget_timeout`, and `hookLearningUnsaved` when it cannot be saved),
+  and a turn end records nothing there, as native defers it. So the
+  failed Claude activity observation of the port reaches it with no new
+  code. No row drives a launched Claude activity failure end to end.
 - [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: on a replayed
   launched Codex prompt (the same turn delivered a second time) whose
   first delivery found no readable source, native takes the reading at
