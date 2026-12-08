@@ -1161,6 +1161,7 @@ var pillAgentStates = {
 		shape: "ring"
 	}
 };
+var NOTICES = "tmt-ui-shell-notices";
 /** Internal renderer shared by native and React shells. */
 function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch) {
 	const document = root.ownerDocument;
@@ -1345,7 +1346,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		};
 		document.addEventListener("keydown", shortcut);
 		root.dataset.topbar = "";
-		bar.replaceChildren(header);
+		bar.replaceChildren(header, ...bar.querySelectorAll(`:scope > .${NOTICES}`));
 		return {
 			slot: {
 				title,
@@ -4720,8 +4721,8 @@ function startShellHost(root, routes, options = {}) {
 			mounted: held.mounted,
 			generation: held.generation
 		};
+		bar.replaceChildren();
 		if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
-		else bar.replaceChildren();
 		for (const [place, nodes] of held.nodes) if (place === bar) bar.append(...nodes);
 		else place.replaceChildren(...nodes);
 		const spare = main;

@@ -540,10 +540,7 @@ test('Work List keeps the page list and applies an old /all link’s search', as
   await mount(page);
   await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
   await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
-  await expect(app(page).getByRole('navigation', { name: 'Home views' })).toHaveCount(0);
-  await expect(
-    app(page).getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ }),
-  ).toHaveCount(0);
+  await expect(app(page).locator('.work-landing')).toHaveCount(0);
   await mount(page, 'few', `/all?project=${encodeURIComponent(JSON.stringify(['design']))}`);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
   const hash = new URL(page.url()).hash;
@@ -1095,7 +1092,7 @@ test('a reader gets search, filters and the scope, but no project writes or arch
   await expect(app(page).getByRole('button', { name: 'Project actions' })).toHaveCount(0);
 });
 
-test('the module menu is the fixed list: All pages and Templates, Shortcuts with its commands, then settings', async ({
+test('the module menu includes Work views, All pages, Templates, Shortcuts and settings', async ({
   page,
 }) => {
   await mount(page);
@@ -1111,7 +1108,15 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
     await menu
       .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual(['work-home', 'all', 'templates', 'colab-settings']);
+  ).toEqual([
+    'work-home',
+    'work:team',
+    'work:todos',
+    'work:pages',
+    'all',
+    'templates',
+    'colab-settings',
+  ]);
   // Templates is a fixed Colab row with All pages, above the Shortcuts heading, never in its group.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
   const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;
@@ -1146,10 +1151,22 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
     'Dashboards',
   ]);
   expect(
-    await menu
-      .locator('.tmt-ui-rail-sub a[data-id]')
-      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id!.split(':')[0])),
-  ).toEqual(['work-home', 'all', 'templates', 'shell', 'colab-settings']);
+    await menu.locator('.tmt-ui-rail-sub a[data-id]').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const id = (node as HTMLElement).dataset.id!;
+        return id.startsWith('shell:') ? 'shell' : id;
+      }),
+    ),
+  ).toEqual([
+    'work-home',
+    'work:team',
+    'work:todos',
+    'work:pages',
+    'all',
+    'templates',
+    'shell',
+    'colab-settings',
+  ]);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');

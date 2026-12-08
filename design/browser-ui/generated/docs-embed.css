@@ -6245,4 +6245,17 @@ tmt-tui-frame,
   height: var(--tmt-ui-rail-sub-icon-size);
 }
 
+.tmt-ui-shell-bar:has(> .tmt-ui-shell-notices:not(:empty)) {
+  display: flex;
+  flex-direction: column;
+}
+.tmt-ui-shell-notices {
+  display: flex;
+  flex-direction: column;
+  order: 1;
+}
+.tmt-ui-shell-notices:empty {
+  display: none;
+}
+
 }

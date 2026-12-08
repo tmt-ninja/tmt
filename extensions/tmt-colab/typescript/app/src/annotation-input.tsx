@@ -753,6 +753,9 @@ export function AnnotationInput({
         {sendFailureNotice}
       </section>
     );
+  // A conversation's composer is the shared chat composer: Chat's (#7026), and a thread's from its
+  // first send (#7415). The unsent new-thread card is a form instead: Cancel and Comment end its field.
+  const framed = chat || (presentation === 'discussion' && !(card && !echoing && !unsent));
   // A send in flight fences the composer without greying it; any other reason keeps the disabled look.
   const inFlight = busy && !echoing && retention !== 'pending',
     inert = !!unsent || (blocked && !recoveryRequired) || !!recorded || !discussion;
@@ -901,7 +904,7 @@ export function AnnotationInput({
           </div>
         }
         accessory={
-          !chat && (
+          !framed && (
             <>
               {pendingAttachments}
               {toolbar(
@@ -928,10 +931,10 @@ export function AnnotationInput({
             </>
           )
         }
-        // Chat's field is the shared chat composer (#7026): the recipient line over it, files,
-        // tools and Send under the text. It renders inside the editor, so its tools edit this draft.
+        // The shared chat composer: the recipient line over the field, files, tools and Send under
+        // the text. It renders inside the editor, so its tools edit this draft.
         frame={
-          chat
+          framed
             ? (field) => (
                 <BrowserChatComposer
                   label={text.messageLabel}
@@ -964,14 +967,16 @@ export function AnnotationInput({
             !event.ctrlKey &&
             !event.metaKey &&
             !event.shiftKey &&
-            // Chat's Escape closes Chat, which keeps the send (#5870); elsewhere it cancels.
-            (!sending.current || chat)
+            // Chat's Escape closes Chat, which keeps the send (#5870). A new thread's window is put
+            // away with its first send still running, as its Back does (#7415). Elsewhere a send in
+            // flight holds its composer.
+            (!sending.current || chat || (framed && !thread))
           )
             cancel();
         }}
       />
       <div className="annotation-helper">
-        {!chat && recipientHint}
+        {!framed && recipientHint}
         {binding &&
           !busy &&
           !recoveryRequired &&

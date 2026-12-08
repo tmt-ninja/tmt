@@ -341,14 +341,24 @@ for (const width of [1440, 390, 320])
                 .locator('.tmt-ui-list-title'),
             ).toHaveText('Untitled page');
           }
-          for (const icon of await page.locator('svg.lucide:visible').all()) {
-            const round = await icon.evaluate((node) =>
-              Boolean(node.closest('.discussion-caption-actions')),
-            );
-            await expect(icon).toHaveCSS('stroke-linecap', round ? 'round' : 'square');
-            await expect(icon).toHaveCSS('stroke-linejoin', round ? 'round' : 'miter');
-            await expect(icon).toHaveCSS('stroke-width', `${tokens.header['icon-stroke']}px`);
-          }
+          // Every visible icon in one read. The pointer rests on the row whose menu just closed,
+          // and a hovered row swaps its lead icon for its checkbox, so the visible icons can change
+          // between two reads.
+          const strokes = await page.locator('svg.lucide:visible').evaluateAll((icons) =>
+            icons.map((icon) => {
+              const style = getComputedStyle(icon);
+              return {
+                round: Boolean(icon.closest('.discussion-caption-actions')),
+                stroke: [style.strokeLinecap, style.strokeLinejoin, style.strokeWidth],
+              };
+            }),
+          );
+          for (const { round, stroke } of strokes)
+            expect(stroke).toEqual([
+              round ? 'round' : 'square',
+              round ? 'round' : 'miter',
+              `${tokens.header['icon-stroke']}px`,
+            ]);
           await page.screenshot({
             path: `${captureDirectory}/${screen}-${width}-${theme}-top.png`,
           });

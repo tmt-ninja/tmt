@@ -3,23 +3,49 @@ import { WorkRow as WorkRowPart, WorkDoneCellContent } from '@tmt/browser-ui/wor
 import '@tmt/browser-ui/work.css';
 import './page-list.css';
 import './work-home.css';
-import { BrowserAvatar } from '@tmt/browser-ui/react';
+import {
+  BrowserAvatar,
+  BrowserList,
+  BrowserListRow,
+  BrowserProgressBar,
+} from '@tmt/browser-ui/react';
+import { countText } from '@tmt/browser-ui/static';
+import { FileText, List, Pin, Plus, Search } from 'lucide-react';
 import { WorkOrderView } from './work-order-view.js';
 import { teamTree } from './team-work-model.js';
 import { TeamTreeView } from './team-work.js';
-import { Popover, PopoverContent, PopoverTrigger, UiTheme } from '@tmt/browser-ui/ui';
+import {
+  Badge,
+  Button,
+  Empty,
+  EmptyTitle,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  UiTheme,
+} from '@tmt/browser-ui/ui';
 import { getTheme, subscribeTheme } from './theme.js';
 import { getRouteApi, Link, useLocation, useRouter } from '@tanstack/react-router';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
-import { HomePinnedPages } from './home-titles.js';
+import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
+import { WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
+import { useQuickSwitcher } from './quick-switcher-context.js';
 import { AppHeader } from './app-header.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
 import { NewPageDialog } from './new-page-dialog.js';
 import { text } from './strings.js';
-import type { PageTransport } from './transport.js';
+import type { PageSummary, PageTransport } from './transport.js';
 import type { WorkFactView } from './reading-details.js';
-import { StatusDetailsBody } from './work-band-live.js';
+import { computedTone, StatusDetailsBody } from './work-band-live.js';
 import type { SectionSummary } from './bootstrap.js';
 import { sectionMark, sectionTotals, sectionWord, stuckSection } from './section-view.js';
 import {
@@ -27,6 +53,7 @@ import {
   doneChart,
   byTodoAttention,
   inProject,
+  inProgress,
   overview,
   overviewStatus,
   projectSections,
@@ -41,12 +68,9 @@ import {
 type WorkEntry = { workView?: true };
 
 const rootRoute = getRouteApi('__root__');
-const workRoute = getRouteApi('/work/');
+const workRoute = getRouteApi('/');
 const t = text.workHome;
 const PROJECT_KEY = 'tmt-colab-work-project';
-// The team tree (#7314) is what Work home opens on; the key changed so an older choice does not
-// hide it.
-const VIEW_KEY = 'tmt-colab-work-home-view-2';
 const SHOWN = 5;
 const pageCountLabels = {
   working: t.inProgressPages,
@@ -89,25 +113,6 @@ function storeProject(project: string | undefined) {
     else localStorage.setItem(PROJECT_KEY, project);
   } catch {
     // A browser without storage keeps the choice in the URL only.
-  }
-}
-
-type HomeView = 'team' | 'todos' | 'pages';
-
-function storedView(): HomeView {
-  try {
-    const stored = localStorage.getItem(VIEW_KEY);
-    return stored === 'todos' || stored === 'pages' ? stored : 'team';
-  } catch {
-    return 'team';
-  }
-}
-
-function storeView(view: HomeView) {
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // The active view still works when browser storage is unavailable.
   }
 }
 
@@ -325,6 +330,189 @@ function TodoRow({ item, now }: { item: WorkItem; now: number }) {
   );
 }
 
+function WorkLandingSection({
+  title,
+  count,
+  extra,
+  children,
+}: {
+  title: string;
+  count: number;
+  extra?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  if (!count) return null;
+  return (
+    <section aria-labelledby={id}>
+      <div className="work-landing-heading">
+        <h2 id={id}>
+          {title}
+          <Badge variant="secondary" aria-hidden="true">
+            {countText(count)}
+          </Badge>
+        </h2>
+        {extra}
+      </div>
+      <BrowserList className="work-landing-rows" label={title}>
+        {children}
+      </BrowserList>
+    </section>
+  );
+}
+
+function WorkLandingActions({
+  pageCount,
+  newPageAction,
+}: {
+  pageCount: number;
+  newPageAction?: ReactNode;
+}) {
+  const switcher = useQuickSwitcher();
+  return (
+    <div className="work-landing-actions">
+      <Button
+        type="button"
+        variant="outline"
+        className="work-landing-search"
+        aria-label={text.quickSwitcher.title}
+        aria-haspopup="dialog"
+        aria-expanded={switcher?.open ?? false}
+        onClick={(event) => {
+          if (!event.nativeEvent.isTrusted || !switcher) return;
+          switcher.control.current = event.currentTarget;
+          switcher.activate();
+        }}
+      >
+        <Search aria-hidden="true" />
+        <span>{text.quickSwitcher.title}</span>
+      </Button>
+      <Button variant="outline" asChild>
+        <Link to={WORK_LIST_PATH}>
+          <List aria-hidden="true" />
+          {text.pageList.allPages}{' '}
+          <span className="work-landing-count">{countText(pageCount)}</span>
+        </Link>
+      </Button>
+      {newPageAction}
+    </div>
+  );
+}
+
+function WorkLanding({
+  pages,
+  items,
+  now,
+  hints,
+  management,
+}: {
+  pages: readonly PageSummary[];
+  items: readonly WorkItem[];
+  now: number;
+  hints?: HomeTitleHints;
+  management?: PageTransport['management'];
+}) {
+  const pinned = management ? pages.filter((page) => page.pinned && !page.archived) : [];
+  const recent = pages
+    .filter((page) => !page.archived && page.pageType !== 'shell')
+    .sort((a, b) => (b.lastUpdateAtMs ?? 0) - (a.lastUpdateAtMs ?? 0))
+    .slice(0, 5);
+  const progress = inProgress(items);
+
+  return (
+    <div className="work-landing">
+      <div className="work-landing-column">
+        {/* The Needs you section precedes progress once its rows are defined. */}
+        <WorkLandingSection title={t.progressHeading} count={progress.length}>
+          {progress.map((item) => {
+            const sections = item.sections;
+            const section =
+              sections &&
+              (stuckSection(sections) ?? sections.find(({ state }) => state !== 'done'));
+            const totals = sections && sectionTotals(sections);
+            const status = overviewStatus(item.status);
+            const tone = computedTone(item.status);
+            return (
+              <li
+                key={item.key}
+                className="tmt-ui-list-row work-landing-progress-row"
+                data-tracker={totals ? '' : undefined}
+              >
+                <Link
+                  className="work-landing-title"
+                  to="/pages/$pageId"
+                  params={{ pageId: item.pageId }}
+                  title={item.title}
+                >
+                  {item.title}
+                </Link>
+                {totals ? (
+                  <>
+                    <BrowserProgressBar
+                      share={totals.done / totals.total}
+                      label={text.sections.summaryLabel(totals.done, totals.total)}
+                      tone={item.status === 'blocked' ? 'blocked' : undefined}
+                    />
+                    <span className="work-landing-count" aria-hidden="true">
+                      {text.sections.count(totals.done, totals.total)}
+                    </span>
+                    <span className="work-landing-section" title={section?.title}>
+                      {section?.title}
+                    </span>
+                  </>
+                ) : (
+                  <span className="work-landing-time">{age(item.lastMs, now)}</span>
+                )}
+                <span
+                  className="tmt-ui-chip work-landing-state"
+                  data-tone={tone === 'muted' ? undefined : tone}
+                >
+                  <span className="tmt-ui-chip-label">{status && t.status[status]}</span>
+                </span>
+              </li>
+            );
+          })}
+        </WorkLandingSection>
+      </div>
+      <div className="work-landing-column">
+        <WorkLandingSection title={t.pinnedHeading} count={pinned.length}>
+          {pinned.map((page) => (
+            <BrowserListRow
+              key={page.id}
+              leading={<Pin className="work-landing-pin" aria-hidden="true" />}
+              title={<HomeTitleLink page={page} hints={hints} />}
+              state={null}
+            />
+          ))}
+        </WorkLandingSection>
+        <WorkLandingSection
+          title={t.updatedHeading}
+          count={recent.length}
+          extra={
+            <Link className="work-landing-all" to={WORK_LIST_PATH}>
+              {text.pageList.allPages}
+            </Link>
+          }
+        >
+          {recent.map((page) => (
+            <BrowserListRow
+              key={page.id}
+              leading={
+                <span className="work-landing-file" aria-hidden="true">
+                  {page.summary?.icon || <FileText />}
+                </span>
+              }
+              title={<HomeTitleLink page={page} hints={hints} />}
+              metadata={age(page.lastUpdateAtMs ?? undefined, now)}
+              state={null}
+            />
+          ))}
+        </WorkLandingSection>
+      </div>
+    </div>
+  );
+}
+
 /** The page and to-do views share project scope. Project order has its own URL entry. */
 export function WorkHome() {
   const space = workRoute.useLoaderData();
@@ -335,6 +523,7 @@ export function WorkHome() {
   // The view is the URL (#6612): each change is a history entry, so Back and Forward restore it.
   const search = workRoute.useSearch();
   const navigate = workRoute.useNavigate();
+  const view = search.view ?? (search.order ? 'pages' : undefined);
   const entry = useLocation({ select: (location) => (location.state as WorkEntry).workView });
   const go = (patch: Partial<WorkSearch>, replace = false) => {
     const same = (Object.keys(patch) as (keyof WorkSearch)[]).every(
@@ -350,21 +539,28 @@ export function WorkHome() {
   };
   // The remembered project applies only to an entry whose URL names none and that no choice here
   // made: an entry reached by Back after choosing All stays All.
-  const remembered = !entry && search.project === undefined ? storedProject() : undefined;
+  const hasProjectFilter = view === 'pages' || view === 'todos';
+  const remembered =
+    hasProjectFilter && !entry && search.project === undefined ? storedProject() : undefined;
   useEffect(() => {
-    if (!entry) go({ project: search.project ?? remembered }, true);
-    // Initialize the entry on mount. Leaving Work home also changes the location state.
+    // The Work component stays mounted while a clicked page is loading. The destination
+    // has its own history state; it must not trigger a Work search replacement.
+    const target = router.latestLocation;
+    const targetView = target.search.view ?? (target.search.order ? 'pages' : undefined);
+    if (!entry && hasProjectFilter && target.pathname === WORK_HOME_PATH && targetView === view)
+      go({ project: search.project ?? remembered }, true);
+    // Initialize each explicit project view, including navigation from the landing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [entry, hasProjectFilter, remembered, search.project]);
   const project = search.project ?? remembered;
   const period: Period = search.period ?? 'week';
   const only = search.status;
   const expanded = new Set(search.more);
   const [newPage, setNewPage] = useState(false);
-  const [view, setView] = useState(storedView);
+  const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   useSpaceTitle(t.title, 'Colab');
   const all = useMemo(() => workItems(pages), [pages]);
-  const tree = useMemo(() => teamTree(pages), [pages]);
+  const tree = useMemo(() => (view === 'team' ? teamTree(pages) : undefined), [pages, view]);
   const opened = new Set(search.open);
   const toggleOpen = (pageId: string) => {
     const next = new Set(opened);
@@ -385,7 +581,7 @@ export function WorkHome() {
   }, [space.projects, all]);
   // A remembered project that no page names any more falls back to every project.
   const scope = project !== undefined && projectNames.includes(project) ? project : undefined;
-  const items = all.filter((item) => inProject(item, scope));
+  const items = view === 'pages' ? all.filter((item) => inProject(item, scope)) : [];
   const todoItems = useMemo(
     () => (view === 'todos' ? workItems(pages, 'todos') : []),
     [pages, view],
@@ -443,6 +639,17 @@ export function WorkHome() {
           ? dayLabel(chart.cells[index].from)
           : dateLabel(chart.cells[index].from);
   const busiest = Math.max(1, ...chart.cells.map((entry) => entry.count));
+  const newPageAction = transport.management && (
+    <Button
+      type="button"
+      onClick={(event) => {
+        if (event.nativeEvent.isTrusted) setNewPage(true);
+      }}
+    >
+      <Plus aria-hidden="true" />
+      {t.newPage}
+    </Button>
+  );
 
   return (
     <section className="work-home tmt-ui-page" data-work-home>
@@ -450,8 +657,16 @@ export function WorkHome() {
       <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
         <div className="work-home-head" data-shell-head-row>
           <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
+          {!view && (
+            <UiTheme theme={theme}>
+              <WorkLandingActions
+                pageCount={pages.filter((page) => !page.archived).length}
+                newPageAction={pages.length ? newPageAction : undefined}
+              />
+            </UiTheme>
+          )}
           {/* The team tree spans every project (#7314): its view has no project filter. */}
-          {view !== 'team' && (
+          {hasProjectFilter && (
             <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
               {[
                 undefined,
@@ -490,7 +705,24 @@ export function WorkHome() {
           )}
         </div>
 
-        {editingOrder ? (
+        {!view ? (
+          <UiTheme theme={theme}>
+            {pages.length ? (
+              <WorkLanding
+                pages={pages}
+                items={all}
+                now={now}
+                hints={titleHints}
+                management={transport.management}
+              />
+            ) : (
+              <Empty className="work-landing-empty">
+                <EmptyTitle>{t.emptySpace}</EmptyTitle>
+                {newPageAction}
+              </Empty>
+            )}
+          </UiTheme>
+        ) : editingOrder ? (
           <WorkOrderView
             key={editingOrder}
             project={editingOrder}
@@ -532,35 +764,14 @@ export function WorkHome() {
                 </li>
               </ul>
             )}
-            <div className="work-home-view-bar">
-              <div className="work-home-view" role="group" aria-label={t.view}>
-                {(['team', 'todos', 'pages'] as const).map((choice) => (
-                  <button
-                    key={choice}
-                    type="button"
-                    aria-pressed={view === choice}
-                    onClick={() => {
-                      setView(choice);
-                      storeView(choice);
-                    }}
-                  >
-                    {choice === 'team'
-                      ? text.teamWork.view
-                      : choice === 'pages'
-                        ? t.pagesOnly
-                        : t.todosOnly}
-                  </button>
-                ))}
-              </div>
-              {view !== 'team' && (
-                <span>
-                  {view === 'pages'
-                    ? t.byAttention
-                    : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
-                </span>
-              )}
-            </div>
-            {view === 'team' ? (
+            {view !== 'team' && (
+              <p className="work-home-view-bar">
+                {view === 'pages'
+                  ? t.byAttention
+                  : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
+              </p>
+            )}
+            {tree ? (
               <TeamTreeView
                 tree={tree}
                 open={opened}

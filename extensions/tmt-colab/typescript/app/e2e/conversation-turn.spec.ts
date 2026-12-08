@@ -386,41 +386,48 @@ async function flat(message: Locator) {
   expect(bounds.left).toBeGreaterThanOrEqual(0);
   expect(bounds.right).toBeLessThanOrEqual(1);
 }
+/** How the shared chat composer is drawn: Send's box, the field's frame, the recipient line's type
+ * and the text's. One composer serves Chat and a thread (#7415), so both read the same. */
+const composerLook = (window: Locator) =>
+  window.locator('.conversation-composer .tmt-chat-composer').evaluate((node) => {
+    const send = node.querySelector('.tmt-chat-composer-send')!.getBoundingClientRect();
+    const field = getComputedStyle(node.querySelector('.tmt-chat-composer-field')!);
+    const hint = getComputedStyle(node.querySelector('.tmt-chat-composer-hint')!);
+    const text = getComputedStyle(node.querySelector('.rich-input-field')!);
+    return {
+      send: [send.width, send.height],
+      field: [field.padding, field.borderTopWidth, field.borderRadius, field.backgroundColor],
+      hint: [hint.fontSize, hint.lineHeight, hint.marginBottom],
+      text: [text.fontSize, text.lineHeight, text.padding, text.borderRadius, text.minHeight],
+    };
+  });
 async function shell(window: Locator) {
-  // Chat and the Discussion view sit in the side panel (#7026): its tab row is their header and holds
-  // the one Close. A selection's window at the top of Comments draws its own bar once it is a thread;
-  // unsent, it is m3's card with no title row (#7089).
-  const own =
-    (await window.getAttribute('data-layout')) === 'panel' &&
-    (await window.getAttribute('data-testid')) === 'comment-thread';
+  // Chat and a thread's window sit in the side panel (#7026): its tab row is their header and holds
+  // the one Close. No conversation draws a title row of its own.
   const side = window.page().locator('.tmt-side-panel:not([hidden])');
   await expect(side).toHaveCount(1);
-  await expect(window.locator(':scope > .conversation-window-bar')).toHaveCount(own ? 1 : 0);
   await expect(window.locator(':scope > .conversation-composer')).toHaveCount(1);
   await expect(window.locator('.conversation-composer .annotation-compose')).toHaveCount(1);
-  // Chat's field is the shared chat composer: the recipient line over one bordered field.
-  const chat = await window.evaluate((node) => node.classList.contains('chat-panel'));
+  // Chat's field and a thread's are the shared chat composer: the recipient line over one bordered
+  // field. The unsent new-thread card is a form with its own actions.
+  const card = await window.evaluate(
+    (node) => node.matches('[data-card]') || !!node.querySelector('[data-card]'),
+  );
   await expect(window.locator('.conversation-composer .tmt-chat-composer')).toHaveCount(
-    chat ? 1 : 0,
+    card ? 0 : 1,
   );
   for (const button of await window.locator('.conversation-composer button').all())
     await expect(button).toBeInViewport();
-  const bounds = await window.evaluate((node, own) => {
+  const bounds = await window.evaluate((node) => {
     const panel = node.closest('.tmt-side-panel')!;
-    const header = (
-      own
-        ? node.querySelector('.conversation-window-bar')!
-        : panel.querySelector('[role="tablist"]')!
-    ).getBoundingClientRect();
-    const actions = (
-      own
-        ? node.querySelector('.thread-bar-actions')!
-        : panel.querySelector('button[aria-label="Close (Esc)"]')!
-    ).getBoundingClientRect();
+    const header = panel.querySelector('[role="tablist"]')!.getBoundingClientRect();
+    const actions = panel
+      .querySelector('button[aria-label="Close (Esc)"]')!
+      .getBoundingClientRect();
     const history = node.querySelector('.conversation-messages')!.getBoundingClientRect();
     const composer = node.querySelector('.conversation-composer')!.getBoundingClientRect();
     return { header, actions, history, composer };
-  }, own);
+  });
   expect(bounds.actions.top).toBeGreaterThanOrEqual(bounds.header.top);
   expect(bounds.actions.bottom).toBeLessThanOrEqual(bounds.header.bottom);
   expect(bounds.history.bottom).toBeLessThanOrEqual(bounds.composer.top + 1);
@@ -442,6 +449,7 @@ for (const width of [1440, 390]) {
       // one row.
       await mount(page, 'chat');
       await shell(page.getByTestId('chat-panel'));
+      const chatComposer = await composerLook(page.getByTestId('chat-panel'));
       const side = page.locator('.tmt-side-panel:not([hidden])');
       await expect(side.locator('.tmt-side-panel-caption:visible')).toHaveCount(0);
       await expect(side.getByRole('tab', { name: /^Chat/ })).toHaveAttribute(
@@ -493,6 +501,8 @@ for (const width of [1440, 390]) {
       await mount(page, surface);
       const window = page.getByTestId('comment-thread');
       await shell(window);
+      // A thread's composer is Chat's, drawn the same.
+      expect(await composerLook(window)).toEqual(chatComposer);
       const user = window.locator('.conversation-turn[data-turn-role="user"]');
       const agent = window.locator('.conversation-turn[data-turn-role="agent"]');
       await expect(user).toHaveCount(1);
@@ -887,9 +897,6 @@ async function windowGeometry(window: Locator) {
       cardInset: holder ? parseFloat(getComputedStyle(holder).paddingLeft) : 0,
       cardRule: parseFloat(getComputedStyle(node).borderLeftWidth),
       window: node.getBoundingClientRect().toJSON(),
-      // An unsent window is m3's card, with no title row (#7089).
-      header:
-        node.querySelector('.conversation-window-bar')?.getBoundingClientRect().toJSON() ?? null,
       quote: quote.getBoundingClientRect().toJSON(),
       discussion:
         panel && area && status
@@ -906,49 +913,14 @@ async function windowGeometry(window: Locator) {
           : null,
       composer: rect('.conversation-composer'),
       field: rect('[role="combobox"]'),
-      send: rect('.message-toolbar-end [data-variant="primary"]'),
+      // The card's Comment, or the shared chat composer's Send once the window is a thread.
+      send: rect('.message-toolbar-end [data-variant="primary"], .tmt-chat-composer-send'),
       history: rect('.conversation-messages'),
       scrollHeight: history.scrollHeight,
       clientHeight: history.clientHeight,
       quoteSpacing: parseFloat(getComputedStyle(quote).marginBottom),
       pageScroll: scrollY,
     };
-  });
-}
-
-async function windowStyles(window: Locator) {
-  return window.evaluate((node) => {
-    const properties = [
-      'display',
-      'align-items',
-      'gap',
-      'padding',
-      'margin',
-      'border',
-      'border-radius',
-      'background-color',
-      'box-shadow',
-      'color',
-      'font',
-      'min-height',
-      'overflow',
-    ];
-    return Object.fromEntries(
-      [
-        '.conversation-window-bar',
-        '.conversation-composer',
-        '.annotation-helper',
-        '[role="combobox"]',
-        '.message-toolbar-end [data-variant="primary"]',
-      ].map((selector) => {
-        const element = node.querySelector(selector);
-        const style = element && getComputedStyle(element);
-        return [
-          selector,
-          style && Object.fromEntries(properties.map((key) => [key, style.getPropertyValue(key)])),
-        ];
-      }),
-    );
   });
 }
 
@@ -977,7 +949,6 @@ for (const width of [1440, 390])
       await annotate(page);
       const annotation = page.getByTestId('annotation-window');
       const short = await record(annotation, 'short-quote');
-      const annotationStyles = await windowStyles(annotation);
       const input = page
         .getByRole('dialog', { name: 'Annotate selection' })
         .getByRole('combobox', { name: 'Message', exact: true });
@@ -1050,9 +1021,7 @@ for (const width of [1440, 390])
       });
       const scrolled = await windowGeometry(annotation);
 
-      // The unsent card and the canonical discussion each have their own inset and no inner bar.
-      expect(annotationStyles['.conversation-window-bar']).toBeNull();
-      expect(firstSend.header).toBeNull();
+      // The unsent card and the canonical discussion each have their own inset.
       // The quote is a compact footer hint; it never duplicates the long source in history.
       expect(short.history.height).toBe(0);
       // Unsent, the window fits its content at the top of Comments; from its first send it takes the
@@ -1073,7 +1042,6 @@ for (const width of [1440, 390])
         expect(bounds.top).toBeGreaterThanOrEqual(long.window.top);
         expect(bounds.bottom).toBeLessThanOrEqual(long.window.bottom);
       }
-      expect(scrolled.header).toEqual(long.header);
       expect(scrolled.field).toEqual(long.field);
       expect(scrolled.send).toEqual(long.send);
       expect(scrolled.pageScroll).toBe(long.pageScroll);

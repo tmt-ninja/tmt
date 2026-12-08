@@ -29,7 +29,8 @@ export function WorkOrderNotify({
   const [talkDenied, setTalkDenied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const url = new URL('/colab/work', window.location.origin);
+  const url = new URL('/colab/', window.location.origin);
+  url.searchParams.set('view', 'pages');
   url.searchParams.set('project', project);
   url.searchParams.set('order', 'true');
   const t = text.workHome.order;

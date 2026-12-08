@@ -20,6 +20,192 @@
   align-items: flex-end;
   justify-content: space-between;
 }
+.work-landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.work-landing-actions .work-landing-search {
+  justify-content: flex-start;
+  min-inline-size: min(240px, 25vw);
+}
+.work-landing-empty[data-slot='empty'] {
+  margin-block-start: var(--tmt-ui-space-l);
+  border: 0;
+  color: var(--tmt-ui-color-secondary);
+}
+.work-landing-empty [data-slot='empty-title'] {
+  font-size: 14px;
+  font-weight: 500;
+}
+.work-landing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  align-items: start;
+  gap: var(--tmt-ui-space-xl);
+  margin-block-start: var(--tmt-ui-space-l);
+}
+.work-landing:has(> .work-landing-column:empty) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-landing-column {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--tmt-ui-space-m);
+}
+.work-landing-column:empty {
+  display: none;
+}
+.work-landing-heading,
+.work-landing-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.work-landing-heading {
+  justify-content: space-between;
+  margin-block-end: var(--tmt-ui-space-xs);
+}
+.work-landing-heading h2 {
+  margin: 0;
+}
+.work-landing-rows.tmt-ui-list {
+  margin: 0;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+}
+.work-landing-rows > li:last-child {
+  border-block-end: 0;
+}
+.work-landing-rows .tmt-ui-list-meta {
+  grid-template-columns: auto;
+  white-space: nowrap;
+}
+.work-landing-rows .tmt-ui-list-state:empty {
+  display: none;
+}
+.work-landing-rows > .tmt-ui-list-row[data-leading] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.work-landing-file,
+.work-landing-pin {
+  color: var(--tmt-ui-color-secondary);
+}
+.work-landing-file {
+  display: grid;
+  place-items: center;
+  inline-size: var(--tmt-ui-control-size);
+  block-size: var(--tmt-ui-control-size);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-hover);
+}
+.work-landing-file svg,
+.work-landing-pin {
+  inline-size: var(--tmt-ui-header-icon-size);
+  block-size: var(--tmt-ui-header-icon-size);
+}
+.work-landing-rows:has(> .work-landing-progress-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) 112px max-content minmax(0, 2fr) max-content;
+  column-gap: var(--tmt-ui-space-s);
+}
+.work-landing-rows > .work-landing-progress-row {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.work-landing-progress-row:not(:where([data-tracker])) > .work-landing-title {
+  grid-column: 1 / 4;
+}
+.work-landing-progress-row > .work-landing-time {
+  grid-column: 4;
+  justify-self: end;
+}
+.work-landing-progress-row > .work-landing-state {
+  grid-column: 5;
+}
+.work-landing-progress-row > .tmt-ui-progress-bar {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.work-landing-title,
+.work-landing-section {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-landing-title {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+}
+.work-landing-title:focus-visible {
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.work-landing-section,
+.work-landing-time,
+.work-landing-count {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.work-landing-count {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.work-landing-state {
+  justify-self: end;
+  border-radius: var(--tmt-ui-radius-pill);
+  font-size: var(--tmt-ui-caption-size);
+}
+.work-landing-all {
+  color: var(--tmt-ui-color-link);
+}
+@media (max-width: 760px) {
+  .work-landing {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--tmt-ui-space-m);
+  }
+  .work-landing-actions .work-landing-search {
+    min-inline-size: 0;
+  }
+  .work-landing-search > span {
+    display: none;
+  }
+  .work-landing-rows:has(> .work-landing-progress-row) {
+    display: block;
+  }
+  .work-landing-rows > .work-landing-progress-row {
+    grid-template:
+      'title state'
+      'detail detail' / minmax(0, 1fr) max-content;
+    row-gap: var(--tmt-ui-space-xs);
+  }
+  .work-landing-rows > .work-landing-progress-row[data-tracker] {
+    grid-template:
+      'title state'
+      'bar bar'
+      'detail detail' / minmax(0, 1fr) max-content;
+  }
+  .work-landing-progress-row > .work-landing-title {
+    grid-area: title;
+  }
+  .work-landing-progress-row > .work-landing-state {
+    grid-area: state;
+  }
+  .work-landing-progress-row[data-tracker] .tmt-ui-progress-bar {
+    grid-area: bar;
+  }
+  .work-landing-progress-row > .work-landing-section,
+  .work-landing-progress-row > .work-landing-time {
+    grid-area: detail;
+    justify-self: start;
+  }
+  .work-landing-progress-row[data-tracker] .work-landing-count {
+    display: none;
+  }
+}
 .work-home-body .tmt-page-list-pins {
   margin-block-start: var(--tmt-ui-space-m);
 }
@@ -112,32 +298,6 @@
   margin-block: var(--tmt-ui-space-l) var(--tmt-ui-space-m);
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
-}
-.work-home-view {
-  display: inline-flex;
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-field);
-}
-.work-home-view button {
-  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.work-home-view button[aria-pressed='true'] {
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-sheet);
-}
-/* The page's accent hover would paint the chosen segment's label in its own fill (#7297). */
-.work-home-view button:not([aria-pressed='true']):hover {
-  color: var(--tmt-ui-color-text);
-}
-.work-home-view button:focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: calc(var(--tmt-ui-focus-width) * -1);
 }
 .work-home-completion {
   margin-block-start: var(--tmt-ui-space-l);

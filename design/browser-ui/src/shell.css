@@ -1102,4 +1102,18 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   width: var(--tmt-ui-rail-sub-icon-size);
   height: var(--tmt-ui-rail-sub-icon-size);
 }
+/* A module's notices row (topbar.ts) is the bar's last line: in flow under the header, as wide
+   as the bar, sticky with it. The bar's own growth moves the page down. Empty, it has no box. */
+.tmt-ui-shell-bar:has(> .tmt-ui-shell-notices:not(:empty)) {
+  display: flex;
+  flex-direction: column;
+}
+.tmt-ui-shell-notices {
+  display: flex;
+  flex-direction: column;
+  order: 1;
+}
+.tmt-ui-shell-notices:empty {
+  display: none;
+}
 /* END app shell */
