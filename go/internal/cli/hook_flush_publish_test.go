@@ -114,7 +114,7 @@ func TestHookPublicationKeepsAcceptedEventAfterSpawnFailure(t *testing.T) {
 		t.Fatalf("startup log permissions = %v, %v", info, err)
 	}
 	log, err := os.ReadFile(names[0])
-	const diagnostic = "hook_flush_start=unconfirmed stage=spawn queue_publication=accepted\n"
+	const diagnostic = "hook_flush_start=unconfirmed stage=spawn queue_publication=accepted error_kind=NotFound\n"
 	if err != nil || string(log) != diagnostic {
 		t.Fatalf("startup diagnostic = %q, %v", log, err)
 	}

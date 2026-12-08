@@ -16,6 +16,13 @@ export type DocumentImage = { reference: string } & ImageDisplay;
 export interface DocumentImageInput {
   binding?: AttachmentBinding;
   descriptors: readonly attachment.AttachmentDescriptor[];
+  /** False while the page cannot read its attachments yet: its binding is still verifying, or has
+   * lost its connection. Nothing is read meanwhile, and a read then is no answer (#6976, #7402). */
+  ready?: boolean;
+}
+/** The binding a page may read its images through now: none until its attachments are ready. */
+export function readableBinding(input: DocumentImageInput | undefined) {
+  return input?.ready === false ? undefined : input?.binding;
 }
 
 /** One render's serial, bounded disclosure. Frame claims select only this page's
@@ -27,6 +34,8 @@ export class DocumentImages {
   private bytes = 0;
   private closed = false;
   private tail = Promise.resolve();
+  /** What the frame asked for before the page could read its attachments (#7402). */
+  private waiting: { references: readonly string[]; publish(image: DocumentImage): void }[] = [];
   constructor(
     private input: DocumentImageInput,
     private standing: () => boolean,
@@ -36,11 +45,37 @@ export class DocumentImages {
   close(): void {
     this.closed = true;
     this.cache.clear();
+    this.waiting = [];
+  }
+  /** Only whether the page can read its attachments changed: the request stands. What was asked
+   * while it could not is answered once it can, in the placeholders the frame already drew. False
+   * for any other input (another binding, scope or list, or no change), which needs a new request. */
+  follow(next: DocumentImageInput): boolean {
+    const waited = this.input.ready === false;
+    if (
+      this.closed ||
+      (next.ready === false) === waited ||
+      next.binding !== this.input.binding ||
+      next.descriptors !== this.input.descriptors ||
+      (next.binding?.scope?.() ?? '') !== this.scope
+    )
+      return false;
+    this.input = next;
+    if (waited)
+      for (const { references, publish } of this.waiting.splice(0))
+        void this.resolve(references, publish);
+    return true;
   }
   private current(): boolean {
     return !this.closed && this.standing() && (this.input.binding?.scope?.() ?? '') === this.scope;
   }
   resolve(references: readonly string[], publish: (image: DocumentImage) => void): Promise<void> {
+    // A read before the page's attachments are ready would fail, and that failure is not an
+    // answer: the image stays as the frame drew it until `follow` (#7402).
+    if (this.input.ready === false) {
+      if (!this.closed) this.waiting.push({ references, publish });
+      return this.tail;
+    }
     this.tail = this.tail.then(async () => {
       for (const reference of references) {
         if (!this.current()) return;

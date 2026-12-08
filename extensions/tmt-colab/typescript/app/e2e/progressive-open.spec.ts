@@ -148,3 +148,24 @@ test('a lone question placed while the discussion was pending shows its line onc
   await card.getByLabel('Keep it', { exact: true }).check();
   await expect(card.getByLabel('Keep it', { exact: true })).toBeChecked();
 });
+
+// #7402: a reopened page shows its document before its new binding is verified, and until then it
+// cannot read a file. An image asked for in that time is not refused for good: it waits.
+test('a page image asked for before a reopened page is verified shows once it is', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await run(page, 'mount', { attachments: true, pageImage: true });
+  const image = frame(page).locator('#full');
+  await expect(image).toHaveAttribute('src', /^data:image\/png;base64,/);
+  const loads = await run(page, 'pageLoadCount');
+  await run(page, 'reopenUnverified');
+  await expect.poll(() => run(page, 'pageLoadCount')).toBe(loads + 1);
+  // The new binding's document is up and its discussion is not: the image is a placeholder.
+  await expect(commentsAction(page)).toHaveAccessibleName('Comments');
+  await expect(frame(page).locator('[data-colab-image]')).toHaveCount(1);
+  await expect(image).toHaveCount(0);
+  await run(page, 'verifyDiscussion');
+  await expect(image).toHaveAttribute('src', /^data:image\/png;base64,/);
+  await expect(frame(page).locator('[data-colab-image]')).toHaveCount(0);
+});

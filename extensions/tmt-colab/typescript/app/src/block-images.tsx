@@ -13,7 +13,12 @@ import {
 import { BlockImageSession } from './block-image-session.js';
 import type { BlockRecord } from './block-model.js';
 import type { BlockUpload } from './use-block-editing.js';
-import { type DocumentImage, type DocumentImageInput, IMAGE_REFERENCE } from './document-images.js';
+import {
+  type DocumentImage,
+  type DocumentImageInput,
+  IMAGE_REFERENCE,
+  readableBinding,
+} from './document-images.js';
 
 /** The image block's layouts and sizes, as the validator takes them. */
 const LAYOUTS = ['carousel', 'grid', 'single'] as const;
@@ -114,14 +119,12 @@ export function attachmentOf(
   return descriptorOf(reference, descriptors)?.attachmentId;
 }
 
-export interface BlockImageSource extends DocumentImageInput {
-  ready?: boolean;
-}
+export type BlockImageSource = DocumentImageInput;
 
 export const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
 
 export function useBlockImageSession(source: BlockImageSource | undefined) {
-  const binding = source?.ready === false ? undefined : source?.binding;
+  const binding = readableBinding(source);
   const scope = binding?.scope?.();
   const [session, setSession] = useState<BlockImageSession>();
   useLayoutEffect(() => {
