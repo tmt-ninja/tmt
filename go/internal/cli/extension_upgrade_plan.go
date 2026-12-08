@@ -15,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 var extensionUpgradePlanOption = optionSpec{name: "plan"}
@@ -490,8 +489,10 @@ func extensionUpgradeApplyError(product string, err error, restartHint string) *
 // extensionUpdateInterrupted is native's upgrade checkpoint
 // (list_upgrade.rs :148, extension_install_command.rs interruptible) as its
 // failure() publishes it (:211-219): the sentence with the Inspect suffix.
-func extensionUpdateInterrupted() string {
-	return "Extension update interrupted before activation. Inspect with: " + flavor.Binary + " extension ls"
+// The command name is the caller's family: the worker documents name "tmt"
+// throughout, the entry names flavor.Binary.
+func extensionUpdateInterrupted(binary string) string {
+	return "Extension update interrupted before activation. Inspect with: " + binary + " extension ls"
 }
 
 func describeExtensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
@@ -505,7 +506,7 @@ func describeExtensionUpgradeApplyError(product string, err error) *extensionUpg
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
-		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: extensionUpdateInterrupted()}
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: extensionUpdateInterrupted("tmt")}
 	case errors.Is(err, install.ErrExtensionUpgradePlanChanged):
 		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_PLAN_INVALID", Message: fmt.Sprintf(
 			"The %s installation changed after the upgrade preview. No new release was activated; run tmt upgrade again.", product)}

@@ -97,7 +97,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			err = install.EnsureSkillPublicationRoots(skillRoot.Dir, userHome)
 		}
 		if err != nil {
-			return fail("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+			return fail("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		}
 	}
 	question := "Install the verified " + name + " extension"
@@ -248,7 +248,7 @@ func (app application) refreshExtensionSkills(prefix, product string, installed 
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		result := newExtensionSkillPublication(installed.Skills)
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		return result
 	}
 	return settleExtensionSkills(prefix, product, root, userHome, installed, true)
@@ -258,9 +258,15 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 	installed install.LocalExtensionInstallation, refreshOwned bool) *extensionSkillPublication {
 	result, err := publishExtensionSkills(prefix, product, root, userHome, installed, refreshOwned)
 	if err != nil {
-		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error()+extensionInspectSuffix(), 1)
 	}
 	return result
+}
+
+// extensionInspectSuffix is what native's failure() appends to a cause it
+// publishes (extension_install_command.rs :211-219).
+func extensionInspectSuffix() string {
+	return " Inspect with: " + flavor.Binary + " extension ls"
 }
 
 // publishExtensionSkills distinguishes losing the selected receipt from a
@@ -270,7 +276,7 @@ func publishExtensionSkills(prefix, product string, root home.Root, userHome str
 	result := newExtensionSkillPublication(installed.Skills)
 	owners, err := skills.ReadOwners(root.Dir)
 	if err != nil {
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		return result, nil
 	}
 	if refreshOwned {
@@ -310,7 +316,7 @@ func publishExtensionSkills(prefix, product string, root home.Root, userHome str
 				removal, err := install.RemoveOwnedSkills(root, product, &dropped)
 				result.removed = removal.Removed
 				if err != nil {
-					result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+					result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 				}
 			}
 		})
@@ -594,7 +600,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return 0
 	}
 	if err := ctx.Err(); err != nil {
-		return fail("EXTENSION_UPGRADE_FAILED", extensionUpdateInterrupted(), 130)
+		return fail("EXTENSION_UPGRADE_FAILED", extensionUpdateInterrupted(flavor.Binary), 130)
 	}
 	channel := release.NativeChannel(strings.ToLower(inv.options["channel"]))
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
@@ -617,7 +623,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 			return publish(stdout, stderr, failure, inv.json)
 		}
 		if errors.Is(err, context.Canceled) {
-			return fail(code, extensionUpdateInterrupted(), 130)
+			return fail(code, extensionUpdateInterrupted(flavor.Binary), 130)
 		}
 		if failure := extensionRepairRequired(err); failure != nil {
 			return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)

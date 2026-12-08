@@ -7426,6 +7426,34 @@ both runtimes after receiving sync was added.
     interrupt needs a signal mid-command); native's half is its lines.
     Open line: `upgrade_all/protocol.rs` plan validation against
     `decodeExtensionUpgradePlan` is not compared.
+  - Skill failures carry native's Inspect suffix. Native builds them with
+    `failure()`, which appends " Inspect with: tmt extension ls" to the
+    cause; Go published the adapter's text alone. Six places through
+    `extensionInspectSuffix`: the owner registry cannot be read
+    (`skills.rs` :172), dropped skills cannot be removed (:197), the
+    activated release's skills cannot be read (:154), the split-roots
+    refusal before `--skills` activates (:104), the provider environment
+    cannot be captured (:72), and guided setup's `owned_skills_current`
+    (`setup.rs` :139). Unit
+    `TestUnreadableOwnerRegistryWarningCarriesTheInspectSuffix` holds the
+    first; open proof for the other five (each needs a release or a
+    provider directory that fails mid-settlement); native's half is its
+    lines. Open lines, by lines only, no claim: a release lost between the
+    guided plan and the settlement is "<cause> Inspect with: ..." on native
+    (`skills.rs` :131) and the "could not be verified ... repair with"
+    sentence on Go; an OS error other than not-found while looking at the
+    command link or the activation is std's text on native and Go's own
+    text (or "unmanaged") on Go.
+  - Command names inside sentences, two families. The entry names
+    `flavor.Binary`; the upgrade workers' documents name the literal "tmt"
+    throughout, so `extensionUpdateInterrupted` takes the caller's name.
+    Open line for the trial review: an isolated build's worker rows
+    therefore say "tmt", not "tmt-go": 23 places in
+    `extension_upgrade_plan.go` and `extension_upgrade_complete.go` (every
+    hint inside a plan document, the Inspect suffixes, the repair command),
+    pinned in both flavors by `extension_upgrade_plan_test.go` :149,
+    `extension_install_entry_test.go` :2081 and
+    `setup_guided_extensions_test.go` :163.
   - OPEN, tampered or hand-edited records only, not claimed: a record with
     a repeated member name is read by native (the last wins) and refused by
     Go; native sorts and deduplicates what it reads, Go only under the
