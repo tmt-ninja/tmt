@@ -3198,8 +3198,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native's focus route asks the caller's pane only for a swap
     (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
     external identity focus goes straight to session.focus (:190-199).
-    Still open, native not read to the end: the selection's other
-    failures and the implicit caller's probe. For the sites not ported, Go
+    Read to the end and settled: the selection's other failures do not
+    exist on either arm (native Host::for_caller, `host.rs` :684-695,
+    'only a failed cleanup is an error'; Go's `SelectFocus` returns an
+    error only for an unconfirmed cleanup, each of its six returns), so
+    `hostSelectionFailure`'s fall-through is not reached. The implicit
+    caller's probe is ported through the same function: native
+    `identity_context.rs` selected :176-183 maps resolve_servers with
+    endpoint_failure and pane_presence with binding_failure, so its one
+    error, a driver call whose cleanup is unconfirmed, reads
+    RECONCILIATION_FAILED "Driver <name>: External command failed: <kind>
+    (cleanup failed)" where Go said CLEANUP_ERROR "Could not clean up the
+    host driver...". NO row was red for that site: the probe runs a real
+    driver and has no seam; the function's row holds the text only. Open
+    until a run is green. For the one site not ported, Go
     answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
     before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
     "Could not verify the selected pane. Inspect the client before
