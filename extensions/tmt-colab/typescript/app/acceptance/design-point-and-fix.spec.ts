@@ -1160,6 +1160,30 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
             await openView();
             offsets[key] = await pressAndSettle(key);
             expect(offsets[key], key).toBeGreaterThan(0);
+            if (key === 'PageDown') {
+              await expect(frame).toBeFocused();
+              await expect(frame).toHaveCSS('outline-style', 'none');
+              const search = frame.getByRole('button', { name: 'Search pages', exact: true });
+              const idleBorder = await search.evaluate(
+                (node) => getComputedStyle(node).borderTopColor,
+              );
+              await page.keyboard.press('Tab');
+              await expect(search).toBeFocused();
+              await expect(search).not.toHaveCSS('border-top-color', idleBorder);
+              await expect
+                .poll(() =>
+                  search.evaluate((node) => {
+                    const style = getComputedStyle(node);
+                    return (
+                      node.matches(':focus-visible') &&
+                      style.borderTopStyle === 'solid' &&
+                      parseFloat(style.borderTopWidth) > 0 &&
+                      style.borderTopColor === style.outlineColor
+                    );
+                  }),
+                )
+                .toBe(true);
+            }
           }
           await openView();
           const beforeUp = await pressAndSettle('PageDown');

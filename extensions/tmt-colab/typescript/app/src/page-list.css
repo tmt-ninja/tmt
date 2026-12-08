@@ -77,6 +77,10 @@
   overflow-anchor: none;
   padding-block: 0 120px;
 }
+/* The frame receives scroll keys outside the tab order. Its controls own their focus rings. */
+.work-frame:focus-visible {
+  outline: none;
+}
 /* Scroll the full shell width so the gutter also passes under the floating pill.
    The existing reading column keeps the same inline measure. */
 .tmt-ui-shell :is(.home[data-page-list], .work-frame)[data-shell-scroll-under] {
