@@ -594,7 +594,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return 0
 	}
 	if err := ctx.Err(); err != nil {
-		return fail("EXTENSION_UPGRADE_FAILED", "Extension update interrupted before activation.", 130)
+		return fail("EXTENSION_UPGRADE_FAILED", extensionUpdateInterrupted(), 130)
 	}
 	channel := release.NativeChannel(strings.ToLower(inv.options["channel"]))
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
@@ -617,7 +617,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 			return publish(stdout, stderr, failure, inv.json)
 		}
 		if errors.Is(err, context.Canceled) {
-			return fail(code, "Extension update interrupted before activation.", 130)
+			return fail(code, extensionUpdateInterrupted(), 130)
 		}
 		if failure := extensionRepairRequired(err); failure != nil {
 			return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)

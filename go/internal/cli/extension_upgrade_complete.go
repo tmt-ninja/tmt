@@ -560,7 +560,7 @@ func (r *completeApplyRun) applyUpgrade(index int, row extensionUpgradePlanPendi
 	}
 	if r.interrupted {
 		r.cancel()
-		failure.Message = "Extension update interrupted before activation. Inspect with: tmt extension ls"
+		failure.Message = extensionUpdateInterrupted()
 	}
 	if deferred != nil {
 		r.remoteFailure = failure

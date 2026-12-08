@@ -7414,6 +7414,18 @@ both runtimes after receiving sync was added.
     bytes can differ from what native would have written. Uninstall's
     roots are a set in native too (`candidates` :24-33); where it walks
     them as a list (`retained_targets` :54-58) the result is a set again.
+  - An INTERRUPT during an extension upgrade says native's sentence with
+    its suffix, "Extension update interrupted before activation. Inspect
+    with: tmt extension ls" (`list_upgrade.rs` :148 through `failure()`
+    :211-219), at three places through `extensionUpdateInterrupted`: the
+    apply worker's row (was "context canceled Inspect with: ..."), and
+    `extension upgrade <name>` after the question and on a cancelled
+    upgrade (both lacked the suffix), exit 130 unchanged. Unit
+    `TestInterruptedExtensionUpgradeRowSaysNativeSentence` holds the row.
+    Open proof: the two `extension upgrade` places have no pure row (an
+    interrupt needs a signal mid-command); native's half is its lines.
+    Open line: `upgrade_all/protocol.rs` plan validation against
+    `decodeExtensionUpgradePlan` is not compared.
   - OPEN, tampered or hand-edited records only, not claimed: a record with
     a repeated member name is read by native (the last wins) and refused by
     Go; native sorts and deduplicates what it reads, Go only under the
