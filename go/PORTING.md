@@ -57,9 +57,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
   server, and `channel recover` (native's recover body,
   `recovery.rs:32–90`, checks no directory mode before its lock either;
-  read, not ported). Not affected, read: Pi's send and receipt window
+  read, and open: the recover reader is core-opus's head
+  `core-opus/channel-native-parent`, to be reduced to that part). Not
+  affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Open until a
   run is green.
+- [ ] A host driver's environment (go-2). Native starts a driver through
+  `/usr/bin/env`, which "only adds the guard to core's environment"
+  (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the
+  caller's or absent. Go gave every driver the root it had resolved
+  (`home.CompanionEnv`), which reads as the user's choice. Now
+  `home.ChildEnv` plus the guard (`adapters/host/external_driver.go`
+  driverChildEnv): the caller's environment in the native-compatible
+  build, the pinned root unchanged in the isolated one. Rows
+  `TestDriverChildEnvIsTheCallersWithTheGuardAsNative` (nativecompat, red
+  first in its own commit) and `TestDriverChildEnvPinsTheIsolatedRoot`.
+  Open until a run is green.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
@@ -9388,8 +9401,8 @@ paired row or a port closes it.
     OS's would-block text; no row forces a failing supervisor, so the two
     cli sites are held by the unit on the function they call, not by a
     run.
-  - Hidden supervisor process, NOT ported, labelled for the final gap
-    review: native prints "Codex enrollment cleanup failed: <error>"
+  - [ ] Divergence for the final gap review (Ben decides), the hidden
+    supervisor process: native prints "Codex enrollment cleanup failed: <error>"
     (`lease.rs` :171), "Codex channel cleanup failed: <error>"
     (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
     "Codex file cleanup failed: <error>" (:305), each from the Drop of its

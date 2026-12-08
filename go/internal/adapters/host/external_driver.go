@@ -537,10 +537,13 @@ func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process
 	return ReadExternalApprovals(root).driverFor(ctx, runner, name)
 }
 
-// driverChildEnv is the environment of a host driver's process. This stub
-// keeps the pinned root so the native row can be seen red.
+// driverChildEnv is the environment of a host driver's process: native
+// starts it through /usr/bin/env, which only adds the call guard to core's
+// environment (driver_protocol/process.rs invoke :276-296). home.ChildEnv is
+// that environment: the caller's own in the native-compatible build, this
+// build's pinned root in the isolated one.
 func driverChildEnv(env []string, root home.Root) []string {
-	return invoke.OverlayEnv(home.CompanionEnv(env, root), []string{driverprotocol.CallEnv + "=1"})
+	return invoke.OverlayEnv(home.ChildEnv(env, root), []string{driverprotocol.CallEnv + "=1"})
 }
 
 func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, name string) (*externalDriver, string, error) {
