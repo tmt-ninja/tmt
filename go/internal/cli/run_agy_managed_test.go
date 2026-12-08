@@ -2504,7 +2504,7 @@ func cleanupManagedAgyPTYLauncher(t *testing.T, root home.Root, pane string, sup
 		}
 		return
 	}
-	owned, err := observer.IsProcessParent(ctx, readyPID, supervisorPID)
+	owned, err := ownedBySupervisor(ctx, observer, readyPID, supervisorPID)
 	if err != nil || !owned {
 		t.Errorf("private Agy launcher %d is no longer verifiably owned by supervisor %d: %v", readyPID, supervisorPID, err)
 		return

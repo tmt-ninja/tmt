@@ -606,7 +606,7 @@ func verifyPTYTerminalWorker(t *testing.T, executable, rootKey string, ownerProc
 	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
 		t.Fatalf("ready child = %+v, %v", child, err)
 	}
-	owned, err := observer.IsProcessParent(ctx, pid, cmd.Process.Pid)
+	owned, err := ownedBySupervisor(ctx, observer, pid, cmd.Process.Pid)
 	if err != nil || !owned {
 		t.Fatalf("ready child is not owned by the private supervisor: %v, %v", owned, err)
 	}
