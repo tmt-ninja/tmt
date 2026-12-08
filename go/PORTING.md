@@ -8063,7 +8063,12 @@ paired row or a port closes it.
     prefix, `lib`, `bin` and the root 0700 (:61-72, :160-165); Go made
     every missing ancestor 0700, so a directory above a custom prefix was
     closed to others. Now 0755. Unit
-    `TestMissingPrefixAncestorsTakeTheDefaultModeAsNative`.
+    `TestMissingPrefixAncestorsTakeTheDefaultModeAsNative`. Under umask
+    002 or 000 native's ancestors are group or world writable (0775,
+    0777) and Go's are not: Go the stricter, and the safer between the
+    Mkdir and the open of the prefix. Native syncs each new ancestor and
+    its parent (:501-506); Go syncs the parent of each one it makes
+    (core-opus's read).
   - [ ] Divergence for the final gap review (Ben decides): the bundled
     guides. Native creates `skill-assets/<generation>/<skill>/SKILL.md`
     and its directories with the default mode (0755, 0644;
