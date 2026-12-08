@@ -2904,7 +2904,7 @@ test('accepted fold titles persist as encrypted display hints for home, dialog a
   await expect(
     page.locator('.page-mobile-title').getByRole('heading', { name: title, exact: true }),
   ).toBeVisible();
-  await expect(page).toHaveTitle(`${title} · Colab`);
+  await expect(page).toHaveTitle(`${title} · Work`);
   await (await pageAction(page, 'Manage page')).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();

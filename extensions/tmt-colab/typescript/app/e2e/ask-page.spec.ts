@@ -3666,7 +3666,7 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   const [sent] = (await run(page, 'proof')).sends;
   expect(sent.agentId).toBe(destination().agent);
-  expect(sent.message).toContain("Review this page's Resources using the Colab CLI.");
+  expect(sent.message).toContain("Review this page's Resources using `tmt colab`.");
 });
 
 for (const [width, theme] of [

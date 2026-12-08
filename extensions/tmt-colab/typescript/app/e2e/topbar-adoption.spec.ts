@@ -28,7 +28,7 @@ const shortcut = (page: Page) =>
   page.evaluate(() => (/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Meta+k' : 'Control+k'));
 
 for (const mode of ['home', 'page'] as const)
-  test(`the ${mode} route has one Search, one Theme and one pairing line, all in the menu`, async ({
+  test(`the ${mode} route has one shell Search, one Theme and one pairing line, all in the menu`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -38,8 +38,16 @@ for (const mode of ['home', 'page'] as const)
     await expect(bar(page).getByRole('button', { name: /^(Search|Theme|Remote:)/ })).toHaveCount(0);
     await expect(shellPill(page)).toBeVisible();
     const menu = await openShellMenu(page);
-    await expect(page.getByRole('button', { name: /^Search/ })).toHaveCount(1);
+    await expect(menu.getByRole('button', { name: /^Search/ })).toHaveCount(1);
     await expect(menu.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+    const workSearch = page.getByRole('button', { name: 'Search pages', exact: true });
+    await expect(workSearch).toHaveCount(mode === 'home' ? 1 : 0);
+    if (mode === 'home')
+      await expect(
+        page
+          .locator('.work-frame > header')
+          .getByRole('button', { name: 'Search pages', exact: true }),
+      ).toHaveCount(1);
     await expect(page.getByRole('group', { name: 'Theme', exact: true })).toHaveCount(1);
     await expect(menu.locator('.tmt-ui-rail-pairing')).toHaveCount(1);
     // None of the controls Colab used to draw beside the bar's.
@@ -108,7 +116,12 @@ test('the page actions belong to the route: they appear on a page and leave with
   await expect(page.getByRole('navigation', { name: 'Page actions' })).toBeVisible();
   await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
   await (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
-  await expect(page.locator('.colab-catalog-title')).toHaveText('All pages');
+  await expect(page.locator('.colab-catalog-title')).toHaveText('Work');
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Work views', exact: true })
+      .getByRole('link', { name: /^All pages/ }),
+  ).toHaveAttribute('aria-current', 'page');
   await expect(bar(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
   // The bar itself, with its pill, stays.

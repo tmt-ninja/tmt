@@ -639,7 +639,8 @@ test('Browser shell tag mounts its real rail in a stage', async ({ page }) => {
   await expect(scope.getByText('Shell content')).toBeVisible();
   // The stage's pill opens its own menu (#7026).
   await scope.locator('.tmt-ui-shell-open').click();
-  await expect(scope.getByRole('link', { name: 'Work' })).toBeVisible();
+  // The stage has no described module, so it still shows the shared fallback.
+  await expect(scope.getByRole('link', { name: 'Colab', exact: true })).toBeVisible();
 });
 
 test('Browser shell tag with open draws its menu with search, theme and pairing', async ({

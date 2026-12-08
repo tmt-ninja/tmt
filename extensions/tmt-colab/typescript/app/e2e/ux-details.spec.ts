@@ -85,7 +85,7 @@ for (const width of [1440, 390])
           await expect(page.locator('.guidance-detail')).not.toContainText('corepack');
           if (state === 'owner') {
             await expect(page.locator('.tmt-ui-notice-heading')).toHaveText(
-              'Update Colab to open this page',
+              'Update Work to open this page',
             );
             await expect(page.locator('.tmt-ui-notice-mark')).toContainText('Update needed');
           }

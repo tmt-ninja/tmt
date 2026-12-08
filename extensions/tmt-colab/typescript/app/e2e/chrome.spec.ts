@@ -87,7 +87,7 @@ async function nativeScreen(page: Page, name: 'private' | 'owner') {
     await expect(page.locator('.guidance-mark')).toHaveAttribute('fill', 'none');
     await expect(page.locator('.tmt-ui-notice-mark')).toContainText('Update needed');
     await expect(page.locator('.tmt-ui-notice-heading')).toHaveText(
-      'Update Colab to open this page',
+      'Update Work to open this page',
     );
     await expect(page.locator('.guidance-detail')).toContainText('You are signed in as Laptop.');
     await expect(page.locator('.guidance-detail')).toContainText('tmt extension upgrade colab');

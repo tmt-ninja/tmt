@@ -2791,7 +2791,7 @@ fn owner_static_assets_have_exact_bytes_types_and_no_filesystem_path_resolution(
         r#"<span class="tmt-ui-brand">{}<span class="tmt-ui-wordmark">"#,
         shared_mark.trim()
     )));
-    assert!(guidance.contains(r#"</svg><span class="tmt-ui-wordmark">Colab</span></span>"#));
+    assert!(guidance.contains(r#"</svg><span class="tmt-ui-wordmark">Work</span></span>"#));
     assert!(!guidance.contains(r#"<span class="tmt-ui-mark""#));
     assert!(guidance.contains("<svg class=\"guidance-mark lucide\""));
     assert!(guidance.contains("<h2 class=\"tmt-ui-notice-heading\">Opening Work</h2>"));

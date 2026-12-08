@@ -502,7 +502,7 @@ test('one-row fitting retains full labels, stable content and compact action aut
     await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
     await expect(header.locator('.colab-topbar-identity')).toHaveAttribute(
       'aria-label',
-      new RegExp('Colab.*A very long release title'),
+      new RegExp('Work.*A very long release title'),
     );
     await expect(bar).toHaveCSS('height', `${headerHeight(width)}px`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

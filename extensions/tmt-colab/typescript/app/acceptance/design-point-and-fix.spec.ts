@@ -506,7 +506,9 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
             expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
               `${headTop}px`,
             );
-            const restY = headTop + (width === 390 && route.name === 'all-pages' ? 0.59375 : 0);
+            const sharedWork = ['all-pages', 'work', 'to-dos'].includes(route.name);
+            // All Work tabs use the former catalog title's exact centered offset on phones.
+            const restY = headTop + (width === 390 && sharedWork ? 0.59375 : 0);
             if (width === 1440) {
               expect(headTop).toBe(71);
               await expect(page.locator('[data-shell-head-row]:visible')).toHaveCSS(
@@ -852,6 +854,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'work-landing',
         path: '/colab/',
+        inner: '.work-frame',
         ready: page
           .locator('[data-work-home]')
           .getByRole('heading', { level: 1, name: 'Work', exact: true }),
@@ -860,13 +863,14 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         name: 'all-pages',
         path: '/colab/work/list',
         ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
-        inner: '.home[data-page-list]',
+        inner: '.work-frame',
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
         path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
         ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
         mode,
+        inner: '.work-frame',
       })),
       {
         name: 'design-gui',
@@ -927,7 +931,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 ).toBeVisible();
               }
               await expect(workRows).toHaveCount(catalogSize);
-              await page.evaluate(() => window.scrollTo(0, 0));
+              await page.locator('.work-frame').evaluate((node) => node.scrollTo(0, 0));
             }
             await route.ready.evaluate(() => document.fonts.ready.then(() => undefined));
             await expect(pill).toBeVisible();
@@ -948,7 +952,8 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 expect((await catalog.boundingBox())!.y - pillBox.y - pillBox.height).toBe(24);
               }
             }
-            const workTop = route.name === 'work-landing' ? shellTop : undefined;
+            const workTop =
+              route.name === 'work-landing' ? shellTop + (width === 390 ? 0.59375 : 0) : undefined;
             if (workTop !== undefined) {
               const workHeading = (await route.ready.boundingBox())!;
               expect(workHeading.y).toBe(workTop);
@@ -974,7 +979,9 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             const crossingRow = workRows?.nth(5);
             const scroll = crossingRow
               ? await crossingRow.evaluate((row) =>
-                  Math.round(row.getBoundingClientRect().top + window.scrollY - 8),
+                  Math.round(
+                    row.getBoundingClientRect().top + row.closest('.work-frame')!.scrollTop - 8,
+                  ),
                 )
               : route.name === 'all-pages'
                 ? 520

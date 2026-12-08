@@ -86,7 +86,7 @@ for (const width of [1440, 390])
         'Activity window',
       ]);
       expect(await active(page)).toEqual({ title: 'Home', marked: ['Home'] });
-      await expect(dialog(page).locator('.quick-switcher-scope')).toHaveText('Colab:');
+      await expect(dialog(page).locator('.quick-switcher-scope')).toHaveText('Work:');
       // The field names the groups that are ready, not Remote (no admitted snapshot) or devices.
       await expect(input(page)).toHaveAttribute(
         'data-placeholder',

@@ -409,7 +409,9 @@ test.describe('the door serving the TMT app', () => {
         page.frameLocator('iframe').getByRole('heading', { name: 'Restart content' }),
       ).toBeVisible();
       await expect(
-        (await openShellMenu(page)).getByRole('link', { name: 'Work', exact: true }),
+        (await openShellMenu(page))
+          .getByRole('link', { name: 'Work', exact: true })
+          .and(page.locator('a[data-id="colab"]')),
       ).not.toHaveAttribute('aria-disabled', 'true');
     });
 
@@ -456,7 +458,12 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       await expect(page.locator('[data-update-notice]')).toHaveCount(0);
       await expect(page.locator('.tmt-ui-shell-bar .tmt-ui-shell-notices')).toHaveCount(0);
-      await (await openShellMenu(page)).getByRole('link', { name: 'Work', exact: true }).click();
+      await (
+        await openShellMenu(page)
+      )
+        .getByRole('link', { name: 'Work', exact: true })
+        .and(page.locator('a[data-id="colab"]'))
+        .click();
       await expect(page.locator('.colab-route')).toBeVisible();
       await expect(row).toBeVisible();
       await below();

@@ -90,7 +90,7 @@ test('native page titles fill missing visible home labels without opening the pa
         .locator('.page-mobile-title')
         .getByRole('heading', { name: `W-1 ${title}`, exact: true }),
     ).toBeVisible();
-    await expect(page).toHaveTitle(`${title} · Colab`);
+    await expect(page).toHaveTitle(`${title} · Work`);
     await expect.poll(() => sent.filter((type) => type === 'subscribe').length).toBe(1);
     await captureHeader(page, testInfo, 'page');
     await (await pageAction(page, 'Manage page')).click();

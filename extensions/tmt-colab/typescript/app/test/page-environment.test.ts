@@ -43,10 +43,10 @@ describe('the route page environment', () => {
   it('titles the tab for the page and gives the product title back', () => {
     const { environment } = host({ pathname: '/', shell: true });
     const route = routePageEnvironment(environment);
-    const release = route.setTitle('A page · Colab');
-    expect(environment.document.title).toBe('A page · Colab');
+    const release = route.setTitle('A page · Work');
+    expect(environment.document.title).toBe('A page · Work');
     release();
-    expect(environment.document.title).toBe('Colab');
+    expect(environment.document.title).toBe('Work');
   });
 
   it('names the header button as the focus fallback and sees a modal dialog', () => {
