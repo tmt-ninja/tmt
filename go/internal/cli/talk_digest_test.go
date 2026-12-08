@@ -86,7 +86,7 @@ func TestTalkDigestHoldReturnsWithoutAWaiterOrHostIO(t *testing.T) {
 			const requestID = "req_11111111-0000-4000-8000-000000000000"
 			bindings := callerBindingRepo{}
 			if tc.bound {
-				bindings.row = core.Binding{IdentityID: recipient.ID, PaneID: "%7"}
+				bindings.row = core.Binding{IdentityID: recipient.ID, PaneID: "%7", Server: core.ServerEvidence{Host: "tmux"}}
 			}
 			app := application{
 				store: callerTestStore{tx: callerTestTx{identityTxFake: identityTxFake{records: store.records}, bindings: bindings}},

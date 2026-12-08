@@ -7,7 +7,7 @@ import (
 )
 
 // Native creates an owner's skill directory with the process default mode
-// (skill_installation/assets.rs :244-249, fs::create_dir: 0755 under the
+// (skill_installation/owned.rs :431-445, fs::create_dir_all: 0755 under the
 // usual umask). Run 47970902515 showed Go's as drwx------ and native's as
 // drwxr-xr-x in the same world.
 func TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative(t *testing.T) {

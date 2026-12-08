@@ -2720,21 +2720,35 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestTalkFailuresUseNativeInspectionForms` pins the literals no
   private fixture reaches as a failure; TS `talk-interruption.test.ts`
   (4 rows) is selected.
-- [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
+- [x] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
   Native delivery::status (delivery.rs :340-392) decides the recipient
   once, before the delay and before anything is stored
   (preparation.rs :53-71). Go's one owner is `talkRecipientAvailability`.
-  Ported: Offline for a named tmux member, and NotAgent on every host: a
+  Ported: Offline and NotAgent for a named member on every host: a
   present binding with a plain program is refused with not_agent
   (:468-479) and nothing is stored
   (`TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore`, and
   the external-host row of `TestTalkToExternalHostTargetMatchesNative`).
-  Open: Offline on other hosts. Observed on the native arm (run
-  47782393022): a named member on an external host whose recorded
-  runtime is gone is queued offline (exit 0, "offline": true,
-  recipient_recovery as the suggestion), where Go refuses with
-  unverified_delivery; that pair row returns with it, and
-  unverified_delivery has no both-arm row until then. Ported: recipient
+  Offline on a host other than tmux is native's one status sequence
+  (host/driver.rs status :232-260) with that host's probe: the pane gone
+  from an external driver's snapshot, or a present pane whose recorded
+  runtime ended and was not replaced, after recovery's write
+  (`talkBindingStatus`, `talkHostProbe`, which reads an external host
+  with native's probe, `host.ProbeExternalRecipient`: an empty snapshot is
+  the loss only on a server whose process start was verified,
+  `TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart`, and a
+  returned pane whose start could not be sampled is kept, never read as
+  a lost one, `TestExternalRecipientReadsKeepAPaneWithNoSampledStart`;
+  `RecordRuntimeLost` and
+  `RecoverRuntime` lost their tmux-only condition, native's recover has
+  none). `TestTalkAvailabilityOnAnExternalHostIsNativeStatus` holds the
+  rows on an injected probe; `TestTalkToExternalHostTargetMatchesNative`
+  has the two rows back on both arms (queued offline with the
+  recipient_recovery suggestion, nothing sent to the driver, the loss
+  written). The built-in host takes the same path from its supervisor's
+  state; it has no pair, and a terminal that ended is still native's
+  Ended at send time. Not ported: the pane badge refresh after the loss
+  on an external host (native refreshes on any host). Ported: recipient
   resolution at preparation for a named tmux member (target.rs
   :135-197): `resolveTalkRecipient` refuses a server that could not be
   observed with `recipientEndpointFailure` before the store, and
@@ -2859,14 +2873,39 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   are not edited for the port. A both-arm pin needs a tmux wrapper that
   fails after the real paste (about an hour on tmuxtest.TraceWrapper)
   and a mock-agent member both arms type into, which is the real cost.
-- [ ] Talk resolution edges (core-opus, open; from go-2's review).
+- [x] Talk resolution edges (core-opus; from go-2's review).
   A listed pane that is there but not Active (its marker missing or
-  another binding's) is left to the send-time checks; native reconciles
-  it at preparation and answers NAME_NOT_FOUND before storing. For an
-  error that is not a tmux command failure (a process observation in
-  the listing), `recipientEndpointFailure` prints the fixed endpoint
-  sentence with the Restore access suggestion; native prints that
-  error's own text.
+  another binding's), or gone, is reconciled at preparation as native
+  does for every snapshot (target.rs resolve_identity :135-168, core
+  binding/observation.rs current_presence): the binding is detached (a
+  temporary identity on a lost pane retired) and the name refused with
+  NAME_NOT_FOUND before anything is stored
+  (`TestTalkResolutionReconcilesAListedPaneThatIsNotActive`; two rows of
+  `TestNamedTalkPreparationMatchesNative` with what each arm stored).
+  The same for a recipient on an external host, from its driver's
+  snapshot (`TestTalkResolutionReconcilesAnExternalHostsSnapshot`, and
+  the marker row of `TestTalkToExternalHostTargetMatchesNative`). An
+  error of the observation that is not a tmux command's prints the
+  operation sentence with its cause (`tmux.OperationDiagnostic`, native
+  TmuxError::command(Evidence, error), tmux/binding.rs :288-291), no
+  longer Go's endpoint sentence. Go only: native reads the pane
+  processes in that snapshot only under a discovery fence, so for a
+  recorded server it cannot fail there; Go reads them always and can.
+  - [ ] `host.ProbeExternalBinding` and `host.ProbeExternalServer` drop a
+    returned pane whose process start could not be sampled and still
+    answer Live, where native keeps the row with no start. Their other
+    readers reconcile on that answer too (check, channel, the external
+    target, the binding list): a pane that is there can read as lost.
+    Talk reads with the two keeping forms; the rest are not changed
+    (their fences read the start without a check).
+  - [ ] The built-in host is not read at resolution: a built-in member
+    whose supervisor shows another marker is still stored and refused
+    at send time, where native reconciles the supervisor's snapshot
+    first (`talkRecipientObservation`).
+  - [ ] "Could not verify the recipient's tmux endpoint." is in no
+    native source. It remains at about twenty other sites (check's direct and
+    listing paths, channel, the external target, add): each needs its
+    native sentence read (label for the gap review).
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its
@@ -3461,9 +3500,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeConsumptionReadsNativeOneHourRow`,
     `TestUsageModelsRequireOneHourWritesInsideKnownWrites`,
     `TestMergeUsageModelsAddsOneHourWrites`,
-    `TestSubtractWakeModelsTakesOutOneHourWrites`. Open: no pair carries a
-    transcript with a one-hour write on both arms yet, and Digest's
-    pricing of the count (`extensions/tmt-digest`) was not read.
+    `TestSubtractWakeModelsTakesOutOneHourWrites`. The pair is
+    `internal/cli` `TestLaunchedClaudeStopRecordsUsageMatchesNative`, case
+    "one-hour cache writes" (go-3/usage-1h-pair): a transcript whose 569
+    cache writes are all one-hour, appended after a first turn end; the
+    latest reading's and the bucket's model row and the driver state's
+    six-member row are the same bytes on both arms (run 47976944894). One
+    transcript shape. Open: Digest's pricing of the count
+    (`extensions/tmt-digest`) was not read.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
@@ -4715,6 +4759,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `…RefusedPlaceholderRemovalNamesWhatNoLongerHolds` and
     `…AcceptedPlaceholderRemovalKillsItUnderEveryCondition` on a scripted
     tmux. The marks below for those six are superseded by these rows.
+    Gap rows (go-3, 12-08, pure, no production change, each shown able to
+    fail by one mutation of the line it guards): `:208`
+    `TestSnapshotRefusesAnUnknownVersionAndAPaneOfAMissingWindow` (its
+    second subcase is guarded twice: the pane's window lookup and the
+    window's active pane; it turns red only with the consistency check
+    off); `:593`
+    `TestWorkspaceBuiltinAndTmuxCodecsRefuseEachOthersDocuments`; `:614`
+    `TestWorkspaceBuiltinLogoutKeepsTheFullBaselineDownToNoMembers`; `:691`
+    `TestWorkspaceBuiltinNamedSavesListAndRemoveBesideTheGenerations` (the
+    tmux reader is asked directly, with no socket, for the built-in
+    store's file: Go has no public call that points it there); `:476`
+    `internal/cli`
+    `TestWorkspaceRefreshWithoutASelectedTmuxPaneCreatesNoSnapshotOrDatabase`
+    (native's input, `TMUX` set and no pane); `:321`
+    `TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins`
+    (an event capture that meets a capture in flight answers "not
+    published" with no error and no observation, on both arms). Not the
+    explanation of the one red sighting of
+    `workspace-snapshot.e2e.test.ts` :994 on #7400: in that case the
+    run's completion capture is the only writer of the pane's session
+    (`__hook --worker` does not capture), it runs under the 200 ms
+    `CaptureBudget` and its result is dropped, on both arms, so a spent
+    budget leaves the earlier snapshot; unproven, the report carries no
+    diff. Still open: `:285`, `:388`, `:447`, `:784`.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
@@ -8985,7 +9053,9 @@ paired row or a port closes it.
   (`discover_with_move_report(|_, _| {})`: database rename, database
   compaction, the skill refresh, the setup refresh), which use
   `quietCutover`. (2) Native creates an owner's skill directory with the
-  process default mode (`skill_installation/assets.rs` :244-249); Go's
+  process default mode (`skill_installation/owned.rs` :431-445, the
+  function that writes `owners/<owner>/<digest>/<skill>`; an earlier
+  version of this line cited the bundled store's `assets.rs`); Go's
   stage was 0700 and became the skill's directory. Now 0755. Units
   `TestRootMoveNoticeIsNativeSentence`,
   `TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative`. The TypeScript
@@ -9062,6 +9132,81 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
+  tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
+  the default-root move, is ported on its own line. `tick/lease.rs`
+  :191-198: when the clock's storage open fails after the lease is held
+  (`tick/clock.rs` :73-79) and releasing the dropped lease fails too,
+  native writes "Tick lease cleanup unconfirmed: <code>" to stderr and
+  still reports the open's error; Go discarded the release error. Ported
+  in `finishClock`; unit `TestFailedOpenTellsAnUnconfirmedLeaseCleanupAsNative`.
+  Native's 8 `io::stderr()` uses read too: six lines (the pane border
+  hint, the two hook storage failure relays, the session-learning line,
+  the hook budget and unavailable-context lines, `observer_pid=`), each
+  with the same sentence in Go; one is a descriptor duplicate and one a
+  test.
+- [ ] Codex cleanup lines (open; go-2 ports, go-1 reads; found by go-4).
+  Native tells a failed cleanup on stderr in seven places and Go has none
+  of the sentences. In the launcher (`drivers/codex/supervisor.rs`):
+  "Codex supervisor startup cleanup: <error>" (:187, enrollment failed
+  and retiring failed), "Codex supervisor: <error>" (:272 withdraw, :279
+  Drop), where <error> is "Codex supervisor failed; enrollment evidence
+  is retained unless cleanup was confirmed", "Codex supervisor cleanup
+  unconfirmed; enrollment retained" (:224-231) or an I/O error. In the
+  hidden supervisor process: "Codex enrollment cleanup failed: <error>"
+  (`lease.rs` :171), "Codex channel cleanup failed: <error>"
+  (`server.rs` :197), "Codex process cleanup failed: <error>" (:234),
+  "Codex file cleanup failed: <error>" (:305). Go's two sites: the
+  launcher's deferred cleanup warns "could not clean up the Codex message
+  channel; inspect before retrying" (`cli/run_foreground.go` :128-136),
+  and the hidden supervisor returns a joined error
+  (`channel/codex_supervisor.go` :341-345). Untraced: what Go's hidden
+  supervisor entry prints for that returned error, and whether an
+  enrollment failure reaches the launcher's deferred warning. All seven
+  fire only when a cleanup fails; no pair reaches one.
+- [ ] Modes of what the install, skills and setup code creates (go-4; 30
+  native sites that create or set a mode, against Go's). Equal under umask
+  022: every publication lock 0600; published files, provider mod files and
+  setup backups 0600; backup, release and install directories 0700; release
+  files by kind with the mode set again after creation; a handoff
+  candidate's directory 0700 and its files 0600 or 0700; provider-side
+  parents and the owner skill store 0755. Go names a mode where native
+  takes the process default, so under a looser umask Go is the stricter.
+  - [x] A missing ANCESTOR of an installation prefix: native makes it with
+    the default mode (`native_install/publication.rs`
+    `create_prefix_ancestors` :491-506, called at :157-159) and only the
+    prefix, `lib`, `bin` and the root 0700 (:61-72, :160-165); Go made
+    every missing ancestor 0700, so a directory above a custom prefix was
+    closed to others. Now 0755. Unit
+    `TestMissingPrefixAncestorsTakeTheDefaultModeAsNative`. Under umask
+    002 or 000 native's ancestors are group or world writable (0775,
+    0777) and Go's are not: Go the stricter, and the safer between the
+    Mkdir and the open of the prefix. Native syncs each new ancestor and
+    its parent (:501-506); Go syncs the parent of each one it makes
+    (core-opus's read).
+  - [ ] Divergence for the final gap review (Ben decides): the bundled
+    guides. Native creates `skill-assets/<generation>/<skill>/SKILL.md`
+    and its directories with the default mode (0755, 0644;
+    `skill_installation/assets.rs` :243-252); Go keeps them 0700 and 0600
+    (`adapters/skills/assets.go` :35-83, asserted by
+    `TestInstallPublishesPrivateGuidesAndRefusesChanges`). Go is the
+    stricter. The tree sits under the global directory, which is 0700, so
+    the difference shows only to a pair that records modes.
+  - [ ] Divergence for the final gap review (Ben decides): the global
+    directory when it does not exist yet. Native's skill lock, setup
+    record and hook consent create it with `create_dir_all`, default 0755
+    (`skill_installation/files.rs` :14, `setup/record.rs` :257,
+    `extension_hooks.rs` :223), and storage sets it 0700 at every open
+    (`storage/mod.rs` secure_directory :491-508); Go creates it 0700 in
+    all four places (`install/guidance.go` :218, `setup_apply.go` :460,
+    `exthooks/update.go` :60, `skills/assets.go` :35). It differs only
+    until the first command that opens storage.
+  Not matched to a native site: Go's `.tmt-skill-backups` for legacy
+  guidance (`legacy_guidance.go` :52, 0755, as native's backups directory),
+  the upgrade's staged executable keeping the original's mode
+  (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
+  file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
+  `lib.rs` :151-158, :214 the same modes).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
