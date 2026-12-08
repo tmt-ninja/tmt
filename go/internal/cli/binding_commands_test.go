@@ -86,6 +86,49 @@ func TestBindingBadgeSettingsPreflight(t *testing.T) {
 	}
 }
 
+func TestWhoamiHintsForClaudeBackgroundWithoutPane(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv(home.EnvHome, filepath.Join(world, "state"))
+	// No tmux binary is available to this unit. Initial caller resolution
+	// therefore has no pane without starting a subprocess.
+	t.Setenv("PATH", world)
+	for _, tc := range []struct {
+		name, value string
+		present     bool
+	}{
+		{"unset", "", false},
+		{"empty", "", true},
+		{"set", "/fixture/claude-job", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			app := application{caller: callerSelector{lookup: func(key string) (string, bool) {
+				if key == "CLAUDE_JOB_DIR" {
+					return tc.value, tc.present
+				}
+				return "", false
+			}}}
+			code := app.run(t.Context(), []string{"whoami", "--json"}, &stdout, &stderr)
+			var result struct {
+				Error struct{ Code, Message string }
+			}
+			if code != 3 || json.Unmarshal(stdout.Bytes(), &result) != nil ||
+				result.Error.Code != "PANE_NOT_FOUND" || result.Error.Message != "Not running inside a resolvable tmux pane." {
+				t.Fatalf("whoami exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			want := ""
+			if tc.present {
+				want = "hint: This command may run inside a Claude background session that cannot be tied to a pane. Stop it (`claude agents --json` lists its id and sessionId; then `claude stop <id>`) and resume it in that pane: `tmt run <name> claude --resume <sessionId>`\n"
+			}
+			if stderr.String() != want {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+			}
+		})
+	}
+}
+
 // Native verified_stop::agent_ended removes a hand-bound pane without
 // stopping its foreground program.
 func TestRemoveHandBoundProgramKeepsPaneProcess(t *testing.T) {

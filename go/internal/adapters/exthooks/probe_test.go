@@ -43,7 +43,9 @@ func TestProbePinsEnvironmentAndApprovedExecutable(t *testing.T) {
 			spec.Timeout != time.Second || spec.MaxOut != 1024 || len(spec.Stdin) != 0 {
 			t.Fatalf("unexpected probe: %q %q timeout=%v limit=%d", spec.Path, spec.Args, spec.Timeout, spec.MaxOut)
 		}
-		for _, want := range []string{"TMT_HOME=" + root.Dir, "TMT_EXECUTABLE=" + core, deliveryMarker + "=1"} {
+		// The test sets TMT_HOME, so the child carries one in both builds.
+		homeEntry, _ := childHome(root)
+		for _, want := range []string{homeEntry, "TMT_EXECUTABLE=" + core, deliveryMarker + "=1"} {
 			key, _, _ := strings.Cut(want, "=")
 			var entries []string
 			for _, entry := range spec.Env {
