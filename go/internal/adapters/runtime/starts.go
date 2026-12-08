@@ -89,6 +89,10 @@ func processDescends(rows map[int]processRow, child, ancestor int) bool {
 	return false
 }
 
+// ErrProcessRowUnreadable means a process's own row could not be read: it
+// is gone, or what ps answered for it does not parse.
+var ErrProcessRowUnreadable = errors.New("the process row could not be read")
+
 // IsProcessParent verifies the immediate parent in one bounded observation.
 func (o Observer) IsProcessParent(ctx context.Context, child, parent int) (bool, error) {
 	if !validPID(child) || !validPID(parent) || child == parent {
