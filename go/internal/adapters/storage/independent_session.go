@@ -54,7 +54,8 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		selected.ProviderSession == *state.ProviderSessionID
 	if event.Mode == core.ResumeRuntimeShared && transition != core.LaunchTransitionCompacted {
 		if transition != core.LaunchTransitionStarted && transition != core.LaunchTransitionCleared &&
-			transition != core.LaunchTransitionResumed || state.LaunchOwner != nil || state.PlainProgram != nil ||
+			transition != core.LaunchTransitionResumed && transition != core.LaunchTransitionForked ||
+			state.LaunchOwner != nil || state.PlainProgram != nil ||
 			state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
 			selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != event.ProviderSession {
 			return false, nil
@@ -91,11 +92,11 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		if readDriverState(selected.State) != nil {
 			previous = selected.State
 		}
-	} else if transition == core.LaunchTransitionResumed && event.Mode != core.ResumeRuntimeShared &&
-		state == (core.BindingSessionState{RuntimeState: "unknown"}) &&
+	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
+		event.Mode != core.ResumeRuntimeShared && state == (core.BindingSessionState{RuntimeState: "unknown"}) &&
 		selected != nil && selected.Driver == event.Driver && readDriverState(selected.State) != nil {
-		// A resumed start on a keyless binding also re-remembers the same
-		// harness, even when its remembered thread differs.
+		// A start on a keyless binding re-remembers the same harness even
+		// when its thread differs (binding/session.rs:150–178).
 		previous = selected.State
 	}
 	var encoded *string

@@ -227,7 +227,8 @@ func (app application) withAttributedIndependentCodex(ctx context.Context, root 
 }
 
 func ownerlessSharedCodexStart(transition codex.HookTransition) bool {
-	return transition == codex.HookStarted || transition == codex.HookCleared || transition == codex.HookResumed
+	return transition == codex.HookStarted || transition == codex.HookCleared ||
+		transition == codex.HookResumed || transition == codex.HookForked
 }
 
 // runOwnerlessSharedCodexLifecycle resolves the stored thread before looking
@@ -320,7 +321,7 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	return hookReport{context: encodeHookContext(text)}
 }
 
-// Native drivers/codex.rs:199–242 admits Started and starts after a
+// Native drivers/codex.rs:199–242 admits Started, Forked and starts after a
 // provider end in Unknown. Cleared and Resumed otherwise transition the key.
 func proposeSameProcessSharedCodexStart(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
 	transition core.LaunchTransition,
@@ -328,7 +329,7 @@ func proposeSameProcessSharedCodexStart(write *ports.IndependentSessionCommit, s
 	state := write.Expected.Session
 	afterEnd := state.RuntimeState == "unknown" && state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded)
 	var proposed bool
-	if transition == core.LaunchTransitionStarted || afterEnd {
+	if transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionForked || afterEnd {
 		write.Next, proposed = state.Admit(shared, &write.ProviderSession, transition)
 	} else {
 		write.Next, proposed = state.Transition(shared, &write.ProviderSession, transition, nil)
