@@ -2265,6 +2265,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one durable pane request, removal of the stale binding, and the fake's
   reply to the exact prompt on both arms. Go still fences the raw paste
   against a change to the server, pane process or observed marker.
+  A bind can publish its marker before activation (`binding/operations.rs`
+  :728-756, :783-790). Both raw routes can therefore send if a binding
+  activates under the same observed marker after resolution. Native's
+  raw refresh finds the pane by ID (`target.rs` :199-208, :234-251), and
+  its raw send never reads storage (`talk_command.rs` :564-573,
+  `host.rs` :1276-1288).
   (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,

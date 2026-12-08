@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -81,7 +80,8 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 		}
 		first.Server.ID = id
 		fresh := observed.Candidates[0]
-		if fresh.Pane != pane || fresh.Linked || fresh.Reason != "" || !reflect.DeepEqual(fresh.Marker, first.Marker) || fresh.Server != first.Server ||
+		sameMarker := fresh.Marker == first.Marker || fresh.Marker != nil && first.Marker != nil && *fresh.Marker == *first.Marker
+		if fresh.Pane != pane || fresh.Linked || fresh.Reason != "" || !sameMarker || fresh.Server != first.Server ||
 			fresh.ServerProcess != first.ServerProcess || fresh.Process != first.Process {
 			return result, directTalkEvidenceFailure()
 		}
