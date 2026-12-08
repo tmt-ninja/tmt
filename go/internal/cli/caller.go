@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -36,6 +37,8 @@ type callerSelector struct {
 	// (server identity, then one scoped list-panes); probe stays the
 	// recorded-binding probe. A selector without one observes with probe.
 	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// hookClaim remembers checkHookClaim's settled answer for this process.
+	hookClaim *hookClaimAnswer
 	// external observes an implicit caller in an approved external host's
 	// pane (observeImplicitCaller); handled is false when tmux owns it.
 	external callerObservation
@@ -57,8 +60,9 @@ func newTmuxClient() (tmux.Client, error) {
 
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
-		lookup:   invoke.LookupEnv,
-		ancestry: process.Runner{},
+		hookClaim: new(hookClaimAnswer),
+		lookup:    invoke.LookupEnv,
+		ancestry:  process.Runner{},
 		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {
 			tmuxClient, err := client()
 			if err != nil {
@@ -201,21 +205,51 @@ func (s callerSelector) observeCallerWith(ctx context.Context, retry, snapshot b
 // socket and a deadline already past stay the pane's failure
 // (CallerProbeFailure::Pane :1153-1161). The snapshot wait is for a claim
 // that passed. A claim that discovery already proved is not asked again.
+//
+// One callback is one process, and native asks once per event
+// (provider_hook_command.rs verified_caller :1636-1651, returning at once
+// for Caller::Unobserved). A start observes its caller on two routes here
+// (the callback's own and the start context's), which do not share an
+// observation, so the settled answer for the same complete claim is
+// remembered for the process; an error is not remembered.
 func (s callerSelector) checkHookClaim(ctx context.Context, claim callerClaim) (*output.Failure, bool, error) {
 	if claim.process.PID != 0 || s.discover == nil {
 		return nil, false, nil
+	}
+	if s.hookClaim != nil {
+		s.hookClaim.mu.Lock()
+		defer s.hookClaim.mu.Unlock()
+		if s.hookClaim.settled && s.hookClaim.pane == claim.pane && s.hookClaim.serverPID == claim.serverPID {
+			if s.hookClaim.holds {
+				return nil, true, nil
+			}
+			return identityRequired(), false, nil
+		}
 	}
 	seen, err := s.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) || tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
 		return callerPaneMissing(), true, err
 	}
-	if err == nil && seen.Pane == claim.pane && seen.Server.PID == claim.serverPID {
-		return nil, true, nil
-	}
-	if ctx.Err() != nil {
+	holds := err == nil && seen.Pane == claim.pane && seen.Server.PID == claim.serverPID
+	if !holds && ctx.Err() != nil {
 		return callerPaneMissing(), true, ctx.Err()
 	}
+	if s.hookClaim != nil {
+		s.hookClaim.settled, s.hookClaim.holds = true, holds
+		s.hookClaim.pane, s.hookClaim.serverPID = claim.pane, claim.serverPID
+	}
+	if holds {
+		return nil, true, nil
+	}
 	return identityRequired(), false, nil
+}
+
+type hookClaimAnswer struct {
+	mu        sync.Mutex
+	settled   bool
+	holds     bool
+	pane      ports.PaneRef
+	serverPID uint64
 }
 
 // hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.

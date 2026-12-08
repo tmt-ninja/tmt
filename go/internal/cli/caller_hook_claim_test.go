@@ -61,11 +61,18 @@ func TestHookCallerChecksItsClaimOnceBeforeWaiting(t *testing.T) {
 						Panes:  []core.PaneObservation{{ID: pane.PaneID, PID: 45}}}, nil
 				},
 			}
+			s.hookClaim = new(hookClaimAnswer)
 			_, _, failure, probed, err := s.observeCallerWithError(ctx, true)
 			if checks != tc.checks || probes != tc.probes || probed != tc.probed || (err != nil) != tc.errorKept ||
 				(failure == nil) != (tc.probes == 1) {
 				t.Fatalf("checks=%d probes=%d probed=%t err=%v failure=%+v; want checks=%d probes=%d probed=%t error kept=%t",
 					checks, probes, probed, err, failure, tc.checks, tc.probes, tc.probed, tc.errorKept)
+			}
+			// A second route of the same callback reuses a settled answer and
+			// asks tmux nothing more; an error is asked again.
+			_, _, _, again, _ := s.observeCallerWithError(ctx, true)
+			if want := tc.checks + map[bool]int{true: 1, false: 0}[tc.errorKept]; checks != want || again != tc.probed {
+				t.Fatalf("second route: checks=%d probed=%t, want checks=%d probed=%t", checks, again, want, tc.probed)
 			}
 		})
 	}

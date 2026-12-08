@@ -464,6 +464,7 @@ func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
 			discoveries, probes := 0, 0
+			claimChecks := 0
 			env := map[string]string{}
 			if tc.ambient {
 				env["TMUX"], env["TMUX_PANE"] = server.Socket+",42,0", ref.PaneID
@@ -471,6 +472,16 @@ func TestAgyDigestPinnedCallerPaneRefusals(t *testing.T) {
 			app := application{caller: callerSelector{
 				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
 				discover: func(_ context.Context, socket string, pid uint64, pane string, caller int) (tmux.PaneSnapshot, error) {
+					// The callback's one check of its supplied claim (native
+					// observed_hook_pane :1153, one display-message) is answered
+					// with the claimed pane, once; every other discovery is still
+					// refused below.
+					if pane == ref.PaneID && socket == server.Socket && pid == server.PID {
+						if claimChecks++; claimChecks > 1 {
+							t.Fatalf("the supplied claim was checked %d times", claimChecks)
+						}
+						return tmux.PaneSnapshot{Pane: ref, Server: server}, nil
+					}
 					discoveries++
 					if tc.ambient || discoveries > 1 || socket != "" || pid != 0 || pane != "" || caller != os.Getpid() {
 						t.Fatalf("unexpected discovery: %q, %d, %q, %d (call %d)", socket, pid, pane, caller, discoveries)

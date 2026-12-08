@@ -3859,7 +3859,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     checkHookClaim makes the same one check on both callback routes
     (observeCallerWith and Agy's), with `tmux.Client.DiscoverCaller`'s
     existing display-message; the snapshot wait stays for a claim that
-    passed (native `:1355-1387`). THE COST, plainly: one more tmux command
+    passed (native `:1355-1387`). A start observes its caller on two
+    routes in one process (the callback's own and the start context's),
+    where native asks once per event (verified_caller `:1636-1651`); the
+    two do not share an observation, so the selector remembers the settled
+    answer of its one check for the process and the same complete claim
+    (an error is not remembered). Three units whose fake discovery
+    refused every call on this route were restated to answer that one
+    check, once, and still refuse any other discovery
+    (TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals,
+    TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals,
+    TestAgyDigestPinnedCallerPaneRefusals); they rest on native's lines,
+    not on a pair. THE COST, plainly: one more tmux command
     per independent hook event with a matching claim, 2 where Go had 1,
     equal to native. Unit `TestHookCallerChecksItsClaimOnceBeforeWaiting`,
     red first in its own commit; hosted pair
