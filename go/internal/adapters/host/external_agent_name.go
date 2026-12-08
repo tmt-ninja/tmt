@@ -37,7 +37,7 @@ func ProbeExternalAgentName(ctx context.Context, root home.Root, runner ports.Pr
 	if err != nil {
 		return false, nil, err
 	}
-	probe, err := driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, false,
+	probe, err := driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, dropUnsampled,
 		func(pane driverprotocol.Pane) {
 			if pane.ID == binding.PaneID {
 				name = pane.AgentName

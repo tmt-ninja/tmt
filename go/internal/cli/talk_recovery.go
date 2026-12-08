@@ -123,12 +123,14 @@ func (app application) talkBindingStatus(ctx context.Context, root home.Root, id
 // answers from its supervisor: a terminal that ended or fell back to its
 // shell is not a presence here, and native's Ended stays with the send-time
 // refusal. An external host answers with native's ExternalDriver::probe
-// (host/external/session.rs :611-646, host.ProbeExternalServer), in one
+// (host/external/session.rs :611-646, host.ProbeExternalRecipient), in one
 // driver call: the recorded server is Dead only when its process is seen
 // gone or replaced, Live only when it is the same process and the driver
 // answers, and unknown otherwise. A snapshot without the pane is the loss
 // only on a server whose process start was verified; one that could not be
-// verified proves nothing and nothing is queued for it.
+// verified proves nothing and nothing is queued for it. A pane the driver
+// returned whose own start could not be sampled is still in the answer; it
+// is then neither present nor lost here.
 func (app application) talkHostProbe(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) core.EndpointProbe {
 	if app.live.hostProbe != nil {
 		return app.live.hostProbe(ctx, root, identity, binding)
@@ -144,7 +146,7 @@ func (app application) talkHostProbe(ctx context.Context, root home.Root, identi
 		return core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server, Panes: []core.PaneObservation{
 			{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
 	}
-	probe, _, err := host.ProbeExternalServer(observation, root, process.Runner{}, binding.Server, []string{binding.PaneID})
+	probe, err := host.ProbeExternalRecipient(observation, root, process.Runner{}, binding)
 	if err != nil {
 		return core.EndpointProbe{}
 	}
@@ -201,8 +203,10 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 // be read are an error and the recipient is refused before anything is
 // stored (target.rs :147-153). The status reads before it keep the probe,
 // as native delivery::status does. An external host answers with its
-// driver's scoped snapshot (host/external/session.rs snapshot :589-605),
-// the read check and channel resolve a name with.
+// driver's scoped snapshot (host/external/session.rs snapshot :589-605,
+// host.SnapshotExternalBinding), which keeps a returned pane whose process
+// start could not be sampled: dropped, it would read as a lost pane and the
+// reconcile would detach a binding that is there.
 //
 // Go only: when no tmux client can be built the read proves nothing and
 // returns no error, a state native does not have (its host session always
@@ -218,7 +222,7 @@ func (app application) talkRecipientObservation(ctx context.Context, root home.R
 		if app.live.hostSnapshot != nil {
 			return app.live.hostSnapshot(ctx, root, binding)
 		}
-		return host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
+		return host.SnapshotExternalBinding(ctx, root, process.Runner{}, binding)
 	}
 	if app.live.listing != nil || app.tmux == nil {
 		return app.talkBindingProbe(ctx, binding)

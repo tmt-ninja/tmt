@@ -2714,9 +2714,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   from an external driver's snapshot, or a present pane whose recorded
   runtime ended and was not replaced, after recovery's write
   (`talkBindingStatus`, `talkHostProbe`, which reads an external host
-  with native's probe, `host.ProbeExternalServer`: an empty snapshot is
+  with native's probe, `host.ProbeExternalRecipient`: an empty snapshot is
   the loss only on a server whose process start was verified,
-  `TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart`;
+  `TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart`, and a
+  returned pane whose start could not be sampled is kept, never read as
+  a lost one, `TestExternalRecipientReadsKeepAPaneWithNoSampledStart`;
   `RecordRuntimeLost` and
   `RecoverRuntime` lost their tmux-only condition, native's recover has
   none). `TestTalkAvailabilityOnAnExternalHostIsNativeStatus` holds the
@@ -2869,6 +2871,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   longer Go's endpoint sentence. Go only: native reads the pane
   processes in that snapshot only under a discovery fence, so for a
   recorded server it cannot fail there; Go reads them always and can.
+  - [ ] `host.ProbeExternalBinding` and `host.ProbeExternalServer` drop a
+    returned pane whose process start could not be sampled and still
+    answer Live, where native keeps the row with no start. Their other
+    readers reconcile on that answer too (check, channel, the external
+    target, the binding list): a pane that is there can read as lost.
+    Talk reads with the two keeping forms; the rest are not changed
+    (their fences read the start without a check).
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
