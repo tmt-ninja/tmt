@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -158,6 +159,13 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 		if cli.externalCaller == nil && cli.ptyCaller == nil {
 			claim, failure := cli.callerClaim(ctx)
 			if failure != nil {
+				// Native binding_command.rs:216–230 adds this hint only to
+				// whoami's missing-pane refusal.
+				if inv.path[0] == "whoami" && failure.Code == "PANE_NOT_FOUND" && app.requestDiagnostics != nil {
+					if hint, ok := claude.MissingCallerPaneHint(cli.lookup); ok {
+						_ = clistyle.WriteHint(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), hint)
+					}
+				}
 				return failure
 			}
 			cli.caller = &claim

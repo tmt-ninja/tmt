@@ -2915,6 +2915,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native's lines are the proof. The handoff recheck has no command-line
   surface (the driver switch sets it) and is unit only. In the room row
   of the pair the sender is not a member either.
+- [ ] Claude background no-pane hint through native `identity_context::optional` (`identity_context.rs:102–142`) remains open for room dispatch (`room_command/dispatch.rs:111`), orchestration jobs (`orch_command/jobs.rs:188–192`), orchestration writes (`orch_command/write.rs:88–93`), and resume (`resume_command.rs:98`).
 - [x] The caller's host choice comes before the recipient (core-opus).
   Native talk chooses which host an implicit sender runs in before the
   room and any recipient work (preparation.rs :21-25,
