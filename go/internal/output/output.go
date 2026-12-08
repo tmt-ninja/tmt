@@ -233,7 +233,7 @@ func RequestFrame(message, sender, requestID, receipt string, thread *RequestThr
 // without the closing guidance a Digest paste states once for all items.
 func RequestWithReply(message, sender, requestID, receipt string, thread *RequestThreadRoot) string {
 	if thread != nil {
-		message = threadReplyLine(*thread) + "\n" + message
+		message = ThreadReplyLine(*thread) + "\n" + message
 	}
 	return fmt.Sprintf("%s\n\n<tmt-reply from=\"%s\">\n%s\n</tmt-reply>",
 		message, requestSenderEscape.Replace(sender), ReplyCommand(requestID, receipt))
@@ -242,7 +242,7 @@ func RequestWithReply(message, sender, requestID, receipt string, thread *Reques
 // CapturedRequest is the exact frame for a driver whose turn final is the reply.
 func CapturedRequest(message, sender string, thread *RequestThreadRoot) string {
 	if thread != nil {
-		message = threadReplyLine(*thread) + "\n" + message
+		message = ThreadReplyLine(*thread) + "\n" + message
 	}
 	return fmt.Sprintf("%s\n\n<tmt-request from=\"%s\">Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>",
 		message, requestSenderEscape.Replace(sender))
@@ -254,7 +254,8 @@ type RequestThreadRoot struct {
 	Text      *string
 }
 
-func threadReplyLine(root RequestThreadRoot) string {
+// ThreadReplyLine formats the retained root as one bounded display line.
+func ThreadReplyLine(root RequestThreadRoot) string {
 	line := "Thread: " + root.RequestID
 	if root.Text == nil {
 		return line

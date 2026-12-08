@@ -18,6 +18,7 @@ type InboxQuery struct {
 
 type InboxItem struct {
 	RequestID    RequestID
+	RoomID       *RoomID
 	Originator   Originator
 	PreparedAtMs uint64
 	Delivery     AttemptStatus
@@ -77,6 +78,7 @@ type XFinal struct {
 
 type XItem struct {
 	RoomID               *RoomID
+	ThreadRootRequestID  *RequestID
 	Urgent               bool
 	DigestKind           string
 	Mode                 string
@@ -103,6 +105,7 @@ type XDetail struct {
 	Exchange          XItem
 	Prompt            *string
 	PromptExpiresAtMs *uint64
+	ThreadRoot        *RequestThreadRoot
 	Receipt           *Receipt
 }
 
