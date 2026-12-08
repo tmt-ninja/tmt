@@ -29,16 +29,18 @@ type LifecycleHook struct {
 	Model      *string
 }
 
+type hookLifecycleEnvelope struct {
+	Event      string  `json:"hook_event_name"`
+	Session    string  `json:"session_id"`
+	Source     *string `json:"source"`
+	Model      *string `json:"model"`
+	Transcript *string `json:"transcript_path"`
+}
+
 // DecodeLifecycleHook accepts the native SessionStart and SessionEnd envelopes.
 // The caller still has to establish process ownership and exact session scope.
 func DecodeLifecycleHook(input []byte) (LifecycleHook, bool) {
-	var wire struct {
-		Event      string  `json:"hook_event_name"`
-		Session    string  `json:"session_id"`
-		Source     *string `json:"source"`
-		Model      *string `json:"model"`
-		Transcript *string `json:"transcript_path"`
-	}
+	var wire hookLifecycleEnvelope
 	if !decodeHookPayload(input, &wire) || !validHookSession(wire.Session) {
 		return LifecycleHook{}, false
 	}
@@ -209,6 +211,18 @@ func DigestHookSession(input []byte) string {
 		return ""
 	}
 	return wire.Session
+}
+
+// IsChannelAdmissionPromptOrTurnEnd follows channel_hooks::admission_session.
+// A prompt needs the common prompt envelope. A terminal callback needs the
+// provider envelope used by native decode_turn, which does not require turn_id.
+func IsChannelAdmissionPromptOrTurnEnd(input []byte) bool {
+	if _, ok := DecodeIndependentPrompt(input); ok {
+		return true
+	}
+	var wire hookLifecycleEnvelope
+	return decodeHookPayload(input, &wire) && validHookSession(wire.Session) &&
+		(wire.Event == "Stop" || wire.Event == "Interrupt")
 }
 
 // IsPromptOrTurnEndHook recognizes native prompt admission and the named
