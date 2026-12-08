@@ -9064,7 +9064,19 @@ paired row or a port closes it.
   environment in the native-compatible build, so TMT_HOME is the caller's
   or absent; the isolated build still pins its own root. Units
   `TestChildEnvIsTheCallersAsNative`, `TestChildEnvPinsTheIsolatedRoot`,
-  `TestChildKeepsTheCallersHomeAsNative` (extcmd, exthooks, tick). Not
+  `TestChildKeepsTheCallersHomeAsNative` (extcmd, exthooks, tick). A
+  fourth child follows through `extcmd.Environment`: the release's status
+  and restart child (`install/extension_remote_status.go` :190), which
+  native runs as `/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN
+  TMT_EXECUTABLE=<core> <release>` on the caller's environment
+  (`native_install/post_upgrade.rs` invoke :193-220); the strip of
+  TMT_HOME at :194-204 now removes only an EMPTY value the caller set
+  (native hands that on; an empty TMT_HOME is no root on either side) and
+  can go once this has landed. Three existing assertions on the pin are
+  stated by flavor, the isolated text unchanged:
+  `TestCompleteForwardsLiteralWordsAndIsolatesCompanion` (extcmd),
+  `TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease` and
+  `TestCompleteRemoteUpgradeRunsOnlyExactPrivateReplacement` (install). Not
   traced and still on `CompanionEnv`: a host driver's call
   (`host/external_driver.go` :553) and the trial build's activated
   workers (`cli/upgrade_entry.go` :426). Open until a run is green.
