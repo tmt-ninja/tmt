@@ -4,12 +4,27 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACCEPTANCE_SHARDS,
-  acceptanceShardFiles,
   listAcceptanceFiles,
+  loadShardWeights,
+  splitAcceptanceFiles,
 } from '../../typescript/scripts/colab-acceptance-shards.mjs';
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
-export const acceptanceCasesPerShard = [43, 123, 47, 46];
+export function acceptanceCasesPerShard(count) {
+  if (count === ACCEPTANCE_SHARDS) return [43, 123, 47, 46];
+  if (count === 6) return [63, 33, 49, 40, 42, 32];
+  throw new Error('Expected four or six Colab acceptance shards');
+}
+
+export function acceptancePartitions(count) {
+  acceptanceCasesPerShard(count);
+  // Run 47939380732, using the slower arm's reported case seconds per file.
+  const weights = count === 6
+    ? loadShardWeights(readFileSync(new URL('./colab-parity-shard-weights.json', import.meta.url), 'utf8'))
+    : undefined;
+  return splitAcceptanceFiles(listAcceptanceFiles(), count, weights)
+    .map(({ files }) => files.map((file) => 'acceptance/' + file));
+}
 const declaredSkip = JSON.stringify([
   'acceptance/ask.spec.ts',
   '',
@@ -80,10 +95,15 @@ function equalSets(expected, actual, label) {
   requireShape(expected.size === actual.size && [...expected].every((item) => actual.has(item)), label);
 }
 
-function plan(discovery, shard) {
+function identityDigest(items) {
+  return createHash('sha256').update(JSON.stringify([...items].sort())).digest('hex');
+}
+
+export function plan(discovery, shard, count) {
   const { cases, files } = identities(discovery, false);
   const allFiles = new Set(listAcceptanceFiles().map((file) => 'acceptance/' + file));
-  const assignments = acceptanceCasesPerShard.map((_, index) => acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS));
+  const expectedCounts = acceptanceCasesPerShard(count);
+  const assignments = acceptancePartitions(count);
   const assigned = assignments.flat();
   requireShape(assigned.length === new Set(assigned).size, 'Acceptance shards overlap');
   equalSets(allFiles, new Set(assigned), 'Acceptance shard assignments differ from the source spec inventory');
@@ -95,13 +115,13 @@ function plan(discovery, shard) {
   });
   const foundCounts = selected.map((items) => items.length);
   requireShape(
-    foundCounts.every((count, index) => count === acceptanceCasesPerShard[index]),
-    'Acceptance counts changed to ' + foundCounts.join('/') +
+    foundCounts.every((found, index) => found === expectedCounts[index]),
+    'Acceptance counts for ' + count + ' shards changed to ' + foundCounts.join('/') +
       '. Inspect the Playwright discovery list, then update counts in go/scripts/colab-parity-identities.mjs.'
   );
   requireShape(cases.has(declaredSkip), 'The exact declared acceptance skip was not discovered');
   requireShape(selected[shard - 1], 'Invalid acceptance shard');
-  return selected[shard - 1];
+  return { selected: selected[shard - 1], discoverySha256: identityDigest(cases.keys()) };
 }
 
 export function verify(expected, report, receipt) {
@@ -122,20 +142,27 @@ export function verify(expected, report, receipt) {
     passed,
     skipped,
     identities: cases.size,
-    identitySha256: createHash('sha256').update(JSON.stringify([...cases.keys()].sort())).digest('hex'),
+    identitySha256: identityDigest(cases.keys()),
   };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   try {
     const [command, file, report, receipt] = process.argv.slice(2);
-    if (command === 'plan') {
-      console.log(JSON.stringify(plan(read(file, 'discovery report'), Number(report))));
+    if (command === 'files') {
+      const files = acceptancePartitions(Number(report))[Number(file) - 1];
+      requireShape(files?.length, 'Invalid or empty acceptance shard');
+      console.log(files.join(' '));
+    } else if (command === 'plan') {
+      console.log(JSON.stringify(plan(read(file, 'discovery report'), Number(report), Number(receipt))));
     } else if (command === 'verify') {
       const execution = read(receipt, 'execution receipt');
-      const proof = verify(read(file, 'identity plan'), read(report, 'test report'), execution);
+      const { selected, discoverySha256 } = read(file, 'identity plan');
+      requireShape(/^[a-f0-9]{64}$/.test(discoverySha256 ?? ''), 'Missing discovery digest');
+      const proof = verify(selected, read(report, 'test report'), execution);
       console.log(JSON.stringify({
         ...proof,
+        discoverySha256,
         arm: process.env.PARITY_ARM,
         shard: Number(process.env.PARITY_SHARD) || undefined,
         sha: process.env.GITHUB_SHA,
@@ -143,7 +170,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         exitCode: execution.exitCode,
       }));
     } else {
-      throw new Error('Expected plan or verify');
+      throw new Error('Expected files, plan, or verify');
     }
   } catch (error) {
     // Raw report excerpts and attachment paths remain private.
