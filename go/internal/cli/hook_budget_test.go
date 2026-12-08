@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -46,6 +47,55 @@ func TestHookStorageDiagnosticPrintsOnlyTheFirstFailure(t *testing.T) {
 	const want = "tmt: hook storage failure session-start-transaction - io - unspent\n"
 	if stderr.String() != want {
 		t.Fatalf("diagnostic = %q, want %q", stderr.String(), want)
+	}
+}
+
+type codexDiagnosticWriteStore struct{ codexHookWriteStore }
+
+func (s codexDiagnosticWriteStore) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
+	return s.Store.Write(ctx, func(ports.StoreTx) error { return fn(s.codexHookWriteStore) })
+}
+
+func TestCodexAdmittedStartupStorageDiagnostic(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	db, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	cause := &os.PathError{Op: "write", Path: "/private/path\nprivate-message", Err: errors.New("denial")}
+	store := codexDiagnosticWriteStore{codexHookWriteStore{
+		Store: db, observe: func(ports.CodexHookObservation) (bool, error) { return false, cause },
+	}}
+	owner := core.ProcessIncarnation{PID: 62, StartIdentity: hookStart}
+	main := core.ProcessIncarnation{PID: 63, StartIdentity: hookStart}
+	evidence := codexHookEvidence{owner: owner, main: main, mode: core.ResumeRuntimeEmbedded,
+		expected: core.Binding{Session: core.BindingSessionState{RuntimeState: "running", Runtime: &main, LaunchOwner: &owner}}}
+	for _, tc := range []struct {
+		name       string
+		transition codex.HookTransition
+		debug      bool
+		evidence   codexHookEvidence
+		want       string
+	}{
+		{"debug startup", codex.HookStarted, true, evidence, "tmt: hook storage failure session-start-transaction - io - unspent\n"},
+		{"ordinary startup", codex.HookStarted, false, evidence, ""},
+		{"debug shutdown", codex.HookEnded, true, evidence, ""},
+		{"debug pending startup", codex.HookStarted, true, codexHookEvidence{owner: owner, main: main, mode: core.ResumeRuntimeEmbedded}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, state := withHookBudget(t.Context())
+			got, err := commitCodexHook(ctx, store, codex.LifecycleHook{Transition: tc.transition, Session: "thread"}, tc.evidence, tc.debug)
+			if got || !errors.Is(err, cause) {
+				t.Fatalf("faulted Codex callback = %t, %v", got, err)
+			}
+			var stderr bytes.Buffer
+			writeHookStorageDiagnostic(&stderr, state.writeFailure)
+			if stderr.String() != tc.want {
+				t.Fatalf("diagnostic = %q, want %q", stderr.String(), tc.want)
+			}
+		})
 	}
 }
 

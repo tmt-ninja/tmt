@@ -180,7 +180,7 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force, private b
 // An explicit state override must not turn a native install or agent path into
 // an isolated skill anchor. This check resolves paths without reading settings.
 func guardPrivateGuidanceRoot(global string) error {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return err
 	}
@@ -246,12 +246,8 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	if !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Invalid skill installation lock.")
 	}
-	locked, err := sys.TryLockExclusive(lock)
-	if err != nil {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockErrorText(err))
-	}
-	if !locked {
-		return errors.New(refusal + publicationLockHeld())
+	if err := takePublicationLock(lock); err != nil {
+		return errors.New(refusal + err.Error())
 	}
 	return work(state, stateDir)
 }

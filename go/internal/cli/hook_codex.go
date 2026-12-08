@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -123,7 +124,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		return hookReport{}
 	}
 	var attributed *runtime.CodexDigestHostEvidence
-	if launch == nil && (ownerlessSharedCodexStart(event.Transition) || event.Transition == codex.HookCompacted) &&
+	if launch == nil && ownerlessSharedCodexStart(event.Transition) &&
 		independentCodexLocatorsAbsent(app.caller.lookup) {
 		runner := app.caller.ancestry
 		if runner == nil {
@@ -180,7 +181,12 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 				evidence.expected.Session.RuntimeState != "running" && event.Transition != codex.HookEnded) {
 			return errCodexHookUnavailable
 		}
-		committed, err := commitCodexHook(ctx, store, event, evidence)
+		debugBinding := false
+		if launch != nil && app.caller.lookup != nil {
+			debug, _ := app.caller.lookup("TMT_HOOK_DEBUG")
+			debugBinding = debug == "1"
+		}
+		committed, err := commitCodexHook(ctx, store, event, evidence, debugBinding)
 		if err == nil && committed {
 			refresh, probe = &evidence.expected, evidence.probe
 		}
@@ -232,7 +238,7 @@ func (app application) withAttributedIndependentCodex(ctx context.Context, root 
 
 func ownerlessSharedCodexStart(transition codex.HookTransition) bool {
 	return transition == codex.HookStarted || transition == codex.HookCleared ||
-		transition == codex.HookResumed || transition == codex.HookForked
+		transition == codex.HookResumed || transition == codex.HookForked || transition == codex.HookCompacted
 }
 
 // runOwnerlessSharedCodexLifecycle resolves the stored thread before looking
@@ -290,8 +296,10 @@ func (app application) runOwnerlessSharedCodexLifecycle(ctx context.Context, roo
 	compacted := event.Transition == codex.HookCompacted
 	var proposed bool
 	switch {
-	case compacted && state.RuntimeState == "running":
-		write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+	case compacted && shared == *state.Runtime:
+		if state.RuntimeState == "running" {
+			write.Next, proposed = state.Transition(shared, &event.Session, core.LaunchTransitionCompacted, nil)
+		}
 	case ownerlessSharedCodexStart(event.Transition) && shared == *state.Runtime:
 		proposed = proposeSameProcessSharedCodexStart(&write, shared, core.LaunchTransition(event.Transition))
 	case ownerlessSharedCodexStart(event.Transition) && shared != *state.Runtime:
@@ -344,7 +352,7 @@ func proposeSameProcessSharedCodexStart(write *ports.IndependentSessionCommit, s
 }
 
 // Prove the incumbent gone before considering admission of a different
-// runtime. Admit still refuses Cleared (binding/session.rs:476–499).
+// runtime. Admit still refuses Cleared and Compacted (binding/session.rs:476–499).
 func proposeMovedSharedCodexStart(write *ports.IndependentSessionCommit, shared core.ProcessIncarnation,
 	prior runtime.Incarnation, observation runtime.Observation, transition core.LaunchTransition,
 ) bool {
@@ -414,7 +422,7 @@ func (app application) openCodexHookStore(ctx context.Context, root home.Root) (
 	return store, func() { _ = store.Close() }, nil
 }
 
-func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence) (bool, error) {
+func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence, debugBinding bool) (bool, error) {
 	var kind core.CodexHookKind
 	switch event.Transition {
 	case codex.HookStarted:
@@ -432,6 +440,14 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	default:
 		return false, nil
 	}
+	// Native SESSION_WRITE emits a bounded packet for binding learning
+	// under TMT_HOOK_DEBUG. Pending startup uses a separate deferred stage.
+	state := evidence.expected.Session
+	if debugBinding && evidence.mode == core.ResumeRuntimeEmbedded && kind != core.CodexHookEnded &&
+		state.RuntimeState == "running" && state.Runtime != nil && *state.Runtime == evidence.main &&
+		state.LaunchOwner != nil && *state.LaunchOwner == evidence.owner {
+		ctx = storage.WithHookWritePhase(ctx)
+	}
 	var model string
 	if event.Model != nil {
 		model = *event.Model
@@ -446,5 +462,8 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 		})
 		return err
 	})
+	if err != nil {
+		noteHookWriteFailure(ctx, err)
+	}
 	return committed && err == nil, err
 }

@@ -19,7 +19,7 @@ import (
 const inventoryIndexLimit = 1024 * 1024
 
 func inventoryRoots(global string, driver *string, directory string) ([]inventoryRoot, string, error) {
-	home, err := invoke.UserHomeDir()
+	home, err := processHome()
 	if err != nil {
 		return nil, "", err
 	}

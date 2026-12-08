@@ -18,7 +18,7 @@ func (app application) activatedWorkerRoot(managed bool, failureCode string) (ho
 	if !managed {
 		return adapterRoot()
 	}
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := processHome()
 	if err != nil {
 		return home.Root{}, bindingFailure(failureCode, err.Error(), 1)
 	}

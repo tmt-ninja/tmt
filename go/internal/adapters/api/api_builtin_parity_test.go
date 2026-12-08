@@ -180,13 +180,7 @@ func (w *builtinAPIWorld) waitFor(label string, ready func() bool) {
 func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 	t := w.t
 	_ = os.WriteFile(w.gate, nil, 0o600)
-	for _, pid := range childPIDs(supervisor.Process.Pid) {
-		if _, seen := w.tracked[pid]; !seen {
-			if starts, ok := sys.ReadProcessStarts(context.Background(), []int{pid}); ok && len(starts) == 1 {
-				w.tracked[pid] = starts[0]
-			}
-		}
-	}
+	trackDescendants(t, w.env, w.tracked)
 	if starts, ok := sys.ReadProcessStarts(context.Background(), []int{supervisor.Process.Pid}); ok && len(starts) == 1 &&
 		starts[0].Seconds == w.tracked[supervisor.Process.Pid].Seconds {
 		_ = sys.TerminateProcess(supervisor.Process)
@@ -200,16 +194,7 @@ func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 		<-done
 		t.Errorf("%s supervisor %d did not end on SIGTERM", w.rt.name, supervisor.Process.Pid)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for pid, start := range w.tracked {
-		for processLiveAt(pid, start) {
-			if time.Now().After(deadline) {
-				t.Errorf("%s leaked process %d", w.rt.name, pid)
-				break
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-	}
+	endOwnedProcesses(t, w.rt.name, w.tracked)
 }
 
 func processLiveAt(pid int, start sys.ProcessStart) bool {
@@ -217,21 +202,74 @@ func processLiveAt(pid int, start sys.ProcessStart) bool {
 	return ok && len(current) == 1 && current[0].Seconds == start.Seconds && current[0].State != 'X' && current[0].State != 'Z'
 }
 
-// childPIDs lists the direct children of pid through a bounded ps.
-func childPIDs(pid int) []int {
+// trackDescendants adds to tracked every live process whose parent chain
+// reaches a tracked one, through one bounded ps. It runs before the tree's
+// root is signalled: a process whose parent has ended is re-parented and can
+// no longer be found from it.
+//
+// env is the world's own private environment: clitest refuses a command
+// without one, which is how the walk this replaces listed nothing.
+func trackDescendants(t *testing.T, env []string, tracked map[int]sys.ProcessStart) {
+	t.Helper()
 	res, err := clitest.RunSpec(context.Background(), ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "pid=,ppid="},
-		Timeout: 10 * time.Second, MaxOut: 4 << 20})
+		Env: env, Timeout: 10 * time.Second, MaxOut: 4 << 20})
 	if err != nil || res.ExitCode != 0 {
-		return nil
+		t.Errorf("the process table could not be read, so descendants are not tracked: %+v (%v)", res, err)
+		return
 	}
-	var children []int
+	children := map[int][]int{}
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		var child, parent int
-		if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d %d", &child, &parent); err == nil && parent == pid {
-			children = append(children, child)
+		if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d %d", &child, &parent); err == nil {
+			children[parent] = append(children[parent], child)
 		}
 	}
-	return children
+	queue := make([]int, 0, len(tracked))
+	for pid := range tracked {
+		queue = append(queue, pid)
+	}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		for _, child := range children[pid] {
+			if _, seen := tracked[child]; seen {
+				continue
+			}
+			if starts, ok := sys.ReadProcessStarts(context.Background(), []int{child}); ok && len(starts) == 1 {
+				tracked[child] = starts[0]
+				queue = append(queue, child)
+			}
+		}
+	}
+}
+
+// endOwnedProcesses requires every tracked process to be gone within five
+// seconds. One that is not is a leak and fails the test; it is then killed,
+// by its exact PID and only while its start identity is still the recorded
+// one, so that no process of the test outlives the test binary.
+func endOwnedProcesses(t *testing.T, runtime string, tracked map[int]sys.ProcessStart) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for pid, start := range tracked {
+		for processLiveAt(pid, start) {
+			if time.Now().Before(deadline) {
+				time.Sleep(25 * time.Millisecond)
+				continue
+			}
+			t.Errorf("%s leaked process %d", runtime, pid)
+			if process, err := os.FindProcess(pid); err == nil && processLiveAt(pid, start) {
+				_ = process.Kill()
+			}
+			killed := time.Now().Add(2 * time.Second)
+			for processLiveAt(pid, start) && time.Now().Before(killed) {
+				time.Sleep(25 * time.Millisecond)
+			}
+			if processLiveAt(pid, start) {
+				t.Errorf("%s process %d survived SIGKILL", runtime, pid)
+			}
+			break
+		}
+	}
 }
 
 func (w *builtinAPIWorld) api(operation, input string) (int, string) {
@@ -443,30 +481,29 @@ func stopAgentOutcome(t *testing.T, rt apiRuntime, bin string, closing bool, uui
 	}
 	var supervisor int
 	t.Cleanup(func() {
+		trackDescendants(t, env, tracked)
 		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
 			if process, err := os.FindProcess(supervisor); err == nil {
 				_ = sys.TerminateProcess(process)
 			}
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for pid, start := range tracked {
-			for processLiveAt(pid, start) {
-				if time.Now().After(deadline) {
-					t.Errorf("%s leaked process %d", rt.name, pid)
-					break
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-		}
+		endOwnedProcesses(t, rt.name, tracked)
 	})
 	launched := run("", "run", "--host", "pty", "--save", "--", "Agent", "claude")
-	if !query(`SELECT server_pid FROM bindings`, &supervisor) || supervisor <= 0 {
-		t.Fatalf("%s run = %d %s %s", rt.name, launched.ExitCode, launched.Stdout, launched.Stderr)
+	// The supervisor is detached: its recorded PID is the only handle the
+	// cleanup has, so it is waited for rather than read once.
+	bounded, stopWaiting := context.WithTimeout(ctx, 20*time.Second)
+	for !query(`SELECT server_pid FROM bindings`, &supervisor) || supervisor <= 0 {
+		select {
+		case <-bounded.Done():
+			stopWaiting()
+			t.Fatalf("%s run = %d %s %s", rt.name, launched.ExitCode, launched.Stdout, launched.Stderr)
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
+	stopWaiting()
 	track(supervisor)
-	for _, child := range childPIDs(supervisor) {
-		track(child)
-	}
+	trackDescendants(t, env, tracked)
 	var pane, id string
 	waitFor("the agent's binding", func() bool {
 		return query(`SELECT b.pane_id, b.identity_id FROM bindings b JOIN identities i ON i.id = b.identity_id

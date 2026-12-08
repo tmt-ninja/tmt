@@ -45,7 +45,7 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 		(event.ObservedAtMs < previous.LastActivityMs || equalOptionalText(previous.Turn, &event.Turn)) {
 		// Native has context for a verified current prompt even when
 		// Activity::observe leaves the turn unchanged.
-		return independent, nil
+		return true, nil
 	}
 	if err := recordHookModel(document, event.Model, event.ObservedAtMs); err != nil {
 		return false, err

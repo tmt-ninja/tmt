@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -100,11 +101,38 @@ def elapsed_seconds(value):
     return value
 
 
+def watch(child):
+    """Stop a go test whose output never ends, before the job's limit erases its log.
+
+    go test's own -timeout ends a hung test with its stacks. It does not end the
+    wait for a process that a finished test left alive holding the output pipe,
+    so that case is named here: the processes still alive are printed and the
+    step fails. TMT_GO_TEST_WATCHDOG_SECONDS unset or 0 leaves the wait unbounded.
+    """
+    seconds = int(os.environ.get("TMT_GO_TEST_WATCHDOG_SECONDS", "0"))
+    if seconds <= 0:
+        return None
+
+    def expire():
+        report(f"go test (pid {child.pid}) had not ended its output after {seconds}s; processes alive:")
+        listing = subprocess.run(["ps", "-eo", "pid,ppid,pgid,etime,args"], capture_output=True, text=True)
+        for line in listing.stdout.splitlines():
+            print(line[:300])
+        sys.stdout.flush()
+        os._exit(3)
+
+    timer = threading.Timer(seconds, expire)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
 def record_tests(command, timeout, args, skip_notes=None):
     runs, finished = set(), {}
     last_output = {}
     with subprocess.Popen([*command, "-count=1", "-timeout", timeout, *args],
                           stdout=subprocess.PIPE, text=True) as child:
+        watchdog = watch(child)
         for line in child.stdout:
             event = json.loads(line)
             action, name = event["Action"], event.get("Test")
@@ -134,6 +162,8 @@ def record_tests(command, timeout, args, skip_notes=None):
                 # Go omits zero Elapsed values from its JSON stream.
                 finished[key] = (action, elapsed_seconds(event.get("Elapsed", 0)))
         status = child.wait()
+        if watchdog:
+            watchdog.cancel()
     return status, runs, finished
 
 

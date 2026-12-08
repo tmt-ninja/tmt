@@ -18,7 +18,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -165,7 +164,7 @@ func (app application) runMissingOfficialExtension(ctx context.Context, product 
 		}
 	}
 	target, _ := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	ui := missingExtensionOfferUI{input: screen.input, stdout: stdout, stderr: stderr, terminal: screen.style, userHome: userHome}
 	offer, failure := ui.prepareMissingExtensionOffer(ctx, product, original, target, preview, resolvePrefix)
 	if failure != nil {

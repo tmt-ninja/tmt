@@ -117,7 +117,7 @@ func (r extensionListReport) Human(w io.Writer) error {
 		}
 		table.AddRow(cells...)
 	}
-	userHome, _ := invoke.UserHomeDir()
+	userHome, _ := processHome()
 	for _, row := range r.Extensions {
 		status := "not installed"
 		switch {
