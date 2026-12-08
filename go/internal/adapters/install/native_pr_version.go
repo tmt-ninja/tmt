@@ -78,7 +78,7 @@ func planNativePRVersion(current *release.NativeInstalledVersion, candidate stri
 		switch {
 		case *before != *after && after.run <= before.run:
 			return release.NativeInstalledVersion{}, errors.New("The PR candidate must be newer than the installed run.")
-		case *before != *after && version.compareMinimum(previous) == 0:
+		case *before != *after && version.Precedence(previous) == 0:
 			return release.NativeInstalledVersion{}, errors.New("A different PR candidate at the same archived version requires an explicitly selected different channel.")
 		case *before == *after && candidate != current.Version:
 			return release.NativeInstalledVersion{}, errors.New("Select a valid exact version or unpin, not both.")
@@ -100,7 +100,7 @@ func planNativePRVersion(current *release.NativeInstalledVersion, candidate stri
 		return release.NativeInstalledVersion{}, errors.New("The installation is pinned; explicitly select a version or unpin it.")
 	}
 	if current != nil && !(before != nil && after == nil) {
-		switch order := version.compareMinimum(previous); {
+		switch order := version.Precedence(previous); {
 		case order < 0:
 			return release.NativeInstalledVersion{}, errors.New("Native installation does not permit a version downgrade.")
 		case order == 0 && candidate != current.Version:

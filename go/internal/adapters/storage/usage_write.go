@@ -94,23 +94,36 @@ func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObs
 	return committed && err == nil, err
 }
 
-func writeRuntimeUsageSample(r records, current *core.RuntimeUsageTarget, o core.RuntimeUsageObservation) error {
-	if !safeTime(o.ObservedAtMs) || !validRuntimeUsageLocator(o.Locator) {
-		return errUsageEvidence
+// usageSampleEvidence admits one sample's members before anything is
+// written, and returns the latest reading it records (nil for a no-counter
+// gap).
+func usageSampleEvidence(driver core.DriverName, session string, state *core.ResumeDriverState,
+	reading *core.ConsumptionReading, locator *string, observedAtMs uint64,
+) (*core.ConsumptionLatest, error) {
+	if !safeTime(observedAtMs) || !validRuntimeUsageLocator(locator) {
+		return nil, errUsageEvidence
 	}
 	var latest *core.ConsumptionLatest
-	if o.Reading != nil {
-		latest = &core.ConsumptionLatest{Driver: current.Driver, Session: current.Session, Consumption: *o.Reading}
+	if reading != nil {
+		latest = &core.ConsumptionLatest{Driver: driver, Session: session, Consumption: *reading}
 		if !validConsumptionReading(latest) {
-			return errUsageEvidence
+			return nil, errUsageEvidence
 		}
+	}
+	if state != nil && (state.Version == 0 || len(state.JSON) == 0 || len(state.JSON) > 4096 || !utf8.ValidString(state.JSON) ||
+		strings.ContainsFunc(state.JSON, unicode.IsControl)) {
+		return nil, errUsageEvidence
+	}
+	return latest, nil
+}
+
+func writeRuntimeUsageSample(r records, current *core.RuntimeUsageTarget, o core.RuntimeUsageObservation) error {
+	latest, err := usageSampleEvidence(current.Driver, current.Session, o.NextState, o.Reading, o.Locator, o.ObservedAtMs)
+	if err != nil {
+		return err
 	}
 	id := current.Binding.IdentityID
 	if state := o.NextState; state != nil {
-		if state.Version == 0 || len(state.JSON) == 0 || len(state.JSON) > 4096 || !utf8.ValidString(state.JSON) ||
-			strings.ContainsFunc(state.JSON, unicode.IsControl) {
-			return errUsageEvidence
-		}
 		if _, err := r.exec("UPDATE identity_session_preferences SET driver_state=?, driver_state_version=? WHERE identity_id=?",
 			state.JSON, state.Version, id); err != nil {
 			return err
