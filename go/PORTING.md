@@ -3408,19 +3408,52 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
     Stop` rows and the two claude-channel `resumed channel` rows need.
-    Not yet ported, and the cause is not established (12-08, go-3's
-    correction of go-2's reading): Go already stores a launched Claude's
-    LOCATOR at SessionStart (`cli/hook_claude_usage.go`
-    `rememberClaudeStartupSource`), with no reading, and nothing for Codex.
-    The two rows also fail differently (Claude's counter never advances,
-    :421; Codex's bucket output stays 0, :534). The diagnostic pair
-    `TestLaunchedPromptSampleFactsMatchNative` runs the row's sequence on
-    both arms through the compiled fakes and logs what each arm has stored
-    after the SessionStart, after the prompt and after one sampler tick
-    (the `consumption_sources` row, the bucket totals, the listed resume
-    facts, the sampler's own tick lines). It pins native's last step to the
-    row's figure and each arm's callbacks to success; Go's stored facts are
-    logged, not pinned, until the port's head pins them.
+    The cause, from the pair below on both arms (seat run 47955687644):
+    Go took no reading at the prompt, so its first reading was the
+    sampler's tick, after the turn had grown the transcript, and that became
+    the baseline (Claude's locator seed at SessionStart was already equal).
+    Ported for a launched Claude and Codex (12-08): `cli/hook_prompt_usage.go`
+    `promptUsageSample` takes the reading before the prompt's write under
+    native's four terms (a payload, a launch owner, no consumption
+    remembered, usage consent), from the payload's own `transcript_path`
+    through the drivers' consent-checked `CollectQueuedUsage`, bounded by
+    the hook's deadline less its commit reserve; the reading rides the
+    prompt's own observation (`core.PromptUsageSample` on
+    `DigestPromptObservation` and `CodexHookObservation`) and storage
+    writes it in that transaction: the sampled state under the activity,
+    the source, the sample, and a wake turn the prompt opens measured from
+    that sample (`storage/usage_prompt.go`, native
+    `consumption_history.rs` :403-427, :455-456, :542-556,
+    `wake_turns.rs` :49-83). A supplied sample that is not valid fails the
+    whole prompt, as a write error inside native's transaction; no reading
+    leaves the prompt as before. `TestLaunchedPromptSampleFactsMatchNative`
+    pins both arms after the prompt (sequence 1, a gap, one bucket) and
+    after one tick (sequence 2, the bucket sum of output tokens: 5609 for
+    Claude, 10 for Codex). The two TypeScript rows are selected by the lead
+    once seen green on Go. Differences kept, each open:
+    Codex stores no locator at a launched SessionStart (native does; the
+    prompt's write stores it); a Codex prompt without a path takes no
+    reading (native discovers the rollout by session, `sampling::codex_turn`,
+    `drivers/codex.rs` :846); "no consumption remembered" is the
+    collector's own parse of the stored counter, so a counter it cannot
+    continue counts as none; and Go reads the usage target once more
+    before the prompt's write, where native has it in the stored entry.
+    The reading's bound drops a late answer: a collector that returns
+    after the bound leaves the prompt to commit without a reading. It does
+    not make a collector return; one that blocks past the hook's deadline
+    still fails the hook, as on native, and that every collector returns
+    when its context ends is unverified (go-3's open line).
+  - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
+    lead, 12-08): a launched Codex prompt delivered a second time for the
+    SAME turn takes no reading. Go returns at the unchanged turn before the
+    sample is written (`storage/codex_activity.go`); native drops the
+    duplicate activity transition but keeps the sampled state and commits
+    the reading with no turn boundary (`binding/session/activity.rs`
+    :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
+    only when the first delivery of that turn had no readable source and
+    the replay has one. Still unread: what native prints for the replay,
+    which decides the result shape (Go answers "not committed" there and
+    prints no context).
   - [ ] The woken-turn half of the same native condition is a second part,
     after the first has landed: a prompt that starts a turn with a wake
     pending takes a reading too (`woken_turn_start` :2839), and falls back

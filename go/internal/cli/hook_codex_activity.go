@@ -260,7 +260,12 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 				}
 				context, committed, err := commitManagedPrompt(ctx, store, target, observation.Prompt,
 					func() (string, error) {
-						return renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+						text, err := renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
+						if err == nil {
+							observation.Usage = promptUsageSample(ctx, root, store, target.binding, core.DriverCodex, event.Session,
+								event.Transcript, codex.CollectQueuedUsage)
+						}
+						return text, err
 					},
 					func(repo ports.BindingRepo) (bool, error) { return repo.ObserveCodexHook(observation) })
 				if committed {

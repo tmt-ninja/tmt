@@ -1,0 +1,143 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// promptUsageTestStore answers the one read promptUsageSample makes.
+type promptUsageTestStore struct {
+	ports.Store
+	ports.RuntimeUsageStore
+	target *core.RuntimeUsageTarget
+	reads  int
+}
+
+func (s *promptUsageTestStore) ReadRuntimeUsageTarget(context.Context, core.IdentityID) (*core.RuntimeUsageTarget, error) {
+	s.reads++
+	return s.target, nil
+}
+
+// A launched session's prompt takes a usage reading only under native's
+// condition (provider_hook_command.rs :2836-2846): a payload, a launch
+// owner, no consumption remembered yet and usage consent. Every other case,
+// a spent bound included, gives no sample and leaves the prompt to commit.
+func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
+	const session = "55555555-5555-4555-8555-555555555555"
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: "owner"}
+	binding := core.Binding{ID: "binding", IdentityID: "identity",
+		Session: core.BindingSessionState{RuntimeState: "running", LaunchOwner: &owner, ProviderSessionID: new(session)}}
+	source := "/world/projects/-workspace/" + session + ".jsonl"
+	reading := &core.ConsumptionReading{Epoch: "33333333-3333-4333-8333-333333333333", Sequence: 1, ObservedAtMs: 7, Gap: true}
+	remembered, err := json.Marshal(map[string]json.RawMessage{"consumption": usage.CounterDocument(
+		&core.UsageCounterState{Value: *reading, Cursor: &core.UsageSourceCursor{Device: 1, Inode: 2, Offset: 3}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.Previous(usage.Document(&core.ResumeDriverState{Version: 4, JSON: string(remembered)})["consumption"]) == nil {
+		t.Fatal("the fixture's remembered consumption is not one the collector would continue")
+	}
+	next := &core.ResumeDriverState{Version: 4, JSON: `{"consumption":{}}`}
+	locator := "-workspace/" + session + ".jsonl"
+	collected := func(context.Context, home.Root, core.RuntimeUsageTarget, *string, uint64) (*core.RuntimeUsageObservation, error) {
+		return &core.RuntimeUsageObservation{NextState: next, Reading: reading, Locator: &locator, ObservedAtMs: 9}, nil
+	}
+	unowned := binding
+	unowned.Session.LaunchOwner = nil
+	for _, tc := range []struct {
+		name    string
+		binding core.Binding
+		source  *string
+		state   *core.ResumeDriverState
+		session string
+		collect promptUsageCollector
+		spent   bool
+		want    bool
+		// reads is whether the store is asked at all.
+		reads int
+	}{
+		{name: "all four terms hold", binding: binding, source: &source, collect: collected, want: true, reads: 1},
+		{name: "a first activity state without a consumption", binding: binding, source: &source,
+			state: &core.ResumeDriverState{Version: 3, JSON: `{"activity":{}}`}, collect: collected, want: true, reads: 1},
+		{name: "no path in the payload", binding: binding, collect: collected},
+		{name: "an empty path in the payload", binding: binding, source: new(""), collect: collected},
+		{name: "no launch owner", binding: unowned, source: &source, collect: collected},
+		{name: "a consumption is already remembered", binding: binding, source: &source,
+			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected, reads: 1},
+		{name: "no usage consent", binding: binding, source: &source, collect: claude.CollectQueuedUsage, reads: 1},
+		{name: "a source the collector does not locate", binding: binding, source: &source, reads: 1,
+			collect: func(context.Context, home.Root, core.RuntimeUsageTarget, *string, uint64) (*core.RuntimeUsageObservation, error) {
+				return &core.RuntimeUsageObservation{Locator: &locator, ObservedAtMs: 9}, nil
+			}},
+		{name: "another session is remembered", binding: binding, source: &source, session: "other", collect: collected, reads: 1},
+		{name: "the bound is spent", binding: binding, source: &source, collect: collected, spent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world := t.TempDir()
+			// The consent case reads Claude's settings: an empty private
+			// config has no owned Stop entry.
+			t.Setenv("HOME", world)
+			t.Setenv("CLAUDE_CONFIG_DIR", world)
+			remembered := session
+			if tc.session != "" {
+				remembered = tc.session
+			}
+			store := &promptUsageTestStore{target: &core.RuntimeUsageTarget{Binding: tc.binding, Driver: core.DriverClaude,
+				Mode: "default", Session: remembered, State: tc.state, Fence: "fence"}}
+			called := false
+			collect := func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, path *string, now uint64) (*core.RuntimeUsageObservation, error) {
+				called = true
+				if path == nil || *path != source {
+					t.Errorf("the collector was given %v, want the payload's own path", path)
+				}
+				return tc.collect(ctx, root, target, path, now)
+			}
+			// Inside the commit reserve the read has no time left.
+			limit := 10 * time.Second
+			if tc.spent {
+				limit = hookCommitReserve / 2
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			defer cancel()
+			sample := promptUsageSample(ctx, home.Root{Dir: world}, store, tc.binding, core.DriverClaude, session, tc.source, collect)
+			if (sample != nil) != tc.want {
+				t.Fatalf("sample = %+v, want one: %t", sample, tc.want)
+			}
+			if store.reads != tc.reads {
+				t.Errorf("store reads = %d, want %d", store.reads, tc.reads)
+			}
+			if wantCall := tc.reads == 1 && (tc.state == nil || tc.want) && tc.session == ""; called != wantCall {
+				t.Errorf("collector called = %t, want %t", called, wantCall)
+			}
+			if tc.want && (sample.NextState != next || sample.Reading != reading || sample.Locator != &locator || sample.ObservedAtMs != 9) {
+				t.Errorf("sample = %+v, want the collector's state, reading, locator and time", sample)
+			}
+		})
+	}
+}
+
+// promptTranscript reads only the payload's own member.
+func TestPromptTranscriptReadsThePayloadsPath(t *testing.T) {
+	for payload, want := range map[string]string{
+		`{"hook_event_name":"UserPromptSubmit","transcript_path":"/a/b.jsonl"}`: "/a/b.jsonl",
+		`{"hook_event_name":"UserPromptSubmit"}`:                                "",
+		`{"transcript_path":7}`:                                                 "",
+		`not json`:                                                              "",
+	} {
+		got := ""
+		if path := promptTranscript([]byte(payload)); path != nil {
+			got = *path
+		}
+		if got != want {
+			t.Errorf("promptTranscript(%s) = %q, want %q", payload, got, want)
+		}
+	}
+}

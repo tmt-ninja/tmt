@@ -82,8 +82,8 @@ type ActivityHook struct {
 	Interrupted bool
 	Final       *core.HookFinalText
 	Prompt      *string
-	// Transcript is a Stop's transcript_path, read only by the consented
-	// usage follow-up.
+	// Transcript is a Stop's or a prompt's transcript_path, read only by the
+	// consented usage follow-up and the prompt's own usage reading.
 	Transcript *string
 }
 
@@ -150,6 +150,13 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 	}
 	subagent := len(wire.AgentID) != 0 || len(wire.AgentType) != 0
 	event := ActivityHook{Session: wire.Session, Turn: wire.Turn}
+	transcript := func() *string {
+		var source string
+		if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+			return &source
+		}
+		return nil
+	}
 	switch wire.Event {
 	case "UserPromptSubmit":
 		event.Kind = HookTurnStarted
@@ -157,6 +164,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		if len(wire.Prompt) != 0 && json.Unmarshal(wire.Prompt, &prompt) == nil && prompt != "" {
 			event.Prompt = &prompt
 		}
+		event.Transcript = transcript()
 	case "Stop":
 		event.Kind = HookTurnEnded
 		if active == "true" {
@@ -170,10 +178,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 			}
 			event.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
 		}
-		var source string
-		if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
-			event.Transcript = &source
-		}
+		event.Transcript = transcript()
 	case "Interrupt":
 		if subagent {
 			return ActivityHook{}, false
