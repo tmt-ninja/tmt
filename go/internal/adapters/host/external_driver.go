@@ -537,6 +537,12 @@ func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process
 	return ReadExternalApprovals(root).driverFor(ctx, runner, name)
 }
 
+// driverChildEnv is the environment of a host driver's process. This stub
+// keeps the pinned root so the native row can be seen red.
+func driverChildEnv(env []string, root home.Root) []string {
+	return invoke.OverlayEnv(home.CompanionEnv(env, root), []string{driverprotocol.CallEnv + "=1"})
+}
+
 func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, name string) (*externalDriver, string, error) {
 	if _, marked := invoke.LookupEnv(driverprotocol.CallEnv); marked {
 		return nil, "", ErrDriverCallRefused
@@ -553,7 +559,7 @@ func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, 
 			return nil, approval.reason, nil
 		}
 		driver := &externalDriver{record: record, caps: approval.caps, runner: runner,
-			env: invoke.OverlayEnv(home.CompanionEnv(os.Environ(), a.root), []string{driverprotocol.CallEnv + "=1"})}
+			env: driverChildEnv(os.Environ(), a.root)}
 		if runner == nil || record.Protocol != driverprotocol.Protocol ||
 			driver.caps.Name != name || !slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
 			return nil, "", ErrDriverUnavailable
