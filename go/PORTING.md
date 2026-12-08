@@ -7992,6 +7992,35 @@ both runtimes after receiving sync was added.
     64 KiB, native writes it and cannot read it back; native compares
     settings paths by components when it replaces or forgets an entry, Go
     as text.
+- [ ] Owned skill links (go-4; sweep of tmt-adapters
+  `skill_installation/owned.rs`), ported. (A) The owner of a link is found
+  as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
+  above the owner's against the store's owners directory, and the source
+  against its canonical coordinate. Go compared the link's unresolved text,
+  so a link written through an alias of the store (a home moved, a symlink
+  left behind) had no owner: `extension rm` left it and an API publication
+  refused it as unmanaged. (B) Owned drift is `owned_drift` (:889-916)
+  through `prior()`: an edited or removed store source is drift; a missing
+  generation is not, the record supplies the claim. Go compared the link
+  text only. (D) `link_recorded` (:966-1001): a recorded source that does
+  not verify is "Refusing unmanaged skill path: <source>.", an absent one
+  the system error, a target that is not the skill's name the
+  invalid-registry sentence; Go had sentences of its own. Both sides
+  refuse; this was never Go-only. Units
+  `TestOwnedLinkThroughAnAliasKeepsItsOwnerAsNative` and
+  `TestOwnedDriftVerifiesTheStoreAsNative`, both seen failing first.
+  A symlinked component in the home's path is not drift on either side:
+  both entries resolve the root before the comparison (`drift.rs` :14-16;
+  Go `InspectLocalDrift`), held by
+  `TestOwnedDriftThroughASymlinkedHomeIsNotDriftAsNative` through the
+  read-only entry. Open until a run is green.
+  - [ ] OPEN PROOF: (D)'s three texts have no row. They are reached only
+    from guided setup's publication of recorded skills, a hosted kind, and
+    no hosted row provokes an unverifiable recorded source.
+  - Label for the final gap review: the top directory of a materialized
+    skill is 0700 on Go (the stage directory renamed into place) and 0755
+    under the usual umask on native (:432-449); files and inner directories
+    agree.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
