@@ -3780,7 +3780,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     after the first has landed: a prompt that starts a turn with a wake
     pending takes a reading too (`woken_turn_start` :2839), and falls back
     to the stored locator when the payload carries none (:2847-2859,
-    #6582). Go has neither.
+    #6582). Go has neither. Read for the port (go-3, 12-08): "a wake
+    pending" is `stored.requests.pending_wake`, which is
+    `requests::turns::has_pending` (`storage/context.rs` :430,
+    `storage/requests/turns.rs` :7-35): an inbox request handed to this
+    identity inside the bound window, sent, not withdrawn, with no
+    response, no passthrough and no turn yet. It is not the
+    `orchestration_pending_wakes` row that Go's `WakePending` reads. Go
+    has the same selection only inside the prompt's write
+    (`storage/hook_prompt.go`, the `request_turns` insert). The port
+    needs that selection as a read before the reading is taken, so a new
+    member on the usage target or a new port method (core or ports: the
+    lead's scope line first), then the term in `cli/hook_prompt_usage.go`;
+    the locator fallback needs an entry in each driver's collector, which
+    today takes the payload's path only.
 - [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
   integration run 47930377158, corrected 12-08): an independent Claude
   prompt can admit the session and then answer nothing, exit 0, empty
