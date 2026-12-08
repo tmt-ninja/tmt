@@ -2190,6 +2190,20 @@ jobs:
             failed=1
           fi
           if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+          # #7402 what a failed case's page showed: Playwright's own
+          # error-context.md (the page snapshot it writes beside the trace),
+          # for at most three failed cases and 120 lines each, with every
+          # URL and data: value removed. Nothing is uploaded. The world's
+          # serve log is not printed: the harness removes each world's
+          # directory when its case ends, so the job has no file to read.
+          if [ "$status" -ne 0 ] && [ -d "$private/traces" ]; then
+            find "$private/traces" -name error-context.md -type f 2>/dev/null | sort | head -3 | while IFS= read -r context; do
+              echo "#7402 $arm context: $(basename "$(dirname "$context")")"
+              head -c 65536 "$context" | head -120 \
+                | sed -E -e 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' -e 's#data:[^[:space:])"]*#<data>#g' \
+                | cut -c1-240 | sed "s/^/#7402 $arm context: /" || true
+            done || true
+          fi
           # #7402 memory evidence per arm: this job's cgroup limit and running
           # peak, host memory, and any kernel OOM kill (no page content).
           cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
