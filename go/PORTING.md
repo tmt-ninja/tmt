@@ -7408,6 +7408,12 @@ both runtimes after receiving sync was added.
     native's order. Unit `TestSkillPathSetsKeepNativePathOrder`. The same
     proof statement holds: native's half is its lines and the documented
     ordering, not a run.
+    A registry an earlier Go build wrote stays in byte order on disk until
+    its membership next changes (the read re-sorts in memory and an
+    unchanged set is not rewritten, as native), so an untouched file's
+    bytes can differ from what native would have written. Uninstall's
+    roots are a set in native too (`candidates` :24-33); where it walks
+    them as a list (`retained_targets` :54-58) the result is a set again.
   - OPEN, tampered or hand-edited records only, not claimed: a record with
     a repeated member name is read by native (the last wins) and refused by
     Go; native sorts and deduplicates what it reads, Go only under the
