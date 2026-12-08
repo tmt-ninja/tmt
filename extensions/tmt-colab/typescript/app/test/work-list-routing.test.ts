@@ -66,7 +66,7 @@ it.each([
   15_000,
 );
 
-it('the preview root loads Home without rewriting its URL', async () => {
+it('the preview root loads Work without rewriting its URL', async () => {
   const router = await start('/', 'preview');
   try {
     await router.load();
@@ -93,10 +93,9 @@ it('the explicit All pages alias redirects to Work List with its validated searc
   }
 });
 
-// #7113: `/` is Home; Work keeps its home and list at their own addresses.
 it.each([
-  ['Home', '/', '/'],
-  ['Work home', '/#/work', '/work/'],
+  ['Work', '/', '/'],
+  ['old Work', '/#/work', '/work'],
   ['Work list', '/#/work/list', '/work/list'],
 ] as const)('the %s route matches its own page', async (_name, href, route) => {
   const router = await start(href, 'preview');
@@ -107,9 +106,46 @@ it.each([
   }
 });
 
+it('replaces old Work with the root and keeps the query', async () => {
+  const router = await start('/#/work?view=pages&project=Colab&period=month', 'preview');
+  try {
+    await router.load();
+    router.history.flush();
+    expect(router.state.matches.at(-1)?.routeId).toBe('/');
+    expect(router.history.location.pathname).toBe('/');
+    expect(router.history.location.state.__TSR_index ?? 0).toBe(0);
+    expect(Object.fromEntries(new URLSearchParams(router.history.location.search))).toEqual({
+      view: 'pages',
+      project: 'Colab',
+      period: 'month',
+    });
+  } finally {
+    router.history.destroy();
+  }
+});
+
+it('reads and emits the Work view search on public and owner entries', async () => {
+  const publicRouter = await start('/colab/?view=team', 'mounted');
+  try {
+    expect(publicRouter.history.location.search).toBe('?view=team');
+    expect(publicRouter.history.createHref('/?view=team')).toBe('/colab/?view=team');
+  } finally {
+    publicRouter.history.destroy();
+  }
+  const ownerRouter = await start(
+    `/r/abcdefghijklmnop/x/colab/#space=${space}&path=${encodeURIComponent('/?view=todos')}`,
+    'mounted',
+  );
+  try {
+    expect(ownerRouter.history.location.pathname).toBe('/');
+    expect(ownerRouter.history.location.search).toBe('?view=todos');
+  } finally {
+    ownerRouter.history.destroy();
+  }
+});
+
 it.each([
-  ['the bare mount opens Home', '/colab/', '/', '/', '/colab/'],
-  ['?work=home opens Work home', '/colab/?work=home', '/work', '/work/', '/colab/?work=home'],
+  ['the bare mount opens Work', '/colab/', '/', '/', '/colab/'],
   [
     '?work=list opens Work list',
     '/colab/?work=list',

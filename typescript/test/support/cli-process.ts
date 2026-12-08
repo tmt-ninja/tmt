@@ -1111,10 +1111,58 @@ export async function withSandbox<T>(
       `CLI sandbox cleanup failed; retained fixture at ${sandbox.root}.`
     );
   }
-  rmSync(sandbox.root, { recursive: true, force: true });
+  try {
+    await removeSandboxRoot(sandbox.root);
+  } catch (error) {
+    throw new AggregateError(
+      [...(failure ? [failure.error] : []), ...(leak ? [leak] : []), error],
+      (error as Error).message
+    );
+  }
   if (leak) throw new AggregateError(failure ? [failure.error, leak] : [leak], leak.message);
   if (failure) throw failure.error;
   return value as T;
+}
+
+const sandboxRemovalBoundMs = 1000;
+
+/**
+ * Removes the sandbox. A process the resident check cannot see (it finds residents by a
+ * working directory inside the sandbox) may still be writing while the tree is removed, and
+ * the removal then fails with ENOTEMPTY: a shell hung up by its terminal server writes its
+ * history into the sandbox HOME as it exits (#7425). Only that error is retried, within the
+ * bound the resident check uses; a sandbox that still cannot be removed is a failure that
+ * names what was left.
+ */
+async function removeSandboxRoot(root: string): Promise<void> {
+  const deadline = performance.now() + sandboxRemovalBoundMs;
+  for (;;) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error;
+      if (performance.now() >= deadline) {
+        let remaining: string;
+        try {
+          const entries = readdirSync(root, { recursive: true, encoding: 'utf8' }).sort();
+          remaining =
+            entries.length === 0
+              ? 'nothing at the time of this listing'
+              : entries.slice(0, 20).join(', ') +
+                (entries.length > 20 ? `, and ${entries.length - 20} more` : '');
+        } catch (listing) {
+          remaining = `unavailable (${(listing as NodeJS.ErrnoException).code ?? 'error'})`;
+        }
+        throw new Error(
+          `CLI sandbox cleanup failed; retained fixture at ${root}. ` +
+            `It was still written to after ${sandboxRemovalBoundMs}ms; remaining: ${remaining}`,
+          { cause: error }
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
 }
 
 /** The account name Core falls back to for `user.name`, read the way Core reads it. */

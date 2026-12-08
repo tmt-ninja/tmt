@@ -31,8 +31,10 @@ import {
   BrowserList,
   BrowserListRow,
   BrowserMenu,
+  BrowserNotice,
   BrowserNotifications,
   BrowserShell,
+  BrowserShellNotice,
   BrowserTopBar,
   HostedShell,
   useShellBar,
@@ -172,6 +174,20 @@ export function ShellFrame({ params }: { params: URLSearchParams }) {
   return (
     <BrowserShell view={view} select={() => true} commonControls={shellCommon}>
       <ShellHeader />
+      {/* `notice` shows a route's notice in the shell's notices row, under the header. */}
+      {params.has('notice') && (
+        <BrowserShellNotice>
+          <BrowserNotice
+            headingLevel="none"
+            tone="waiting"
+            announcement="none"
+            mark="◆"
+            stateLabel="Waiting"
+            title="A newer version is ready"
+            body="Reload this page to use it."
+          />
+        </BrowserShellNotice>
+      )}
       <div
         ref={openDrawer}
         className="tmt-ui-page"

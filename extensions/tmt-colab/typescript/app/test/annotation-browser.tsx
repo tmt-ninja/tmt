@@ -514,13 +514,15 @@ export function mount(
           closes++;
           setCancelled(true);
         }}
+        // A new annotation is the unsent card, as the page's window draws it.
+        card={surface === 'annotation'}
         committed={() => {
           commits++;
         }}
       />
     );
     return (
-      <ConversationPresentation value={surface === 'chat' ? 'chat' : 'thread'}>
+      <ConversationPresentation value={surface === 'chat' ? 'chat' : 'discussion'}>
         {composer}
         {surface === 'linked' && composer}
         <AskPanel inline records={records} binding={binding} blocked={false} />

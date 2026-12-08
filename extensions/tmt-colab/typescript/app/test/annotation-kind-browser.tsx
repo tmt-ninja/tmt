@@ -15,9 +15,7 @@ export function mount() {
     <>
       {['Composer', 'Sent message', 'Mention list'].map((surface) => (
         <section key={surface} className="comment-thread" aria-label={surface}>
-          <header className="conversation-window-bar">
-            <h2 className="conversation-title">{surface}</h2>
-          </header>
+          <h2>{surface}</h2>
           <div className="conversation-composer">
             <p className="rich-input-field">
               Could <AgentChip name="@reviewer" /> check 390px?

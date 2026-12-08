@@ -719,7 +719,8 @@ test('empty explicit submit keeps Send disabled without an alert', async ({ page
   const input = await mount(page);
   await input.press('Enter');
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Send/ })).toBeDisabled();
+  // A new annotation is the unsent card, which sends with Comment.
+  await expect(page.getByRole('button', { name: 'Comment', exact: true })).toBeDisabled();
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
 });
 for (const surface of ['annotation', 'reply', 'chat'])
@@ -814,6 +815,12 @@ for (const surface of ['annotation', 'chat'])
       );
       await expect(notice.locator('.annotation-send-mark')).toHaveCount(0);
       await expect(input).toHaveText('');
-      await expect(page.getByRole('button', { name: /^Send/ })).toBeDisabled();
+      // The card sends with Comment; Chat's shared composer with Send.
+      await expect(
+        page.getByRole('button', {
+          name: surface === 'annotation' ? 'Comment' : 'Send',
+          exact: true,
+        }),
+      ).toBeDisabled();
       expect(await run(page, 'proof')).toMatchObject({ writes: 1, preparations: 0, sends: [] });
     });
