@@ -213,17 +213,51 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  race-nativecompat:
+    if: github.event_name == 'workflow_dispatch'
+    needs: race-shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: tmux
+        run: sudo apt-get install -y tmux >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: go-race-*
+          path: ${{ runner.temp }}/go-race
+      - name: Run and record the derived nativecompat race complement
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
+            "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: go-race-nativecompat
+          path: ${{ runner.temp }}/race-nativecompat.json
+          if-no-files-found: error
+          overwrite: true
+
   race:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    needs: [race-shard, test]
+    needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Require every race shard to pass
+      - name: Require standalone and nativecompat race jobs to pass
         env:
           SHARD_RESULT: ${{ needs.race-shard.result }}
-        run: test "$SHARD_RESULT" = success
+          NATIVE_RESULT: ${{ needs.race-nativecompat.result }}
+        run: test "$SHARD_RESULT" = success && test "$NATIVE_RESULT" = success
       - uses: actions/download-artifact@v4
         if: always()
         with:
@@ -231,7 +265,7 @@ jobs:
           path: ${{ runner.temp }}/go-race
       # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
       # python3 go/scripts/race-shards.py verify <receipt-dir>
-      - name: Verify the standalone union and ordinary Ubuntu skips
+      - name: Verify the standalone union, ordinary Ubuntu skips and nativecompat complement
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
@@ -250,10 +284,15 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: tmux
-        # No zsh yet: the zsh half of the completion pair hangs in its driver
-        # (PORTING, shell completion) and is listed in pair-skip-allow.txt.
-        run: sudo apt-get install -y tmux >/dev/null
+      - name: tmux and zsh
+        # zsh: the zsh half of the completion pair runs /bin/zsh and skips
+        # without it. compaudit lists the completion directories compinit
+        # calls insecure on this runner: with any, a plain compinit stops to
+        # ask, which is why the pair's fixture runs compinit -u.
+        run: |
+          sudo apt-get install -y tmux zsh >/dev/null
+          echo "zsh insecure completion directories:"
+          zsh -fc 'autoload -Uz compaudit; compaudit' || :
       - name: native oracle
         working-directory: rust
         run: |
@@ -1634,6 +1673,8 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "records claude usage only for the remembered conversation"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "records codex usage only for the remembered conversation"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists claude model changes and cache-write separately through the CLI"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists codex model changes and cache-write separately through the CLI"),
               ],
           }
           project = "/workspace/typescript"

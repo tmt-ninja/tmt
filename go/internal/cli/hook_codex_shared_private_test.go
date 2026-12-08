@@ -356,11 +356,11 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 			t.Fatalf("unattributed thread changed output or state: %+v, before %+v", row, before)
 		}
 	}
-	for _, source := range []string{"resume", "startup", "clear"} {
+	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		quiet(step(source, foreign, "foreign-model"))
 	}
 	seed("Ambiguous Reader")
-	for _, source := range []string{"resume", "startup", "clear"} {
+	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		quiet(step(source, session, "ambiguous-model"))
 	}
 	write(`UPDATE bindings SET observed_provider_session_id=? WHERE identity_id=(SELECT id FROM identities WHERE name='Ambiguous Reader')`, foreign)
@@ -374,7 +374,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 			t.Fatalf("expected a fenced %s refusal: %+v", reason, row)
 		}
 	}
-	for _, source := range []string{"resume", "startup", "clear"} {
+	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		refused(step(source, session, "live-model"), "shared_runtime")
 	}
 	stopped, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Env: env, Dir: world,
@@ -386,7 +386,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		identity, err := observer.Observe(ctx, old.Incarnation.PID)
 		return identity.State == runtime.Suspended && identity.Incarnation == old.Incarnation, err
 	})
-	for _, source := range []string{"resume", "startup", "clear"} {
+	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		refused(step(source, session, "stopped-model"), "shared_runtime")
 	}
 	if err := incumbent.Process.Kill(); err != nil {
@@ -421,12 +421,13 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	write("UPDATE bindings SET runtime_state='unknown',last_transition='ended' WHERE identity_id=?", identity)
 	startInPlace("resume", "resumed")
 	startInPlace("startup", "started")
+	startInPlace("fork", "forked")
 	startInPlace("clear", "cleared")
 	write("UPDATE bindings SET runtime_state='unknown',last_transition='ended' WHERE identity_id=?", identity)
 	startInPlace("clear", "cleared")
 	write("UPDATE bindings SET runtime_state='ended',last_transition='ended' WHERE identity_id=?", identity)
 	beforeEnded := read()
-	for _, source := range []string{"resume", "startup", "clear"} {
+	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		ended := step(source, session, "")
 		if ended.Session != session || ended.Stdout != "" || ended.Badge != beforeEnded.Badge ||
 			!strings.Contains(ended.Stderr, "lifecycle context unavailable; continuing without context.") ||
@@ -436,10 +437,12 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 			t.Fatalf("same-process %s changed an ended runtime: %+v", source, ended)
 		}
 	}
-	write(`UPDATE bindings SET runtime_state='unknown',last_transition='ended',runtime_pid=?,
-		runtime_start_identity=?,runtime_start_refusal=NULL WHERE identity_id=?`, old.Incarnation.PID, old.Incarnation.Start, identity)
-	write("UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", identity)
-	startInPlace("startup", "started")
+	for _, row := range []struct{ source, transition string }{{"startup", "started"}, {"fork", "forked"}} {
+		write(`UPDATE bindings SET runtime_state='unknown',last_transition='ended',runtime_pid=?,
+			runtime_start_identity=?,runtime_start_refusal=NULL WHERE identity_id=?`, old.Incarnation.PID, old.Incarnation.Start, identity)
+		write("UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", identity)
+		startInPlace(row.source, row.transition)
+	}
 	data, err := json.Marshal(results)
 	if err != nil {
 		t.Fatal(err)

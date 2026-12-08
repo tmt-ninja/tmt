@@ -89,6 +89,11 @@ func guard(cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
+	if len(cmd.Args) > 1 {
+		if err := refuseHostedOnlyRow(cmd.Args[1:]); err != nil {
+			return err
+		}
+	}
 	cmd.Env = env
 	return nil
 }
@@ -102,8 +107,119 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 	if err != nil {
 		return ports.Bounded{}, err
 	}
+	if err := refuseHostedOnlyRow(spec.Args); err != nil {
+		return ports.Bounded{}, err
+	}
 	spec.Env = env
 	return (process.Runner{}).Run(ctx, spec)
+}
+
+// hostedOnlyRow names the kind of command in argv that writes provider or
+// installation state, or "" for any other. Such a row runs only in hosted CI:
+// the private roots above keep it off this account's files, but on a seat's
+// host the rule is that these commands are not run at all, and a rule that a
+// test's helper can break by being run by name does not hold by memory
+// (2026-12-07: a test run by name ended in an uninstall).
+//
+// The rule goes by effect, not by name: a row that can write or remove
+// anything in a provider directory or its settings. Read from the words alone:
+//   - install, uninstall, setup and upgrade (or update) as the first operand,
+//     except a setup that only reads (--status);
+//   - `extension rm` (or uninstall), which removes the skill links the
+//     extension owns; `extension upgrade`, which settles them again (and
+//     `extension update`, were it accepted: only the top-level command has
+//     that alias); and `extension install` with --skills. Without --skills it
+//     passes, by the reads cited rather than by proof: native settles skills
+//     with the Skip intent, which lists the release's skills and returns
+//     before it finds any provider root (tmt-cli
+//     extension_install_command/skills.rs settle_publication; what follows
+//     reads TMT's own home only), and Go only prints the hint to publish them;
+//   - the internal workers that install, refresh skills or upgrade extensions;
+//   - the skill writers of the API, `api skills.install` and
+//     `api skills.remove` (`api skills.list` only reads). Neither CLI has a
+//     `skills` command; `skills install`, `uninstall`, `rm` or `remove` would
+//     count if one appeared.
+//
+// Any of them asked only for its help passes.
+//
+// What the words cannot show, and so still rests on the rule:
+//   - a row a test drives in process, or types into a pane or a shell script,
+//     which never reaches this function as argv;
+//   - a row whose command follows an option's value: the first operand is the
+//     first word without a leading '-', so that value is taken for it and the
+//     row passes;
+//   - a row launched with an environment from RequireEnvironment or
+//     PaneEnvironment: they check the environment only and hand it to a
+//     runner or a pane that never shows its argv here;
+//   - an API operation named in a frame on standard input (`api` alone or
+//     `api --session`) rather than as the operand;
+//   - what a command starts by itself: the product, not this package,
+//     launches the workers of an upgrade.
+//
+// GITHUB_ACTIONS is read from the test process. A test binary that a test
+// re-executes with a private environment does not have it, so a hosted-only
+// row launched from inside such a child is refused in Actions too.
+func hostedOnlyRow(argv []string) string {
+	operands := make([]string, 0, 2)
+	skills, status, help := false, false, false
+	for _, word := range argv {
+		switch {
+		case word == "--skills" || strings.HasPrefix(word, "--skills="):
+			skills = true
+		case word == "--status":
+			status = true
+		case word == "--help" || word == "-h":
+			help = true
+		case !strings.HasPrefix(word, "-") && len(operands) < 2:
+			operands = append(operands, word)
+		}
+	}
+	if len(operands) == 0 {
+		return ""
+	}
+	switch first := operands[0]; first {
+	case "__native-install", "__native-refresh-skills", "__native-upgrade-extensions":
+		return first
+	case "install", "uninstall", "upgrade", "update":
+		if !help {
+			return first
+		}
+	case "setup":
+		if !help && !status {
+			return first
+		}
+	case "extension":
+		if len(operands) < 2 || help {
+			break
+		}
+		switch second := operands[1]; second {
+		case "rm", "uninstall", "upgrade", "update":
+			return "extension " + second
+		case "install":
+			if skills {
+				return "extension install --skills"
+			}
+		}
+	case "api":
+		if len(operands) == 2 && (operands[1] == "skills.install" || operands[1] == "skills.remove") && !help {
+			return "api " + operands[1]
+		}
+	case "skills":
+		if len(operands) == 2 && slices.Contains([]string{"install", "uninstall", "rm", "remove"}, operands[1]) && !help {
+			return "skills " + operands[1]
+		}
+	}
+	return ""
+}
+
+func refuseHostedOnlyRow(argv []string) error {
+	kind := hostedOnlyRow(argv)
+	if kind == "" || os.Getenv("GITHUB_ACTIONS") == "true" {
+		return nil
+	}
+	return fmt.Errorf("Core test command %q is a hosted-only row (%s): it writes provider or installation state, "+
+		"so it runs only in GitHub Actions and is refused on this host; dispatch the workflow instead of running this test here",
+		strings.Join(argv, " "), kind)
 }
 
 // Environment refuses implicit homes and either flavor's default root. Both
