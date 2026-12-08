@@ -8827,34 +8827,92 @@ both runtimes after receiving sync was added.
   managed release.", "The data directory overlaps the managed release.",
   "The data directory changed after planning.", "The selected data
   directory is outside the uninstall scope.".
-- [ ] Labelled divergences in Claude's plain setup (go-4; sweep of
-  `setup/provider_mod.rs`; with Ben as a question, unchanged until he
-  answers). They came with the authorization of provider setup writes
-  (b9f40db48e, "no-write refusal for foreign or linked paths") and are
-  deliberate guards, not unported cases.
-  (1) Something that is not TMT's at `<claude>/skills/tmt-allowance`.
-  Native: `provider_mod::pending` gives Blocked, setup previews "Leaves
-  <target> as it is: it is not TMT's, so the claude mod is not installed."
-  (`setup_command.rs` :51-53), publishes hooks and settings, and warns
-  "Left <target> as it is: it is not TMT's, so the claude mod was not
-  installed" (:273-279); with usage off it says nothing. Go: the plan
-  reads `claudeSetupState` unconditionally (`setup_apply.go`) and fails
-  with "Refusing to change the unowned Claude allowance module: <target>",
-  exit 1, nothing written, also with usage off and for `--remove`
-  (`setup_status_test.go`). Go's GUIDED setup does the native thing in the
-  same state (`guided_setup_apply.go`, "Blocked the claude mod").
-  (2) Any linked component of the setup path refuses ("Refusing linked
-  Claude setup path: <component>"), including a configuration directory
-  that is itself a link, such as a dotfiles-managed `~/.claude` (unit
-  `TestPlainClaudeSetupRefusesALinkedConfigurationDirectory`). Native
-  declines only a linked parent or target of the mod as foreign
-  (`state_for_files`) and a settings file that is a link; a link higher
-  up it follows (by reading, not run).
-  (3) A linked or not-owned entry inside the installed copy is an error
+- [x] Claude setup over a path that is not TMT's, and through a linked
+  configuration directory: ported by Ben's decision 12-08 ("照原生：保留
+  那個資料夾不動，其餘照常寫入並警告"), go-4. These were Go's guards
+  from the authorization of provider setup writes (b9f40db48e).
+  (1) Something that is not TMT's at `<claude>/skills/tmt-allowance`, a
+  directory without TMT's marker or a path that is a link: as native
+  (`setup/provider_mod.rs` state_for_files :96-128, pending :277-300,
+  apply :251-272), plain setup previews "Leaves <target> as it is: it is
+  not TMT's, so the claude mod is not installed." (`setup_command.rs`
+  :51-53), writes hooks, settings and the record, and warns "Left <target>
+  as it is: it is not TMT's, so the claude mod was not installed"
+  (:262-272), JSON `mod.status` "blocked"; with usage off or `--remove`
+  nothing is said and nothing at that path is touched. Go refused with
+  "Refusing to change the unowned Claude allowance module: <target>",
+  exit 1, also for `--remove`.
+  (2) A configuration directory that is itself a link, such as a
+  dotfiles-managed `~/.claude`, is followed by plain setup, `--remove`,
+  guided setup and the upgrade's refresh of the recorded hooks and of the
+  mod, as native (`setup/publication.rs` apply :139; `setup/refresh.rs`
+  refresh_one :114, :177). Go refused each with "Refusing linked Claude
+  setup path: <component>", and the refresh skipped the record with
+  "Could not verify the unlinked recorded provider settings path.".
+  Claude's routes open the directory with `os.OpenRoot`, which follows
+  the link and pins what it opened; `followsLinkedSetupAncestors`
+  (`setup_publication.go`) is the one predicate that names the provider.
+  Rows: `TestClaudeSetupPublishesOnlyOwnedAllowance` (cli; foreign
+  directory and linked mod path, each for setup and `--remove`, held
+  against native too; a linked configuration directory on the Go arm
+  only, because clitest refuses to start native with a CLAUDE_CONFIG_DIR
+  that crosses a link, so native's side of that state is by reading),
+  `TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative`,
+  `TestRecordedClaudeIntegrationIsPlannedThroughALinkedDirectoryAsNative`,
+  `TestRecordedIntegrationPublication` "standing link",
+  `TestGuidedClaudeSetupFollowsALinkedDirectoryAsNative`,
+  `TestClaudeModThatTurnedForeignAfterPlanningIsLeftAsNative`.
+- [ ] OPEN, left behind by that port and with Ben as one question
+  (tracker block 1a0fa066; go-4): Go's own `uninstall` cannot remove what
+  Go's setup now writes through a linked `~/.claude` when TMT's mod is
+  installed. removeHooks removes the mod first (`native_uninstall_hooks.go`
+  -> removeClaudeSetup(false)) and stops at "Refusing linked Claude setup
+  path: <link>", exit 1: that provider's hooks, mod and record entry stay,
+  and so does everything the uninstall had not reached yet. Native removes
+  (`setup/removal.rs` remove_hooks :108-125, remove_mod :135-140). The
+  same question covers the skills guidance refresh, which reports a
+  target under a linked ancestor as a conflict at every upgrade
+  (`guidance_refresh.go` :142-150) where native follows
+  (`skill_installation/files.rs` :46-94), and the recorded settings of
+  Codex and Agy under a linked ancestor, which the upgrade's refresh
+  skips ("Could not verify the unlinked recorded provider settings
+  path.") where native follows (`setup/refresh.rs` :114).
+- [ ] Divergences for the final gap review (Ben decides) left beside that
+  port (go-4), each a Go-only guard, unchanged:
+  (a) A parent that BECOMES a link, or is swapped, between the plan and
+  the publication: native's apply publishes into whatever the path names
+  then (`setup/publication.rs` apply :133-145, `ensure_unchanged` compares
+  the settings bytes only); Go compares the directory it opens with the
+  one the plan resolved and refuses with "Provider settings changed after
+  planning; run setup again to review the new plan."
+  (`setupFilePlan.plannedDir`; `TestRecordedIntegrationPublication`
+  "parent linked").
+  (b) The backup directory or `.tmt-setup.lock` being a link itself: Go
+  refuses at the plan with "Refusing linked Claude setup path: <entry>";
+  native refuses the backup directory at the publication ("Settings
+  backup directory <dir> must be a private directory owned by the current
+  user, without a symlink.", `publication.rs` :166-175) and opens the lock
+  without following.
+  The pin has a limit: a settings directory that does not exist at
+  planning has nothing to compare, so one created by someone else before
+  the publication is published into, as native.
+  (c) The upgrade's offer of new scope (`setup_upgrade_plan.go`
+  readUpgradeSkillScope, readUpgradeHookScope): any provider whose
+  directory is under a linked ancestor is reported needsApproval with the
+  open's error, where native's `plans_with` plans it
+  (`setup_command/guided/upgrade.rs` :23-124, through `plan_for` and
+  `read_provider_settings`, which ask nothing of the ancestors).
+  Untouched by this port.
+  (d) Not a divergence, a note: `confirmClaudeSetupPaths` leaves an Lstat
+  error on the settings file other than "it is a link" to the read that
+  follows, which reports it.
+  (e) A linked or not-owned entry inside the installed copy is an error
   ("Refusing linked or unowned Claude allowance entry") where native calls
-  the copy stale and replaces it; a state that changed between plan and
-  apply is an error where native's `apply` acts on the new state.
-  (4) Text: native wraps a mod file write failure as "Could not write
+  the copy stale and replaces it; a mod state that changed between plan
+  and apply is an error ("The Claude allowance module changed after
+  planning; run setup again.") where native's `apply` acts on the new
+  state.
+  (f) Text: native wraps a mod file write failure as "Could not write
   skill file <path>: <error>" (`skill_installation/files.rs` :129-138); Go
   returns the bare error.
 - [ ] Refusal texts from the install-area sweep (go-4). Fixed, units only
