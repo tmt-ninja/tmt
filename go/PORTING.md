@@ -3128,9 +3128,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       (`target.rs` :95-113, `binding/observation.rs` :217-255,
       `tmux/binding.rs` :279-299, `tmux/evidence.rs` :148-163).
       A failed extra process read or an inconclusive discovery retains
-      Go's endpoint refusal. A binding without matching identity
-      evidence after reconciliation also remains refused. Built-in
-      resolution is unchanged.
+      Go's endpoint refusal. Go also stops on caller-context cancellation
+      after buffer staging and before literal input or paste
+      (`adapters/tmux/transport.go`). Native's buffer transport proceeds
+      to the input command after staging (`tmux/transport.rs` :166-205).
+      Go treats those stops as caller cancellation. A binding without
+      matching identity evidence after reconciliation also remains
+      refused. Built-in resolution is unchanged.
     - 4 built-in sites that hold no cause (check by name, channel by
       name, two in talk_direct.go): `adapters/pty` answers every failed
       inspection with one `ErrTerminalUnverified`, where native says

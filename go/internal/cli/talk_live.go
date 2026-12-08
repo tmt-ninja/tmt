@@ -679,7 +679,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
 	}
-	if target.Binding == nil && !handled && app.live.deliver != nil {
+	if !handled && app.live.deliver != nil && (target.Binding == nil || errors.As(err, &staged)) {
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	var codexRefusal codexChannelRefusal

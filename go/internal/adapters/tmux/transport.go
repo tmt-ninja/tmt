@@ -61,6 +61,8 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) || errors.Is(cleanupErr, process.ErrChildCleanupUnconfirmed) {
 			return ports.DeliveryNotStarted, delivery.AtStage(delivery.StagePrepare, errors.Join(err, cleanupErr))
 		}
+		// Go stops on caller cancellation before attempting literal input
+		// here, or paste below. Neither stop is a transport-stage failure.
 		if err := ctx.Err(); err != nil {
 			return ports.DeliveryNotStarted, err
 		}

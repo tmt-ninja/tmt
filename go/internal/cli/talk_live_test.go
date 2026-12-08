@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -613,6 +614,28 @@ func TestTalkSendTimeSnapshotFailureIsUnavailable(t *testing.T) {
 		if failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" || failure.Status != 1 {
 			t.Errorf("snapshot error %v classified as %+v", err, failure)
 		}
+	}
+}
+
+// Native talk_command.rs:536–551 reports a definite transport error with
+// its prepare stage and cleanup detail for a named recipient.
+func TestNamedTalkReportsTransportPreparationFailure(t *testing.T) {
+	app := application{live: liveTalkHost{
+		deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
+			return talkPaste{Outcome: ports.DeliveryNotStarted}, delivery.AtStage(delivery.StagePrepare, process.ErrChildCleanupUnconfirmed)
+		},
+	}}
+	target := delivery.PasteTarget{
+		Pane:    ports.PaneRef{PaneID: "%1"},
+		Binding: &core.Binding{Server: core.ServerEvidence{Host: "tmux"}, Session: core.BindingSessionState{RuntimeState: "unknown"}},
+	}
+	report := talkReport{RequestID: "req_test", Target: "Worker", Pane: "%1"}
+	outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", time.Now().Add(time.Second))
+	if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" ||
+		failure.Message != "Message preparation failed before pane input. Subprocess cleanup also failed." ||
+		failure.Stage != "prepare" || failure.Request == nil || failure.Request.DeliveryState != "" ||
+		failure.Suggestion != report.inspection() {
+		t.Fatalf("outcome=%v failure=%+v", outcome, failure)
 	}
 }
 
