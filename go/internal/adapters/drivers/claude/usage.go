@@ -67,6 +67,15 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	return observation, err
 }
 
+// CollectStoredUsage reads the source the target's stored locator names,
+// for a prompt whose payload carries no path (native
+// provider_hook_command.rs :2847-2859 and sampling::located,
+// runtime/sampling.rs :49-57). (Red-row stage: it reads nothing yet.)
+func CollectStoredUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	return nil, nil
+}
+
 // StartupUsageLocator projects only the consented lexical source coordinate
 // from an admitted startup. The source may not exist yet.
 func StartupUsageLocator(root home.Root, payload []byte) (*string, bool) {
