@@ -179,11 +179,43 @@ func (s callerSelector) observeCallerWith(ctx context.Context, retry, snapshot b
 			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
 		}
 	}
+	if !snapshot && retry {
+		if failure, probed, err := s.checkHookClaim(ctx, claim); failure != nil {
+			return callerClaim{}, core.EndpointProbe{}, failure, probed, err
+		}
+	}
 	observed, failure, err := s.probeCallerPane(ctx, claim, retry, snapshot)
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, true, err
 	}
 	return claim, observed, nil, true, nil
+}
+
+// checkHookClaim checks a callback's supplied TMUX and TMUX_PANE once,
+// before any wait: native observed_hook_pane asks Host::caller_pane first
+// (provider_hook_command.rs :1153), whose one display-message compares the
+// pane, the socket path as text and the server (tmux/caller.rs resolve
+// :104-131). Every mismatch or failed command there is no pane at all
+// (tmux/mod.rs optional_observation :827-833) and the callback ends as one
+// with no caller, quietly (Caller::Unobserved); a failed cleanup, a denied
+// socket and a deadline already past stay the pane's failure
+// (CallerProbeFailure::Pane :1153-1161). The snapshot wait is for a claim
+// that passed. A claim that discovery already proved is not asked again.
+func (s callerSelector) checkHookClaim(ctx context.Context, claim callerClaim) (*output.Failure, bool, error) {
+	if claim.process.PID != 0 || s.discover == nil {
+		return nil, false, nil
+	}
+	seen, err := s.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) || tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
+		return callerPaneMissing(), true, err
+	}
+	if err == nil && seen.Pane == claim.pane && seen.Server.PID == claim.serverPID {
+		return nil, true, nil
+	}
+	if ctx.Err() != nil {
+		return callerPaneMissing(), true, ctx.Err()
+	}
+	return identityRequired(), false, nil
 }
 
 // hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.

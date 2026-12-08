@@ -415,6 +415,9 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 		if failure != nil {
 			return agyCaller{unobservedTmux: errors.Is(err, tmux.ErrCallerUnobserved)}, core.EndpointProbe{}, failure
 		}
+		if failure, _, _ := app.caller.checkHookClaim(ctx, claim); failure != nil {
+			return agyCaller{}, core.EndpointProbe{}, failure
+		}
 		probe, failure := app.caller.observeHookPane(ctx, claim)
 		if failure == nil && probe.Server.Host != "tmux" {
 			return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
