@@ -756,20 +756,20 @@ export async function mountPageList(
   }
   if (size === 'work-needs-you') {
     const waiting: Record<string, { count: number; prompt: string; askedAtMs?: number }> = {
-      'COLAB-140': {
+      [id(2)]: {
         count: 2,
         prompt: 'Should we keep the current ordering of the page list details?',
         askedAtMs: Date.parse('2026-10-08T23:00:00Z'),
       },
-      'COLAB-119': {
+      [id(1)]: {
         count: 1,
         prompt: 'What memory limit should we start with for the renderer and the owner?',
         askedAtMs: Date.parse('2026-10-08T23:50:00Z'),
       },
-      'COLAB-143': { count: 1, prompt: 'Which compact toolbar treatment should ship?' },
+      [id(3)]: { count: 1, prompt: 'Which compact toolbar treatment should ship?' },
     };
     state.pages = state.pages.map((row) => {
-      const waitingQuestion = waiting[row.workNumber ?? ''];
+      const waitingQuestion = waiting[row.id];
       return waitingQuestion && row.summary
         ? { ...row, summary: { ...row.summary, waitingQuestion } }
         : row;
