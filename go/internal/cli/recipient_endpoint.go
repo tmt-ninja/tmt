@@ -19,7 +19,7 @@ import (
 //  2. A denied tmux socket: endpoint_failure alone, which is socket_failure
 //     (binding_error.rs :35-38), with no suggestion to restore access.
 //  3. Anything else: the host error's own text and the suggestion naming
-//     the server.
+//     the server. For tmux that is always TmuxError's Display.
 //
 // It is for an error only. A probe that answered without the pane is not an
 // endpoint failure.
@@ -37,13 +37,12 @@ func recipientEndpointFailure(ctx context.Context, server core.ServerEvidence, e
 	if tmux.PaneLookupSocketPermissionDenied(ctx, server.Socket, err) {
 		return tmuxSocketDenied()
 	}
-	// Native's message is TmuxError's Display. An error that is not a tmux
-	// command failure (a process observation, for one) has no such text.
-	failure := checkEndpointFailure()
-	if text, ok := tmux.CommandDiagnostic(err); ok {
-		failure = bindingFailure("RECONCILIATION_FAILED", text, 1)
-	} else if text, ok := tmux.EvidenceDiagnostic(err); ok {
-		// Rows that cannot be read: native's evidence sentence.
+	// Native's message is TmuxError's Display. Rows that cannot be read are
+	// native's evidence sentence; every other error of the observation,
+	// the read of the pane processes included, is a tmux operation's
+	// (tmux/binding.rs :288-291) and prints that sentence with its cause.
+	failure := bindingFailure("RECONCILIATION_FAILED", tmux.OperationDiagnostic(err), 1)
+	if text, ok := tmux.EvidenceDiagnostic(err); ok {
 		failure = bindingFailure("RECONCILIATION_FAILED", text, 1)
 	}
 	failure.Suggestion = restoreServerAccess(server)

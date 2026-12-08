@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -65,7 +66,7 @@ func TestTalkResolutionRefusesWhatItCannotObserve(t *testing.T) {
 			})}
 			// No store: a refusal reads and writes nothing.
 			app := application{tmux: func() (tmux.Client, error) { return client, nil }}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding)
+			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, &binding)
 			want := &output.Failure{Code: "RECONCILIATION_FAILED", Message: tc.message, Status: 1,
 				Suggestion: "Restore access to the tmux server at '" + server.Socket + "' and retry this command."}
 			if resolved != nil || failure == nil || failure.Code != want.Code || failure.Message != want.Message ||
@@ -90,7 +91,7 @@ func TestTalkResolutionWithoutATmuxClientProvesNothing(t *testing.T) {
 		PaneIncarnation: new("pane-start"), Session: core.BindingSessionState{RuntimeState: "unknown"},
 		Server: core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"}}
 	app := application{tmux: func() (tmux.Client, error) { return tmux.Client{}, errors.New("no tmux") }}
-	resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding)
+	resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, &binding)
 	if failure != nil || resolved == nil || resolved.ID != binding.ID {
 		t.Fatalf("resolved %+v, failure %+v", resolved, failure)
 	}
