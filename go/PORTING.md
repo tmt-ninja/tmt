@@ -8049,6 +8049,44 @@ paired row or a port closes it.
   is error, status, identities, detected in native
   (`binding_command/presentation.rs` :150-164) and identities, detected,
   status, error in Go (`binding_list.go` :944).
+- [ ] Modes of what the install, skills and setup code creates (go-4; 30
+  native sites that create or set a mode, against Go's). Equal under umask
+  022: every publication lock 0600; published files, provider mod files and
+  setup backups 0600; backup, release and install directories 0700; release
+  files by kind with the mode set again after creation; a handoff
+  candidate's directory 0700 and its files 0600 or 0700; provider-side
+  parents and the owner skill store 0755. Go names a mode where native
+  takes the process default, so under a looser umask Go is the stricter.
+  - [x] A missing ANCESTOR of an installation prefix: native makes it with
+    the default mode (`native_install/publication.rs`
+    `create_prefix_ancestors` :491-506, called at :157-159) and only the
+    prefix, `lib`, `bin` and the root 0700 (:61-72, :160-165); Go made
+    every missing ancestor 0700, so a directory above a custom prefix was
+    closed to others. Now 0755. Unit
+    `TestMissingPrefixAncestorsTakeTheDefaultModeAsNative`.
+  - [ ] Divergence for the final gap review (Ben decides): the bundled
+    guides. Native creates `skill-assets/<generation>/<skill>/SKILL.md`
+    and its directories with the default mode (0755, 0644;
+    `skill_installation/assets.rs` :243-252); Go keeps them 0700 and 0600
+    (`adapters/skills/assets.go` :35-83, asserted by
+    `TestInstallPublishesPrivateGuidesAndRefusesChanges`). Go is the
+    stricter. The tree sits under the global directory, which is 0700, so
+    the difference shows only to a pair that records modes.
+  - [ ] Divergence for the final gap review (Ben decides): the global
+    directory when it does not exist yet. Native's skill lock, setup
+    record and hook consent create it with `create_dir_all`, default 0755
+    (`skill_installation/files.rs` :14, `setup/record.rs` :257,
+    `extension_hooks.rs` :223), and storage sets it 0700 at every open
+    (`storage/mod.rs` secure_directory :491-508); Go creates it 0700 in
+    all four places (`install/guidance.go` :218, `setup_apply.go` :460,
+    `exthooks/update.go` :60, `skills/assets.go` :35). It differs only
+    until the first command that opens storage.
+  Not matched to a native site: Go's `.tmt-skill-backups` for legacy
+  guidance (`legacy_guidance.go` :52, 0755, as native's backups directory),
+  the upgrade's staged executable keeping the original's mode
+  (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
+  file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
+  `lib.rs` :151-158, :214 the same modes).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
