@@ -4524,6 +4524,33 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite`
   (capture-meter.ts's meter through `api workspace.capture`: one list-panes,
   no ps, recovery bytes, inodes and mtimes kept, then the publish control).
+  Ready if seen again (go-3, 12-08; lead's word): its native arm once
+  answered `{attempted:1, published:0, skipped:0, reasons:{deadline:1}}`
+  on a slow runner (run 47980066356; native's own 200 ms, no Go fault;
+  one rerun per sighting, recorded on #7431). At a second deadline loss on
+  either arm: when an arm's report is exactly that one, repeat that arm's
+  capture on the same unchanged world at most twice more, require one
+  published report, log each loss; any other reason or three losses still
+  fail, and the cost assertions stay on the attempt that published.
+  Before it observes the host a capture reads what native's
+  `read_previous` reads (workspace.rs :477-509): `latest.json`, the index
+  and the latest generation. The stat of every retained generation and
+  the read of a protected generation that is not the latest happen in
+  `commitCapture`, for a changed snapshot only, as native `publish_with`
+  does (generations.rs :203-211) (go-3, 12-08, from core-codex's read: Go
+  did both before the observation on every capture, inside the same
+  200 ms). One behaviour moved with it, native's by construction: a
+  missing, foreign or damaged retained or protected generation refuses a
+  changed capture, and no longer an unchanged one, which now observes the
+  host and publishes nothing. It holds for the event, refresh, hook and
+  recorded captures, which share `previous` and `commitCapture`. Go's own
+  guards are where they were. Row:
+  `TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`
+  (by the refusal, not by counting opens: a healthy file that is read
+  without need would not turn it red). Not moved: the built-in store's
+  `builtinPrevious`, which still checks every retained file and reads
+  its protected generation before its capture; native shares
+  `read_previous` for it, so the same order applies there and is open.
   :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
   Case 891 (run, resume and hook capture) is paired by
   `TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`
