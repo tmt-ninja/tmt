@@ -3658,6 +3658,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   untagged ordinary, pending, and terminal callbacks. Pane-context, deferred
   startup, session open, close, preference, preset and refresh, and remaining
   provider paths stay open.
+  - [x] An exact admitted Claude startup whose write declines reports
+    `session-start-transaction - refused - -` with debug enabled. At the
+    hook deadline its class is `deadline` (native
+    `provider_hook_command.rs:1984–1989`, `session_learning.rs:115–137`).
+    The private pair induces a zero-row preference write with debug on
+    and off and checks output and the unchanged binding and preferences.
+  - [ ] Session-open diagnostics stay open. Native opens the writer after
+    caller proof (`provider_hook_command.rs:1844–1852`); Go's
+    `openExistingHookStore` also serves the earlier caller read.
+  - [ ] Session-refresh diagnostics stay open. Native distinguishes a
+    storage error from a missing context (`provider_hook_command.rs:1885–1900`);
+    Go's `claudeStartContext` currently returns the same unavailable result
+    for both.
 - [x] `CLI-29` Compose the verified tmux lifecycle, provider context and
   Digest continuation paths. The remaining lifecycle slices are named below.
   Existing Claude, Codex and Pi hook entry points are wired. The Antigravity

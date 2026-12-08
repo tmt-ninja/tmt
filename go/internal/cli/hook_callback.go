@@ -133,7 +133,7 @@ type hookRun struct {
 	failed       bool
 	turnEnd      bool
 	publication  time.Time
-	writeFailure *storage.HookWriteFailure
+	writeFailure string
 }
 
 // observeHook is native execute up to its result. A worker (native
@@ -469,12 +469,18 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 		return hookReport{}
 	}
+	var diagnosticCtx context.Context
 	if debug, _ := app.caller.lookup("TMT_HOOK_DEBUG"); debug == "1" {
-		capture.AdmittedWriteContext = storage.WithHookWritePhase
+		capture.AdmittedWriteContext = func(ctx context.Context) context.Context {
+			diagnosticCtx = storage.WithHookWritePhase(ctx)
+			return diagnosticCtx
+		}
 	}
 	committed, err := claude.AdmitStartup(ctx, body, capture, observer, store)
 	if err != nil {
-		noteHookWriteFailure(ctx, err)
+		if diagnosticCtx != nil {
+			noteHookWriteFailure(diagnosticCtx, err)
+		}
 		return app.hookFailed("claude", body, false)
 	}
 	if committed {
