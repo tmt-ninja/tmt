@@ -17,6 +17,12 @@ import (
 )
 
 func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension rm, extension upgrade, extension install --skills, upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
 	for key, value := range env {

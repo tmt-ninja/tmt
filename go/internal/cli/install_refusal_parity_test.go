@@ -23,6 +23,12 @@ import (
 // (native files.rs replace_link). Every row compares the status, stdout,
 // stderr and the tree written; only the world root is masked.
 func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("only the merged build publishes over an occupied skill target")
 	}

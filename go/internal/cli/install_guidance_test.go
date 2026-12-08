@@ -168,6 +168,12 @@ func readInstallRegistry(t *testing.T, state, target string) []string {
 }
 
 func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -240,6 +246,12 @@ func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
 }
 
 func TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -342,6 +354,12 @@ func normalizedInstallTargets(t *testing.T, body []byte, world string) []install
 }
 
 func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -444,6 +462,12 @@ func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *t
 }
 
 func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -588,6 +612,12 @@ func requirePrivatePickerClaude(t *testing.T, path, directory string) {
 }
 
 func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -661,6 +691,12 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 }
 
 func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
@@ -847,6 +883,12 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 }
 
 func TestIsolatedSharedInstallRefusesBeforePlanning(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (setup, install, extension install --skills): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.NativeCompatible {
 		t.Skip("shared installation admission is specific to the isolated flavor")
 	}

@@ -22,6 +22,12 @@ import (
 // world root and the binary name are masked. After each arm the real
 // home's guidance targets must be unchanged.
 func TestUpgradeHumanRefusalsMatchNative(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if flavor.Trial {
 		t.Skip("the trial refuses upgrade before installation discovery")
 	}

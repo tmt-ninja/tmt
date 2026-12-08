@@ -35,6 +35,12 @@ import (
 // world tree. Only the world root, the launcher and backup ids are masked.
 // The world guard runs before setup, the real-home stat guard after each arm.
 func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
+	// The rows below run in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees them. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension install --skills, setup): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
