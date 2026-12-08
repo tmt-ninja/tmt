@@ -52,7 +52,7 @@ func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
 	observe := func(what string, observation ports.ClaudeActivityObservation, period uint64, after string) {
 		t.Helper()
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
-			since, err := tx.Bindings().ObserveClaudeActivity(observation)
+			since, _, err := tx.Bindings().ObserveClaudeActivity(observation)
 			if err != nil || period == 0 && since != nil || period != 0 && (since == nil || *since != period) {
 				t.Errorf("%s: period = %v, %v, want %d", what, since, err, period)
 			}
@@ -183,7 +183,7 @@ func TestClaudeActivityOfAnIndependentCallerOnItsHost(t *testing.T) {
 				writeBindingTest(t, store, func(tx ports.StoreTx) error {
 					var err error
 					// No owner: an independent caller.
-					period, err = tx.Bindings().ObserveClaudeActivity(ports.ClaudeActivityObservation{Expected: current,
+					period, _, err = tx.Bindings().ObserveClaudeActivity(ports.ClaudeActivityObservation{Expected: current,
 						Runtime: *current.Session.Runtime, ProviderSession: "old-session", Kind: kind, ObservedAtMs: now})
 					return err
 				})

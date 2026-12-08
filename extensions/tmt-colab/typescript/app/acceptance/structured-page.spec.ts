@@ -170,6 +170,7 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
       kind: 'single',
       choices: ['Approve', 'Revisit'],
       other: false,
+      description: 'Every item above is checked. Revisit sends it back to the team.',
     });
     // Room to scroll the heading past the bar at 1000×900: without it the page ends a pixel short
     // on macOS fonts (979px, the heading's foot one pixel below the bar's), so the pill never joins.
@@ -552,7 +553,10 @@ test('the collapsed desktop board uses one centered column for all block types a
           '本次調整希望讓使用者在同一個畫面核對工作狀態、責任分工和發佈進度。瀏覽頁面時，標題和重要資訊應先出現在閱讀起點，表格也要保有足夠寬度，讓欄名和內容可以一起辨識。',
         ),
         block('list', '確認手機版欄位順序'),
-        block('question', '是否核准這次發佈？', { kind: 'short' }),
+        block('question', '是否核准這次發佈？', {
+          kind: 'short',
+          description: '所有檢查都已通過。核准後今天發佈，否則延到下週一。',
+        }),
         block('table', undefined, {
           columns: [
             { id: 'item', name: '項目' },
@@ -4450,7 +4454,13 @@ test('a question written in the browser is registered and its answer reaches the
     await expect(edit).toContainText('Answers go to');
     await expect(edit).toContainText('answer-agent');
     await edit.getByLabel('Question').fill('Which heading should we use?');
+    // Enter goes on to the description, which a question is not done without (#7436).
     await edit.getByLabel('Question').press('Enter');
+    await expect(edit.getByLabel('Description')).toBeFocused();
+    await edit.getByRole('button', { name: 'Done' }).click();
+    await expect(edit.getByRole('alert')).toContainText('Add a description');
+    await page.keyboard.type('The current one wraps on a phone.');
+    await edit.getByRole('button', { name: 'Add a choice' }).click();
     await page.keyboard.type('Keep it');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Change it');
@@ -4475,6 +4485,7 @@ test('a question written in the browser is registered and its answer reaches the
       .toEqual(['Keep it', 'Change it']);
     const question = listed()!;
     expect(question.text?.s).toBe('Which heading should we use?');
+    expect(question.props.description).toBe('The current one wraps on a phone.');
     const registry = JSON.parse(run(world, colab, ['question', 'ls', pageId, '--json'])) as {
       questions: { id: string; state: string }[];
     };
@@ -4524,7 +4535,13 @@ test('short question answer keys cannot change the blocks on the page', async ()
       colab,
       ['block', 'batch', created.pageId, '--file', '-', '--json'],
       JSON.stringify([
-        { op: 'insert', type: 'question', id, text: title, props: { kind: 'short' } },
+        {
+          op: 'insert',
+          type: 'question',
+          id,
+          text: title,
+          props: { kind: 'short', description: 'Background for the answer.' },
+        },
         { op: 'insert', type: 'paragraph', id: next, after: id, text: 'Next passage' },
       ]),
     );
@@ -4593,7 +4610,7 @@ test('built-in Other reaches the agent and survives every question read', async 
           id: single,
           type: 'question',
           text: 'Which format?',
-          props: { kind: 'single', choices: ['PDF', 'Other'] },
+          props: { kind: 'single', choices: ['PDF', 'Other'], description: 'For the export.' },
         },
         {
           op: 'insert',
@@ -4601,7 +4618,12 @@ test('built-in Other reaches the agent and survives every question read', async 
           after: single,
           type: 'question',
           text: 'Which days?',
-          props: { kind: 'multiple', choices: ['Monday', 'Friday'], other: false },
+          props: {
+            kind: 'multiple',
+            choices: ['Monday', 'Friday'],
+            other: false,
+            description: 'For the review meeting.',
+          },
         },
       ]),
     );
@@ -4702,14 +4724,19 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
           op: 'insert',
           id: days,
           type: 'question',
-          props: { kind: 'multiple', choices: ['Monday', 'Friday', 'Sunday'], other: false },
+          props: {
+            kind: 'multiple',
+            choices: ['Monday', 'Friday', 'Sunday'],
+            other: false,
+            description: 'For the review meeting.',
+          },
           text: 'Which days work?',
         },
         {
           op: 'insert',
           id: note,
           type: 'question',
-          props: { kind: 'short' },
+          props: { kind: 'short', description: 'For the same meeting.' },
           text: 'Anything to bring?',
         },
       ]),
@@ -4818,7 +4845,12 @@ test('the agent picked in the question editor receives the answer, and the creat
           op: 'insert',
           id: question,
           type: 'question',
-          props: { kind: 'single', choices: ['Keep it', 'Change it'], other: false },
+          props: {
+            kind: 'single',
+            choices: ['Keep it', 'Change it'],
+            other: false,
+            description: 'The current one wraps on a phone.',
+          },
           text: 'Which heading should we use?',
         },
       ]),
