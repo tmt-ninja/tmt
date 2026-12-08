@@ -57,9 +57,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
   server, and `channel recover` (native's recover body,
   `recovery.rs:32–90`, checks no directory mode before its lock either;
-  read, and open: the recover reader is core-opus's head
-  `core-opus/channel-native-parent`, to be reduced to that part). Not
-  affected, read: Pi's send and receipt window
+  read, not ported). Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Open until a
   run is green.
 - [ ] A host driver's environment (go-2). Native starts a driver through
