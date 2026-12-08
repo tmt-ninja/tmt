@@ -210,7 +210,7 @@ func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root,
 	}
 	state, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding)
 	if err != nil {
-		return result, directPTYEvidenceFailure()
+		return result, builtInEndpointFailure(err, nil, directPTYEvidenceFailure())
 	}
 	// A kept terminal stays present after its program ends; delivery then
 	// refuses with the member's state, as native does.
@@ -231,7 +231,7 @@ func (app application) unboundPTYPane(ctx context.Context, root home.Root, selec
 		return result, bindingPaneMissing(selector)
 	}
 	if err != nil {
-		return result, directPTYEvidenceFailure()
+		return result, builtInEndpointFailure(err, nil, directPTYEvidenceFailure())
 	}
 	result.snapshot.Server = core.ServerEvidence{Host: "pty", Socket: evidence.Socket,
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}

@@ -134,7 +134,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		// reconcile_observed; a snapshot error repairs nothing.
 		probe, err := pty.SnapshotMember(ctx, root, *entry.binding)
 		if err != nil {
-			return "", checkEndpointFailure()
+			return "", builtInEndpointFailure(err, &entry.binding.Server, checkEndpointFailure())
 		}
 		return channelReconciledName(ctx, store, entry, probe, target)
 	default:

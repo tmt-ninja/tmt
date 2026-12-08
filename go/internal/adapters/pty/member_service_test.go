@@ -138,11 +138,25 @@ func connectMemberService(t *testing.T, address *net.UnixAddr) *TerminalConnecti
 func memberControl(t *testing.T, client *TerminalConnection, control ptyprotocol.Control) ptyprotocol.ControlReply {
 	t.Helper()
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl, Control: &control})
-	frame, err := client.receive()
-	if err != nil || frame.Tag != ptyprotocol.ServerControl || frame.Control == nil {
-		t.Fatalf("member control: %+v, %v", frame, err)
+	// Every connected client views the terminal: output, a resize or the
+	// exit may be queued to it before the reply. The supervisor promises a
+	// reply to a control, not silence before it, so the reply is read as
+	// production's TerminalConnection.control and native's client do
+	// (pty/client.rs control :184-190): past those frames. A frame this
+	// skips was a failure of this helper before, never a pass.
+	for {
+		frame, err := client.receive()
+		if err == nil {
+			switch frame.Tag {
+			case ptyprotocol.ServerOutput, ptyprotocol.ServerResized, ptyprotocol.ServerExited:
+				continue
+			}
+		}
+		if err != nil || frame.Tag != ptyprotocol.ServerControl || frame.Control == nil {
+			t.Fatalf("member control: %+v, %v", frame, err)
+		}
+		return *frame.Control
 	}
-	return *frame.Control
 }
 
 func sendMemberFrame(t *testing.T, client *TerminalConnection, frame ptyprotocol.ClientMessage) {
