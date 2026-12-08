@@ -3809,7 +3809,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Go asks at the reading, after the prompt's context is rendered
     (`renderPromptBoundary` writes nothing) and before the prompt's write
     opens the request turns, so a request at the edge of the bound window
-    can be pending on one arm and not on the other.
+    can be pending on one arm and not on the other. It is also a
+    second read after the usage target's and not the same snapshot
+    (go-2's read): a handover settled between the two is seen as settled;
+    a failed read counts as not pending, so no reading is taken.
   - [ ] Stays open, the second half of the woken turn (#6582): with no
     path in the payload native falls back to the stored locator
     (:2847-2859). Go takes no reading there. It needs an entry in each
