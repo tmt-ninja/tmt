@@ -28,7 +28,7 @@ func (app application) selectExternalFocus(ctx context.Context, approvals host.E
 	defer cancel()
 	selection, err := approvals.SelectFocus(ctx, process.Runner{}, os.Getpid(), lookup, nil)
 	if err != nil {
-		return selection, externalFocusFailure(err)
+		return selection, hostSelectionFailure(err)
 	}
 	if selection.Caller == nil || app.caller.discover == nil {
 		return selection, nil
@@ -44,7 +44,7 @@ func (app application) selectExternalFocus(ctx context.Context, approvals host.E
 	}
 	snapshot, err := app.caller.discover(ctx, socket, pid, pane, os.Getpid())
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return selection, externalFocusFailure(err)
+		return selection, hostSelectionFailure(err)
 	}
 	if ctx.Err() != nil || err == nil && selection.TmuxOwnsCaller(snapshot.Process) {
 		selection.Caller = nil
@@ -157,6 +157,12 @@ func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 		return externalFocusFailure(err)
 	}
 	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)
+}
+
+// hostSelectionFailure is the failure of choosing the caller's host. This
+// stub keeps the old sentence so the row can be seen red.
+func hostSelectionFailure(err error) *output.Failure {
+	return externalFocusFailure(err)
 }
 
 func externalFocusFailure(err error) *output.Failure {
