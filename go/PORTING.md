@@ -5646,10 +5646,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     with sorted members and no `truncated`). The failed restore's file is
     `version`, `status`, `error` (Go wrote a sorted map). Rows:
     `TestWorkspaceRestoreDocumentsAreNativeBytes` (pure, on the bytes,
-    one through the real writer). Open: a truncated document that is still
-    over the limit is written by native as it is; Go's writer then applies
-    its own summary or refuses (`adapters/workspace` `writeRestoreReport`).
-    The built-in restore's documents are not part of this.
+    one through the real writer).
+  - [x] The report writer over the limit is native's (go-3, 12-08; the
+    lead's ruling on the Go-only refusal). Native `write_report`
+    (`workspace_restore_command.rs:30-48`) is one writer for both hosts:
+    over the limit the object loses `windows`, `panes`, `revival` and
+    `members` and has `truncated` set, and what is left is written whatever
+    its size. The object is serde_json's map under `preserve_order`
+    (`rust/Cargo.toml`), so each removal is a `swap_remove` (the last member
+    takes the removed one's place) and `truncated` is set where it is or
+    added last. Go's `adapters/workspace` writer rebuilt the document
+    through a map (no `truncated`, map order) and refused a remainder still
+    over the limit with the topology sentence; it now does native's steps
+    on the encoded object (`LimitRestoreReport`). Units only
+    (`TestRestoreReportOverTheLimitIsWrittenAsNative`, six cases through
+    the real writer, native's own unit `:1168-1177` copied): no hosted pair
+    restores more than 1 MiB of rows.
+  - [x] The built-in restore's two documents are native's bytes (go-3,
+    12-08; `workspace_restore_command/builtin.rs:441-457`).
+    `restore-last-pty.json` is written before `report` is assigned, so it
+    has no `report` member (Go wrote `"report":null` at every built-in
+    restore); what is printed is the document as it was written, ending
+    with `report` (null when the file could not be written), so over the
+    limit it is without `members` and with `truncated` (Go printed its
+    whole struct). `cli/workspace_builtin_restore.go` `settle`; unit
+    `TestBuiltinWorkspaceRestoreDocumentsAreNativeBytes` (file and print,
+    three cases), units only for the same reason.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [x] Decided (Ben, 2026-12-07, Colab question): per native. Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) no longer requires the window's `window-size` to still be `manual`; the condition was removed because the decided behaviour is impossible with it (lead reading, reported to Ben): it is evaluated at the created pane, and once that pane sits in another window the release would still be refused. The release is native `release_window_size` (`tmux/workspace_restore.rs:983-998`): one unset with no condition of its own, so a release of an override that is gone unsets again and changes nothing. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the exact words, the unset, the repeat and the untouched global option.
   - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.
@@ -5821,9 +5843,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     session list parses the window index of every listed row as a decimal
     u64, as native `inspect_live` (`:761-769`), not only a fresh
     candidate's (core-codex's read).
-  - [ ] Stays open, a read not done (lifted from the line above, 12-08):
-    Go's revival context is derived from its caller's, which was not
-    traced.
+  - [x] The revival's context, traced (go-3, 12-08): each revival has its
+    own three seconds on both arms. Native gives `workspace_start_pane`
+    `Instant::now() + 3 s` per pane (`workspace_restore_command.rs:388`),
+    independent of the layout deadline. Go's `revivePane` takes
+    `context.WithTimeout(ctx, 3 s)` (`adapters/workspace/restore.go`) on the
+    context `Restore` received BEFORE it applied the layout budget
+    (`callerCtx`, kept for exactly this call), and that is the command's
+    own: `runWorkspaceRestore` adds no deadline and `cli.go` starts from
+    `context.Background()`. So a layout that used its whole budget leaves a
+    revival its three seconds on Go as on native. By reading; no row.
   - [ ] Stays open, no owner named (lifted from this entry's hook
     paragraph, 12-08): an Agy tool-activity hook names no server for its
     committed observation (its storage reports only `waitingSince`), where

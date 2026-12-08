@@ -669,10 +669,8 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 	if err != nil {
 		return "", err
 	}
-	if len(data) > maxDocumentBytes {
-		if data, err = truncateRestoreReport(data); err != nil {
-			return "", err
-		}
+	if data, err = LimitRestoreReport(data); err != nil {
+		return "", err
 	}
 	root, err := os.OpenRoot(homeRoot.Dir)
 	if err != nil {
@@ -689,6 +687,16 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 		return "", err
 	}
 	return filepath.Join(homeRoot.Dir, name), nil
+}
+
+// LimitRestoreReport returns the bytes a restore report is written as: the
+// document itself within the limit, and native's truncated form over it. A
+// command prints the document it wrote, so it asks for the same bytes.
+func LimitRestoreReport(data []byte) ([]byte, error) {
+	if len(data) <= maxDocumentBytes {
+		return data, nil
+	}
+	return truncateRestoreReport(data)
 }
 
 // truncateRestoreReport is native write_report's step for a document over
