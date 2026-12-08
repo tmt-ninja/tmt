@@ -49,7 +49,7 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 	} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
-			results[rt.name] = gonePaneCheckOutcome(t, ctx, bin, rt.executable, scenario.save, false)
+			results[rt.name] = gonePaneCheckOutcome(t, ctx, bin, rt.executable, scenario.save, "pane gone")
 			t.Logf("%s, %s: %s", scenario.name, rt.name, results[rt.name])
 		}
 		// The outcome quotes stdout (%q): the document's own quotes are
@@ -69,13 +69,14 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 	}
 }
 
-// TestCheckOfADeadServerMatchesNative is the same check when the member's
-// tmux server has ended: one scoped list, which fails, and nothing after it
-// on either arm; the failure is the classified tmux error with the
-// suggestion that names the server, and nothing stored changes (native
-// target.rs resolve_identity :147-153 to recipient_failure :167-196; no
-// death probe on this path, tmux/binding.rs :279-285).
-func TestCheckOfADeadServerMatchesNative(t *testing.T) {
+// TestCheckOfAnUnreachableServerMatchesNative is the same check when the
+// member's tmux server cannot be asked: it has ended, its socket is hidden
+// while its process lives, or its socket refuses this user. Each is one
+// scoped list, which fails, and nothing after it on either arm; the failure
+// is the classified tmux error or the socket denial, and nothing stored
+// changes (native target.rs resolve_identity :147-153 to recipient_failure
+// :167-196; no death probe on this path, tmux/binding.rs :279-285).
+func TestCheckOfAnUnreachableServerMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
 	bin := t.TempDir()
@@ -88,26 +89,37 @@ func TestCheckOfADeadServerMatchesNative(t *testing.T) {
 	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
 		t.Fatal(err)
 	}
-	got := gonePaneCheckOutcome(t, ctx, bin, launcher, "-s", true)
-	t.Logf("go: %s", got)
-	if !strings.HasPrefix(got, "status=1 tmux=[list-panes] ") || !strings.Contains(got, `\"code\":\"RECONCILIATION_FAILED\"`) ||
-		!strings.Contains(got, " before bindings=1 ") || !strings.HasSuffix(got, " after bindings=1 identities=1 retired=0") {
-		t.Errorf("Go did not answer a dead server with one failed list and no write: %s", got)
-	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		want := gonePaneCheckOutcome(t, ctx, bin, native, "-s", true)
-		t.Logf("native: %s", want)
-		if want != got {
-			t.Errorf("a dead server\nGo:     %s\nnative: %s", got, want)
+	for _, state := range []string{"dead server", "hidden socket", "denied socket"} {
+		got := gonePaneCheckOutcome(t, ctx, bin, launcher, "-s", state)
+		t.Logf("%s, go: %s", state, got)
+		if !strings.HasPrefix(got, "status=1 tmux=[list-panes] ") || !strings.Contains(got, " before bindings=1 ") ||
+			!strings.HasSuffix(got, " after bindings=1 identities=1 retired=0") {
+			t.Errorf("%s: Go did not answer with one failed list and no write: %s", state, got)
+		}
+		// The denial has its own code; the other two are the classified
+		// tmux failure.
+		code := "RECONCILIATION_FAILED"
+		if state == "denied socket" {
+			code = "TMUX_PERMISSION_DENIED"
+		}
+		if !strings.Contains(got, `\"code\":\"`+code+`\"`) {
+			t.Errorf("%s: Go's failure is not %s: %s", state, code, got)
+		}
+		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+			want := gonePaneCheckOutcome(t, ctx, bin, native, "-s", state)
+			t.Logf("%s, native: %s", state, want)
+			if want != got {
+				t.Errorf("%s\nGo:     %s\nnative: %s", state, got, want)
+			}
 		}
 	}
 }
 
 // gonePaneCheckOutcome binds Warm in a pane of its own private server, ends
-// the pane (or, with deadServer, the whole server), runs the check, and
+// the pane or makes the whole server unreachable (state), runs the check, and
 // returns its status, the tmux commands it issued, its output with the
 // server's socket masked, and what is stored before and after.
-func gonePaneCheckOutcome(t *testing.T, ctx context.Context, bin, executable, save string, deadServer bool) string {
+func gonePaneCheckOutcome(t *testing.T, ctx context.Context, bin, executable, save, state string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -170,11 +182,36 @@ IFS= read -r keep
 		return fmt.Sprintf("bindings=%d identities=%d retired=%d", bindings, identities, retired)
 	}
 	before := stored()
-	if deadServer {
+	switch state {
+	case "dead server":
 		// End this test's own server, the one it started above.
 		server.Run("kill-server")
 		waitForPrivateFake(t, ctx, func() (bool, error) { return !server.Alive(), nil })
-	} else {
+	case "hidden socket":
+		// The server lives; its socket is moved aside for the check and
+		// put back, so the server stays within this test's cleanup.
+		hidden := server.Socket + ".hidden"
+		if err := os.Rename(server.Socket, hidden); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Rename(hidden, server.Socket); err != nil {
+				t.Error(err)
+				// Never leave this test's own server out of reach.
+				tmuxtest.Existing(t, hidden).Run("kill-server")
+			}
+		}()
+	case "denied socket":
+		// The server lives; its socket refuses every user for the check.
+		if err := os.Chmod(server.Socket, 0); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := os.Chmod(server.Socket, 0600); err != nil {
+				t.Error(err)
+			}
+		}()
+	default:
 		// Close the bound pane on this test's own server; the session's
 		// first window keeps the server alive.
 		server.Run("kill-pane", "-t", pane.PaneID)

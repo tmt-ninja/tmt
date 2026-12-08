@@ -2477,12 +2477,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     commands the check itself issued on each arm (through
     `tmuxtest.TraceWrapper`, the check alone on the traced PATH), with
     Go's pinned to `list-panes display-message` and the two arms compared
-    whole; TestCheckOfADeadServerMatchesNative does the same for a server
-    that has ended, Go pinned to one `list-panes`. Still by source reading
-    and units only, with why: a listed live pane (its capture commands
-    are outside this table), a hidden socket with a live server and a
-    denied socket (no pair makes either state on a private server yet;
-    `talk`'s preparation pair has the hidden-socket fixture to copy).
+    whole; TestCheckOfAnUnreachableServerMatchesNative does the same for
+    a server that has ended, a socket hidden while its server lives and a
+    socket that refuses the user, Go pinned to one `list-panes`, status 1
+    and no write, with RECONCILIATION_FAILED for the first two and
+    TMUX_PERMISSION_DENIED for the third. Still by source reading and
+    units only, with why: a listed live pane (its capture commands are
+    outside this table).
   - [ ] Divergence for the final gap review (Ben decides): for a listed
     pane Go also reads the pane process's start (ObserveStarts: kernel
     evidence in-process, 0 process spawns with the production runner; ps
@@ -2503,7 +2504,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native `tmux/binding.rs` :279-285), and the check renders the
     classified failure and writes nothing. `ProbeBindings`, which the
     other readers keep, still answers Dead there. Pair
-    TestCheckOfADeadServerMatchesNative; open until a run is green.
+    TestCheckOfAnUnreachableServerMatchesNative; open until a run is green.
 - [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
   Colab question): per native, guard removed (go-2, branch
   go-2/focus-native-order). Nothing else is removed under this decision.
