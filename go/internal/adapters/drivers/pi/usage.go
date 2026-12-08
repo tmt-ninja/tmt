@@ -151,8 +151,12 @@ func piTranscriptFinal(line []byte) (*core.HookFinalText, bool) {
 	return decodeHookFinal(&text, nil), true
 }
 
+// processHome is the home native's ProviderEnvironment captures
+// (skill_installation/providers.rs :29-47): Rust's env::home_dir.
+var processHome = invoke.UserHomeDir
+
 func piSessionsRoot() (string, error) {
-	homeDir, err := invoke.UserHomeDir()
+	homeDir, err := processHome()
 	if err != nil {
 		return "", err
 	}

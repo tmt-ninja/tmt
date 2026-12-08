@@ -9,8 +9,12 @@ import (
 
 const consumptionLimits = "consumption.limits"
 
+// limitsProcessHome is the home native's ProviderEnvironment captures for
+// the limits operation (api/consumption.rs limits :166-171): env::home_dir.
+var limitsProcessHome = invoke.UserHomeDir
+
 func consumptionLimitsDocument(root home.Root, now uint64) (any, *Fault) {
-	userHome, err := invoke.UserHomeDir()
+	userHome, err := limitsProcessHome()
 	if err != nil {
 		return nil, unavailable()
 	}
