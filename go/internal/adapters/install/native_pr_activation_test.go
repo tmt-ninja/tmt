@@ -225,6 +225,7 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 					if !maps.Equal(before, snapshotNativeInspection(t, prefix)) {
 						t.Fatal("stale, replay or schema refusal changed the private installation")
 					}
+					t.Logf("NATIVE_PR_LOCKED_TRANSFER arm=%s mode=%q protocol=%d passed", implementation, mode.name, mode.protocol)
 				})
 			}
 		})
