@@ -100,9 +100,9 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
-		case "startup-debug-denied", "startup-quiet-denied", "startup-debug-success":
+		case "startup-debug-denied", "startup-quiet-denied", "startup-debug-refused", "startup-quiet-refused", "startup-debug-success":
 			debug := "1"
-			if step == "startup-quiet-denied" {
+			if step == "startup-quiet-denied" || step == "startup-quiet-refused" {
 				debug = "0"
 			}
 			if err := startupDiagnostic(binary, fixture, step, debug); err != nil {
