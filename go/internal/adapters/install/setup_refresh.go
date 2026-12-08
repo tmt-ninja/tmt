@@ -113,15 +113,12 @@ func refreshRecordedProviderMod(plan RecordedIntegrationPlan) (bool, error) {
 		return false, err
 	}
 	mod.strictTree = true
-	if err := requireUnlinkedSetupPath(filepath.Dir(mod.target)); err != nil {
-		return false, err
-	}
 	state, err := mod.state()
 	if err != nil || state == modAbsent || state == modForeign {
 		return false, err
 	}
 	if !plan.usage {
-		return true, mod.removeClaudeSetup()
+		return true, mod.removeClaudeSetup(true)
 	}
 	if state == modStale {
 		return true, mod.publish(modStale)

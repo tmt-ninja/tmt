@@ -123,8 +123,52 @@ func rustLines(text string) []string {
 	return parts
 }
 
-// HostErrorText is native host.rs HostError::Pty Display for a built-in
-// supervisor transport failure: "Built-in host: " and Rust's io::Error text.
+// HostErrorText is native host.rs HostError's Display for a failure of the
+// built-in host (:418-437): a condition the host names is "Host driver pty:
+// <reason>.", a failed process read is the command's own failure, and a
+// supervisor transport failure is "Built-in host: " and Rust's io::Error
+// text.
 func HostErrorText(err error) string {
+	var failure *HostFailure
+	if errors.As(err, &failure) {
+		return failure.Error()
+	}
 	return "Built-in host: " + sys.IOErrorText(err)
 }
+
+// HostFailure is one condition native's built-in host refuses with a reason
+// of its own (host/pty.rs error(), HostError::Evidence), or a failed read of
+// the processes it then observes (HostError::Process). It is still
+// ErrTerminalUnverified for a caller that asks only whether the terminal
+// could be verified.
+type HostFailure struct {
+	// Reason is native's reason, without its final period.
+	Reason string
+	// Process is the failed process read, when that is the condition.
+	Process *process.CommandFailure
+	// IO is a failed look at the supervisor's socket or a failed exchange
+	// on its connection (HostError::Pty). It is not unwrapped: a caller
+	// that asks only for the unverified terminal learns nothing new.
+	IO error
+}
+
+func (f *HostFailure) Error() string {
+	switch {
+	case f.Process != nil:
+		return f.Process.Error()
+	case f.IO != nil:
+		return "Built-in host: " + sys.IOErrorText(f.IO)
+	}
+	return "Host driver pty: " + f.Reason + "."
+}
+
+func (f *HostFailure) Is(target error) bool { return target == ErrTerminalUnverified }
+
+func (f *HostFailure) Unwrap() error {
+	if f.Process != nil {
+		return f.Process
+	}
+	return nil
+}
+
+func hostEvidence(reason string) error { return &HostFailure{Reason: reason} }

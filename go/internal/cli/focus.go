@@ -173,7 +173,7 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 	var view tmux.ClientView
 	if swap || inv.has("client") {
 		var err error
-		client, view, err = app.focusClient(ctx, caller)
+		client, view, err = app.focusClient(ctx, caller, swap)
 		if err != nil {
 			return publish(stdout, stderr, focusHostUnsupported(swap), inv.json)
 		}
@@ -267,10 +267,14 @@ func focusSelectionWithTargets(ctx context.Context, store ports.Store, selector 
 	return entry, direct, nil
 }
 
-func (app application) focusClient(ctx context.Context, caller tmux.TmuxCaller) (tmux.Client, tmux.ClientView, error) {
+func (app application) focusClient(ctx context.Context, caller tmux.TmuxCaller, swap bool) (tmux.Client, tmux.ClientView, error) {
 	client, err := app.tmux()
 	if err != nil {
 		return tmux.Client{}, tmux.ClientView{}, err
+	}
+	if swap {
+		view, err := client.SwapInvokerClient(ctx, caller)
+		return client, view, err
 	}
 	view, err := client.InvokerClient(ctx, caller)
 	return client, view, err
@@ -279,15 +283,14 @@ func (app application) focusClient(ctx context.Context, caller tmux.TmuxCaller) 
 func focusTmux(ctx context.Context, store ports.Store, inv invocation, client tmux.Client, caller tmux.TmuxCaller,
 	view tmux.ClientView, entry bindingEntry, direct bool,
 ) output.Report {
-	swap := inv.has("into")
-	target, failure := focusTarget(ctx, store, client, caller.Socket, inv.operands[0], entry, direct)
-	if failure != nil {
-		if swap && failure.Code == "HOST_UNSUPPORTED" {
-			return focusHostUnsupported(true)
+	if inv.has("into") {
+		target, failure := focusTarget(ctx, store, client, caller.Socket, inv.operands[0], entry, direct)
+		if failure != nil {
+			if failure.Code == "HOST_UNSUPPORTED" {
+				return focusHostUnsupported(true)
+			}
+			return failure
 		}
-		return failure
-	}
-	if swap {
 		if target.Pane.PaneID == caller.PaneID {
 			return focusHostUnsupported(true)
 		}
@@ -303,18 +306,101 @@ func focusTmux(ctx context.Context, store ports.Store, inv invocation, client tm
 			return focusSwapReport(moved)
 		}
 	}
-	view, err := client.InvokerClient(ctx, caller)
-	if err != nil {
-		return focusHostUnsupported(false)
+
+	pane, failure := plainFocusTarget(ctx, store, client, caller.Socket, inv.operands[0], entry, direct)
+	if failure != nil {
+		return failure
 	}
-	after, err := client.FocusPane(ctx, caller, view, target)
-	if errors.Is(err, tmux.ErrInvokerClient) {
+	before, err := client.FocusPane(ctx, caller, pane)
+	switch {
+	case errors.Is(err, tmux.ErrInvokerClient):
 		return focusHostUnsupported(false)
-	}
-	if err != nil {
+	case errors.Is(err, tmux.ErrPaneNotFound):
+		return bindingFailure("PANE_NOT_FOUND", fmt.Sprintf("Pane '%s' was not found.", pane), 3)
+	case err != nil:
 		return focusChanged()
+	default:
+		return focusPaneReport(pane, &before.PaneID, before.Name)
 	}
-	return focusPaneReport(after.PaneID, &view.PaneID, after.Name)
+}
+
+// plainFocusTarget takes the ordinary scoped snapshot for a pane and the
+// recorded presence read for a name (native target.rs:95–113,135–168).
+// Only a bound target needs the additional presence probe before focus.
+func plainFocusTarget(ctx context.Context, store ports.Store, client tmux.Client, socket, selector string,
+	entry bindingEntry, direct bool,
+) (string, *output.Failure) {
+	if !direct && entry.identity == nil {
+		return "", identityMissing(selector)
+	}
+	if !direct && entry.binding == nil {
+		return "", focusInactive(selector)
+	}
+	var pane ports.PaneRef
+	var proof core.EndpointProbe
+	if direct {
+		ref, err := client.ResolvePane(ctx, socket, selector)
+		if errors.Is(err, tmux.ErrPaneNotFound) {
+			return "", bindingPaneMissing(selector)
+		}
+		if err != nil {
+			return "", focusChanged()
+		}
+		pane = ref
+		proof, err = client.SnapshotPane(ctx, pane)
+		if err != nil {
+			return "", focusChanged()
+		}
+		if proof.State != core.EndpointProbeLive || len(proof.Panes) != 1 {
+			return "", bindingPaneMissing(selector)
+		}
+		if proof.Panes[0].Marker == nil {
+			return pane.PaneID, nil
+		}
+		entry, err = focusBindingAt(ctx, store, proof.Server, pane.PaneID)
+		if err != nil {
+			return "", focusStoreFailure()
+		}
+	} else {
+		if entry.binding.Server.Host != "tmux" || entry.binding.Server.Socket != socket {
+			return "", focusHostUnsupported(false)
+		}
+		pane = ports.PaneRef{Server: socket, PaneID: entry.binding.PaneID}
+		var err error
+		proof, err = client.ProbeBindings(ctx, entry.binding.Server, []string{pane.PaneID})
+		if err != nil {
+			return "", focusChanged()
+		}
+	}
+	if entry.identity == nil || entry.binding == nil {
+		return "", focusChanged()
+	}
+	state, _ := core.EvaluateBinding(*entry.identity, entry.binding, proof)
+	if state != core.BindingActive {
+		if !direct && state == core.BindingEndpointLost {
+			return "", reconcileObservedMissingFocusTarget(ctx, store, selector, entry, proof)
+		}
+		return "", focusChanged()
+	}
+	if !direct {
+		current, err := focusBindingAt(ctx, store, proof.Server, pane.PaneID)
+		if err != nil {
+			return "", focusStoreFailure()
+		}
+		if current.identity == nil || current.binding == nil || !sameBindingEntryForCLI(entry, current) {
+			return "", focusChanged()
+		}
+	}
+	// Native verifies the binding is present once before the switch
+	// (host/driver.rs:346–368). This is still target proof, not a client reread.
+	present, err := client.ProbeBindings(ctx, entry.binding.Server, []string{pane.PaneID})
+	if err != nil {
+		return "", focusChanged()
+	}
+	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, present); state != core.BindingActive {
+		return "", focusChanged()
+	}
+	return pane.PaneID, nil
 }
 
 func focusCaller(lookup func(string) (string, bool)) (tmux.TmuxCaller, bool) {
@@ -369,18 +455,7 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 	if direct && target.Marker == nil {
 		return target, nil
 	}
-	var verified bindingEntry
-	err = store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		verified.binding, err = tx.Bindings().FindByEndpoint(core.EndpointKey{
-			Host: target.Server.Host, ServerID: target.Server.ID, PaneID: target.Pane.PaneID,
-		})
-		if err != nil || verified.binding == nil {
-			return err
-		}
-		verified.identity, err = tx.Identities().FindByID(verified.binding.IdentityID)
-		return err
-	})
+	verified, err := focusBindingAt(ctx, store, target.Server, pane.PaneID)
 	if err != nil {
 		return tmux.PaneSnapshot{}, focusStoreFailure()
 	}
@@ -397,6 +472,22 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 	return target, nil
 }
 
+func focusBindingAt(ctx context.Context, store ports.Store, server core.ServerEvidence, pane string) (bindingEntry, error) {
+	var verified bindingEntry
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		verified.binding, err = tx.Bindings().FindByEndpoint(core.EndpointKey{
+			Host: server.Host, ServerID: server.ID, PaneID: pane,
+		})
+		if err != nil || verified.binding == nil {
+			return err
+		}
+		verified.identity, err = tx.Identities().FindByID(verified.binding.IdentityID)
+		return err
+	})
+	return verified, err
+}
+
 // An empty pane lookup alone does not prove loss. Use the recorded server
 // and exact pane to reconcile, then classify against the committed record.
 func reconcileMissingFocusTarget(ctx context.Context, store ports.Store, client tmux.Client, selector string, entry bindingEntry) *output.Failure {
@@ -404,6 +495,10 @@ func reconcileMissingFocusTarget(ctx context.Context, store ports.Store, client 
 	if err != nil {
 		return focusChanged()
 	}
+	return reconcileObservedMissingFocusTarget(ctx, store, selector, entry, probe)
+}
+
+func reconcileObservedMissingFocusTarget(ctx context.Context, store ports.Store, selector string, entry bindingEntry, probe core.EndpointProbe) *output.Failure {
 	state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
 	if state != core.BindingEndpointLost {
 		return focusChanged()

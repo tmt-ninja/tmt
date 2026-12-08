@@ -32,6 +32,17 @@ func (s *Storage) ReadRuntimeUsageTarget(ctx context.Context, id core.IdentityID
 	return target, err
 }
 
+// HandoverPending is the read beside the prompt's write: both select with
+// handoverPendingFrom.
+func (s *Storage) HandoverPending(ctx context.Context, id core.IdentityID, nowMs uint64) (bool, error) {
+	var pending bool
+	err := s.transact(ctx, true, func(r records) (err error) {
+		pending, err = handoverPending(r, id, nowMs)
+		return err
+	})
+	return err == nil && pending, err
+}
+
 func readRuntimeUsageTarget(r records, id core.IdentityID) (*core.RuntimeUsageTarget, error) {
 	repo := bindingRows{r}
 	binding, err := repo.FindByIdentity(id)
