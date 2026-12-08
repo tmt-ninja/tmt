@@ -3708,6 +3708,31 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     optional-identity callers, room dispatch, orch jobs, orch write and
     resume, print it too). Not read: what the terminal supervisor gives
     the api's shell and terminal children.
+  - [x] Agy's and Pi's files and the limits operation are found below the
+    process home with HOME unset or empty (go-3, 12-08; from go-1's HOME
+    inventory). Native reads all three through `ProviderEnvironment`'s
+    home, `env::home_dir` of the process, the account's entry when `HOME`
+    is unset or empty (`skill_installation/providers.rs` :29-47):
+    `drivers/agy.rs` `config_root` :56-58 and `app_data_dir` :60-65,
+    `drivers/pi.rs` `agent_dir` :50-60 and `sessions_root` :62-64,
+    `api/consumption.rs` `limits` :166-171 (unavailable only when no home
+    is found at all). Go asked `os.UserHomeDir`, which fails without
+    `HOME`: no Agy observer seen and no Agy usage read
+    (`drivers/agy/usage.go` `agyUsageRoot`, `hasSetupAgyObserver`), no Pi
+    usage read (`drivers/pi/usage.go` `piSessionsRoot`), and
+    `consumption.limits` answered `API_UNAVAILABLE`
+    (`adapters/api/usage_limits.go`). Each now asks `invoke.HomeDir`, the
+    one owner, through a package variable. Rows:
+    `TestAgySettingsAreFoundBelowTheProcessHomeWithoutHOME`,
+    `TestPiSessionsAreFoundBelowTheProcessHomeWithoutHOME`,
+    `TestConsumptionLimitsReadBelowTheProcessHomeWithoutHOME`. Limits: a
+    guarded test may not read the account's entry, so each row holds two
+    things apart: that the site's home IS `invoke.HomeDir` (by function
+    identity; red before the port), and that with a stand-in for the
+    account's home the site finds its files without `HOME`; the lookup
+    itself is `invoke`'s own row. The other callers of
+    `invoke.UserHomeDir` (install, skills, cli; thirty-odd sites) were
+    not read here.
   - [x] Claude's files are found below the process home when the prepared
     environment names none (go-3, 12-08; from the sweep). Native
     `config_root` (drivers/claude.rs :337-342) and `config_path`

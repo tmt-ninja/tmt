@@ -137,7 +137,7 @@ func latestStopFinal(tail []byte) *core.HookFinalText {
 
 // processHome is the home native's ProviderEnvironment captures
 // (skill_installation/providers.rs :29-47): Rust's env::home_dir.
-var processHome = invoke.UserHomeDir
+var processHome = invoke.HomeDir
 
 func agyUsageRoot(root home.Root) (string, bool) {
 	homeDir, err := processHome()
