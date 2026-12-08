@@ -54,4 +54,9 @@ func TestNativeUninstallPlanKeepsAForeignSecondCommandBesideAnInstallation(t *te
 	if target, err := os.Readlink(foreign); err != nil || target != "/usr/bin/true" {
 		t.Fatalf("the foreign command changed: %q, %v", target, err)
 	}
+	// The removal re-reads the installation twice; it must read it as the
+	// plan did, or the foreign command it keeps would stop it.
+	if err := confirmNativeRemoval(*plan.installation); err != nil {
+		t.Fatalf("the removal's confirmation refused the planned installation: %v", err)
+	}
 }

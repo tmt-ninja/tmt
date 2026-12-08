@@ -9282,7 +9282,12 @@ both runtimes after receiving sync was added.
   native's lists the link for removal. Native's full removal calls no
   `check_links` either (`remove_product` :166-182; the one at :93 is
   `uninstall_extension`'s). go-2 found the plan's regression in the first
-  version of this head. Row, hosted (the plan reads the provider paths
+  version of this head, and the removal had the same loss a third read
+  found: it confirms the planned installation twice while it runs, and
+  did so with the publication read, so `uninstall --yes` would have
+  stopped on the foreign command the plan had just listed as kept; it
+  now confirms with the plan's own read (`confirmNativeRemoval`). Row,
+  hosted (the plan reads the provider paths
   of the environment), not seen red:
   `TestNativeUninstallPlanKeepsAForeignSecondCommandBesideAnInstallation`. `TestInstallationReaderChecksBothCommandLinksAsNative`: six
   shapes on a release without a receipt, told apart by which refusal
