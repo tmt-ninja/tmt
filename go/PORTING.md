@@ -8056,14 +8056,19 @@ paired row or a port closes it.
     does not belong to the channel, and `--to 1.2.4-alpha` was a bad
     selection where native's discovery says "Release index requires a
     canonical stable or alpha version.". `release.SelectNativeUpgrade`,
-    `Plan` and `NativeInstalledVersion.Validate` use `semanticVersion`
-    (the semver crate's grammar and precedence) now; the index keeps
-    `parseNativeVersion`. Units: `TestNativeUpgradeSelectionTakesAnySemVer`
-    and `TestNativeDiscoveryRefusesANonCanonicalExactVersionBeforeAnyFetch`
+    `Plan` and `NativeInstalledVersion.Validate` use
+    `release.SemanticVersion` (the semver crate's grammar, error words,
+    precedence and total order) now; the index keeps `parseNativeVersion`.
+    Units: `TestNativeUpgradeSelectionTakesAnySemVer` and
+    `TestNativeDiscoveryRefusesANonCanonicalExactVersionBeforeAnyFetch`
     (no fetch is made). Not paired: both arms refuse or find nothing, for
-    a version nobody published. A second SemVer reader remains in
-    `adapters/install` (`parseExtensionVersion`, the extensions' path):
-    one owner is a follow-up, `install` imports `release`.
+    a version nobody published. `release.SemanticVersion` is the one
+    SemVer reader: `adapters/install`'s `extensionVersion` is that type
+    and its parse, precedence, total order and the channel rule
+    (`NativeChannel.Accepts`, native `Channel::accepts`) are release's;
+    the reader was install's, moved whole, so no extension answer
+    changes. `TestSemanticVersionOrder` and `TestSemanticVersionRefusals`
+    hold the order and the crate's refusal words, which no test held.
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);

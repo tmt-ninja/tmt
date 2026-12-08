@@ -3,7 +3,6 @@
 package install
 
 import (
-	"cmp"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -11,12 +10,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -196,7 +194,7 @@ func AffectedExtensionUses(prefix, owner, target, replacement string) []Extensio
 	}
 	var affected []ExtensionAffectedUse
 	for _, use := range receipt.declaration.Uses {
-		if use.Extension == target && (replacement == "" || next.compareMinimum(use.minimum) < 0) &&
+		if use.Extension == target && (replacement == "" || next.Precedence(use.minimum) < 0) &&
 			installedExtensionUse(prefix, use).Available {
 			affected = append(affected, ExtensionAffectedUse{Extension: owner, Feature: use.Feature, Label: use.Label})
 		}
@@ -204,11 +202,8 @@ func AffectedExtensionUses(prefix, owner, target, replacement string) []Extensio
 	return affected
 }
 
-type extensionVersion struct {
-	numbers [3]uint64
-	pre     []string
-	build   []string
-}
+// extensionVersion is the one SemVer reader, release.SemanticVersion.
+type extensionVersion = release.SemanticVersion
 
 func parseExtensionMinimum(s string) (extensionVersion, bool) {
 	text, ok := strings.CutPrefix(s, ">=")
@@ -224,100 +219,14 @@ func parseExtensionVersion(s string) (extensionVersion, bool) {
 }
 
 func parseExtensionReleaseVersion(s string) (extensionVersion, error) {
-	var version extensionVersion
-	if s == "" {
-		return version, errors.New("empty string, expected a semver version")
-	}
-	position := ""
-	for i, field := range [...]string{"major version number", "minor version number", "patch version number"} {
-		position = field
-		n := strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' })
-		if n < 0 {
-			n = len(s)
-		}
-		if n == 0 {
-			if s == "" {
-				return version, fmt.Errorf("unexpected end of input while parsing %s", position)
-			}
-			bad, _ := utf8.DecodeRuneInString(s)
-			return version, fmt.Errorf("unexpected character %q while parsing %s", bad, position)
-		}
-		if n > 1 && s[0] == '0' {
-			return version, fmt.Errorf("invalid leading zero in %s", position)
-		}
-		number, err := strconv.ParseUint(s[:n], 10, 64)
-		if err != nil {
-			return version, fmt.Errorf("value of %s exceeds u64::MAX", position)
-		}
-		version.numbers[i] = number
-		s = s[n:]
-		if i == 2 {
-			break
-		}
-		rest, hasDot := strings.CutPrefix(s, ".")
-		if !hasDot {
-			if s == "" {
-				return version, fmt.Errorf("unexpected end of input while parsing %s", position)
-			}
-			bad, _ := utf8.DecodeRuneInString(s)
-			return version, fmt.Errorf("unexpected character %q after %s", bad, position)
-		}
-		s = rest
-	}
-	if rest, ok := strings.CutPrefix(s, "-"); ok {
-		position = "pre-release identifier"
-		var err error
-		version.pre, s, err = extensionVersionIdentifiers(rest, position, true)
-		if err != nil {
-			return version, err
-		}
-	}
-	if rest, ok := strings.CutPrefix(s, "+"); ok {
-		position = "build metadata"
-		var err error
-		version.build, s, err = extensionVersionIdentifiers(rest, position, false)
-		if err != nil {
-			return version, err
-		}
-	}
-	if s != "" {
-		bad, _ := utf8.DecodeRuneInString(s)
-		return version, fmt.Errorf("unexpected character %q after %s", bad, position)
-	}
-	return version, nil
-}
-
-func extensionVersionIdentifiers(s, position string, prerelease bool) ([]string, string, error) {
-	var identifiers []string
-	for {
-		n := strings.IndexFunc(s, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-')
-		})
-		if n < 0 {
-			n = len(s)
-		}
-		if n == 0 {
-			return nil, "", fmt.Errorf("empty identifier segment in %s", position)
-		}
-		identifier := s[:n]
-		if prerelease && len(identifier) > 1 && identifier[0] == '0' && decimalIdentifier(identifier) {
-			return nil, "", fmt.Errorf("invalid leading zero in %s", position)
-		}
-		identifiers = append(identifiers, identifier)
-		s = s[n:]
-		if rest, hasDot := strings.CutPrefix(s, "."); hasDot {
-			s = rest
-		} else {
-			return identifiers, s, nil
-		}
-	}
+	return release.ParseSemanticVersion(s)
 }
 
 // ExtensionVersionNewer compares verified extension receipt and release versions.
 func ExtensionVersionNewer(latest, installed string) bool {
 	candidate, ok := parseExtensionVersion(latest)
 	current, valid := parseExtensionVersion(installed)
-	return ok && valid && candidate.compareMinimum(current) > 0
+	return ok && valid && candidate.Precedence(current) > 0
 }
 
 // ExtensionUpgradeVersionNewer matches native upgrade_all's full semver
@@ -331,66 +240,7 @@ func ExtensionUpgradeVersionNewer(latest, installed string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if order := candidate.compareMinimum(current); order != 0 {
-		return order > 0, nil
-	}
-	return slices.CompareFunc(candidate.build, current.build, compareExtensionBuildIdentifier) > 0, nil
-}
-
-func compareExtensionBuildIdentifier(a, b string) int {
-	switch {
-	case decimalIdentifier(a) && decimalIdentifier(b):
-		aValue, bValue := strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
-		if order := cmp.Compare(len(aValue), len(bValue)); order != 0 {
-			return order
-		}
-		if order := strings.Compare(aValue, bValue); order != 0 {
-			return order
-		}
-		return cmp.Compare(len(a), len(b))
-	case decimalIdentifier(a):
-		return -1
-	case decimalIdentifier(b):
-		return 1
-	default:
-		return strings.Compare(a, b)
-	}
-}
-
-func decimalIdentifier(s string) bool {
-	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
-}
-
-// Build metadata is irrelevant here because the declared minimum has none.
-func (v extensionVersion) compareMinimum(minimum extensionVersion) int {
-	for i, number := range v.numbers {
-		if order := cmp.Compare(number, minimum.numbers[i]); order != 0 {
-			return order
-		}
-	}
-	switch {
-	case len(v.pre) == 0 && len(minimum.pre) != 0:
-		return 1
-	case len(v.pre) != 0 && len(minimum.pre) == 0:
-		return -1
-	}
-	for i := 0; i < min(len(v.pre), len(minimum.pre)); i++ {
-		a, b := v.pre[i], minimum.pre[i]
-		switch {
-		case decimalIdentifier(a) && decimalIdentifier(b):
-			if order := cmp.Compare(len(a), len(b)); order != 0 {
-				return order
-			}
-		case decimalIdentifier(a):
-			return -1
-		case decimalIdentifier(b):
-			return 1
-		}
-		if order := strings.Compare(a, b); order != 0 {
-			return order
-		}
-	}
-	return cmp.Compare(len(v.pre), len(minimum.pre))
+	return candidate.Compare(current) > 0, nil
 }
 
 func installedExtensionUse(prefix string, use declaredExtensionUse) ExtensionUseStatus {
@@ -410,7 +260,7 @@ func installedExtensionUse(prefix string, use declaredExtensionUse) ExtensionUse
 		reason = "damaged"
 	default:
 		status.Installed = &receipt.versionText
-		if receipt.version.compareMinimum(use.minimum) >= 0 {
+		if receipt.version.Precedence(use.minimum) >= 0 {
 			status.Available = true
 			return status
 		}
