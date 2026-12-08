@@ -235,16 +235,18 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		// row above can therefore be seen before the record is there (run
 		// 48052524700, macOS). A record that never appears fails below as
 		// it did, with the same message; its bytes are compared as before.
-		// The shell creates the record and then writes it, so readiness
-		// is a record with bytes in it; the bound is waitForPrivateFake's.
+		// The shell creates the record and then writes it, in as many
+		// writes as its printf makes, so readiness is the record being
+		// the expected text; the bound is waitForPrivateFake's. Any other
+		// record is still read and reported below when the bound ends.
+		want := "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
 		for ready := time.Now().Add(5 * time.Second); time.Now().Before(ready) && ctx.Err() == nil; {
-			if info, err := os.Stat(wrapperRecord); err == nil && info.Size() > 0 {
+			if written, err := os.ReadFile(wrapperRecord); err == nil && string(written) == want {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		args, err := os.ReadFile(wrapperRecord)
-		want := "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
 		if err != nil || string(args) != want {
 			t.Fatalf("saved wrapper argv = %q, %v; want %q", args, err, want)
 		}
