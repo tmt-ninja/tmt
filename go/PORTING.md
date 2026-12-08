@@ -8009,6 +8009,24 @@ paired row or a port closes it.
     is native's "Invalid archive asset path.", and two `skills` entries are
     an unexpected inventory before the CLI's no-skills sentence
     (`TestNativeArchiveInventoryReadsOnlyTheSelectedArtifact`).
+  - [x] `core/src/native_install.rs:163`: `select_upgrade` for the CLI's
+    own `tmt upgrade --to`. Native parses any SemVer and asks the channel
+    (`Channel::accepts`: stable has no pre-release, alpha's first
+    pre-release identifier is `alpha`); the index's canonical grammar is
+    discovery's check, after the selection (`release.rs:216`). Go parsed
+    `--to` and the installed version with the index's grammar, so
+    `--to 1.2.4-beta.1` was a bad selection where native says the version
+    does not belong to the channel, and `--to 1.2.4-alpha` was a bad
+    selection where native's discovery says "Release index requires a
+    canonical stable or alpha version.". `release.SelectNativeUpgrade`,
+    `Plan` and `NativeInstalledVersion.Validate` use `semanticVersion`
+    (the semver crate's grammar and precedence) now; the index keeps
+    `parseNativeVersion`. Units: `TestNativeUpgradeSelectionTakesAnySemVer`
+    and `TestNativeDiscoveryRefusesANonCanonicalExactVersionBeforeAnyFetch`
+    (no fetch is made). Not paired: both arms refuse or find nothing, for
+    a version nobody published. A second SemVer reader remains in
+    `adapters/install` (`parseExtensionVersion`, the extensions' path):
+    one owner is a follow-up, `install` imports `release`.
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -24,8 +26,8 @@ type NativeInstalledVersion struct {
 }
 
 func (s NativeInstalledVersion) Validate() error {
-	version, err := parseNativeUpgradeVersion(s.Version)
-	if err != nil || version.channel() != s.Channel || (s.PinnedVersion != "" && s.PinnedVersion != s.Version) {
+	version, ok := parseSemanticVersion(s.Version)
+	if !ok || !s.Channel.accepts(version) || (s.PinnedVersion != "" && s.PinnedVersion != s.Version) {
 		return errNativeInstalledVersion
 	}
 	return nil
@@ -57,7 +59,9 @@ func SelectNativeUpgrade(current NativeInstalledVersion, channel NativeChannel, 
 		selected.SkippedPinned = true
 	}
 	if exact != "" {
-		if _, err := parseNativeUpgradeVersion(exact); err != nil {
+		// Native parses any SemVer here; the index's canonical grammar is
+		// discovery's check (release.rs selected_record :216).
+		if _, ok := parseSemanticVersion(exact); !ok {
 			return NativeUpgradeSelection{}, errNativeUpgradeSelection
 		}
 		if _, err := selected.Plan(current, exact); err != nil {
@@ -76,12 +80,12 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	if s.SkippedPinned {
 		return current, nil
 	}
-	previous, _ := parseNativeUpgradeVersion(current.Version)
-	next, err := parseNativeUpgradeVersion(candidate)
-	if err != nil {
-		return NativeInstalledVersion{}, err
+	previous, _ := parseSemanticVersion(current.Version)
+	next, ok := parseSemanticVersion(candidate)
+	if !ok {
+		return NativeInstalledVersion{}, invalidNativeVersion
 	}
-	if next.channel() != s.Channel {
+	if !s.Channel.accepts(next) {
 		return NativeInstalledVersion{}, errNativeWrongChannel
 	}
 	pin := current.PinnedVersion
@@ -96,7 +100,7 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	case pin != "" && pin != candidate:
 		return NativeInstalledVersion{}, errNativePinned
 	}
-	switch previous.compare(next) {
+	switch previous.precedence(next) {
 	case 1:
 		if s.Channel == current.Channel && s.Exact == "" && !s.unpin {
 			return current, nil
@@ -110,36 +114,104 @@ func (s NativeUpgradeSelection) Plan(current NativeInstalledVersion, candidate s
 	return NativeInstalledVersion{Version: candidate, Channel: s.Channel, PinnedVersion: pin}, nil
 }
 
-func parseNativeUpgradeVersion(value string) (nativeVersion, error) {
-	base, metadata, found := strings.Cut(value, "+")
-	if found {
-		for identifier := range strings.SplitSeq(metadata, ".") {
-			if identifier == "" || strings.ContainsFunc(identifier, func(r rune) bool {
-				return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
-			}) {
-				return nativeVersion{}, errNativeUpgradeSelection
-			}
-		}
-	}
-	return parseNativeVersion(base)
+// semanticVersion is a SemVer 2.0.0 version as the semver crate parses it,
+// which native's selection and installed state use (tmt-core
+// native_install.rs). The release index has its own, narrower grammar
+// (parseNativeVersion).
+type semanticVersion struct {
+	numbers [3]uint64
+	pre     []string
 }
 
-func (v nativeVersion) compare(other nativeVersion) int {
-	for i, part := range v.components {
-		if result := cmp.Compare(part, other.components[i]); result != 0 {
+func parseSemanticVersion(value string) (semanticVersion, bool) {
+	var version semanticVersion
+	value, build, hasBuild := strings.Cut(value, "+")
+	if hasBuild && !semanticIdentifiers(build, false) {
+		return version, false
+	}
+	value, pre, hasPre := strings.Cut(value, "-")
+	if hasPre {
+		if !semanticIdentifiers(pre, true) {
+			return version, false
+		}
+		version.pre = strings.Split(pre, ".")
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) != len(version.numbers) {
+		return version, false
+	}
+	for i, part := range parts {
+		number, err := strconv.ParseUint(part, 10, 64)
+		if err != nil || !semanticDigits(part) || len(part) > 1 && part[0] == '0' {
+			return version, false
+		}
+		version.numbers[i] = number
+	}
+	return version, true
+}
+
+func semanticDigits(text string) bool {
+	return text != "" && !strings.ContainsFunc(text, func(r rune) bool { return r < '0' || r > '9' })
+}
+
+// semanticIdentifiers checks dot-separated identifiers of letters, digits
+// and hyphens; a numeric pre-release identifier has no leading zero.
+func semanticIdentifiers(text string, prerelease bool) bool {
+	for identifier := range strings.SplitSeq(text, ".") {
+		if identifier == "" || strings.ContainsFunc(identifier, func(r rune) bool {
+			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
+		}) || prerelease && len(identifier) > 1 && identifier[0] == '0' && semanticDigits(identifier) {
+			return false
+		}
+	}
+	return true
+}
+
+// accepts is native Channel::accepts (:72-80).
+func (c NativeChannel) accepts(version semanticVersion) bool {
+	if c == NativeStable {
+		return len(version.pre) == 0
+	}
+	return c == NativeAlpha && len(version.pre) != 0 && version.pre[0] == "alpha"
+}
+
+// precedence is SemVer precedence (the semver crate's cmp_precedence): build
+// metadata does not take part.
+func (v semanticVersion) precedence(other semanticVersion) int {
+	if result := slices.Compare(v.numbers[:], other.numbers[:]); result != 0 {
+		return result
+	}
+	// A version without a pre-release is later than one with.
+	switch {
+	case len(v.pre) == 0 && len(other.pre) == 0:
+		return 0
+	case len(v.pre) == 0:
+		return 1
+	case len(other.pre) == 0:
+		return -1
+	}
+	for i := 0; i < len(v.pre) && i < len(other.pre); i++ {
+		left, right := v.pre[i], other.pre[i]
+		leftNumeric, rightNumeric := semanticDigits(left), semanticDigits(right)
+		var result int
+		switch {
+		case leftNumeric && rightNumeric:
+			if result = cmp.Compare(len(left), len(right)); result == 0 {
+				result = cmp.Compare(left, right)
+			}
+		case leftNumeric != rightNumeric:
+			result = 1
+			if leftNumeric {
+				result = -1
+			}
+		default:
+			result = cmp.Compare(left, right)
+		}
+		if result != 0 {
 			return result
 		}
 	}
-	switch {
-	case v.alpha == nil && other.alpha == nil:
-		return 0
-	case v.alpha == nil:
-		return 1
-	case other.alpha == nil:
-		return -1
-	default:
-		return cmp.Compare(*v.alpha, *other.alpha)
-	}
+	return cmp.Compare(len(v.pre), len(other.pre))
 }
 
 // NativeDatabaseSchema carries a database domain and its observed version.
