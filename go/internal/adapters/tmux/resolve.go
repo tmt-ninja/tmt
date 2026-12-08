@@ -71,8 +71,10 @@ func (c Client) resolvePane(ctx context.Context, socket, target string, names ..
 }
 
 // PaneLookupSocketPermissionDenied confirms the socket in a completed
-// display-message connect diagnostic. An explicit lookup must name its
-// selected socket. For a default lookup, tmux supplies the socket path.
+// connect diagnostic: of a display-message lookup, or of the scoped
+// list-panes of a recorded server. An explicit lookup and a listing must
+// name their selected socket. For a default lookup, tmux supplies the
+// socket path; a listing with no recorded socket is never accepted.
 func PaneLookupSocketPermissionDenied(ctx context.Context, socket string, err error) bool {
 	return paneLookupSocketDenied(socket, err, func(path string) bool {
 		if socket == "" && invoke.CheckTmuxTestObservedSocket(path, os.Environ()) != nil {
