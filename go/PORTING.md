@@ -3776,24 +3776,37 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     the replay has one. Still unread: what native prints for the replay,
     which decides the result shape (Go answers "not committed" there and
     prints no context).
-  - [ ] The woken-turn half of the same native condition is a second part,
-    after the first has landed: a prompt that starts a turn with a wake
-    pending takes a reading too (`woken_turn_start` :2839), and falls back
-    to the stored locator when the payload carries none (:2847-2859,
-    #6582). Go has neither. Read for the port (go-3, 12-08): "a wake
-    pending" is `stored.requests.pending_wake`, which is
-    `requests::turns::has_pending` (`storage/context.rs` :430,
-    `storage/requests/turns.rs` :7-35): an inbox request handed to this
-    identity inside the bound window, sent, not withdrawn, with no
-    response, no passthrough and no turn yet. It is not the
-    `orchestration_pending_wakes` row that Go's `WakePending` reads. Go
-    has the same selection only inside the prompt's write
-    (`storage/hook_prompt.go`, the `request_turns` insert). The port
-    needs that selection as a read before the reading is taken, so a new
-    member on the usage target or a new port method (core or ports: the
-    lead's scope line first), then the term in `cli/hook_prompt_usage.go`;
-    the locator fallback needs an entry in each driver's collector, which
-    today takes the payload's path only.
+  - [x] The woken-turn half of the same native condition (go-3, 12-08): a
+    prompt that starts a turn with a wake pending takes a reading too
+    (`woken_turn_start` :2839). "A wake pending" is
+    `stored.requests.pending_wake`, which is `requests::turns::has_pending`
+    (`storage/context.rs` :430, `storage/requests/turns.rs` :7-35): an
+    inbox request handed to this identity inside the bound window, sent,
+    not withdrawn, with no response, no passthrough and no turn yet. It is
+    not the `orchestration_pending_wakes` row that Go's `WakePending`
+    reads. Ported: the selection of the prompt's write is one constant
+    (`storage/hook_prompt.go` `handoverPendingFrom`) with the read
+    `handoverPending` beside it; `ReadRuntimeUsageTarget` names it in
+    `core.RuntimeUsageTarget.HandoverPending`, in the public read alone,
+    because the hook path compares two inner reads whole
+    (`storage/hook_usage.go`) and the value follows the clock; and
+    `cli/hook_prompt_usage.go` takes the reading under
+    `first_sample || (pending && the prompt has text)`. Rows:
+    `TestPromptUsageSampleFollowsNativesCondition` (four woken cases),
+    `TestHandoverPendingIsWhatThePromptsWriteWouldOpen` (the read against
+    the write's selection, nine cases; green at its first run, shown red
+    with one condition of the clause removed) and
+    `TestRuntimeUsageTargetNamesAPendingHandoverOnlyInThePublicRead`.
+    Limits: units only, no pair drives a woken launched turn on both
+    arms; the public read is also the sampler's and the turn end's, which
+    now run one more query they do not use; Go reads the pending handover
+    at the reading, native has it in the snapshot taken at the hook's
+    entry.
+  - [ ] Stays open, the second half of the woken turn (#6582): with no
+    path in the payload native falls back to the stored locator
+    (:2847-2859). Go takes no reading there. It needs an entry in each
+    driver's collector, which today takes the payload's path only
+    (Claude's is go-3's, Codex's another seat's).
 - [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
   integration run 47930377158, corrected 12-08): an independent Claude
   prompt can admit the session and then answer nothing, exit 0, empty
