@@ -3020,6 +3020,12 @@ func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, s
 		if t.Failed() {
 			raw, _ := os.ReadFile(diagnostics)
 			t.Logf("resume diagnostics: %s", raw)
+			// The fake writes a stage's marker after its callback ended
+			// zero, with the callback's stdout and stderr in it: what a
+			// callback that committed nothing said (diagnostic only).
+			if report, err := os.ReadFile(filepath.Join(fixture, stage)); err == nil {
+				t.Logf("the fake's report of its %s callback: %q", stage, report)
+			}
 		}
 		if _, err := os.Stat(status); err == nil {
 			return
