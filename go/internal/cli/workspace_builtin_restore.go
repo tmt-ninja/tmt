@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -29,9 +30,16 @@ type builtinRestoreReport struct {
 	Members    []workspace.BuiltinRestoreRow `json:"members"`
 	Failures   []string                      `json:"failures"`
 	Report     *string                       `json:"report"`
+	// document is what is printed once settle has run.
+	document json.RawMessage
 }
 
-func (r builtinRestoreReport) JSON() any                  { return r }
+func (r builtinRestoreReport) JSON() any {
+	if r.document != nil {
+		return r.document
+	}
+	return r
+}
 func (r builtinRestoreReport) HumanStream() output.Stream { return output.Stdout }
 func (r builtinRestoreReport) ExitStatus() int {
 	for _, row := range r.Members {
@@ -123,11 +131,45 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 	return report
 }
 
-// settle writes the report file and fixes what is printed.
+// builtinRestoreDocument is the report file's document: native's literal
+// before `report` is assigned (workspace_restore_command/builtin.rs
+// :441-455).
+type builtinRestoreDocument struct {
+	Version    uint8                         `json:"version"`
+	Host       string                        `json:"host"`
+	Name       *string                       `json:"name"`
+	Generation *string                       `json:"generation"`
+	Digest     string                        `json:"digest"`
+	Fresh      bool                          `json:"fresh"`
+	Status     string                        `json:"status"`
+	Members    []workspace.BuiltinRestoreRow `json:"members"`
+	Failures   []string                      `json:"failures"`
+}
+
+// settle writes the report file and fixes what is printed, as native does
+// (builtin.rs :456-457 and write_report, workspace_restore_command.rs
+// :30-48). The file is the document before `report` is assigned. What is
+// printed is the document as it was written, so without `members` and with
+// `truncated` when it was over the limit, ending with `report` (null when
+// the file could not be written).
 func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
-	if path, err := write(*r); err == nil {
-		r.Report = &path
+	data, err := restoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
+		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures})
+	if err == nil {
+		data, err = workspace.LimitRestoreReport(data)
 	}
+	if err != nil {
+		return
+	}
+	member := []byte("null")
+	if path, writeErr := write(json.RawMessage(data)); writeErr == nil {
+		r.Report = &path
+		if quoted, quoteErr := restoreJSON(path); quoteErr == nil {
+			member = quoted
+		}
+	}
+	printed := append([]byte(nil), data[:len(data)-1]...)
+	r.document = append(append(append(printed, `,"report":`...), member...), '}')
 }
 
 func (app application) observeWorkspaceRestoreBinding(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (bool, error) {
