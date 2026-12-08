@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -669,18 +670,8 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 		return "", err
 	}
 	if len(data) > maxDocumentBytes {
-		var summary map[string]jsontext.Value
-		if err := json.Unmarshal(data, &summary); err != nil {
+		if data, err = truncateRestoreReport(data); err != nil {
 			return "", err
-		}
-		for _, key := range []string{"windows", "panes", "revival", "members"} {
-			delete(summary, key)
-		}
-		if data, err = json.Marshal(summary); err != nil {
-			return "", err
-		}
-		if len(data) > maxDocumentBytes {
-			return "", errRestoreTopology
 		}
 	}
 	root, err := os.OpenRoot(homeRoot.Dir)
@@ -698,4 +689,63 @@ func writeRestoreReport(homeRoot home.Root, name string, value any) (string, err
 		return "", err
 	}
 	return filepath.Join(homeRoot.Dir, name), nil
+}
+
+// truncateRestoreReport is native write_report's step for a document over
+// the limit (tmt-cli workspace_restore_command.rs :37-45): an object loses
+// windows, panes, revival and members, in that order, and has truncated
+// set; what is left is written whatever its size. The object is
+// serde_json's map under preserve_order, so each removal is a swap_remove
+// (the last member takes the removed one's place) and truncated is set
+// where it is or added last. A document that is not an object is written
+// as it is.
+func truncateRestoreReport(data []byte) ([]byte, error) {
+	decoder := jsontext.NewDecoder(bytes.NewReader(data))
+	if decoder.PeekKind() != '{' {
+		return data, nil
+	}
+	if _, err := decoder.ReadToken(); err != nil {
+		return nil, err
+	}
+	type member struct{ name, value []byte }
+	var members []member
+	for decoder.PeekKind() != '}' {
+		name, err := decoder.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		name = bytes.Clone(name)
+		value, err := decoder.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, member{name, bytes.Clone(value)})
+	}
+	find := func(name string) int {
+		for i, entry := range members {
+			if string(entry.name) == name {
+				return i
+			}
+		}
+		return -1
+	}
+	for _, name := range []string{`"windows"`, `"panes"`, `"revival"`, `"members"`} {
+		if i := find(name); i >= 0 {
+			members[i] = members[len(members)-1]
+			members = members[:len(members)-1]
+		}
+	}
+	if i := find(`"truncated"`); i >= 0 {
+		members[i].value = []byte("true")
+	} else {
+		members = append(members, member{[]byte(`"truncated"`), []byte("true")})
+	}
+	out := []byte{'{'}
+	for i, entry := range members {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(append(append(out, entry.name...), ':'), entry.value...)
+	}
+	return append(out, '}'), nil
 }
