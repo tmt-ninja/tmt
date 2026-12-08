@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,5 +49,19 @@ func TestUnreadableOwnerRegistryWarningCarriesTheInspectSuffix(t *testing.T) {
 	cause, found := strings.CutSuffix(result.warning.Message, suffix)
 	if !found || !strings.HasSuffix(cause, "Invalid skill owner registry; preserve it for inspection.") {
 		t.Fatalf("warning = %q", result.warning.Message)
+	}
+}
+
+// failure() answers a CLI-required cause and a repair-required one before it
+// appends the suffix (extension_install_command.rs :200-210).
+func TestReleaseSkillsFailureKeepsNativeEarlierCases(t *testing.T) {
+	plain := releaseSkillsFailure(errors.New("receipt unreadable"))
+	if plain.Code != "EXTENSION_INSTALLATION_INVALID" || plain.Message != "receipt unreadable"+extensionInspectSuffix() || plain.Suggestion != "" {
+		t.Errorf("plain = %+v", plain)
+	}
+	required := releaseSkillsFailure(fmt.Errorf("read: %w", &install.LocalExtensionCLIRequired{}))
+	if required.Code != "EXTENSION_INSTALLATION_INVALID" || strings.Contains(required.Message, "Inspect with") ||
+		required.Suggestion != flavor.Binary+" upgrade" {
+		t.Errorf("CLI required = %+v", required)
 	}
 }

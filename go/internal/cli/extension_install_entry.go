@@ -258,9 +258,27 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 	installed install.LocalExtensionInstallation, refreshOwned bool) *extensionSkillPublication {
 	result, err := publishExtensionSkills(prefix, product, root, userHome, installed, refreshOwned)
 	if err != nil {
-		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error()+extensionInspectSuffix(), 1)
+		result.warning = releaseSkillsFailure(err)
 	}
 	return result
+}
+
+// releaseSkillsFailure is native failure("EXTENSION_INSTALLATION_INVALID",
+// error) for a release whose skills cannot be read (skills.rs :151-152).
+// That read goes through the receipt, so failure() can answer its two
+// earlier cases (:200-210): a release that needs a newer CLI says so with
+// no suffix, a release that fails verification names its repair.
+func releaseSkillsFailure(err error) *output.Failure {
+	var required *install.LocalExtensionCLIRequired
+	if errors.As(err, &required) {
+		failure := bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		failure.Suggestion = flavor.Binary + " upgrade"
+		return failure
+	}
+	if repair := extensionRepairRequired(err); repair != nil {
+		return repair
+	}
+	return bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error()+extensionInspectSuffix(), 1)
 }
 
 // extensionInspectSuffix is what native's failure() appends to a cause it

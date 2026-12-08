@@ -7447,13 +7447,20 @@ both runtimes after receiving sync was added.
   - Command names inside sentences, two families. The entry names
     `flavor.Binary`; the upgrade workers' documents name the literal "tmt"
     throughout, so `extensionUpdateInterrupted` takes the caller's name.
-    Open line for the trial review: an isolated build's worker rows
-    therefore say "tmt", not "tmt-go": 23 places in
-    `extension_upgrade_plan.go` and `extension_upgrade_complete.go` (every
-    hint inside a plan document, the Inspect suffixes, the repair command),
-    pinned in both flavors by `extension_upgrade_plan_test.go` :149,
+    The two families never meet in one document: the worker
+    (`__native-upgrade-extensions`) is refused in the isolated flavor
+    (ISOLATED_INSTALLATION_REFUSED, `cli.go`) and in the trial flavor, so
+    a worker row exists only where the command is "tmt". The settlement's
+    warnings, built with `flavor.Binary`, are shared by the entry and the
+    workers for that reason. The 23 literal places in
+    `extension_upgrade_plan.go` and `extension_upgrade_complete.go` are
+    pinned by `extension_upgrade_plan_test.go` :149,
     `extension_install_entry_test.go` :2081 and
     `setup_guided_extensions_test.go` :163.
+    A release whose skills cannot be read answers native's two earlier
+    cases of `failure()` first (:200-210): CLI-required with no suffix,
+    repair-required with its repair
+    (`TestReleaseSkillsFailureKeepsNativeEarlierCases`).
   - OPEN, tampered or hand-edited records only, not claimed: a record with
     a repeated member name is read by native (the last wins) and refused by
     Go; native sorts and deduplicates what it reads, Go only under the
