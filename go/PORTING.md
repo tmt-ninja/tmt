@@ -3500,9 +3500,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeConsumptionReadsNativeOneHourRow`,
     `TestUsageModelsRequireOneHourWritesInsideKnownWrites`,
     `TestMergeUsageModelsAddsOneHourWrites`,
-    `TestSubtractWakeModelsTakesOutOneHourWrites`. Open: no pair carries a
-    transcript with a one-hour write on both arms yet, and Digest's
-    pricing of the count (`extensions/tmt-digest`) was not read.
+    `TestSubtractWakeModelsTakesOutOneHourWrites`. The pair is
+    `internal/cli` `TestLaunchedClaudeStopRecordsUsageMatchesNative`, case
+    "one-hour cache writes" (go-3/usage-1h-pair): a transcript whose 569
+    cache writes are all one-hour, appended after a first turn end; the
+    latest reading's and the bucket's model row and the driver state's
+    six-member row are the same bytes on both arms (run 47976944894). One
+    transcript shape. Open: Digest's pricing of the count
+    (`extensions/tmt-digest`) was not read.
   - [ ] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
@@ -4746,6 +4751,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `…RefusedPlaceholderRemovalNamesWhatNoLongerHolds` and
     `…AcceptedPlaceholderRemovalKillsItUnderEveryCondition` on a scripted
     tmux. The marks below for those six are superseded by these rows.
+    Gap rows (go-3, 12-08, pure, no production change, each shown able to
+    fail by one mutation of the line it guards): `:208`
+    `TestSnapshotRefusesAnUnknownVersionAndAPaneOfAMissingWindow` (its
+    second subcase is guarded twice: the pane's window lookup and the
+    window's active pane; it turns red only with the consistency check
+    off); `:593`
+    `TestWorkspaceBuiltinAndTmuxCodecsRefuseEachOthersDocuments`; `:614`
+    `TestWorkspaceBuiltinLogoutKeepsTheFullBaselineDownToNoMembers`; `:691`
+    `TestWorkspaceBuiltinNamedSavesListAndRemoveBesideTheGenerations` (the
+    tmux reader is asked directly, with no socket, for the built-in
+    store's file: Go has no public call that points it there); `:476`
+    `internal/cli`
+    `TestWorkspaceRefreshWithoutASelectedTmuxPaneCreatesNoSnapshotOrDatabase`
+    (native's input, `TMUX` set and no pane); `:321`
+    `TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins`
+    (an event capture that meets a capture in flight answers "not
+    published" with no error and no observation, on both arms). Not the
+    explanation of the one red sighting of
+    `workspace-snapshot.e2e.test.ts` :994 on #7400: in that case the
+    run's completion capture is the only writer of the pane's session
+    (`__hook --worker` does not capture), it runs under the 200 ms
+    `CaptureBudget` and its result is dropped, on both arms, so a spent
+    budget leaves the earlier snapshot; unproven, the report carries no
+    diff. Still open: `:285`, `:388`, `:447`, `:784`.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
