@@ -124,7 +124,9 @@ func consentedClaudeUsage(root home.Root) (claudeUsageLocation, bool) {
 	}
 	accountDir := config
 	if override, _ := invoke.EnvValue(paths.env, "CLAUDE_CONFIG_DIR"); override == "" {
-		accountDir, _ = invoke.EnvValue(paths.env, "HOME")
+		// Native allowance.rs config_path :92-97: the home's .claude.json.
+		// configRoot above has already resolved this home.
+		accountDir, _ = paths.home()
 	}
 	return claudeUsageLocation{projects: filepath.Join(config, "projects"), accountConfig: filepath.Join(accountDir, ".claude.json"),
 		label: filepath.Base(config), root: root.Dir}, true

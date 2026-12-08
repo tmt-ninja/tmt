@@ -133,22 +133,38 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 	if !debug {
 		return
 	}
-	outcome := "worker exited without a report"
-	if err != nil {
-		outcome = "worker failed"
-	} else if result.ExitCode == 0 {
-		switch string(result.Stdout) {
-		case "Skipped":
-			outcome = "skipped"
-		case "CommitDeclined":
-			outcome = "commit declined"
-		case "NoCounter":
-			outcome = "commit without a counter"
-		case "CounterCommitted":
-			outcome = "counter committed"
-		}
-	}
+	outcome := samplerOutcome(result, err)
 	_, _ = fmt.Fprintf(stderr, "tmt: sampler %s\n", outcome)
+}
+
+// samplerOutcome words one debug tick's worker result, native
+// consumption_sample_command.rs tick (:76-91).
+func samplerOutcome(result ports.Bounded, err error) string {
+	// The kind is native CommandFailure's Debug form, from its one owner
+	// (process.RunFailure, process.ExitFailure). Native adds "(cleanup
+	// failed)" to the Display, not to the kind, so the line leaves it out.
+	// An error that is not the runner's own (a cancelled caller, a refused
+	// spec) is Io, as in adapters/host.
+	if err != nil {
+		if failure := process.RunFailure(err); failure != nil {
+			return "worker " + failure.Kind
+		}
+		return "worker Io"
+	}
+	if result.Signal != 0 || result.ExitCode != 0 {
+		return "worker " + process.ExitFailure(result).Kind
+	}
+	switch string(result.Stdout) {
+	case "Skipped":
+		return "skipped"
+	case "CommitDeclined":
+		return "commit declined"
+	case "NoCounter":
+		return "commit without a counter"
+	case "CounterCommitted":
+		return "counter committed"
+	}
+	return "worker exited without a report"
 }
 
 func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int {
