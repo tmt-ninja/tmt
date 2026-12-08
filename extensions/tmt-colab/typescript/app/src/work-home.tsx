@@ -434,7 +434,9 @@ function WorkLanding({
               <BrowserListRow
                 key={page.id}
                 data-work-waiting-question=""
-                leading={<span className="tmt-ui-work-dot" aria-hidden="true" />}
+                leading={
+                  <span className="tmt-ui-work-dot" data-state="needs-you" aria-hidden="true" />
+                }
                 title={<HomeTitleLink page={page} hints={hints} />}
                 description={<span title={prompt}>{prompt}</span>}
                 state={

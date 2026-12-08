@@ -93,9 +93,6 @@
 .work-landing-rows > .tmt-ui-list-row[data-work-waiting-question] {
   grid-template-areas: 'leading title meta';
 }
-[data-work-waiting-question] .tmt-ui-work-dot {
-  background: var(--tmt-ui-color-series-2);
-}
 [data-work-waiting-question] :is(.tmt-ui-list-label, .tmt-ui-list-description) {
   overflow: hidden;
   text-overflow: ellipsis;
