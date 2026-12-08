@@ -9527,16 +9527,6 @@ both runtimes after receiving sync was added.
   compares the uninstall preview, `--yes` and its repeat, status, output
   and tree; the record entry and the lock are held by the compared tree
   only. Places 2, 3 and 4 have no hosted row through a link.
-- [ ] Open line (go-4; the lead: not now): a DANGLING link at uninstall,
-  the configuration directory's link left in place and its target removed
-  after setup. Nothing is read of either side for that state. What each
-  arm would have to be asked, in one pair beside the one above: after the
-  seed, remove the link's target; then the uninstall preview (does it
-  list the hooks and the mod, keep them with a reason, or fail), `--yes`
-  (status, what it reports removed or kept, whether the record entry and
-  the lock go, whether the link stays), and `--yes` again. Native's lines
-  to read first: `setup/removal.rs` remove_hooks :108-125 and remove_mod
-  :135-140 for a settings file and a mod directory that cannot be opened.
 - [x] The layout refusals of the prefix-based extension reads (go-4; a
   read the lead asked after the former-link head). Native's
   `inspect_product_prefix` (`native_install/managed.rs` :68-70) admits the
