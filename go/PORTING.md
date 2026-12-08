@@ -3301,11 +3301,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestCheckOfADriverWithoutACaptureOpMatchesNative`, check by name
     and by target on both arms). Go only: a pane ID outside the
     driver's declared syntax is still refused before the call.
-  - [ ] Go stops one step earlier than native could: an external check
-    of an Active pane with no sampled start reaches the idle flush as
-    in native (check_command.rs :53-66), but Go's flush proves idleness
-    through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
-    still drops such a pane, so nothing is typed. No write.
+  - [x] External named check keeps an Active pane with an unsampled start
+    for the idle readiness check (`check_command.rs:53–66`). The scoped
+    snapshot preserves its PID and marker, and the guard still verifies
+    the separate recorded runtime and any owner before the claim and
+    again before sending. `TestExternalDigestIdleKeepsActivePaneWithoutSampledStart`
+    covers the unsampled readiness observations and one prompt after the
+    final sender gets a fresh start sample. A conflicting start or marker
+    refuses before runtime proof. The host input guard still requires its
+    own fresh evidence.
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
