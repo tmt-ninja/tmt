@@ -2547,12 +2547,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     commands the check itself issued on each arm (through
     `tmuxtest.TraceWrapper`, the check alone on the traced PATH), with
     Go's pinned to `list-panes display-message` and the two arms compared
-    whole; TestCheckOfADeadServerMatchesNative does the same for a server
-    that has ended, Go pinned to one `list-panes`. Still by source reading
-    and units only, with why: a listed live pane (its capture commands
-    are outside this table), a hidden socket with a live server and a
-    denied socket (no pair makes either state on a private server yet;
-    `talk`'s preparation pair has the hidden-socket fixture to copy).
+    whole; TestCheckOfAnUnreachableServerMatchesNative does the same for
+    a server that has ended, a socket hidden while its server lives and a
+    socket that refuses the user, Go pinned to one `list-panes`, status 1
+    and no write, with RECONCILIATION_FAILED for the first two and
+    TMUX_PERMISSION_DENIED for the third. The third was a difference the
+    pair found (run 48010935691): Go answered the classified tmux error
+    with the restore suggestion, because `tmux.PaneLookupSocketPermissionDenied`
+    recognised a denied socket only from a failed `display-message`, and
+    this path fails in the scoped `list-panes`. Native asks
+    socket_permission_denied of whatever command failed (`target.rs`
+    recipient_failure :171-197). The recogniser now also takes the listing
+    of a recorded server on its recorded socket, the rest of its test
+    unchanged (`adapters/tmux/resolve.go`; unit rows red first); check and
+    channel by name share it (`TestChannelByNameReportsATmuxErrorAsNative`,
+    the denied row, on a real socket that refuses the user). Its two other
+    callers (`cli/binding_commands.go`, the caller's own pane lookup and
+    resolve_target) pass a lookup's error and are not reached by a
+    listing. Still by source reading and
+    units only, with why: a listed live pane (its capture commands are
+    outside this table).
   - [ ] Divergence for the final gap review (Ben decides): for a listed
     pane Go also reads the pane process's start (ObserveStarts: kernel
     evidence in-process, 0 process spawns with the production runner; ps
@@ -2573,7 +2587,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native `tmux/binding.rs` :279-285), and the check renders the
     classified failure and writes nothing. `ProbeBindings`, which the
     other readers keep, still answers Dead there. Pair
-    TestCheckOfADeadServerMatchesNative; open until a run is green.
+    TestCheckOfAnUnreachableServerMatchesNative; open until a run is green.
 - [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
   Colab question): per native, guard removed (go-2, branch
   go-2/focus-native-order). Nothing else is removed under this decision.
@@ -9715,9 +9729,15 @@ paired row or a port closes it.
   `Capabilities`, `tmt-driver-protocol/src/wire.rs` :16–20), and Go's
   `driverDeclaration` answers one of the two or `ErrDriverRegistryInvalid`
   (`adapters/host/external_driver.go`), which every inventory reader
-  returns before a row is built. The third arm of `driverDocument`
-  (`cli/host_list.go`) is therefore not reached from a stored record; it
-  is left in place, unread by any row.
+  returns before a row is built. The install approval path, traced to its
+  end: `describeDriver` (`adapters/host/driver_approval.go`) decodes the
+  driver's own answer as runtime capabilities when it says
+  `kind: runtime` and as host capabilities otherwise, and refuses
+  (`ErrDriverRefused`) when that decode fails, so a `DriverApproval`
+  carries exactly one of the two; the first-party renewal reads the
+  stored record through `driverDeclaration`. The third arm of
+  `driverDocument` (`cli/host_list.go`) is therefore not reached on any
+  path; it is left in place, unread by any row.
 - [ ] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
