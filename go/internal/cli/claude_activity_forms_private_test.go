@@ -52,7 +52,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace)
+		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace, false)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
@@ -99,7 +99,57 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 }
 
-func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string) []string {
+// TestClaudeActivityThroughALinkedTmuxSocketMatchesNative is the same
+// observation with the provider's TMUX naming the server by a symbolic link
+// to its socket. Both arms compare the path in TMUX with the path tmux
+// prints for the server, as text: native's display-message proof
+// (tmux/caller.rs resolve :82-131, fields[1] == context.socket) and Go's
+// scoped list (cli/caller.go, snapshot.Pane.Server == socket). So neither
+// arm is expected to observe any event: the stored activity stays as the
+// bind left it and no form is stored. The arms are compared line by line,
+// each hook's status and output included.
+func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	trace := tmuxtest.TraceWrapper(t, bin)
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	goLines := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
+	for _, line := range goLines {
+		t.Logf("go: %s", line)
+		if !strings.Contains(line, " activity=none kinds=[] ") {
+			t.Errorf("Go observed an event through a linked socket path: %s", line)
+		}
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		return
+	}
+	nativeLines := claudeFormStepOutcomes(t, ctx, bin, native, claudeFake, trace, true)
+	for _, line := range nativeLines {
+		t.Logf("native: %s", line)
+	}
+	for i := range max(len(nativeLines), len(goLines)) {
+		var g, n string
+		if i < len(goLines) {
+			g = goLines[i]
+		}
+		if i < len(nativeLines) {
+			n = nativeLines[i]
+		}
+		if g != n {
+			t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
+		}
+	}
+}
+
+// With linked set, the provider is started with a TMUX whose socket path is
+// a symbolic link to the server's own socket: the caller is bound under the
+// path tmux gave its pane, and every hook then names the server by the link.
+func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string, linked bool) []string {
 	t.Helper()
 	// The shared fake's own session.
 	const session = "55555555-5555-4555-8555-555555555555"
@@ -146,6 +196,13 @@ func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, 
 		steps = append(steps, "payload "+name)
 	}
 	marks := filepath.Join(world, "step")
+	var link string
+	if linked {
+		link = filepath.Join(world, "socket-link")
+		if err := os.Symlink(server.Socket, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	host, err := newTmuxClient()
 	if err != nil {
 		t.Fatal(err)
@@ -156,9 +213,10 @@ PATH="$4"; export PATH
 [ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.name"; exit 97; }
 /bin/stty -echo || exit
 "$1" name Form -s > "$3.name.out" 2>&1; printf '%s\n' "$?" > "$3.name.tmp" && /bin/mv "$3.name.tmp" "$3.name"
+[ -z "$5" ] || { TMUX="$5,${TMUX#*,}"; export TMUX; }
 claude 2> "$3.err"
 IFS= read -r keep
-`, "fixture", executable, claudeFake, marks, panePath},
+`, "fixture", executable, claudeFake, marks, panePath, link},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
