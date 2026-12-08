@@ -733,11 +733,26 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 				!reflect.DeepEqual(working.PriorBinding, started.PriorBinding) {
 				t.Fatalf("working state = %+v; binding = %+v", working.Selected, working.PriorBinding)
 			}
-			turn.ObservedAtMs++
-			observeCodexFixture(t, store, turn, false)
+			replay := turn
+			replay.ObservedAtMs++
+			replay.Usage = &core.PromptUsageSample{
+				Locator: new("private-replay.jsonl"), ObservedAtMs: replay.ObservedAtMs,
+				Reading: hookUsageReading(1, replay.ObservedAtMs, core.UsageTokens{InputTokens: 9}),
+			}
+			observeCodexFixture(t, store, replay, true)
 			stale := turn
 			stale.Turn, stale.ObservedAtMs = "different-turn", 2859
-			observeCodexFixture(t, store, stale, false)
+			observeCodexFixture(t, store, stale, true)
+			if after := resumeFixtureSnapshot(t, store, bindingOwnerID); !reflect.DeepEqual(after, working) {
+				t.Fatalf("repeat and older prompts changed the launched snapshot: %+v", after)
+			}
+			var facts string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT json_array(
+				(SELECT count(*) FROM capture_batches), (SELECT count(*) FROM capture_entries),
+				(SELECT count(*) FROM consumption_sources), (SELECT count(*) FROM consumption_buckets))`).Scan(&facts); err != nil ||
+				facts != "[1,1,0,0]" {
+				t.Fatalf("repeat and older prompts changed the batches or recorded usage: %s (%v)", facts, err)
+			}
 
 			prepare := func(at uint64, continued, interrupted bool) *core.HookCaptureEvent {
 				t.Helper()
