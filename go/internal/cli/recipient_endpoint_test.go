@@ -60,6 +60,16 @@ func TestRecipientEndpointFailureIsNativeRecipientFailure(t *testing.T) {
 			Message: "Could not execute tmux operation (ENOBUFS).", Suggestion: restore}},
 		{"process read failed", server, errors.New("fixture process read"), &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message: "Could not execute tmux operation.", Suggestion: restore}},
+		// A failed read of the process starts after the driver's snapshot
+		// is the driver's own failure in native (host/external/session.rs
+		// :524-525): its Display, with the server to restore.
+		{"external process read", external, &host.DriverFailure{Driver: "fixture", Kind: host.DriverProcess, Command: "Timeout"},
+			&output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+				Message:    "Driver fixture: External command failed: Timeout",
+				Suggestion: "Restore access to the fixture server at '/private/tmp/fixture.sock' and retry this command."}},
+		// Go's own sentence, in no native source: an external error that is
+		// not a driver's (a pane outside the requested scope; open in
+		// PORTING, the endpoint sentence).
 		{"external endpoint", external, errors.New("driver failed"), &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message:    "Could not verify the recipient's tmux endpoint.",
 			Suggestion: "Restore access to the fixture server at '/private/tmp/fixture.sock' and retry this command."}},

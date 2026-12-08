@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -54,44 +55,65 @@ func scheduleReplyNoticeBatch(ctx context.Context, root home.Root, batches ports
 }
 
 func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, process.EnterDetachedSession, discardNoticeLog)
+}
+
+func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
+	enter func() error, discard func(home.Root, string, *os.File) error,
+) int {
+	id := inv.operands[0]
+	batch := inv.path[0] == "__reply-notice-worker"
 	var path string
 	var err error
-	batch := inv.path[0] == "__reply-notice-worker"
 	if batch {
-		if !core.ValidUUID(inv.operands[0]) {
-			return 1
+		if !core.ValidUUID(id) {
+			err = errors.New("Invalid reply notice batch ID")
+		} else {
+			path, err = replyNoticeWorkerLog(inv.operands[1])
 		}
-		path, err = replyNoticeWorkerLog(inv.operands[1])
 	} else {
-		path, err = requestObserverLog(core.RequestID(inv.operands[0]))
+		path, err = requestObserverLog(core.RequestID(id))
 	}
-	if err != nil || process.EnterDetachedSession() != nil {
-		return 1
-	}
-
-	err = func() (result error) {
-		store, err := storage.Open(ctx, root)
-		if err != nil {
-			return err
-		}
-		defer func() { result = errors.Join(result, store.Close()) }()
-		app.store = store
-		app.requests = storage.NewRequestService(store, wallClock{})
-		if batch {
-			return app.runReplyNoticeBatch(ctx, root, core.ReplyNoticeBatchID(inv.operands[0]), stdout, stderr)
-		}
-		return app.runRequestObserver(ctx, root, core.RequestID(inv.operands[0]), stdout, stderr)
-	}()
 	if err == nil {
-		err = discardNoticeLog(root, path, os.Stderr)
+		err = func() (result error) {
+			if err := enter(); err != nil {
+				return err
+			}
+			// Native reply_notice_command.rs:128–139 writes the header
+			// even if the subsequent storage open fails.
+			if batch {
+				if _, err := fmt.Fprintf(stderr, "reply_worker_pid=%d\nreply_batch_id=%s\n", os.Getpid(), id); err != nil {
+					return err
+				}
+			}
+			store, err := storage.Open(ctx, root)
+			if err != nil {
+				return err
+			}
+			defer func() { result = errors.Join(result, store.Close()) }()
+			app.store = store
+			app.requests = storage.NewRequestService(store, wallClock{})
+			if batch {
+				return app.runReplyNoticeBatch(ctx, root, core.ReplyNoticeBatchID(id), stdout, stderr)
+			}
+			return app.runRequestObserver(ctx, root, core.RequestID(id), stdout, stderr)
+		}()
 	}
 	if err != nil {
-		message := flavor.Binary + ": notice worker unavailable"
-		if batch && errors.Is(err, storage.ErrJoinedReplyNoticeClaim) {
-			message += ": " + storage.ErrJoinedReplyNoticeClaim.Error()
+		if batch {
+			_ = warn(stderr, fmt.Sprintf("Reply notice worker unavailable: %v; results remain retrievable.", err))
+		} else {
+			_ = warn(stderr, flavor.Binary+": request timeout observer unavailable; inspect the retained request.")
 		}
-		_ = warn(stderr, message+"; inspect the retained request.")
 		return 1
+	}
+	if err := discard(root, path, os.Stderr); err != nil {
+		if batch {
+			file, _ := stderr.(*os.File)
+			_ = clistyle.WriteError(stderr, clistyle.DiagnosticTerminal(file, nil), "Could not write CLI output: "+err.Error(), "")
+			return 1
+		}
+		_ = warn(stderr, flavor.Binary+": could not remove the observer log: "+err.Error())
 	}
 	return 0
 }
@@ -103,7 +125,7 @@ func (app application) runRequestObserver(ctx context.Context, root home.Root, i
 		return err
 	}
 	if record == nil {
-		return acknowledgeNoticeWorker(stdout)
+		return errors.New("Missing request observer policy")
 	}
 	deadline := noticeDeadline(record.Policy.DeadlineMs, record.Policy.TimeoutMs)
 	if _, err := fmt.Fprintf(stderr, "observer_pid=%d\n", os.Getpid()); err != nil {
@@ -148,9 +170,6 @@ func noticeDeadline(dueMs, maxMs uint64) time.Time {
 }
 
 func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, id core.ReplyNoticeBatchID, stdout, stderr io.Writer) error {
-	if _, err := fmt.Fprintf(stderr, "reply_worker_pid=%d\nreply_batch_id=%s\n", os.Getpid(), id); err != nil {
-		return err
-	}
 	batches := app.requests.(ports.ReplyNoticeBatchStore)
 	batch, err := batches.ReadReplyNoticeBatch(ctx, id)
 	if err != nil {

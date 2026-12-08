@@ -3013,15 +3013,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     on. Go's two callers read the snapshot form and turn its error into
     unknown: the API remove refuses with AGENT_RUNNING (the host could
     not be observed) and guarded add is unverified.
-  - [ ] An installed external driver whose capabilities declare no
-    capture op: Go's check never starts the driver and answers "Failed
-    to capture pane fixture_1 on host fixture: Host driver fixture is not
-    installed.", a wrong sentence; native starts it and reports the
-    driver's own failure, "Failed to capture pane fixture_1 on host
-    fixture: Driver fixture: External command failed: Exit { code:
-    Some(93), signal: None }" (run 47989332150, both arms). To port
-    with a both-arm row on a fixture without the op, after native's
-    capture path and `captureExternalCheck` are read.
+  - [x] An installed external driver whose capabilities declare no
+    capture op is called for a capture, as native calls it
+    (host/external/session.rs capture :923-945 asks nothing of the
+    capabilities; only a host with no approved driver is "not
+    installed"). Go refused before starting the driver and said "Host
+    driver fixture is not installed."; it now reports the driver's own
+    failure, "Driver fixture: External command failed: Exit { code:
+    Some(93), signal: None }" (`host.CaptureExternalPane`;
+    `TestCheckOfADriverWithoutACaptureOpMatchesNative`, check by name
+    and by target on both arms). Go only: a pane ID outside the
+    driver's declared syntax is still refused before the call.
   - [ ] Go stops one step earlier than native could: an external check
     of an Active pane with no sampled start reaches the idle flush as
     in native (check_command.rs :53-66), but Go's flush proves idleness
@@ -3031,10 +3033,44 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
     first (`talkRecipientObservation`).
-  - [ ] "Could not verify the recipient's tmux endpoint." is in no
-    native source. It remains at about twenty other sites (check's direct and
-    listing paths, channel, the external target, add): each needs its
-    native sentence read (label for the gap review).
+  - [ ] "Could not verify the recipient's tmux endpoint." and its
+    sibling "…built-in terminal endpoint." are in no native source.
+    38 return sites printed one of them; 35 still do. Ported, each
+    with a failing row first: channel by name on tmux
+    (`TestChannelByNameReportsATmuxErrorAsNative`; it also read a
+    failed listing as a lost pane), a pane target's lookup in channel
+    and the pane snapshot's command and evidence errors in check
+    (`paneLookupFailure`, `paneSnapshotFailure`), a failed process
+    read after an external driver's snapshot
+    (`TestExternalObservationProcessReadFailureIsTheDriversAsNative`),
+    and a built-in pane target whose socket cannot be looked at
+    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). The 35:
+    - 11: talk_direct.go's tmux resolution (10) and talk_live.go at
+      send time (1). They wait for native's resolve_target, discovery
+      and send-now to be read per condition; the unbound marked pane
+      among them is core-codex's.
+    - 4 built-in sites that hold no cause (check by name, channel by
+      name, two in talk_direct.go): `adapters/pty` answers every failed
+      inspection with one `ErrTerminalUnverified`, where native says
+      "Built-in host: <io error>" or "Host driver pty: <reason>." with
+      a reason per condition (host/pty.rs :81-640). To port, the
+      adapter has to carry the cause.
+    - 1 with a native sentence not yet ported: the built-in server
+      that cannot be recorded (talk_direct.go; native HostError
+      ::ServerIds, "Could not record the host server: <error>").
+    - 6 where no error is in hand and native has no such outcome (a
+      probe that is not Live, or a pane not active, with no error:
+      native's snapshot is Ok or Err). Three of them, after an external
+      probe, cannot be reached as far as the code reads.
+    - 9 Go-only guards: missing wiring (a nil client factory, no
+      capture, a store that cannot record a server), a duplicate
+      built-in row, a pane or a scan other than the one resolved.
+    - 4 Go-only refusals that keep the sentence on purpose: the process
+      proof of a pane target, which native's snapshot does not make
+      (tmux/binding.rs :279-299); an external error that is not a
+      driver's (a pane outside the requested scope); a tmux client
+      that cannot be built for a reason with no errno, in check and in
+      channel.
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its
@@ -9612,6 +9648,65 @@ paired row or a port closes it.
   (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
   file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
   `lib.rs` :151-158, :214 the same modes).
+- [ ] Exit status and signals of install, upgrade, extension install and
+  tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
+  exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
+  lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
+  the same sentence for the archive install, the refresh after an upgrade,
+  the extension upgrade and its whole plan, guided setup's interrupted row.
+  - [x] An upgrade interrupted before activation said the context's text
+    ("context canceled") as message and cause; native's checkpoint says
+    "Native update interrupted." for both (`native_upgrade_command.rs`
+    :86-95, :149-156, :694-703). Unit
+    `TestUpgradeInterruptedSaysNativeSentence`.
+  - [x] `extension install` subscribed no signal, so Ctrl-C ended the
+    process without a report; native installs its interrupt
+    (`extension_install_command.rs` :248-256) and says "Extension
+    installation interrupted before activation." (repair: "Extension
+    repair interrupted before activation.") with the inspection advice
+    and 130. Go now subscribes and says the sentence, also for the
+    missing-extension offer and guided setup, which use the same
+    installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
+    holds the text; the subscription itself is not run on a seat's host.
+    "Before activation" is true wherever Go can say it: the installer
+    reads its context for the last time just before the rename that
+    activates (`install/native_activation.go` :449, :458), as native's
+    last checkpoint precedes its rename (`native_install/publication.rs`
+    :447, :450); after it only a finalization error is returned
+    (`nativeActivatedError`, never a cancel), and the Remote step returns a
+    hint, not an error. Read for the local, the published, the upgrade of
+    an installed one and the repair paths.
+  - [x] The missing-extension offer and guided setup installed an
+    extension without subscribing a signal either. Native subscribes for
+    each installation alone: the offer runs the ordinary installer
+    (`extension_command/missing.rs` :100, `install.rs` :50) and guided
+    setup `install_offered_at` (`extension_install_command.rs` :374,
+    from `setup.rs` :176), so an interrupt is told as that product's
+    failure and, in setup, as the interrupted row with status 130
+    (`guided/extensions.rs` :254, `guided.rs` :490-493). Go now
+    subscribes around each of the two installer calls and releases the
+    subscription after it, so Ctrl-C outside an installation keeps its
+    default action as in native. No row: the subscription is not run on
+    a seat's host; the row and status it leads to are held by
+    `TestExtensionInstallInterruptedSaysNativeSentence` and the guided
+    outcome tests.
+  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
+    second SIGINT in an installer. Native's install, handoff worker,
+    upgrade, extension install and whole extension upgrade call
+    `Interrupt::install()` (`native_install_command.rs` :39, :133,
+    `native_upgrade_command.rs` :53, `extension_install_command.rs` :249,
+    `upgrade_all/complete.rs` :899), which subscribes SIGINT only and
+    keeps a second SIGINT as the default action (`interrupt.rs` :53-58;
+    signal-hook 0.4.4 `flag::register_conditional_default`); the upgrade
+    removes that for its activation part alone (`complete.rs` :20-22). So
+    a `kill` or a second Ctrl-C ends native at once with the signal's
+    status and no report. Go's `interrupt.NotifyTermination`
+    (`native_offline_install_merged.go` :35, `native_handoff_entry.go`
+    :103, `upgrade_entry.go` :96, `extension_install_entry.go`,
+    `extension_upgrade_complete.go` :786, `extension_upgrade_plan.go` :90)
+    cancels on SIGINT and SIGTERM and swallows later ones: it finishes
+    its checkpoint, cleans up, reports and exits 130. Go the more
+    careful side.
 - [ ] The environment native reads in install, release, config, skills and
   tick (go-4; 21 names read at 32 native sites against Go's). Equal: TMT_HOME
   and XDG_CONFIG_HOME for the root (an empty value is no value on both
@@ -9659,52 +9754,6 @@ paired row or a port closes it.
     child) and for a child that reads TMT_HOME itself.
   Not compared: a PATH that is not UTF-8 at timer installation (native
   refuses with its PATH sentence, `tick/timer.rs` :103).
-- [ ] Exit status and signals of install, upgrade, extension install and
-  tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
-  exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
-  lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
-  the same sentence for the archive install, the refresh after an upgrade,
-  the extension upgrade and its whole plan, guided setup's interrupted row.
-  - [x] An upgrade interrupted before activation said the context's text
-    ("context canceled") as message and cause; native's checkpoint says
-    "Native update interrupted." for both (`native_upgrade_command.rs`
-    :86-95, :149-156, :694-703). Unit
-    `TestUpgradeInterruptedSaysNativeSentence`.
-  - [x] `extension install` subscribed no signal, so Ctrl-C ended the
-    process without a report; native installs its interrupt
-    (`extension_install_command.rs` :248-256) and says "Extension
-    installation interrupted before activation." (repair: "Extension
-    repair interrupted before activation.") with the inspection advice
-    and 130. Go now subscribes and says the sentence, also for the
-    missing-extension offer and guided setup, which use the same
-    installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
-    holds the text; the subscription itself is not run on a seat's host.
-    "Before activation" is true wherever Go can say it: the installer
-    reads its context for the last time just before the rename that
-    activates (`install/native_activation.go` :449, :458), as native's
-    last checkpoint precedes its rename (`native_install/publication.rs`
-    :447, :450); after it only a finalization error is returned
-    (`nativeActivatedError`, never a cancel), and the Remote step returns a
-    hint, not an error. Read for the local, the published, the upgrade of
-    an installed one and the repair paths. Not traced: guided setup's and
-    the missing-extension offer's own signal subscription.
-  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
-    second SIGINT in an installer. Native's install, handoff worker,
-    upgrade, extension install and whole extension upgrade call
-    `Interrupt::install()` (`native_install_command.rs` :39, :133,
-    `native_upgrade_command.rs` :53, `extension_install_command.rs` :249,
-    `upgrade_all/complete.rs` :899), which subscribes SIGINT only and
-    keeps a second SIGINT as the default action (`interrupt.rs` :53-58;
-    signal-hook 0.4.4 `flag::register_conditional_default`); the upgrade
-    removes that for its activation part alone (`complete.rs` :20-22). So
-    a `kill` or a second Ctrl-C ends native at once with the signal's
-    status and no report. Go's `interrupt.NotifyTermination`
-    (`native_offline_install_merged.go` :35, `native_handoff_entry.go`
-    :103, `upgrade_entry.go` :96, `extension_install_entry.go`,
-    `extension_upgrade_complete.go` :786, `extension_upgrade_plan.go` :90)
-    cancels on SIGINT and SIGTERM and swallows later ones: it finishes
-    its checkpoint, cleans up, reports and exits 130. Go the more
-    careful side.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
