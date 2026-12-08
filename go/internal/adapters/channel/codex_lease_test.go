@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -218,6 +219,62 @@ type codexDeliveryProcessFunc func(context.Context, ports.ProcessSpec) (ports.Bo
 
 func (f codexDeliveryProcessFunc) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	return f(ctx, spec)
+}
+
+func TestCodexEnrollmentReadsNativeChannelParent(t *testing.T) {
+	for _, row := range []struct {
+		name       string
+		parentMode fs.FileMode
+		childMode  fs.FileMode
+		linkParent bool
+		want       bool
+	}{
+		{"private", 0700, 0700, false, true},
+		{"native default umask", 0755, 0700, false, flavor.NativeCompatible},
+		{"native umask 027", 0750, 0700, false, flavor.NativeCompatible},
+		{"group writable parent", 0775, 0700, false, false},
+		{"nonprivate child", 0755, 0755, false, false},
+		{"linked parent", 0755, 0700, true, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			in := fixtureEnrollment(t)
+			in.Binding.Server.ID = "40000000-0000-4000-8000-000000000001"
+			record := newCodexRecord(in.Identity, in.Binding, in.LaunchOwner)
+			dir, err := openCodexDir(in.Root, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = dir.writeCodex(record)
+			dir.close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Join(in.Root.Dir, channelDirectory)
+			if err := os.Chmod(filepath.Join(parent, codexDirectory), row.childMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, row.parentMode); err != nil {
+				t.Fatal(err)
+			}
+			if row.linkParent {
+				target := filepath.Join(in.Root.Dir, "channel-target")
+				if err := os.Rename(parent, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, parent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			found, err := CodexEnrolled(in.Root, in.Binding.ID)
+			if row.want {
+				if err != nil || !found {
+					t.Fatalf("Codex enrollment = %t, %v, want readable record", found, err)
+				}
+			} else if found || !errors.Is(err, ErrEnrollment) {
+				t.Fatalf("Codex enrollment = %t, %v, want refusal", found, err)
+			}
+		})
+	}
 }
 
 func TestCodexRecordValidatesStoredHostName(t *testing.T) {

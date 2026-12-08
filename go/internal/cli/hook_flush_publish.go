@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -148,12 +149,43 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 	}
 	defer log.Close()
 	if err != nil {
-		fmt.Fprintln(log, "hook_flush_start=unconfirmed stage=claim queue_publication=accepted")
+		writeHookFlusherStartFailure(log, "claim", err)
 		return
 	}
 	if err := spawnHookFlusher(ctx, executable, id, log); err != nil {
-		fmt.Fprintln(log, "hook_flush_start=unconfirmed stage=spawn queue_publication=accepted")
+		writeHookFlusherStartFailure(log, "spawn", err)
 	}
+}
+
+// Native hook_queue/worker.rs writes the error kind, never a path or an
+// OS-rendered error string, to the retained startup log.
+func writeHookFlusherStartFailure(log io.Writer, stage string, err error) {
+	kind := "Other"
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		kind = "NotFound"
+	case errors.Is(err, os.ErrPermission):
+		kind = "PermissionDenied"
+	case errors.Is(err, os.ErrExist):
+		kind = "AlreadyExists"
+	case errors.Is(err, syscall.EINVAL), errors.Is(err, os.ErrInvalid):
+		kind = "InvalidInput"
+	case errors.Is(err, syscall.ENOTDIR):
+		kind = "NotADirectory"
+	case errors.Is(err, syscall.EISDIR):
+		kind = "IsADirectory"
+	case errors.Is(err, syscall.EINTR), errors.Is(err, context.Canceled):
+		kind = "Interrupted"
+	case errors.Is(err, syscall.ENOSPC):
+		kind = "StorageFull"
+	case errors.Is(err, syscall.EAGAIN):
+		kind = "WouldBlock"
+	case errors.Is(err, syscall.ETIMEDOUT), errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		kind = "TimedOut"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		kind = "UnexpectedEof"
+	}
+	fmt.Fprintf(log, "hook_flush_start=unconfirmed stage=%s queue_publication=accepted error_kind=%s\n", stage, kind)
 }
 
 func spawnHookFlusher(ctx context.Context, executable, id string, log *os.File) error {
