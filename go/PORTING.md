@@ -4397,19 +4397,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
   (as Claude's `CollectStoredUsage`), passed as the stored collector at
   `cli/hook_codex_activity.go`, and the discovery by session.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: two
-  things Go's prompt reading does its own way (go-3, 12-08; from the
-  prompt-sample entry, where they were kept without a line). "No
-  consumption remembered" is on native
-  `lifecycle.state_consumption(state).is_none()`, the driver's decode of
-  the stored state (`provider_hook_command.rs` :2836-2838), and on Go the
-  collector's own parse of the stored counter (`usage.Previous`); a stored
-  counter one decode takes and the other refuses would make one arm take
-  a reading and the other not, and the two decodes were not compared
-  case by case. And Go reads
-  the usage target once more before the prompt's write, where native has
-  it in the stored entry it already holds: one more store read per
-  prompt, no tmux command. No row for either.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: what
+  counts as "no consumption remembered" for the prompt's first reading
+  differs in two stored states, both shown by the two decodes' lines
+  (go-3, 12-08; neither is a state the writers are known to leave, and
+  there is no row). Native asks
+  `lifecycle.state_consumption(state).is_none()`
+  (`provider_hook_command.rs` :2836-2838), which is `Document::read` of
+  the WHOLE stored document (`runtime/driver_state.rs` :193-240: "one bad
+  field makes the whole document unreadable", and the members must fit
+  the state's version); Go asks `usage.Previous` of the `consumption`
+  member alone (`runtime/usage/state.go` :31-80; `usage.Document` checks
+  the version range, the size and the member names only). (a) A document
+  whose consumption is good and whose model, usage, activity, observed
+  or noStartupIdle member is not: native has no consumption and takes a
+  reading; Go has one and takes none. (b) A consumption without a
+  cursor: native reads it (`runtime/consumption.rs` :313, the cursor is
+  optional) and takes no reading; Go's `Previous` returns nothing
+  without a cursor (:53) and takes one. Not compared beyond these two:
+  the member-by-member validity of `State::read` against `Previous`
+  (totals, the family carry, the model rows). Cost note, not a
+  difference in outcome: Go reads the usage target once more before the
+  prompt's write, where native has it in the stored entry it holds; one
+  more store read per prompt, no tmux command.
 - [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
   independent prompt whose binding another writer changes between its
   adoption and its observation (go-3, read to the end 12-08; no code, no
@@ -5873,7 +5883,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Nothing is lost on either side; Go leaves one extra, nearly empty
   session.
 - [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
-- [ ] [`CLI-34`] Stays open as a record, not a port item (go-3, 12-08 review): it
+- Note, a sighting and not a port or a label (go-3, 12-08 review; no checkbox by the lead's word; whether #7400 has it is the lead's check) [`CLI-34`]: it
   is tmux and the macOS kernel under load on a hosted runner, the same
   on both arms, so it ends neither as a port nor as a label for Ben; a
   new sighting is reported to the lead with its leg and lines and not
