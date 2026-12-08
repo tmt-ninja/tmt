@@ -4732,6 +4732,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   pairs ran in native-pairs (nativecompat, `TMT_GO_PARITY_NATIVE` set, so
   neither skip guard holds) and passed, and all 7 `uninstall.test.ts`
   cases pass on both executables.
+  The CLI's FORMER layout in `uninstall` follows `native_install/remove.rs`
+  (merged build only). A command link is TMT's when its text is the managed
+  target or the former one, "../lib/tmux-team/current/tmt"
+  (`plan_current_product_removal` :131-137), whether or not an installation
+  stands behind it (:169-171); a VERIFIED former installation under
+  `lib/tmux-team` is listed after the current one and removed after it,
+  under its own install lock and verified again there
+  (`former_product_removal` :9-58, `remove_product` :156-180). Go listed
+  such links as kept ("it is not TMT's command") and had no reader of
+  `lib/tmux-team`, so an upgraded machine kept it after uninstall. The
+  verification is `readNativeInstallation(..., nativeRetainedInstallation)`,
+  the reader the layout move already uses; it also verifies the payload,
+  where native's `read_former` verifies the receipt's identity: Go can
+  refuse where native removes, never the other way. A `lib/tmux-team` that
+  is not a verified installation REFUSES the whole uninstall on native
+  (`Layout::existing_former`, "Former product has no verified
+  activation."); Go refuses too and lists nothing; the two refusal
+  sentences are not all native's (only the missing-activation one).
+  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (four,
+  three red first and the refusal row red too). Hosted pair
+  `TestUninstallFormerCLILayoutMatchesNative`: plan, `--yes` and its repeat
+  over three worlds, human and JSON, status, streams and the world tree on
+  both arms. UNRUN here (an uninstall); open until a run is green, and
+  whether native admits the fixture's hand-written receipt as verified is
+  part of what that run shows. A moved installation with its former one
+  retained is held by the plan rows only.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
