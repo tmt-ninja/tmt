@@ -240,12 +240,25 @@ func (mod providerMod) publicationRoot() (*os.Root, error) {
 	if err := config.Mkdir(name, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	if info, err := config.Lstat(name); err != nil {
+	changed := fmt.Errorf("%s changed while it was being replaced; it was left as it is.", mod.target)
+	info, err := config.Lstat(name)
+	if err != nil {
 		return nil, err
-	} else if !info.IsDir() {
-		return nil, fmt.Errorf("%s changed while it was being replaced; it was left as it is.", mod.target)
 	}
-	return config.OpenRoot(name)
+	if !info.IsDir() {
+		return nil, changed
+	}
+	// The name is resolved again by the open, and os.Root follows a link
+	// that stays inside it: the directory opened must be the one judged.
+	root, err := config.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(opened, info) {
+		root.Close()
+		return nil, changed
+	}
+	return root, nil
 }
 
 // Match the directory used for publication to an independent no-follow walk.

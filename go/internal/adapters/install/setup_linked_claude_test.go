@@ -214,3 +214,33 @@ func TestGuidedClaudeSetupFollowsALinkedDirectoryAsNative(t *testing.T) {
 		})
 	}
 }
+
+// With usage off, a copy that was TMT's at planning and is something else
+// at the apply is left untouched and reported removed, as native's apply
+// does: `(ModStep::Remove, ModState::Absent | ModState::Foreign) =>
+// Ok(ModOutcome::Removed)` (setup/provider_mod.rs :270). With usage on the
+// same late state is blocked (:254-256). Nothing is written in either.
+func TestClaudeModThatTurnedForeignAfterPlanningIsLeftAsNative(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		usage  bool
+		status string
+	}{{"usage off", false, "removed"}, {"usage on", true, SetupModBlocked}} {
+		t.Run(row.name, func(t *testing.T) {
+			world := integrationPlanFixture(t)
+			target := filepath.Join(world, ".claude", "skills", "tmt-allowance")
+			foreign := filepath.Join(target, "foreign.txt")
+			writeIntegrationFixture(t, foreign, []byte("keep private fixture"))
+			mod := providerMod{target: target, strictTree: true}
+			plan := SetupPlan{allowance: &mod, allowanceBefore: modStale, usageAfter: row.usage}
+			change, err := plan.applyAllowance()
+			if err != nil || change == nil || change.Status != row.status || change.Path != target || change.Note != "" {
+				t.Fatalf("late foreign mod path = %+v, %v; want status %q", change, err, row.status)
+			}
+			assertIntegrationFixture(t, foreign, []byte("keep private fixture"))
+			if entries, err := os.ReadDir(target); err != nil || len(entries) != 1 {
+				t.Fatalf("the directory that is not TMT's changed: %v, %v", entries, err)
+			}
+		})
+	}
+}

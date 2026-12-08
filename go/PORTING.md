@@ -8557,7 +8557,23 @@ both runtimes after receiving sync was added.
   `TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative`,
   `TestRecordedClaudeIntegrationIsPlannedThroughALinkedDirectoryAsNative`,
   `TestRecordedIntegrationPublication` "standing link",
-  `TestGuidedClaudeSetupFollowsALinkedDirectoryAsNative`.
+  `TestGuidedClaudeSetupFollowsALinkedDirectoryAsNative`,
+  `TestClaudeModThatTurnedForeignAfterPlanningIsLeftAsNative`.
+- [ ] OPEN, left behind by that port and with Ben as one question
+  (tracker block 1a0fa066; go-4): Go's own `uninstall` cannot remove what
+  Go's setup now writes through a linked `~/.claude` when TMT's mod is
+  installed. removeHooks removes the mod first (`native_uninstall_hooks.go`
+  -> removeClaudeSetup(false)) and stops at "Refusing linked Claude setup
+  path: <link>", exit 1: that provider's hooks, mod and record entry stay,
+  and so does everything the uninstall had not reached yet. Native removes
+  (`setup/removal.rs` remove_hooks :108-125, remove_mod :135-140). The
+  same question covers the skills guidance refresh, which reports a
+  target under a linked ancestor as a conflict at every upgrade
+  (`guidance_refresh.go` :142-150) where native follows
+  (`skill_installation/files.rs` :46-94), and the recorded settings of
+  Codex and Agy under a linked ancestor, which the upgrade's refresh
+  skips ("Could not verify the unlinked recorded provider settings
+  path.") where native follows (`setup/refresh.rs` :114).
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
@@ -8574,17 +8590,19 @@ both runtimes after receiving sync was added.
   backup directory <dir> must be a private directory owned by the current
   user, without a symlink.", `publication.rs` :166-175) and opens the lock
   without following.
-  (c) Codex and Agy recorded settings under a linked ancestor: the
-  upgrade's refresh still skips them ("Could not verify the unlinked
-  recorded provider settings path.") where native follows; Ben's answer
-  named `~/.claude` (with Ben as a question through the lead).
-  (d) `uninstall` with TMT's Claude mod installed under a linked
-  configuration directory still stops at "Refusing linked Claude setup
-  path" (`native_uninstall_hooks.go` removeHooks -> removeClaudeSetup)
-  where native removes (`setup/removal.rs` :108-140); the skills guidance
-  refresh reports a target under a linked ancestor as a conflict
-  (`guidance_refresh.go` :142-150) where native follows
-  (`skill_installation/files.rs` :46-94). Both untouched by this port.
+  The pin has a limit: a settings directory that does not exist at
+  planning has nothing to compare, so one created by someone else before
+  the publication is published into, as native.
+  (c) The upgrade's offer of new scope (`setup_upgrade_plan.go`
+  readUpgradeSkillScope, readUpgradeHookScope): any provider whose
+  directory is under a linked ancestor is reported needsApproval with the
+  open's error, where native's `plans_with` plans it
+  (`setup_command/guided/upgrade.rs` :23-124, through `plan_for` and
+  `read_provider_settings`, which ask nothing of the ancestors).
+  Untouched by this port.
+  (d) Not a divergence, a note: `confirmClaudeSetupPaths` leaves an Lstat
+  error on the settings file other than "it is a link" to the read that
+  follows, which reports it.
   (e) A linked or not-owned entry inside the installed copy is an error
   ("Refusing linked or unowned Claude allowance entry") where native calls
   the copy stale and replaces it; a mod state that changed between plan

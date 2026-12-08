@@ -377,6 +377,8 @@ func (p SetupPlan) applyAllowance() (*SetupModChange, error) {
 		return nil, nil
 	}
 	change := &SetupModChange{Path: mod.target, Status: "removed"}
+	// A copy that is gone, or a path that turned into something not TMT's
+	// since the plan, is native's Removed without a write (apply :270).
 	if state == modAbsent || state == modForeign {
 		return change, nil
 	}
