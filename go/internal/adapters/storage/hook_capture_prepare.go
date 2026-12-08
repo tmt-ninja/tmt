@@ -210,9 +210,11 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && independentHookHost(&p.Expected)
 	fenced := pi || agy || independent
 	codex := independent && p.Driver == core.DriverCodex
-	// A usage-only Stop is the Codex Stop that named no turn; it carries
-	// nothing but its usage follow-up.
-	if p.UsageOnly && (!codex || p.Turn != nil || p.Final != nil || !p.FollowUp.Usage) {
+	// Native observe_turn also prepares a turnless Stop after launch
+	// admission. The ordinary binding, owner and session checks below
+	// still apply, as does the independent host fence for ownerless Stops.
+	if p.UsageOnly && (p.Driver != core.DriverCodex || unowned && !codex ||
+		p.Turn != nil || p.Final != nil || p.Interrupted || !p.FollowUp.Usage) {
 		return nil, nil
 	}
 	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != (codex && !p.UsageOnly)) ||
