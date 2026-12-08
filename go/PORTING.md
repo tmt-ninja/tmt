@@ -7769,6 +7769,12 @@ paired row or a port closes it.
     native parses it in `metadata` ("Native release version is invalid.").
     `nativeManifestCoreSchema` needed no change: native decodes
     `tmt_application_schema` into a typed value as well.
+    `nativeArchiveInventory` (native `inventory_bytes` :236-287, the CLI
+    archive's decode) had the same fault over every artifact's `assets` and
+    reads only the selected artifact's now; an asset without a text `path`
+    is native's "Invalid archive asset path.", and two `skills` entries are
+    an unexpected inventory before the CLI's no-skills sentence
+    (`TestNativeArchiveInventoryReadsOnlyTheSelectedArtifact`).
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);

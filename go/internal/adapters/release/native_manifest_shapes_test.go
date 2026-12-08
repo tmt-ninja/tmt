@@ -115,3 +115,42 @@ func TestNativeManifestRefusesWhatNativeRefuses(t *testing.T) {
 		}
 	}
 }
+
+// Native inventory_bytes (artifact.rs :236-247) reads only the selected
+// artifact's assets: another artifact's assets of any shape are not looked at.
+func TestNativeArchiveInventoryReadsOnlyTheSelectedArtifact(t *testing.T) {
+	const name = "tmt-cli-" + shapesTarget + ".tar.gz"
+	var assets []string
+	for _, path := range nativeCLIInventory {
+		assets = append(assets, `{"path":"`+path+`"}`)
+	}
+	good := `"` + name + `":{"assets":[` + strings.Join(assets, ",") + `]}`
+	for _, other := range []string{
+		``,
+		`,"x":{"future":{"a":1}}`,
+		`,"x":{"assets":"none"}`,
+		`,"x":{"assets":[{"path":7}]}`,
+		`,"x":{"assets":[7]}`,
+		`,"x":7`,
+	} {
+		found, err := nativeArchiveInventory([]byte(`{"artifacts":{`+good+other+`}}`), name)
+		if err != nil || len(found) != len(nativeCLIInventory) {
+			t.Errorf("beside %q: %q, %v", other, found, err)
+		}
+	}
+	for _, row := range []struct{ line, body, want string }{
+		{":238-241, the manifest is not an object", `[]`, "Native archive asset inventory is missing."},
+		{":238-241, no entry of that name", `{"artifacts":{}}`, "Native archive asset inventory is missing."},
+		{":238-241, assets is text", `{"artifacts":{"` + name + `":{"assets":"none"}}}`, "Native archive asset inventory is missing."},
+		{":242-246, an asset that is not an object", `{"artifacts":{"` + name + `":{"assets":[7]}}}`, "Invalid archive asset path."},
+		{":242-246, a numeric path", `{"artifacts":{"` + name + `":{"assets":[{"path":7}]}}}`, "Invalid archive asset path."},
+		{":242-246, an asset without a path", `{"artifacts":{"` + name + `":{"assets":[{}]}}}`, "Invalid archive asset path."},
+		{":242-246, Path is not path", `{"artifacts":{"` + name + `":{"assets":[{"Path":"tmt"}]}}}`, "Invalid archive asset path."},
+		{":283-287, no assets", `{"artifacts":{"` + name + `":{"assets":[]}}}`, "Unexpected native archive asset inventory."},
+		{"Go only: native passes serde_json's error on", `{"artifacts":`, "Native archive asset inventory is missing."},
+	} {
+		if _, err := nativeArchiveInventory([]byte(row.body), name); err == nil || err.Error() != row.want {
+			t.Errorf("artifact.rs %s\n   got %v\n  want %s", row.line, err, row.want)
+		}
+	}
+}
