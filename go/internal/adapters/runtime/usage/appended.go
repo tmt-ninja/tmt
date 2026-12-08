@@ -21,7 +21,7 @@ type Message struct {
 	Counts      core.UsageCounts
 	CacheWrite  *uint64
 	// CacheWrite1h is the part of CacheWrite written for one hour.
-	CacheWrite1h uint64
+	CacheWrite1h core.OneHourTokens
 	Model        *string
 }
 

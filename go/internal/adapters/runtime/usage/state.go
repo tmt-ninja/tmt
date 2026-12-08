@@ -108,7 +108,7 @@ func ReadCounterModels(raw []byte) ([]core.UsageModel, bool) {
 				if json.Unmarshal(tuple[5], &long) != nil || long == nil {
 					return nil, false
 				}
-				row.CacheWrite1hTokens = *long
+				row.CacheWrite1hTokens = core.OneHourTokens(*long)
 			}
 		} else if jsonv2.Unmarshal(data, &row, jsonv2.RejectUnknownMembers(true)) != nil {
 			return nil, false
@@ -220,7 +220,7 @@ func CounterModelTuples(rows []core.UsageModel) [][]any {
 	for _, row := range rows {
 		tuple := []any{row.ModelID, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens}
 		if row.CacheWrite1hTokens != 0 {
-			tuple = append(tuple, row.CacheWrite1hTokens)
+			tuple = append(tuple, uint64(row.CacheWrite1hTokens))
 		}
 		tuples = append(tuples, tuple)
 	}
@@ -231,19 +231,19 @@ func CounterModelTuples(rows []core.UsageModel) [][]any {
 // (consumption/attribution.rs:40-46): one-hour writes are part of a known
 // write count.
 func LongWritesFit(row core.UsageModel) bool {
-	return row.CacheWrite1hTokens == 0 || row.CacheWriteTokens != nil && row.CacheWrite1hTokens <= *row.CacheWriteTokens
+	return row.CacheWrite1hTokens == 0 || row.CacheWriteTokens != nil && uint64(row.CacheWrite1hTokens) <= *row.CacheWriteTokens
 }
 
 // MergeLongWrites is the one-hour half of native ModelUsage::merge
 // (:57-62), called after the write counts are merged into row: the parts
 // add up under a known write count, and without one there is nothing for
 // them to be part of. False is native's overflow.
-func MergeLongWrites(row *core.UsageModel, incoming uint64) bool {
+func MergeLongWrites(row *core.UsageModel, incoming core.OneHourTokens) bool {
 	if row.CacheWriteTokens == nil {
 		row.CacheWrite1hTokens = 0
 		return true
 	}
-	if incoming > MaxUint64-row.CacheWrite1hTokens {
+	if uint64(incoming) > MaxUint64-uint64(row.CacheWrite1hTokens) {
 		return false
 	}
 	row.CacheWrite1hTokens += incoming

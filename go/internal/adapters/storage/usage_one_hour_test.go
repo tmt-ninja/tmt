@@ -7,7 +7,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-func oneHourRow(model string, input uint64, write *uint64, long uint64) core.UsageModel {
+func oneHourRow(model string, input uint64, write *uint64, long core.OneHourTokens) core.UsageModel {
 	return core.UsageModel{ModelID: model, UsageTokens: core.UsageTokens{InputTokens: input, OutputTokens: 1},
 		CacheWriteTokens: write, CacheWrite1hTokens: long}
 }
@@ -78,7 +78,7 @@ func TestSubtractWakeModelsTakesOutOneHourWrites(t *testing.T) {
 	} {
 		rows := subtractWakeModels([]core.UsageModel{test.now}, []core.UsageModel{test.start})
 		if len(rows) != 1 || (rows[0].CacheWriteTokens == nil) != (test.write == nil) ||
-			test.write != nil && *rows[0].CacheWriteTokens != *test.write || rows[0].CacheWrite1hTokens != test.long {
+			test.write != nil && *rows[0].CacheWriteTokens != *test.write || uint64(rows[0].CacheWrite1hTokens) != test.long {
 			t.Errorf("%s: rows = %+v, want writes %v with %d for one hour", name, rows, test.write, test.long)
 		}
 	}

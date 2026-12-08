@@ -425,9 +425,9 @@ func subtractWakeModels(models, baseline []core.UsageModel) []core.UsageModel {
 		// Native subtract (consumption_history/wake_turns.rs:211-217): the
 		// one-hour part comes out the same way and stays inside the known
 		// writes, else it is zero.
-		long := uint64(0)
+		long := core.OneHourTokens(0)
 		if current.CacheWrite1hTokens >= old.CacheWrite1hTokens && current.CacheWriteTokens != nil &&
-			current.CacheWrite1hTokens-old.CacheWrite1hTokens <= *current.CacheWriteTokens {
+			uint64(current.CacheWrite1hTokens-old.CacheWrite1hTokens) <= *current.CacheWriteTokens {
 			long = current.CacheWrite1hTokens - old.CacheWrite1hTokens
 		}
 		current.CacheWrite1hTokens = long

@@ -31,7 +31,7 @@ func TestClaudeUsageMessageReadsOneHourCacheWrites(t *testing.T) {
 				t.Fatalf("message = %+v, %t", message, ok)
 			}
 			if (message.CacheWrite == nil) != (test.write == nil) || test.write != nil && *message.CacheWrite != *test.write ||
-				message.CacheWrite1h != test.long {
+				uint64(message.CacheWrite1h) != test.long {
 				t.Fatalf("writes = %v, one hour = %d; want %v and %d", message.CacheWrite, message.CacheWrite1h, test.write, test.long)
 			}
 		})

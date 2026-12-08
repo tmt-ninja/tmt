@@ -25,7 +25,7 @@ func TestCounterModelsReadNativeOneHourRow(t *testing.T) {
 	} {
 		rows, ok := ReadCounterModels([]byte(row.raw))
 		if !ok || len(rows) != 1 || rows[0].ModelID != "claude-opus-5" || rows[0].InputTokens != 10 ||
-			rows[0].CacheWrite1hTokens != row.long {
+			uint64(rows[0].CacheWrite1hTokens) != row.long {
 			t.Errorf("%s: %s -> ok=%t rows=%+v, want the one-hour count %d", row.name, row.raw, ok, rows, row.long)
 		}
 	}
@@ -69,7 +69,7 @@ func TestCounterModelTuplesWriteTheOneHourCountOnlyWhenNotZero(t *testing.T) {
 func TestGroupMessageMergesOneHourWrites(t *testing.T) {
 	model := "a"
 	write := func(n uint64) *uint64 { return &n }
-	message := func(cache *uint64, long uint64) *Message {
+	message := func(cache *uint64, long core.OneHourTokens) *Message {
 		return &Message{Counts: core.UsageCounts{Input: 20, Output: 1}, CacheWrite: cache, CacheWrite1h: long, Model: &model}
 	}
 	rows := groupMessage([]core.UsageModel{}, message(write(10), 8))

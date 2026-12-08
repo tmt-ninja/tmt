@@ -269,7 +269,7 @@ func claudeUsageMessage(line []byte) (*usage.Message, bool) {
 // (runtime/consumption.rs:428-435): optional evidence. A missing, malformed
 // or oversized cache_creation.ephemeral_1h_input_tokens, or one without a
 // known write count, counts no one-hour writes.
-func claudeOneHourWrites(data json.RawMessage, write *uint64) uint64 {
+func claudeOneHourWrites(data json.RawMessage, write *uint64) core.OneHourTokens {
 	var fields struct {
 		Split struct {
 			Long *uint64 `json:"ephemeral_1h_input_tokens"`
@@ -278,7 +278,7 @@ func claudeOneHourWrites(data json.RawMessage, write *uint64) uint64 {
 	if write == nil || json.Unmarshal(data, &fields) != nil || fields.Split.Long == nil || *fields.Split.Long > *write {
 		return 0
 	}
-	return *fields.Split.Long
+	return core.OneHourTokens(*fields.Split.Long)
 }
 
 func claudeUsageCounts(data json.RawMessage) (core.UsageCounts, *uint64, *uint64, bool) {
