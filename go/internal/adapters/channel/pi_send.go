@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -148,7 +149,7 @@ func SendPi(ctx context.Context, runner ports.Process, in PiDelivery) PiSendResu
 		return piDenied(ChannelNotReady)
 	}
 	limit := time.Now().Add(time.Duration(remaining) * time.Millisecond)
-	frame, err := json.Marshal(piFrame{Version: 1, Generation: record.Generation, Session: *session,
+	frame, err := output.Marshal(piFrame{Version: 1, Generation: record.Generation, Session: *session,
 		Attempt: in.Request.Attempt, Urgent: in.Request.Urgent, Deadline: deadline, Content: in.Content})
 	if err != nil {
 		return piDenied(ChannelRefused)
