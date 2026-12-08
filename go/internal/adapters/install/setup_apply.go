@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,6 +61,10 @@ type SetupModChange struct {
 	Note   string `json:"note,omitempty"`
 }
 
+// SetupModBlocked is native ModOutcome::Blocked's label: the mod's path
+// holds something that is not TMT's, so it was left and nothing installed.
+const SetupModBlocked = "blocked"
+
 const claudeAllowanceActivation = "Usage appears once a Claude session starts with the mod: run /reload-plugins in any Claude session, or start a new one. One session per account is enough."
 
 type SetupRecordUpdateError struct {
@@ -112,7 +117,7 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 			return SetupPlan{}, err
 		}
 		mod.strictTree = true
-		state, err := mod.claudeSetupState()
+		state, err := mod.state()
 		if err != nil {
 			return SetupPlan{}, err
 		}
@@ -160,6 +165,9 @@ func planFileSetupHooks(plan SetupPlan, provider guidanceProvider, hooks []usage
 		return SetupPlan{}, err
 	}
 	file.strictPaths = provider.agent == "claude"
+	if file.strictPaths {
+		file.pinSetupDirectory()
+	}
 	plan.file = file
 	plan.usageBefore = file.stopBefore && !optedOut
 	plan.usageAfter = !plan.removing && (legacy && plan.usageBefore || !legacy && explicitUsage)
@@ -274,13 +282,14 @@ func (p SetupPlan) BackupWarning() string {
 	return setupBackupWarning(p.file.provider.settings)
 }
 
+// confirmClaudeSetupPaths is what Claude's setup and refresh routes ask of
+// the paths beside the settings. A link ABOVE them (a dotfiles-managed
+// ~/.claude) is followed, as native does (Ben's decision 12-08). The three
+// entries themselves are not: native refuses a settings file that is a link
+// (read_settings), and Go refuses a linked backup directory or lock here,
+// before anything is written, where native refuses them later.
 func confirmClaudeSetupPaths(settings string) error {
 	parent := filepath.Dir(settings)
-	// Native reads the settings first: a settings file that is itself a link
-	// is refused with read_settings's guidance, naming the link's target.
-	if err := requireUnlinkedSetupPath(parent); err != nil {
-		return err
-	}
 	if info, err := os.Lstat(settings); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		link, err := os.Readlink(settings)
 		if err != nil {
@@ -288,16 +297,39 @@ func confirmClaudeSetupPaths(settings string) error {
 		}
 		return linkedSettingsRefusal(settings, link)
 	}
-	for _, path := range []string{settings, filepath.Join(parent, setupBackupDirectory), filepath.Join(parent, ".tmt-setup.lock")} {
-		if err := requireUnlinkedSetupPath(path); err != nil {
+	for _, path := range []string{filepath.Join(parent, setupBackupDirectory), filepath.Join(parent, ".tmt-setup.lock")} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("Refusing linked Claude setup path: %s", path)
 		}
 	}
 	return nil
 }
 
+// confirmUnlinkedSetupPaths adds the refusal of a link anywhere above the
+// settings, for a provider whose recorded settings are not followed through
+// one (followsLinkedSetupAncestors).
+func confirmUnlinkedSetupPaths(settings string) error {
+	if err := requireUnlinkedSetupPath(filepath.Dir(settings)); err != nil {
+		return err
+	}
+	return confirmClaudeSetupPaths(settings)
+}
+
 func (p SetupPlan) AllowancePreview() string {
 	if p.allowance == nil {
+		return ""
+	}
+	if p.usageAfter && p.allowanceBefore == modForeign {
+		return fmt.Sprintf("Leaves %s as it is: it is not TMT's, so the claude mod is not installed.", p.allowance.target)
+	}
+	if !p.usageAfter && p.allowanceBefore == modForeign {
 		return ""
 	}
 	if p.usageAfter && p.allowanceBefore != modCurrent {
@@ -311,13 +343,26 @@ func (p SetupPlan) AllowancePreview() string {
 
 func (p SetupPlan) applyAllowance() (*SetupModChange, error) {
 	mod := p.allowance
-	state, err := mod.claudeSetupState()
+	state, err := mod.state()
 	if err != nil {
 		return nil, err
+	}
+	// Native pending (setup/provider_mod.rs :277-300) and apply (:251-272):
+	// a directory that is not TMT's is left as it is. With usage on the mod
+	// is blocked and setup says so; with usage off or --remove there is
+	// nothing to do and nothing is said.
+	if p.allowanceBefore == modForeign {
+		if !p.usageAfter {
+			return nil, nil
+		}
+		return &SetupModChange{Path: mod.target, Status: SetupModBlocked}, nil
 	}
 	if p.usageAfter {
 		if p.allowanceBefore == modCurrent {
 			return nil, nil
+		}
+		if state == modForeign {
+			return &SetupModChange{Path: mod.target, Status: SetupModBlocked}, nil
 		}
 		change := &SetupModChange{Path: mod.target, Status: "installed", Note: claudeAllowanceActivation}
 		if state == modCurrent {
@@ -332,10 +377,10 @@ func (p SetupPlan) applyAllowance() (*SetupModChange, error) {
 		return nil, nil
 	}
 	change := &SetupModChange{Path: mod.target, Status: "removed"}
-	if state == modAbsent {
+	if state == modAbsent || state == modForeign {
 		return change, nil
 	}
-	return change, mod.removeClaudeSetup()
+	return change, mod.removeClaudeSetup(true)
 }
 
 // Apply publishes settings first, then adopts their exact launcher and usage
@@ -360,7 +405,7 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 		if err := confirmClaudeSetupPaths(p.file.provider.settings); err != nil {
 			return SetupChange{}, err
 		}
-		state, err := p.allowance.claudeSetupState()
+		state, err := p.allowance.state()
 		if err != nil {
 			return SetupChange{}, err
 		}

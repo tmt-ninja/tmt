@@ -443,10 +443,49 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if read(sibling) != "private sibling" {
 				t.Fatal("setup changed a neighboring skill")
 			}
-			if native != "" {
-				return snapshots
+			// Ben's decision of 12-08, held against native as well: what is
+			// at the mod's path and is not TMT's is left as it is, the hooks
+			// and the record are written as usual and setup says so; a
+			// configuration directory that is a link is followed. Before the
+			// decision this test held Go's two refusals here, exit 1 with
+			// "unowned Claude allowance" and "linked Claude setup path".
+			decode := func(result []byte) install.SetupChange {
+				t.Helper()
+				var change install.SetupChange
+				decoder := json.NewDecoder(bytes.NewReader(result))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&change); err != nil {
+					t.Fatalf("setup result %s: %v", result, err)
+				}
+				return change
 			}
-			before := read(record)
+			blocked := func(name string) {
+				t.Helper()
+				human := string(runSetupFixtureCommand(t, world, env, native, 0, "setup", provider, "--yes"))
+				for _, sentence := range []string{
+					"Leaves " + allowance + " as it is: it is not TMT's, so the claude mod is not installed.",
+					"Left " + allowance + " as it is: it is not TMT's, so the claude mod was not installed",
+				} {
+					if !strings.Contains(human, sentence) {
+						t.Fatalf("%s: setup output lacks %q: %s", name, sentence, human)
+					}
+				}
+				if !strings.Contains(read(settings), ` __hook `+provider+`"`) {
+					t.Fatalf("%s: the hooks were not written: %q", name, read(settings))
+				}
+				change := decode(call(0, "--yes"))
+				if change.Changed || change.Removed || !change.Usage || change.Mod == nil ||
+					change.Mod.Status != install.SetupModBlocked || change.Mod.Path != allowance || change.Mod.Note != "" {
+					t.Fatalf("%s: setup over a path that is not TMT's = %+v, mod %+v", name, change, change.Mod)
+				}
+				change = decode(call(0, "--yes", "--remove"))
+				if !change.Changed || !change.Removed || change.Mod != nil || read(settings) != original {
+					t.Fatalf("%s: removal beside a path that is not TMT's = %+v, mod %+v", name, change, change.Mod)
+				}
+				if read(sibling) != "private sibling" {
+					t.Fatalf("%s: setup changed a neighboring skill", name)
+				}
+			}
 			if err := os.Mkdir(allowance, 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -454,9 +493,9 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.WriteFile(foreign, []byte("untouched"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if result := call(1, "--yes"); !bytes.Contains(result, []byte("unowned Claude allowance")) ||
-				read(foreign) != "untouched" || read(settings) != original || read(record) != before {
-				t.Fatalf("unowned allowance refusal = %s", result)
+			blocked("foreign directory")
+			if entries, err := os.ReadDir(allowance); err != nil || len(entries) != 1 || read(foreign) != "untouched" {
+				t.Fatalf("foreign directory changed: %v %v", entries, err)
 			}
 			if err := os.Remove(foreign); err != nil {
 				t.Fatal(err)
@@ -471,9 +510,9 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Symlink(target, allowance); err != nil {
 				t.Fatal(err)
 			}
-			if result := call(1, "--yes"); !bytes.Contains(result, []byte("linked Claude setup path")) ||
-				read(settings) != original || read(record) != before {
-				t.Fatalf("linked allowance refusal = %s", result)
+			blocked("linked mod path")
+			if link, err := os.Readlink(allowance); err != nil || link != target {
+				t.Fatalf("linked mod path = %q, %v", link, err)
 			}
 			if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
 				t.Fatalf("linked target changed: %v %v", entries, err)
@@ -481,6 +520,45 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Remove(allowance); err != nil {
 				t.Fatal(err)
 			}
+			config := filepath.Dir(settings)
+			dotfiles := filepath.Join(world, "dotfiles-claude")
+			if err := os.Rename(config, dotfiles); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(dotfiles, config); err != nil {
+				t.Fatal(err)
+			}
+			change := decode(call(0, "--yes"))
+			if !change.Changed || change.Removed || change.Mod == nil || change.Mod.Status != "installed" || change.Mod.Path != allowance ||
+				!strings.Contains(read(filepath.Join(dotfiles, "settings.json")), ` __hook `+provider+`"`) {
+				t.Fatalf("setup through a linked configuration directory = %+v, mod %+v", change, change.Mod)
+			}
+			if _, err := os.Lstat(filepath.Join(dotfiles, "skills", "tmt-allowance", ".tmt-managed.json")); err != nil {
+				t.Fatalf("the mod was not installed through the link: %v", err)
+			}
+			change = decode(call(0, "--yes", "--remove"))
+			if !change.Changed || !change.Removed || change.Mod == nil || change.Mod.Status != "removed" ||
+				read(filepath.Join(dotfiles, "settings.json")) != original {
+				t.Fatalf("removal through a linked configuration directory = %+v, mod %+v", change, change.Mod)
+			}
+			if _, err := os.Lstat(filepath.Join(dotfiles, "skills", "tmt-allowance")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the mod remains behind the link: %v", err)
+			}
+			if link, err := os.Readlink(config); err != nil || link != dotfiles || read(sibling) != "private sibling" {
+				t.Fatalf("the linked configuration directory changed: %q, %v", link, err)
+			}
+			if err := os.Remove(config); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(dotfiles, config); err != nil {
+				t.Fatal(err)
+			}
+			if native != "" {
+				return snapshots
+			}
+			// Go only from here: a linked or unowned entry INSIDE TMT's own
+			// copy is still an error (labelled in PORTING).
+			before := read(record)
 			if err := os.Mkdir(allowance, 0700); err != nil {
 				t.Fatal(err)
 			}
