@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"encoding/json"
 	"io"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 func (app application) runIntegrationRefresh(stdout io.Writer) int {
@@ -15,9 +15,7 @@ func (app application) runIntegrationRefresh(stdout io.Writer) int {
 	} else {
 		report = install.RefreshRecordedIntegrations(root, app.hookFlusherExecutable)
 	}
-	encoder := json.NewEncoder(stdout)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(report); err != nil {
+	if err := output.EncodeJSON(stdout, report, ""); err != nil {
 		return 1
 	}
 	return 0

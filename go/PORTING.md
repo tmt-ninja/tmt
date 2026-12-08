@@ -7879,6 +7879,32 @@ paired row or a port closes it.
   is error, status, identities, detected in native
   (`binding_command/presentation.rs` :150-164) and identities, detected,
   status, error in Go (`binding_list.go` :944).
+- [ ] JSON string escapes (go-4): `encoding/json` writes U+2028 and U+2029
+  as escapes even with HTML escaping off; native's serde_json escapes only
+  the quote, the backslash and bytes below 0x20 and writes every other
+  character raw (serde_json 1.0.151 `ser.rs` ESCAPE table :2147-2165). So
+  every `--json` document and JSON file carrying text a user or an agent
+  wrote (a reply body, a prompt, `check`'s output, a role, metadata)
+  differed in bytes for those two characters. One writer now,
+  `output.EncodeJSON` (`internal/output/json_text.go`), used by all twelve
+  encoders that had `SetEscapeHTML(false)`: `output.Publish`; cli
+  `resume.go`, `native_offline_install_merged.go`,
+  `setup_guided_command.go`, `whoami_context.go`,
+  `native_handoff_entry.go`, `extension_upgrade_plan.go`,
+  `tick_status.go`, `integration_refresh_entry.go`; and three files
+  written to disk, `adapters/install/setup_apply.go` (the setup record),
+  `adapters/config/files.go` (config) and `adapters/runtime/
+  hint_cadence.go`. It rewrites the two escapes only, escape by escape,
+  so the text of an escaped backslash followed by "u2028" stays as it is.
+  Unit `TestEncodeJSONWritesStringsAsSerdeDoes` (red first on the two
+  separators): both raw, the six-character texts unchanged, the quote,
+  the backslash and every byte below 0x20 in serde's forms, `<`, `>`, `&`
+  and DEL raw, a byte that is not UTF-8 written as U+FFFD raw (this
+  toolchain's `encoding/json` already does; a Rust String cannot hold
+  one, native decodes lossily before it writes). Not covered: documents
+  written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
+  these two characters; and JSON built with `json.Marshal` outside these
+  encoders. No pair holds such text; open until a run is green.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
