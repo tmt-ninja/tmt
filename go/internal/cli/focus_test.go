@@ -687,7 +687,10 @@ func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 	}
 	bound := []string{"list-panes", "list-panes", "display-message", "display-message", "list-clients", "switch-client"}
 	warm := []string{"display-message", "show-options", "list-panes", "display-message", "display-message", "list-clients", "switch-client"}
-	cold := []string{"display-message", "show-options", "set-option", "show-options", "list-panes", "display-message", "display-message", "list-clients", "switch-client"}
+	// With no previous workspace generation, both CLIs run a due topology
+	// refresh after the focus result (native main.rs -> workspace_command.rs).
+	cold := []string{"display-message", "show-options", "set-option", "show-options", "list-panes", "display-message",
+		"display-message", "list-clients", "switch-client", "list-panes"}
 	arms := []struct{ name, executable string }{{"Go", launcher.path}, {"Rust", native}}
 	for _, arm := range arms {
 		for _, firstUse := range []bool{false, true} {
@@ -749,11 +752,19 @@ func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 					}
 					wantAction := []string{"switch-client", "-c", viewer, "-t", pane, ";",
 						"select-window", "-t", pane, ";", "select-pane", "-t", pane}
-					lastLine := strings.Split(strings.TrimSpace(string(data)), "\n")[len(issued)-1]
-					action := strings.Fields(lastLine)
+					traceLines := strings.Split(strings.TrimSpace(string(data)), "\n")
+					action := strings.Fields(traceLines[slices.Index(want, "switch-client")])
 					if len(action) < 4 || !slices.Equal(action[:3], []string{"-u", "-S", w.server.Socket}) ||
 						!slices.Equal(action[3:], wantAction) {
 						t.Errorf("%s %s action = %q, want %q", arm.name, row, action, wantAction)
+					}
+					if firstUse {
+						refresh := strings.Fields(traceLines[len(traceLines)-1])
+						if len(refresh) != 7 || !slices.Equal(refresh[:6], []string{"-u", "-S", w.server.Socket, "list-panes", "-a", "-F"}) ||
+							!strings.HasPrefix(refresh[6], "#{@tmt.server-id}__TMT_FIELD_4f1c__#{socket_path}") ||
+							!strings.Contains(refresh[6], "#{window_layout}") {
+							t.Errorf("%s %s workspace refresh = %q", arm.name, row, refresh)
+						}
 					}
 				}
 				if firstUse {
