@@ -192,10 +192,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)
-		if path, writeErr := workspace.WriteRestoreReport(root, map[string]any{
-			"version": 1, "status": "failed",
-			"error": map[string]string{"code": failure.Code, "message": failure.Message},
-		}); writeErr == nil {
+		if path, writeErr := workspace.WriteRestoreReport(root, failedRestoreDocument(failure)); writeErr == nil {
 			failure.Message = strings.TrimRight(failure.Message, ".") + ". Full report: " + path
 		}
 		return failure
@@ -213,8 +210,22 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if result.Partial() {
 		report.Status = "partial"
 	}
-	if path, err := workspace.WriteRestoreReport(root, report); err == nil {
-		report.Report = &path
-	}
+	report.settle(func(document any) (string, error) { return workspace.WriteRestoreReport(root, document) })
 	return report
+}
+
+// failedRestoreDocument is the report file of a restore that failed at the
+// host.
+func failedRestoreDocument(failure *output.Failure) any {
+	return map[string]any{
+		"version": 1, "status": "failed",
+		"error": map[string]string{"code": failure.Code, "message": failure.Message},
+	}
+}
+
+// settle writes the report file and records its path.
+func (r *workspaceRestoreReport) settle(write func(document any) (string, error)) {
+	if path, err := write(*r); err == nil {
+		r.Report = &path
+	}
 }
