@@ -38,6 +38,33 @@ func (e restoreStateChanged) Error() string {
 
 func (restoreStateChanged) Is(target error) bool { return target == ErrWorkspaceRestoreChanged }
 
+// restoreRefusal is one of native's own sentences for a check this adapter
+// makes itself (tmux/workspace_restore.rs:1202-1228). Each is still
+// ErrWorkspaceRestoreChanged to errors.Is; the general sentence stays for the
+// checks native does not make.
+type restoreRefusal struct{ text string }
+
+func (e restoreRefusal) Error() string      { return e.text }
+func (restoreRefusal) Is(target error) bool { return target == ErrWorkspaceRestoreChanged }
+
+var (
+	// native server_changed (:1202-1206)
+	errRestoreServerChanged error = restoreRefusal{"The tmux server restarted or exited while the workspace was being restored, " +
+		"so the restore stopped. Run the restore again once the server is up"}
+	// native pane_changed (:1223-1227)
+	errRestorePaneChanged error = restoreRefusal{"The restored pane changed or its shell is no longer idle, " +
+		"so no agent was started in it. Start the agent there yourself, or restore again"}
+	// native workspace_start_pane (:140-144)
+	errRestoreAgentCommand error = restoreRefusal{"The agent command to start is empty or holds a NUL byte, " +
+		"so no agent was started in the restored pane"}
+)
+
+// restoreUnexpected is native unexpected(what) (:1218-1222).
+func restoreUnexpected(what string) error {
+	return restoreRefusal{"tmux answered with something unexpected about " + what + ", so the restore stopped. " +
+		"A different tmux version may be running; restore again, and report it if it repeats"}
+}
+
 // ErrWorkspaceSessionListUnexpected is native unexpected("the session list")
 // (tmux/workspace_restore.rs:1218-1221): tmux's own answer could not be read,
 // which is not a change of server or target.
@@ -100,26 +127,42 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 		}
 		return nil, &workspaceSocketExit{cause: exit, permission: permission}
 	}
+	// Native observe_server (:354-370).
 	row, ok := decodeRow(strings.TrimSuffix(raw, "\n"), 3)
-	if !ok || host.pinServer(ctx, row) != nil {
-		return nil, ErrWorkspaceRestoreChanged
+	if !ok {
+		return nil, errRestoreServerChanged
+	}
+	if err := host.pinServer(ctx, row); err != nil {
+		return nil, err
 	}
 	return host, nil
 }
 
 func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) error {
+	// Native's order (observe_server :361-369, created :457-461): the
+	// socket, the pid as a number, the live process, the start time as a
+	// number, then the fence.
+	if row[0] != h.socket {
+		return errRestoreServerChanged
+	}
 	pid, err := strconv.ParseUint(row[1], 10, 31)
-	stamp, stampErr := strconv.ParseUint(row[2], 10, 64)
-	if row[0] != h.socket || err != nil || stampErr != nil || pid == 0 || stamp == 0 ||
-		!decimal(row[1]) || !decimal(row[2]) {
-		return ErrWorkspaceRestoreChanged
+	if err != nil || !decimal(row[1]) {
+		return restoreUnexpected("a number")
 	}
 	observed, err := h.observer.Observe(ctx, int(pid))
-	if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
+	if pid == 0 || err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
+		return errRestoreServerChanged
+	}
+	stamp, err := strconv.ParseUint(row[2], 10, 64)
+	if err != nil || !decimal(row[2]) {
+		return restoreUnexpected("a number")
+	}
+	// Go-only: native takes a zero start time.
+	if stamp == 0 {
 		return ErrWorkspaceRestoreChanged
 	}
 	if h.server.PID != 0 && (h.server != observed.Incarnation || h.nativeTime != row[2]) {
-		return ErrWorkspaceRestoreChanged
+		return errRestoreServerChanged
 	}
 	h.server, h.nativeTime = observed.Incarnation, row[2]
 	return nil
@@ -130,12 +173,13 @@ func (h *WorkspaceRestoreHost) guarded(ctx context.Context, target *RestoredTarg
 }
 
 func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarget, at string, extra []string, args ...string) (string, error) {
+	// Native guarded (:417-420).
 	if h.server.PID == 0 {
-		return "", ErrWorkspaceRestoreChanged
+		return "", errRestoreServerChanged
 	}
 	current, err := h.observer.Observe(ctx, h.server.PID)
 	if err != nil || current.State != runtime.Alive || current.Incarnation != h.server {
-		return "", ErrWorkspaceRestoreChanged
+		return "", errRestoreServerChanged
 	}
 	conditions := []string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}
 	invocation := []string{"if-shell", "-F"}
@@ -184,19 +228,26 @@ func restoreCommand(args []string) string {
 }
 
 func (h *WorkspaceRestoreHost) created(ctx context.Context, body string) (RestoredTarget, error) {
+	// Native created (:446-478), in its order: the row and its ids, the
+	// server, the pane's process, the window index.
 	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 8)
-	if !ok || !workspaceTopologyID(row[3], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[5]) ||
-		h.pinServer(ctx, row[:3]) != nil {
-		return RestoredTarget{}, ErrWorkspaceRestoreChanged
+	if !ok || row[0] != h.socket || !workspaceTopologyID(row[3], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[5]) {
+		return RestoredTarget{}, restoreUnexpected("the window it just created")
+	}
+	if err := h.pinServer(ctx, row[:3]); err != nil {
+		return RestoredTarget{}, err
 	}
 	pid, err := strconv.ParseUint(row[6], 10, 31)
-	index, indexErr := strconv.ParseUint(row[7], 10, 31)
-	if err != nil || indexErr != nil || !decimal(row[6]) || !decimal(row[7]) || pid == 0 {
-		return RestoredTarget{}, ErrWorkspaceRestoreChanged
+	if err != nil || !decimal(row[6]) {
+		return RestoredTarget{}, restoreUnexpected("a number")
 	}
 	live, err := h.observer.Observe(ctx, int(pid))
-	if err != nil || live.State != runtime.Alive || !live.Incarnation.Valid() {
-		return RestoredTarget{}, ErrWorkspaceRestoreChanged
+	if pid == 0 || err != nil || live.State != runtime.Alive || !live.Incarnation.Valid() {
+		return RestoredTarget{}, errRestoreServerChanged
+	}
+	index, err := strconv.ParseUint(row[7], 10, 31)
+	if err != nil || !decimal(row[7]) {
+		return RestoredTarget{}, restoreUnexpected("a number")
 	}
 	target := RestoredTarget{Session: row[3], Window: row[4], Pane: row[5], Index: index, process: live.Incarnation}
 	h.owned[target.Pane] = target
@@ -267,7 +318,15 @@ func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor Restored
 		return RestoredTarget{}, err
 	}
 	window, err := h.created(ctx, body)
-	if err != nil || window.Session != anchor.Session || window.Index != index {
+	if err != nil {
+		return RestoredTarget{}, err
+	}
+	// Native session and merge (:600-602, :680-682).
+	if window.Session != anchor.Session {
+		return RestoredTarget{}, errRestoreServerChanged
+	}
+	// Go-only: native does not compare the index it asked for.
+	if window.Index != index {
 		return RestoredTarget{}, ErrWorkspaceRestoreChanged
 	}
 	if anchor.fresh {
@@ -291,7 +350,15 @@ func (h *WorkspaceRestoreHost) SplitWindow(ctx context.Context, anchor RestoredT
 		return RestoredTarget{}, err
 	}
 	pane, err := h.created(ctx, body)
-	if err != nil || pane.Window != anchor.Window || pane.Session != anchor.Session {
+	if err != nil {
+		return RestoredTarget{}, err
+	}
+	// Native lay_out (:924-926).
+	if pane.Window != anchor.Window {
+		return RestoredTarget{}, errRestoreServerChanged
+	}
+	// Go-only: native compares the window alone.
+	if pane.Session != anchor.Session {
 		return RestoredTarget{}, ErrWorkspaceRestoreChanged
 	}
 	return pane, nil
@@ -401,15 +468,25 @@ func (h *WorkspaceRestoreHost) PaneDirectory(ctx context.Context, target Restore
 // this restore. The live server and pane coordinates are fenced in tmux.
 func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target RestoredTarget, cwd string, argv []string) error {
 	if len(argv) < 2 || slices.ContainsFunc(argv, func(arg string) bool { return strings.ContainsRune(arg, 0) }) {
-		return ErrWorkspaceRestoreChanged
+		return errRestoreAgentCommand
 	}
 	body, err := h.guarded(ctx, &target, nil, "display-message", "-p", "-t", target.Pane, fields("pane_tty", "default-shell"))
 	if err != nil {
 		return err
 	}
+	// Go reads both values in one call; a row that is not two fields has no
+	// native counterpart.
 	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 2)
-	if !ok || !filepath.IsAbs(row[1]) || strings.ContainsRune(row[1], 0) || !sys.TerminalForeground(row[0], target.process.PID) {
+	if !ok {
 		return ErrWorkspaceRestoreChanged
+	}
+	// Native's order (:162-182): the terminal's foreground first, then the
+	// default shell.
+	if !sys.TerminalForeground(row[0], target.process.PID) {
+		return errRestorePaneChanged
+	}
+	if !filepath.IsAbs(row[1]) || strings.ContainsRune(row[1], 0) {
+		return restoreUnexpected("the default shell")
 	}
 	words := make([]string, 0, len(argv))
 	for _, arg := range argv {
@@ -467,7 +544,12 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 			sessions[row[2]] = session
 			order = append(order, row[2])
 		}
-		if session.name != row[3] || session.marker != row[10] || len(order) > 1024 {
+		// Native :771-773.
+		if len(order) > 1024 {
+			return nil, ErrWorkspaceSessionListUnexpected
+		}
+		// Go-only: native lets the last row of a session win.
+		if session.name != row[3] || session.marker != row[10] {
 			return nil, ErrWorkspaceRestoreChanged
 		}
 		session.count++
@@ -478,9 +560,14 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		row := session.first
 		evidence := RestoreSessionEvidence{Name: session.name, Marker: session.marker}
 		if session.count == 1 && session.marker == "" && row[8] == "" && row[9] == "" {
+			// Native number(window_index) (:767).
+			index, err := strconv.ParseUint(row[5], 10, 31)
+			if err != nil {
+				return nil, restoreUnexpected("a number")
+			}
+			// Go-only: native never reads this pane's pid.
 			pid, err := strconv.ParseUint(row[7], 10, 31)
-			index, indexErr := strconv.ParseUint(row[5], 10, 31)
-			if err != nil || indexErr != nil || pid == 0 {
+			if err != nil || pid == 0 {
 				return nil, ErrWorkspaceRestoreChanged
 			}
 			state, err := h.observer.Observe(ctx, int(pid))
@@ -600,10 +687,10 @@ func bootstrapChecks(target RestoredTarget) []bootstrapCheck {
 // start time are conditions, plus extra; a refusal is told from a failure.
 func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, extra []string, args ...string) (string, bool, error) {
 	if h.server.PID == 0 {
-		return "", false, ErrWorkspaceRestoreChanged
+		return "", false, errRestoreServerChanged
 	}
 	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || live != h.server {
-		return "", false, ErrWorkspaceRestoreChanged
+		return "", false, errRestoreServerChanged
 	}
 	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)
 	invocation := []string{"if-shell", "-F"}
