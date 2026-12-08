@@ -9343,9 +9343,11 @@ paired row or a port closes it.
   native runs as `/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN
   TMT_EXECUTABLE=<core> <release>` on the caller's environment
   (`native_install/post_upgrade.rs` invoke :193-220); the strip of
-  TMT_HOME at :194-204 now removes only an EMPTY value the caller set
-  (native hands that on; an empty TMT_HOME is no root on either side) and
-  can go once this has landed. Three existing assertions on the pin are
+  TMT_HOME that stood there is removed (it could only take away an EMPTY
+  value the caller set, which native hands on; an empty TMT_HOME is no
+  root on either side), so only the two tokens go, as native's `-u`
+  operands; `TestRemoteUpgradeEnvironmentKeepsTheCallersRoot` holds the
+  exact entries the child receives. Three existing assertions on the pin are
   stated by flavor, the isolated text unchanged:
   `TestCompleteForwardsLiteralWordsAndIsolatesCompanion` (extcmd),
   `TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease` and
