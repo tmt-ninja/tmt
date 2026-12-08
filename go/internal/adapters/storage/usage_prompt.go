@@ -27,6 +27,18 @@ func stagePromptUsage(sample *core.PromptUsageSample, driver core.DriverName, se
 	if err != nil {
 		return nil, err
 	}
+	// The prompt's activity is derived from this document, so one the
+	// activity reader cannot load is refused here: read later it would
+	// decline the prompt silently instead of failing it.
+	if state := sample.NextState; state != nil {
+		if _, _, valid := loadActivityDocument(&state.JSON, &state.Version); !valid {
+			return nil, errUsageEvidence
+		}
+		// The Codex turn start makes this check of the stored state.
+		if driver == core.DriverCodex && readDriverState(state) == nil {
+			return nil, errUsageEvidence
+		}
+	}
 	return &promptUsage{sample: *sample, latest: latest}, nil
 }
 

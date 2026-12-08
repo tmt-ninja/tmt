@@ -36,7 +36,13 @@ func TestPromptUsageSampleCommitsWithThePrompt(t *testing.T) {
 			facts: `["-workspace/session.jsonl",11900,null,1,null]`, sampled: true},
 		{name: "an invalid locator", sample: &core.PromptUsageSample{NextState: state, Reading: reading, Locator: new(""), ObservedAtMs: sampledAt},
 			invalid: true},
-		{name: "an invalid state", sample: &core.PromptUsageSample{NextState: &core.ResumeDriverState{Version: 4}, Reading: reading,
+		{name: "an empty state", sample: &core.PromptUsageSample{NextState: &core.ResumeDriverState{Version: 4}, Reading: reading,
+			Locator: &locator, ObservedAtMs: sampledAt}, invalid: true},
+		{name: "a state that is not a document", sample: &core.PromptUsageSample{
+			NextState: &core.ResumeDriverState{Version: 4, JSON: `{"consumption":`}, Reading: reading,
+			Locator: &locator, ObservedAtMs: sampledAt}, invalid: true},
+		{name: "a state of an unsupported version", sample: &core.PromptUsageSample{
+			NextState: &core.ResumeDriverState{Version: 9, JSON: state.JSON}, Reading: reading,
 			Locator: &locator, ObservedAtMs: sampledAt}, invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
