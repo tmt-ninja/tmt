@@ -7906,8 +7906,12 @@ paired row or a port closes it.
   row, progress line (1024), driver state and usage state (4096), driver
   answer (4 KiB). Bounds with no pure row (they need a pty, tmux or a
   process): pty marker, pane option, Codex control, driver request,
-  channel record, discovery truncation. No pair holds such text; open
-  until a run is green.
+  channel record, discovery truncation. A pane opened by a Go build
+  older than this whose socket path holds one of the five characters
+  carries the old encoding in its opened option, so closing it keeps the
+  pane (never closes a wrong one); accepted before launch, no reader of
+  the old form is kept. No pair holds such text; open until a run is
+  green.
 - [ ] `ls --detected` human line (go-4): native prints the socket with a
   serde_json Value's Debug, `"tmux" on String("/path"): ok` and `Null` for
   none (`discovery_command.rs` :331-338; serde_json `value/mod.rs`
