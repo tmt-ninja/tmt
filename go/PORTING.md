@@ -8977,7 +8977,9 @@ paired row or a port closes it.
   (`discover_with_move_report(|_, _| {})`: database rename, database
   compaction, the skill refresh, the setup refresh), which use
   `quietCutover`. (2) Native creates an owner's skill directory with the
-  process default mode (`skill_installation/assets.rs` :244-249); Go's
+  process default mode (`skill_installation/owned.rs` :431-445, the
+  function that writes `owners/<owner>/<digest>/<skill>`; an earlier
+  version of this line cited the bundled store's `assets.rs`); Go's
   stage was 0700 and became the skill's directory. Now 0755. Units
   `TestRootMoveNoticeIsNativeSentence`,
   `TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative`. The TypeScript
