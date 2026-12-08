@@ -52,10 +52,13 @@ type extensionListRow struct {
 	notes        []string
 }
 
-// MarshalJSON writes the row as native builds it (setup.rs Entry::facts, then
-// list_upgrade.rs :272-343): the facts, channel, pinned, commands, onPath,
-// shadowedBy, update when checked, a partial removal's status and hint, then
-// cli and uses, and last an issue's status, path, detail and hint.
+// MarshalJSON writes the row as native builds and then publishes it (setup.rs
+// Entry::facts, list_upgrade.rs :272-343): the facts, channel, pinned,
+// commands, onPath, shadowedBy, update when checked, a partial removal's
+// status and hint, then cli and uses, and last an issue's status, path,
+// detail and hint. Native then removes onPath from every row (:399-401);
+// under serde_json's preserve_order that is a swap remove, so the row's last
+// member stands where onPath stood.
 func (row extensionListRow) MarshalJSON() ([]byte, error) {
 	var document orderedDocument
 	document.put("name", row.Name).put("official", row.Official).put("installed", row.Installed).
@@ -78,6 +81,7 @@ func (row extensionListRow) MarshalJSON() ([]byte, error) {
 	if row.Status != "" && !partial {
 		document.put("status", row.Status).put("path", row.Path).put("detail", row.Detail).put("hint", row.Hint)
 	}
+	document.swapRemove("onPath")
 	return document.bytes(), nil
 }
 
