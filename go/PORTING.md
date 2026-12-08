@@ -5371,13 +5371,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   empty JSON array as the input of `forms.list`, `references.resolve` and
   `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
   says positional arrays are intended. The admission test pins both answers.
-- [ ] [`CLI-30`] Direct ownerless embedded Codex hook replacement of a different
-  recorded process remains open. Native can admit after proven loss or
-  a permitted end (`drivers/codex.rs:227–242`); Go's existing-key
-  lifecycle path requires the same incarnation
-  (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
-  turnover scenario sends both starts from the same provider process
-  and does not exercise process replacement.
+- [x] [`CLI-30`] Direct ownerless embedded Codex hooks replace a different recorded
+  process after proven Gone or exact Alive with a recorded End
+  (`drivers/codex.rs:227–242`). The private pair distinguishes two
+  sibling processes and pins the live and stopped refusals, exact
+  replacement, and closure of the old capture batch when the key changes.
+  The pure test moves the stored key after the one incumbent observation
+  and requires the original CAS to refuse it.
+- [ ] [`CLI-30`] A live Codex incumbent independently proved non-main can still be
+  superseded without an End in native. This requires the matching
+  single-snapshot ancestry and incarnation proof
+  (`runtime/evidence.rs:134–165`, `provider_hook_command.rs:1764–1785`)
+  and stays open.
 - [x] [`CLI-30`] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` use
   the exact same running process and remembered key
   (`drivers/codex.rs:199–242`). Clear or Resume can name the successor
