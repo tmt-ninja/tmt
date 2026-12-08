@@ -5,6 +5,7 @@ import { Plus, Search } from 'lucide-react';
 import {
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -56,11 +57,29 @@ export function WorkFrame() {
   const [compact, setCompact] = useState(false);
   const [creating, setCreating] = useState<{ project?: string }>();
   const openNewPage = (project?: string) => setCreating({ project });
-  useLayoutEffect(() => {
+  useEffect(() => {
     const frame = scroller.current;
-    if (frame && frame.ownerDocument.activeElement === frame.ownerDocument.body) {
-      frame.focus({ preventScroll: true });
-    }
+    if (!frame) return;
+    const document = frame.ownerDocument;
+    const scrollKeys = new Set(['PageDown', 'PageUp', ' ', 'ArrowDown', 'ArrowUp', 'Home', 'End']);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target === document.body &&
+        event.isTrusted &&
+        !event.defaultPrevented &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        scrollKeys.has(event.key) &&
+        frame.scrollHeight > frame.clientHeight &&
+        !frame.closest('[inert]')
+      ) {
+        // Give the first scroll key a native target without taking focus during navigation.
+        frame.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
   useLayoutEffect(() => {
     setCompact(false);

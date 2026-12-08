@@ -1137,6 +1137,7 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
             .poll(() => frame.evaluate((node) => node.scrollHeight - node.clientHeight))
             .toBeGreaterThan(48);
           expect(await scrollTop()).toBe(0);
+          await expect(frame).not.toBeFocused();
         };
         const pressAndSettle = async (key: string) => {
           await frame.evaluate((node) => {
