@@ -213,7 +213,7 @@ type UsageModel struct {
 	// CacheWrite1hTokens is the part of CacheWriteTokens the source reported
 	// as written for one hour (native ModelUsage cache_write_1h_tokens).
 	// Zero is never written out.
-	CacheWrite1hTokens OneHourTokens `json:"cacheWrite1hTokens,omitempty"`
+	CacheWrite1hTokens OneHourTokens `json:"cacheWrite1hTokens,omitzero"`
 }
 
 // OneHourTokens is a count that may be left out of a document but is never
