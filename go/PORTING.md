@@ -9092,7 +9092,7 @@ both runtimes after receiving sync was added.
   (`install/setup_plan.go` :184); "Provider settings changed after
   planning; run uninstall again." (`install/native_uninstall_hooks.go`
   :164). They become unit rows later.
-- [ ] A CLI release receipt naming the repository `wkh237/tmt` (go-4;
+- [x] A CLI release receipt naming the repository `wkh237/tmt` (go-4;
   found by the install-area sweep). Native reads it: `receipt.rs` :298-304
   calls `official_repository` (`native_install/mod.rs` :111-125), which
   accepts the current name, `pj-tmt/tmt` and that older organization name
@@ -9106,8 +9106,10 @@ both runtimes after receiving sync was added.
   (three retained names read; five foreign names refused). The PR
   readers (receipt source, handoff evidence, catalog) admit two names, as
   native's `current_or_previous_repository` does: unchanged. New receipts
-  are written with the current name on both sides. Open until a run is
-  green; no pair writes an old receipt.
+  are written with the current name on both sides.
+  Landed: on poc/go 09e057a714, whose
+  integration run 48046483408 was green (43 jobs).
+  No pair writes an old receipt.
 - [ ] Command links on an ordinary upgrade (go-4; found by the install-area
   sweep). Native finalizes EVERY publish with `ensure_links`
   (`native_install/publication.rs` :262-312) and checks the links before
@@ -9310,7 +9312,8 @@ both runtimes after receiving sync was added.
   returns the bare error.
 - [ ] Refusal texts from the install-area sweep (go-4). Fixed, units only
   (`TestCandidateReportRefusalsUseNativeTexts`,
-  `TestActivatedFailureUsesNativeText`), open until a run is green: a
+  `TestActivatedFailureUsesNativeText`; landed, on poc/go 09e057a714 whose
+  integration run 48046483408 was green): a
   well-formed candidate report that names another version, launcher or
   release directory is refused with native's "Candidate installation
   report does not match the selected release." or "Invalid candidate
@@ -9380,7 +9383,7 @@ both runtimes after receiving sync was added.
   an existing managed extension release." (`repair.rs` :90-160), "the
   Herdr configuration has no directory" (`setup/herdr_keys.rs` publish),
   "The mod path has no parent." (`setup/provider_mod.rs` publish_files).
-- [ ] Worker failures on the installed-only extension upgrade path (go-4;
+- [x] Worker failures on the installed-only extension upgrade path (go-4;
   sweep of `native_upgrade_command/extensions.rs`). When an older
   installed executable answers the whole-upgrade probe with parser exit 2,
   native plans and applies through `upgrade_frozen` and shows its runner
@@ -9402,22 +9405,26 @@ both runtimes after receiving sync was added.
   host: `OutputLimit` for an answer past the bound, `Io` for an error that
   is not the runner's own (a cancelled caller, which native's call cannot
   be), and no text for a status that is neither a signal nor a positive
-  code. Open until a run is green.
+  code.
+  Landed: on poc/go 09e057a714, whose
+  integration run 48046483408 was green (43 jobs).
   Labelled Go-only for the final gap review: on this path Go's planning
   calls stop with the caller's context and the outcome reports
   interrupted, where native's are not cancellable and say false; Go
   refuses the path in the trial build and confirms the active
   installation before every child.
-- [ ] Extension repair's kept-release line (go-4; sweep of
+- [x] Extension repair's kept-release line (go-4; sweep of
   `extension_install_command/repair.rs`). Native prints "Kept damaged
   release at <path>" through `value::home_path` (:47-51), so a release
   below HOME reads from `~`; Go printed the absolute path. Now
   `clistyle.HomePath`, as the same report already does for skill targets.
   The JSON `retainedRelease` keeps the absolute path on both sides. Unit
   `TestRepairNamesTheKeptReleaseFromHome` (below HOME and elsewhere).
-  Limit (go-2): with HOME unset native's `env::home_dir` falls back to
-  the account's home and still prints `~`; Go's lookup fails and the
-  absolute path is printed. Open until a run is green.
+  With HOME unset or empty Go now reads the account's home as native's
+  `env::home_dir` does (the audit of the `invoke.UserHomeDir` callers),
+  so the line reads from `~` there too.
+  Landed: on poc/go 09e057a714, whose
+  integration run 48046483408 was green (43 jobs).
   Labels from the same sweep, no port: `retention.rs` says "Release
   inventory is not readable." where Go returns the bare permission error;
   Go does not prune in the trial build and stops on a release entry that
@@ -9439,7 +9446,9 @@ both runtimes after receiving sync was added.
   `edited_hook`) and the message follow. Now counted after the loop on
   both levels. Unit `TestShippedHookNearMissesFollowNative`: 35 entry rows
   with native's verdict derived per row, and three event rows. Native's
-  verdicts are derived from the lines, not run. Open until a run is green.
+  verdicts are derived from the lines, not run.
+  Landed: on poc/go 09e057a714, whose
+  integration run 48046483408 was green (43 jobs).
   Open against `upgrade_all::complete` (`Plan::parse`), to close with that
   file: a selected missing item whose approved version is not a string
   would pass native's JSON comparison of the apply result and fail Go's
