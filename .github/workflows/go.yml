@@ -486,6 +486,19 @@ jobs:
           root="$RUNNER_TEMP/tmt-go-parity"
           mkdir -p "$root/reports"
           zstd -dc fixtures.tar.zst | tar --extract --file=- --directory="$root" --no-same-owner
+          # The native CLI runs as root in the test container and checks the
+          # owner of this bind-mounted driver before approving it.
+          herdr="$root/fixtures/native-release-fixture/tmt-driver-herdr"
+          test -f "$herdr" && test ! -L "$herdr" || {
+            echo "::error::Missing regular Herdr driver fixture"
+            exit 1
+          }
+          sudo chown 0:0 "$herdr"
+          sudo chmod 0755 "$herdr"
+          test "$(stat -c '%u:%g:%a' "$herdr")" = '0:0:755' || {
+            echo "::error::Herdr driver fixture must be root:root with mode 0755"
+            exit 1
+          }
           rm image.tar.zst fixtures.tar.zst
       - uses: actions/download-artifact@v4
         with:
