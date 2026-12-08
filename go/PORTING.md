@@ -4568,6 +4568,50 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite`
   (capture-meter.ts's meter through `api workspace.capture`: one list-panes,
   no ps, recovery bytes, inodes and mtimes kept, then the publish control).
+  Ready if seen again (go-3, 12-08; lead's word): its native arm once
+  answered `{attempted:1, published:0, skipped:0, reasons:{deadline:1}}`
+  on a slow runner (run 47980066356; native's own 200 ms, no Go fault;
+  one rerun per sighting, recorded on #7431). At a second deadline loss on
+  either arm: when an arm's report is exactly that one, repeat that arm's
+  capture on the same unchanged world at most twice more, require one
+  published report, log each loss; any other reason or three losses still
+  fail, and the cost assertions stay on the attempt that published.
+  Before it observes the host a capture reads what native's
+  `read_previous` reads (workspace.rs :477-509): `latest.json`, the index
+  and the latest generation. The stat of every retained generation and
+  the read of a protected generation that is not the latest happen in
+  `commitCapture`, for a changed snapshot only, as native `publish_with`
+  does (generations.rs :203-211) (go-3, 12-08, from core-codex's read: Go
+  did both before the observation on every capture, inside the same
+  200 ms). One behaviour moved with it, native's by construction, and it
+  is exactly these two checks (core-codex's read): a retained generation
+  whose file is missing or is not a private regular file, and a protected
+  generation, not the latest, whose bytes, digest or index entry do not
+  read back, refuse a changed capture and no longer an unchanged one,
+  which now observes the host and publishes nothing. Unchanged by the
+  move: a damaged latest generation still refuses every capture
+  (`previous` always reads it), and an older generation that is not
+  protected, private but with corrupt bytes, passes on both paths as
+  before and as on native, since only its file is stat-checked. It holds for the event, refresh, hook and
+  recorded captures, which share `previous` and `commitCapture`. Go's own
+  guards are where they were. Row:
+  `TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`
+  (by the refusal, not by counting opens: a healthy file that is read
+  without need would not turn it red). The built-in store has the same order (go-3, 12-08; it
+  shares native `read_previous` and `publish_with`, workspace.rs :186-188):
+  `builtinPrevious` is the three reads, and `builtinBaseline` (the stat
+  of every retained file; the read of a protected generation that is not
+  the latest) runs in `commitBuiltin` after the unchanged answer. Its
+  only gate, the hook capture's `admitPeriod`, reads the attempt stamp
+  and runs before the previous read on both sides, so nothing before the
+  capture needed the baseline. The same two checks moved to the changed
+  path there. Row:
+  `TestWorkspaceBuiltinUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`.
+  Go-stricter, as before and not budget-bound: an explicit stop
+  (`forgetBuiltinMember`) still reads latest.json, the latest generation
+  and every retained file's stat before the protected generation;
+  native's `forget_builtin_member` reads the index and the protected
+  generation only (workspace.rs :215-223).
   :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
   Case 891 (run, resume and hook capture) is paired by
   `TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`
