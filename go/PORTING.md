@@ -5516,7 +5516,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (`skill_installation/files.rs` `link`, `atomic_write`), "Permission
   denied (os error 13)", not Go's wrapped call ("symlinkat /nowhere tmt:
   permission denied"): seven places through `skillCause`, which still
-  unwraps to the OS error and leaves a sentence as it is. Unit
+  unwraps to the OS error and leaves a sentence as it is; an eighth, the
+  bare cause in "Skill refresh failed: <cause>" (`refresh.rs` :33), goes
+  the same way. Label: a home that cannot be resolved ends native's plan
+  per provider with std's text (`plan_owned` :195); Go resolves the home
+  once and answers the single "providers" row. Unit
   `TestSkillPublicationCauseIsStdText` holds the form on the call
   `owned_skills.go` makes; the whole publications are hosted rows, unrun
   here. Open line: six sentences of `files.rs` have no holder on Go; five

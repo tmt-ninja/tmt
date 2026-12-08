@@ -32,7 +32,7 @@ func RefreshGuidance(root home.Root, executable string, managed bool) (GuidanceR
 	report := GuidanceRefresh{Refreshed: []RefreshedGuidance{}, Skipped: []string{}, Conflicts: []string{}}
 	refresh := func() error {
 		if err := refreshGuidance(root, &report); err != nil {
-			return fmt.Errorf("Skill refresh failed: %w", err)
+			return fmt.Errorf("Skill refresh failed: %w", skillCause(err))
 		}
 		return nil
 	}
