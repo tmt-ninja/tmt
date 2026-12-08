@@ -7748,6 +7748,27 @@ paired row or a port closes it.
     the download path (`acquire_candidate` :319): native's release source
     is the public URLs in `native_install/online.rs` with no private seam,
     so it rests on the install TypeScript rows.
+  - [x] `adapters/src/native_install/artifact.rs:136`: manifest `select`
+    with its `metadata` is `release.selectNativeManifestArchive`, the one
+    reader behind `SelectNativeCLIArchive` and `checkNativeProductManifest`
+    (the CLI's upgrade, the alpha manifest, published extensions and the PR
+    payload). It reads the manifest raw, as native's JSON value: an artifact
+    or a release whose member has another JSON type fails its comparison
+    and is skipped, and only the selected entry and the releases naming it
+    are checked. Go decoded the whole manifest into structs, so one such
+    member anywhere refused it ("Invalid native manifest JSON."): an
+    installed build could not have upgraded past a manifest with a later
+    artifact shape. The refusals are native's sentences in native's order;
+    "releases or artifacts are missing" is now native's two.
+    `TestNativeManifestSkipsEntriesOfAnotherShape` holds twelve shapes for
+    the CLI and an extension, `TestNativeManifestRefusesWhatNativeRefuses`
+    a row per sentence. Units only: the download path has no private seam.
+    Go only: a manifest that is not JSON keeps "Invalid native manifest
+    JSON." where native passes serde_json's text on; the version is
+    returned as written and admitted by each caller's comparison, where
+    native parses it in `metadata` ("Native release version is invalid.").
+    `nativeManifestCoreSchema` needed no change: native decodes
+    `tmt_application_schema` into a typed value as well.
 - Not ports: `adapters/src/repository_remote.rs` and
   `core/src/repository_id.rs` have no caller in `rust/` or `extensions/`
   (native dead code, reported to Core by the lead);
