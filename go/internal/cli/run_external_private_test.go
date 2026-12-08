@@ -281,7 +281,10 @@ func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 			"ANTIGRAVITY_APP_DATA_DIR=<world>/agy-home"},
 		steps: []string{"ag/managed-forged", "ag/startup", "ag/managed-first", "ag/stop-activity-owned"}, stop: "ag/quit",
 		afterSteps: func(t *testing.T, root home.Root, _ string, callback func(string) string) string {
-			db, err := sql.Open("sqlite", root.Database)
+			// An activity-only Stop can leave a flusher committing after the
+			// callback exits. Use the normal Core writer's bounded SQLite wait
+			// on every connection the fixture opens, including for restoration.
+			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
 			if err != nil {
 				t.Fatal(err)
 			}
