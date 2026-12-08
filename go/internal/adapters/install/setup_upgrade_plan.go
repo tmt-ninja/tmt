@@ -127,6 +127,7 @@ func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, e
 		}
 		offer.Skills = skills
 		if err != nil {
+			offer.Skills, offer.Hooks = nil, nil
 			offer.Status, offer.Message = "needsApproval", err.Error()
 			plans = append(plans, plan)
 			continue
@@ -162,7 +163,7 @@ func upgradeSkillScopeError(directory string, refusal error) error {
 			return errors.New(sys.IOErrorText(err))
 		}
 	}
-	return errors.New(sys.IOErrorText(refusal))
+	return refusal
 }
 
 func readUpgradeSkillScope(directory, source string, registered []string) ([]SetupUpgradeSkill, error) {
