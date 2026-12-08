@@ -22,6 +22,20 @@ import (
 
 var errNativeReleaseChanged = errors.New("Native current release changed during installation.")
 
+// errNativeEqualVersionIntegrity is native activate's refusal of a candidate
+// for another target, or of other bytes at the installed version.
+var errNativeEqualVersionIntegrity = errors.New("Installed target or equal-version artifact integrity does not match.")
+
+// nativeExpectedReleaseChanged is native activate's answer when the release
+// the updater expected is no longer the current one (native_install/mod.rs
+// :352-356). It is still a changed release to errors.Is.
+type nativeExpectedReleaseChanged struct{}
+
+func (nativeExpectedReleaseChanged) Error() string {
+	return "The installed release or pin changed while downloading. Retry from the active executable."
+}
+func (nativeExpectedReleaseChanged) Is(target error) bool { return target == errNativeReleaseChanged }
+
 type NativeActivation struct {
 	ActiveExecutable string
 	State            release.NativeInstalledVersion
@@ -39,7 +53,13 @@ func ActivateNativeUpgrade(ctx context.Context, current NativeInstallation, sele
 }
 
 func activateNativeRelease(ctx context.Context, current NativeInstallation, selection release.NativeUpgradeSelection, evidence release.NativeReleaseEvidence, files map[string][]byte, observe func(release.NativeProgress)) (NativeActivation, error) {
-	if evidence.Target != current.Target() || !nativeInstallDigest(evidence.ArchiveSHA256) ||
+	// Native activate has one text for an installed target or an equal
+	// version that the candidate does not match (native_install/mod.rs
+	// :373-386); the other conditions here are Go's own.
+	if evidence.Target != current.Target() {
+		return NativeActivation{}, errNativeEqualVersionIntegrity
+	}
+	if !nativeInstallDigest(evidence.ArchiveSHA256) ||
 		!nativeInstallDigest(evidence.ManifestSHA256) || evidence.ReleaseID == 0 || evidence.Channel != selection.Channel ||
 		len(files["tmt"]) == 0 {
 		return NativeActivation{}, errors.New("Native activation requires a verified release matching the installed target and selected channel.")
@@ -53,14 +73,14 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	}
 	sameVersion := next.Version == current.State().Version
 	if sameVersion && evidence.ArchiveSHA256 != current.receipt.ArchiveSHA256 {
-		return NativeActivation{}, errors.New("The installed version matches, but its release archive differs. Refusing replacement.")
+		return NativeActivation{}, errNativeEqualVersionIntegrity
 	}
 	if current.RequiresLayoutMove() {
 		if flavor.Trial {
 			return NativeActivation{}, ErrTrialInstallation
 		}
 		if sameVersion && (evidence.ArchiveName != current.receipt.Archive || !equalNativePayload(current.receipt, files)) {
-			return NativeActivation{}, errors.New("The installed version matches, but its release files differ. Refusing replacement.")
+			return NativeActivation{}, errNativeEqualVersionIntegrity
 		}
 		return publishNativeMove(ctx, current, next, evidence, files, observe)
 	}
@@ -375,12 +395,19 @@ func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 	activated := false
 	defer func() {
 		if !activated {
+			// Both are attempted; the pointer's failure is reported first
+			// (publication.rs :455-474).
+			var pointerCleanup, stageCleanup error
 			if sameNativeStageEntry(root, pointer, pointerInfo) {
-				err = errors.Join(err, root.Remove(pointer))
+				pointerCleanup = root.Remove(pointer)
 			}
 			if sameNativeStageEntry(releases, id, stageInfo) {
-				err = errors.Join(err, releases.RemoveAll(id))
+				stageCleanup = releases.RemoveAll(id)
 			}
+			if pointerCleanup == nil {
+				pointerCleanup = stageCleanup
+			}
+			err = nativePublishCleanup(err, pointerCleanup)
 		}
 	}()
 	stage, err := releases.OpenRoot(id)
@@ -433,11 +460,11 @@ func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
 	}
 	activated = true
 	if err := directory.Sync(); err != nil {
-		return relative, fmt.Errorf("release activated, but installation durability could not be confirmed: %w", err)
+		return relative, nativeActivatedError{err}
 	}
 	if finalize != nil {
 		if err := finalize(); err != nil {
-			return relative, fmt.Errorf("release activated, but installation finalization failed: %w", err)
+			return relative, nativeActivatedError{err}
 		}
 	}
 	if retention.previous != "" {
@@ -564,3 +591,25 @@ func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
 	}
 	return lock, nil
 }
+
+// nativePublishCleanup is native's report of a failed publish whose own
+// staging could not be removed.
+func nativePublishCleanup(outcome, cleanup error) error {
+	switch {
+	case cleanup == nil:
+		return outcome
+	case outcome == nil:
+		return fmt.Errorf("Native installation failed; owned staging cleanup failed: %w", cleanup)
+	}
+	return fmt.Errorf("%w; owned staging cleanup failed: %w", outcome, cleanup)
+}
+
+// nativeActivatedError is native publication.rs ActivatedError: any failure
+// after the current pointer moved, the root directory's sync as well as
+// finalization, is reported with this one text.
+type nativeActivatedError struct{ cause error }
+
+func (e nativeActivatedError) Error() string {
+	return "Release activated, but installation finalization failed; retry to repair command links: " + e.cause.Error()
+}
+func (e nativeActivatedError) Unwrap() error { return e.cause }

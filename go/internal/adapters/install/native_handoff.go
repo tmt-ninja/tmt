@@ -251,8 +251,11 @@ func (r nativeHandoffRequest) currentInstallation() (NativeInstallation, error) 
 	if err != nil {
 		return NativeInstallation{}, err
 	}
-	if current.receipt.Prefix != prefix || current.releaseID != r.ExpectedCurrent {
+	if current.receipt.Prefix != prefix {
 		return NativeInstallation{}, errNativeReleaseChanged
+	}
+	if current.releaseID != r.ExpectedCurrent {
+		return NativeInstallation{}, nativeExpectedReleaseChanged{}
 	}
 	return current, nil
 }

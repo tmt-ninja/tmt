@@ -133,7 +133,9 @@ func TestNativePRParentProcessFences(t *testing.T) {
 		name, probe, want                            string
 		cancels, cancelDuringConfirm, stale, partial bool
 	}{
-		{name: "probe drift", probe: `{"protocol":3}`, want: ErrNativeHandoffUnsupported.Error()},
+		// Native names the mismatching field (handoff.rs describe_json_mismatch;
+		// handoff/tests.rs :227-230 holds the same form for protocol 3).
+		{name: "probe drift", probe: `{"protocol":3}`, want: ErrNativeHandoffUnsupported.Error() + ` (probe: JSON mismatch: field "protocol": expected 4, got 3)`},
 		{name: "duplicate probe field", probe: `{"protocol":4,"protocol":4}`, want: ErrNativeHandoffUnsupported.Error()},
 		{name: "cancel before transfer", probe: `{"protocol":4}`, cancels: true, want: context.Canceled.Error()},
 		{name: "cancel during recheck", probe: `{"protocol":4}`, cancelDuringConfirm: true, want: context.Canceled.Error()},

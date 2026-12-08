@@ -128,9 +128,17 @@ func proveNativeHandoffParent(t *testing.T, current NativeInstallation, transfer
 				if !errors.Is(err, context.Canceled) || calls != 1 {
 					t.Fatalf("canceled probe used installation: calls=%d, error=%v", calls, err)
 				}
-			case "uncertain", "wrong path":
+			case "uncertain":
 				if err == nil || !strings.Contains(err.Error(), "inspect the active installation") ||
 					result.ActiveExecutable != "" || calls != 2 {
+					t.Fatalf("unverified result = %+v, calls=%d, error=%v", result, calls, err)
+				}
+			case "wrong path":
+				// A well-formed report for another place is native's
+				// validate_report refusal (handoff.rs :748-776), and still an
+				// invalid report.
+				if err == nil || err.Error() != "Candidate installation report does not match the selected release." ||
+					!errors.Is(err, errNativeHandoffReport) || result.ActiveExecutable != "" || calls != 2 {
 					t.Fatalf("unverified result = %+v, calls=%d, error=%v", result, calls, err)
 				}
 			default:

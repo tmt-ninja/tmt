@@ -7619,6 +7619,211 @@ both runtimes after receiving sync was added.
   (4) Text: native wraps a mod file write failure as "Could not write
   skill file <path>: <error>" (`skill_installation/files.rs` :129-138); Go
   returns the bare error.
+- [ ] Refusal texts from the install-area sweep (go-4). Fixed, units only
+  (`TestCandidateReportRefusalsUseNativeTexts`,
+  `TestActivatedFailureUsesNativeText`), open until a run is green: a
+  well-formed candidate report that names another version, launcher or
+  release directory is refused with native's "Candidate installation
+  report does not match the selected release." or "Invalid candidate
+  installation path." (`native_install/handoff.rs` validate_report
+  :748-776) where Go gave the generic invalid-report text; a failure
+  after the current pointer moved says "Release activated, but
+  installation finalization failed; retry to repair command links:
+  <cause>" (`native_install/publication.rs` ActivatedError :13-23, raised
+  at :481 for the root directory's sync as well as for finalization). Go
+  had two lower-case texts there; its "durability could not be confirmed"
+  was the same native condition under native's one text, not a Go-only
+  refusal. Go-only and unchanged: an unclean active path and a `changed`
+  flag that contradicts the path keep the generic invalid-report text;
+  native's validate_report does not check them. No pair: both need a
+  candidate or a filesystem that misbehaves.
+  More from the by-hand read of `handoff.rs` and `native_install/mod.rs`,
+  same state (units, open until green). The unsupported-installer advice
+  ends with native's "(probe: <reason>)" (`handoff.rs` :56-208, :571-603):
+  timed out after Nms (limit 30000ms); exited with code N or terminated by
+  signal N, with a stderr excerpt; command failed (Spawn, OutputLimit or
+  Io); unexpected stderr; invalid JSON; JSON mismatch naming the field. The
+  excerpt is native's sanitize_excerpt: lossy UTF-8, control characters as
+  spaces, at most 256 bytes, trimmed. The invalid-JSON detail is Go's
+  decoder wording, not serde's (native's test holds only the prefix); Go's
+  runner cannot tell native's Io from an unknown failure, so every other
+  failure says Io. Two more text edges (go-2): an invalid multi-byte
+  sequence becomes one replacement character per byte where Rust writes one
+  per sequence, and a mismatching probe value is printed in the candidate's
+  own spelling (1e0) where serde prints its re-serialization (1.0); the
+  refusal is the same. Exit 0 with neither report nor error says "Candidate
+  installer omitted its installation report."; a staging directory that
+  cannot be removed says "Native installation completed, but owned
+  staging cleanup failed: <cause>" or "<error>; owned staging cleanup
+  failed: <cause>" (and a failed publish that cannot remove its own
+  release directory or pointer says "<error>; owned staging cleanup
+  failed: <cause>", `publication.rs` :455-474, where Go joined the
+  errors); candidate files are staged 0700 exactly when the
+  archive marks them executable (`release.NativeCandidate.ExecutableFiles`,
+  native `executable_files`), 0600 otherwise. A superseded expected release
+  says "The installed release or pin changed while downloading. Retry from
+  the active executable." (`mod.rs` :352-356) and another target or other
+  bytes at the installed version say "Installed target or equal-version
+  artifact integrity does not match." (:373-386) in activateNativeRelease
+  too. Units `TestUnsupportedInstallerNamesTheProbeReason` (native's rows
+  from `handoff/tests.rs`), `TestHandoffStagingTextsAndModes`; three
+  existing assertions replaced with native's texts and citations.
+  Go-only refusals, unchanged, for the final gap review: a PR probe with a
+  repeated member (advice alone; native keeps the last value); an unclean
+  active path or a contradictory `changed` flag in a report; "Installer
+  handoff selected a release that no longer matches the candidate."
+  (`native_handoff.go`); "Installer handoff requires the verified original
+  archive and manifest." on the plain parent path, which checks Go's own
+  already verified candidate (empty bytes, archive name or target), where
+  native re-decodes the download and can say "Candidate does not match the
+  verified release metadata.": no one input reaches both, since Go has a
+  single decoded candidate; a prefix that differs from the receipt's
+  ("Native current release changed during installation.").
+  Open, no work: native "Invalid handoff archive filename." (`handoff.rs`
+  :356-360) has no Go text. Guided setup without a home directory: native
+  fails each extension row with EXTENSION_INSTALL_FAILED and goes on
+  (`setup_command/guided/extensions.rs` Plan::read), Go ends earlier with
+  another failure. Go-only: "invalid guided setup outcome for <product>"
+  when an installer outcome lacks a boolean `changed`.
+  Native texts with no Go counterpart text, no work: "Product has no
+  former installation." (`publication.rs` open_former), "Repair refused:
+  release inventory exceeds the inspection bound." and "Repair requires
+  an existing managed extension release." (`repair.rs` :90-160), "the
+  Herdr configuration has no directory" (`setup/herdr_keys.rs` publish),
+  "The mod path has no parent." (`setup/provider_mod.rs` publish_files).
+- [ ] Worker failures on the installed-only extension upgrade path (go-4;
+  sweep of `native_upgrade_command/extensions.rs`). When an older
+  installed executable answers the whole-upgrade probe with parser exit 2,
+  native plans and applies through `upgrade_frozen` and shows its runner
+  error inside `EXTENSION_UPGRADE_FAILED`: "External command failed:
+  Exit { code: Some(3), signal: None }", "... Timeout", "... Spawn",
+  "... OutputLimit", with " (cleanup failed)" (`process.rs` :75-84,
+  :122-131). Go said "Extension planning worker exited with status 3.",
+  the runner's own error text, or the invalid-report sentence for an
+  unexpected apply status. It now uses `process.RunFailure` and
+  `process.ExitFailure`; the cause stays reachable by `errors.Is`. Unit
+  `TestCommandFailureUsesNativeDisplay`; three text rows added to
+  `TestReadExtensionUpgradeChildPlanUsesPrivateExecutable`, which runs a
+  worker and so only in CI. Limits: a failure that is only an unconfirmed
+  cleanup is worded "Io (cleanup failed)" because Go's runner does not
+  keep the kind beside it; `adapters/host/external_driver.go` still holds
+  its own copy of this wording (its owner may switch to the helper). Open
+  until a run is green.
+  Labelled Go-only for the final gap review: on this path Go's planning
+  calls stop with the caller's context and the outcome reports
+  interrupted, where native's are not cancellable and say false; Go
+  refuses the path in the trial build and confirms the active
+  installation before every child.
+- [ ] Extension repair's kept-release line (go-4; sweep of
+  `extension_install_command/repair.rs`). Native prints "Kept damaged
+  release at <path>" through `value::home_path` (:47-51), so a release
+  below HOME reads from `~`; Go printed the absolute path. Now
+  `clistyle.HomePath`, as the same report already does for skill targets.
+  The JSON `retainedRelease` keeps the absolute path on both sides. Unit
+  `TestRepairNamesTheKeptReleaseFromHome` (below HOME and elsewhere).
+  Limit (go-2): with HOME unset native's `env::home_dir` falls back to
+  the account's home and still prints `~`; Go's lookup fails and the
+  absolute path is printed. Open until a run is green.
+  Labels from the same sweep, no port: `retention.rs` says "Release
+  inventory is not readable." where Go returns the bare permission error;
+  Go does not prune in the trial build and stops on a release entry that
+  changed between its check and its removal. `skill_installation/
+  registry.rs`: the order of `targets` in `skill-installations.json`
+  differs for some paths (native orders paths by component, Go sorts
+  strings bytewise), so on a machine that runs both builds the shared
+  file's bytes can flip with the last writer, which matters only for the
+  trial period; both read it as a set. Go also requires that file to be
+  owned by the user, and refuses only "/" where native also refuses a
+  target ending in "..".
+- [ ] Order of the hook ownership checks (go-4; sweep of
+  `setup/shipped_hooks.rs`). Native reads every handler of an entry
+  before it counts the candidates (`setup/document.rs` owned :171-190) and
+  every entry of an event before it counts the owned ones (:147-153), so
+  an unparsable later handler or entry answers InvalidSettings before two
+  owned ones answer EditedHook. Go stopped at the second owned one. Both
+  refuse; the row's reason on refresh (`invalid_settings` against
+  `edited_hook`) and the message follow. Now counted after the loop on
+  both levels. Unit `TestShippedHookNearMissesFollowNative`: 35 entry rows
+  with native's verdict derived per row, and three event rows. Native's
+  verdicts are derived from the lines, not run. Open until a run is green.
+  Open against `upgrade_all::complete` (`Plan::parse`), to close with that
+  file: a selected missing item whose approved version is not a string
+  would pass native's JSON comparison of the apply result and fail Go's
+  string comparison (`parseCompleteExtensionChildResult`).
+- [x] The repair offer and an absent command link (go-4; traced after the
+  sweep of `native_install/repair.rs`; no code). Native's `required()`
+  (`repair.rs` :42-76) admits a damaged extension release for repair when
+  `check_links(true)` passes, and that accepts an ABSENT command link
+  (`publication.rs` :234-259); Go's reader gives repair authority only
+  when the link is present and managed (`extension_receipt.go`
+  `ownedLink`). No native reader that shows the offer reaches `required()`
+  with the link absent, so the two cannot be told apart: `extension ls`
+  and every upgrade plan read the inventory, which answers
+  PartiallyRemoved before it inspects (tmt-cli
+  `extension_install_command/setup.rs` :61-71); `extension upgrade
+  <name>` and `extension install` ask `installed()` first, which fails
+  with "has an activation but no command link" (`extension_install_command.rs`
+  :225-239, `list_upgrade.rs` :30-32 before :123); the use check does not
+  inspect a used extension whose link is absent (`native_install/uses.rs`
+  :392-401), and for the caller's own declaration (:367) a failure is
+  only "unavailable", never an offer. Go stops at the same places
+  (`ReadExtensionInstallation`: partiallyRemoved before the receipt).
+- [ ] Upgrade's two early exits show no prior version (go-4; sweep of
+  tmt-cli `native_upgrade_command.rs`), ported. An interrupt after
+  activation and before the skill refresh (:183-196) and an activation
+  error that carries an activated report (:154-166) leave through
+  `publish()` with `Notices::default()` (:487-510): the human account's
+  failed Core row shows only its version ("tmt  1.2.3  failed"), where
+  every exit through `finish()` shows "1.2.2 → 1.2.3". Go kept the prior
+  versions on every publish. JSON was and is equal. Unit
+  `TestUpgradeEarlyExitsShowNoPriorVersionAsNative` (both exits, and the
+  interrupt during the refresh keeping them); a probe printed Go's former
+  line. Open until a run is green.
+  - [ ] OPEN PROOF, not a claim: on an interrupt of an explicit
+    same-version upgrade whose block was shown, native neither settles nor
+    fails the block (:205-214 requires `changed`) and Go marks it stopped
+    (`finishActivatedUpgrade` settles before it looks at `changed`). No row
+    reaches it and the screen has no pair.
+- [ ] An invalid `TMT-USES.json` says which rule (go-4; sweep of
+  tmt-adapters `native_install/uses.rs`), ported. Native's `parse`
+  (:258-333) refuses each rule with its own sentence after "Invalid
+  TMT-USES.json: " and checks them in a fixed order; Go said "invalid
+  native extension installation" for all of them. An extension author meets
+  it when installing a candidate archive (`artifact.rs` :495-500;
+  `extension_archive.go`); the other caller, verification of an installed
+  release (`receipt.rs` :494-495), needs a receipt recording a file the
+  installer would have refused. `parseExtensionDeclaration` now follows
+  native's order and sentences, including serde's readings that the old
+  struct decode did not have to care about (version is the integer 1,
+  a protocol is plain digits, a container nested 128 deep is not JSON).
+  Unit `TestExtensionUsesDeclarationSaysWhichRuleAsNative`, a row per
+  sentence with its lines, and three for the order. Open until a run is
+  green.
+  - [ ] OPEN, a later read: the semver parser and ordering in the same Go
+    file (`parseExtensionReleaseVersion`, `compareMinimum`, the
+    build-metadata order) against the semver crate.
+- [ ] A malformed release manifest refuses with the member's own sentence
+  (go-4; sweep of tmt-adapters `native_install/artifact.rs`), ported.
+  Native reads the manifest as a JSON value (`metadata` :189-225), so a
+  member of another kind is null: "artifacts" that is not an object is
+  "Native archive metadata or target does not match." and "checksums" that
+  is not an object is "Native archive requires a SHA-256 checksum.". Go
+  decoded into a struct and said "Invalid native release manifest." and the
+  metadata sentence. `localNativeArchiveMetadata` reads those members raw.
+  Unit `TestManifestMembersRefuseWithTheirOwnSentenceAsNative`, a row per
+  sentence; two rows added to the hosted pair
+  `TestLocalExtensionArchiveMatchesNativeValidation`, unrun here. Open
+  until a run is green.
+  - LABEL, text only, the code is the same on both sides: a manifest that
+    is not JSON. Native passes serde_json's own error text on
+    (`metadata_bytes` :95; its wording was not captured); Go says "Invalid native release
+    manifest.". The pair's "malformed manifest" row compares the refusal
+    and its effects, not the wording.
+  - OPEN, order only, each needs two faults in one archive, not claimed as
+    visible: Go counts a 1025th skill file after the duplicate check and
+    native before; Go validates both trees after both "declared but empty"
+    checks; Go refuses a duplicated asset path while reading where native
+    collects every path first, so a later path that is not text wins there.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

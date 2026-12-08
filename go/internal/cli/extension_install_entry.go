@@ -765,7 +765,9 @@ func (r localExtensionInstallReport) writeInstallation(w io.Writer) error {
 			return err
 		}
 		if r.retained != nil {
-			if _, err := fmt.Fprintf(w, "Kept damaged release at %s\n", *r.retained); err != nil {
+			// Native repair.rs :47-51: the path reads from ~ below HOME.
+			userHome, _ := invoke.UserHomeDir()
+			if _, err := fmt.Fprintf(w, "Kept damaged release at %s\n", clistyle.HomePath(*r.retained, userHome)); err != nil {
 				return err
 			}
 		}
