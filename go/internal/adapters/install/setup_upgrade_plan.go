@@ -29,6 +29,9 @@ type SetupUpgradeOffer struct {
 
 type SetupUpgradeSkill struct {
 	Name, Path string
+	// plannedDir is the skills directory as the offer resolved it; see
+	// setupFilePlan.plannedDir.
+	plannedDir os.FileInfo
 }
 
 type SetupUpgradeHook struct {
@@ -193,12 +196,19 @@ func upgradeOwnedScopeError(global, directory string) error {
 }
 
 func readUpgradeSkillScope(directory, source string, registered []string) ([]SetupUpgradeSkill, error) {
-	root, err := openUnlinkedSetupRoot(directory)
+	// A link above the skills directory is followed, as native's plan does
+	// (setup_command/guided/upgrade.rs plans_with :23-124). The directory
+	// opened is pinned for the publication.
+	root, err := os.OpenRoot(directory)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	var planned os.FileInfo
 	if root != nil {
 		defer root.Close()
+		if planned, err = root.Stat("."); err != nil {
+			return nil, err
+		}
 	}
 	var missing []SetupUpgradeSkill
 	for _, name := range skills.Names() {
@@ -219,19 +229,12 @@ func readUpgradeSkillScope(directory, source string, registered []string) ([]Set
 				return nil, err
 			}
 		}
-		missing = append(missing, SetupUpgradeSkill{Name: name, Path: path})
+		missing = append(missing, SetupUpgradeSkill{Name: name, Path: path, plannedDir: planned})
 	}
 	return missing, nil
 }
 
 func readUpgradeHookScope(root home.Root, provider guidanceProvider, launcher string, recorded []usage.SetupHookConsent) ([]SetupUpgradeHook, *SetupPlan, error) {
-	parent, err := openUnlinkedSetupRoot(filepath.Dir(provider.settings))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
-	}
-	if parent != nil {
-		parent.Close()
-	}
 	// Native Agy allows a linked hooks file. An automatic offer may inspect
 	// linked hooks.json only, leaving other targets for explicit setup review.
 	before, target, err := readUpgradeSetupSettings(provider, func(target string) error {
@@ -255,6 +258,7 @@ func readUpgradeHookScope(root home.Root, provider guidanceProvider, launcher st
 		return nil, nil, nil
 	}
 	file.newScope = true
+	file.pinSetupDirectory()
 	plan := SetupPlan{root: root, file: file, usageAfter: true, launcher: launcher}
 	hook := SetupUpgradeHook{
 		Path: provider.settings, Launcher: launcher, Usage: true,

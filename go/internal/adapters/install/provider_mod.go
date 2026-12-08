@@ -323,18 +323,11 @@ func requireUnlinkedSetupPath(path string) error {
 	return nil
 }
 
-// removeClaudeSetup removes TMT's copy. Claude's setup and refresh routes
-// follow a link above the provider directory, as native's take does
-// (setup/provider_mod.rs :388); uninstall's hook removal still refuses one.
-func (mod providerMod) removeClaudeSetup(followAncestors bool) error {
-	open := os.OpenRoot
-	if !followAncestors {
-		if err := requireUnlinkedSetupPath(mod.target); err != nil {
-			return err
-		}
-		open = openUnlinkedSetupRoot
-	}
-	root, err := open(filepath.Dir(mod.target))
+// removeClaudeSetup removes TMT's copy. A link above the provider directory
+// is followed on every route, uninstall included, as native's take does
+// (setup/provider_mod.rs :388; setup/removal.rs remove_mod :135-140).
+func (mod providerMod) removeClaudeSetup() error {
+	root, err := os.OpenRoot(filepath.Dir(mod.target))
 	if err != nil {
 		return err
 	}

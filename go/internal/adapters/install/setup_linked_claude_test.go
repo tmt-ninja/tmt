@@ -43,19 +43,15 @@ func TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative(t *testing.T) {
 	if err := confirmClaudeSetupPaths(filepath.Join(real, "settings.json")); err != nil {
 		t.Fatalf("real configuration directory refused: %v", err)
 	}
-	if body, err := readRecordedIntegrationSettings("claude", settings); err != nil || string(body) != "{}\n" {
-		t.Fatalf("recorded Claude settings through the link = %q, %v", body, err)
-	}
-
-	// A provider that is not followed keeps the refusal, text unchanged.
-	want := "Refusing linked Claude setup path: " + link
-	if err := confirmUnlinkedSetupPaths(settings); err == nil || err.Error() != want {
-		t.Fatalf("unfollowed provider under a linked directory = %v, want %q", err, want)
+	// The recorded read follows the link for every provider since Ben's
+	// decision on question 1a0fa066; before it this test held that a
+	// provider other than Claude was refused here ("Refusing linked Claude
+	// setup path: <link>" and "Could not verify the unlinked recorded
+	// provider settings path.").
+	if body, err := readRecordedIntegrationSettings(settings); err != nil || string(body) != "{}\n" {
+		t.Fatalf("recorded settings through the link = %q, %v", body, err)
 	}
 	const unverified = "Could not verify the unlinked recorded provider settings path."
-	if _, err := readRecordedIntegrationSettings("codex", settings); err == nil || err.Error() != unverified {
-		t.Fatalf("recorded Codex settings through the link = %v, want %q", err, unverified)
-	}
 
 	// The leaves stay refused for Claude too.
 	for _, leaf := range []string{setupBackupDirectory, ".tmt-setup.lock"} {
@@ -88,7 +84,7 @@ func TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative(t *testing.T) {
 	if err := confirmClaudeSetupPaths(settings); err == nil || err.Error() != linkedSettingsRefusal(settings, target).Error() {
 		t.Fatalf("linked settings file = %v", err)
 	}
-	if _, err := readRecordedIntegrationSettings("claude", settings); err == nil || err.Error() != unverified {
+	if _, err := readRecordedIntegrationSettings(settings); err == nil || err.Error() != unverified {
 		t.Fatalf("recorded Claude settings that are a link = %v, want %q", err, unverified)
 	}
 	if body, err := os.ReadFile(target); err != nil || string(body) != "{}\n" {

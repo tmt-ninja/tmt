@@ -118,7 +118,7 @@ func refreshRecordedProviderMod(plan RecordedIntegrationPlan) (bool, error) {
 		return false, err
 	}
 	if !plan.usage {
-		return true, mod.removeClaudeSetup(true)
+		return true, mod.removeClaudeSetup()
 	}
 	if state == modStale {
 		return true, mod.publish(modStale)

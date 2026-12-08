@@ -9006,21 +9006,74 @@ both runtimes after receiving sync was added.
   `TestRecordedIntegrationPublication` "standing link",
   `TestGuidedClaudeSetupFollowsALinkedDirectoryAsNative`,
   `TestClaudeModThatTurnedForeignAfterPlanningIsLeftAsNative`.
-- [ ] OPEN, left behind by that port and with Ben as one question
-  (tracker block 1a0fa066; go-4): Go's own `uninstall` cannot remove what
-  Go's setup now writes through a linked `~/.claude` when TMT's mod is
-  installed. removeHooks removes the mod first (`native_uninstall_hooks.go`
-  -> removeClaudeSetup(false)) and stops at "Refusing linked Claude setup
-  path: <link>", exit 1: that provider's hooks, mod and record entry stay,
-  and so does everything the uninstall had not reached yet. Native removes
-  (`setup/removal.rs` remove_hooks :108-125, remove_mod :135-140). The
-  same question covers the skills guidance refresh, which reports a
-  target under a linked ancestor as a conflict at every upgrade
-  (`guidance_refresh.go` :142-150) where native follows
-  (`skill_installation/files.rs` :46-94), and the recorded settings of
-  Codex and Agy under a linked ancestor, which the upgrade's refresh
-  skips ("Could not verify the unlinked recorded provider settings
-  path.") where native follows (`setup/refresh.rs` :114).
+- [x] A provider directory reached through a link above it is followed
+  on four more routes: ported by Ben's decision 12-08 (tracker question
+  1a0fa066, "四處都照原生：跟著連結走"), go-4. Each was a Go-only refusal.
+  (1) `uninstall` with TMT's Claude mod installed under a linked
+  `~/.claude` removes the mod, the hooks, the record entry and the lock,
+  as native (`setup/removal.rs` remove_hooks :108-125, remove_mod
+  :135-140). Go stopped at the mod with "Refusing linked Claude setup
+  path: <link>", exit 1, and left that provider and everything after it.
+  `removeClaudeSetup` has one form now. Read to the caller's end:
+  planHookRemoval and removeHooks (`native_uninstall_hooks.go`),
+  NativeUninstallPlan.Apply.
+  (2) The upgrade's skills refresh replaces a retired former-name link
+  under a linked skills directory, as native's `retired::replace`
+  (`skill_installation/retired.rs` :20-62, `files.rs` resolved :46-66);
+  Go recorded a conflict at every upgrade. The MERGED build only, and
+  only that path: an ordinary recorded target was already republished
+  through the link there (`republishRecordedGuidanceTarget`), which my
+  first table missed. The directory is opened by its resolved path, so
+  the checks against that path still pin it; the recorded spelling stays
+  the name in the report and the registry. The isolated build and the
+  trial flavor keep their own stricter policy for every recorded target
+  (refreshRecordedGuidanceTarget's second half): not native's contract,
+  not asked. Read to the caller's end: refreshGuidance,
+  refreshRecordedGuidance, refreshRecordedGuidanceTarget,
+  refreshRecordedFormerGuidance, observeFormerGuidance,
+  settleFormerGuidance.
+  (3) The upgrade's refresh of the recorded hooks follows the link for
+  every provider, as native (`setup/refresh.rs` refresh_one :114); Go
+  skipped Codex and Agy with settings_unavailable, "Could not verify the
+  unlinked recorded provider settings path.". The predicate
+  `followsLinkedSetupAncestors` and its strict arms are gone. Read to the
+  caller's end: planRecordedIntegration, readRecordedIntegrationSettings,
+  ApplyRecordedIntegration, setupFilePlan.apply and its recorded confirm.
+  (4) The upgrade's offer of new scope plans, and then publishes, hooks
+  and skills under a linked provider directory, as native's `plans_with`
+  and `apply` (`setup_command/guided/upgrade.rs` :23-124, :129-243); Go
+  reported the provider needsApproval with the open's error. Read to the
+  caller's end: ReadSetupUpgradePlans, readUpgradeSkillScope,
+  readUpgradeHookScope, readUpgradeSetupSettings, SetupUpgradePlan.Apply,
+  publishMissingSetupGuidance, setupFilePlan.apply's new-scope arm.
+  UNCHANGED on these routes, each a Go-only check that stays or one native
+  has too: a settings FILE that is a link is refused (native
+  `read_settings` :102-112; Agy's linked hooks file is admitted where
+  native admits it); the leaf refusals of (b) below; a directory that
+  BECOMES a link or is swapped between plan and publication is refused by
+  the pin on the recorded refresh, the new-scope hooks
+  (`setupFilePlan.plannedDir`) and the new-scope skills
+  (`SetupUpgradeSkill.plannedDir`, "A new provider skill target changed
+  after approval; run setup again."), where native publishes; uninstall
+  plans and removes in one pass and has no pin. The pin's limit, stated
+  as it is (go-2's read): a settings or skills directory that does NOT
+  exist at the offer has nothing to compare, so at publication MkdirAll
+  follows whatever is at or above that path by then, a link put there
+  after the approval included; it is native's own behaviour
+  (create_dir_all) and the one case on these routes where Go has no check
+  between approval and write. Places 1, 3 and 4 follow in EVERY build:
+  only place 2 is told apart by flavor. NOT on these routes and
+  untouched: owned skills (`owned_skills.go`, `owned_skill_assets.go`),
+  guided setup's skills (`guided_setup_skills.go`).
+  Rows, every path below t.TempDir (`linked_places_test.go`):
+  `TestUninstallRemovesTheClaudeModThroughALinkedDirectoryAsNative`,
+  `TestRecordedIntegrationIsPlannedThroughALinkedDirectoryForEveryProviderAsNative`,
+  `TestUpgradeOfferPlansAndPublishesThroughALinkedDirectoryAsNative`,
+  `TestUpgradeOfferRefusesADirectorySwappedAfterPlanning`,
+  `TestGuidanceRefreshReplacesTheFormerNameThroughALinkedDirectoryAsNative`;
+  each red before its port except the swapped-directory row, which holds
+  what was already refused. No hosted row drives the four commands
+  through a link: the units call the package's own functions.
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
@@ -9040,13 +9093,6 @@ both runtimes after receiving sync was added.
   The pin has a limit: a settings directory that does not exist at
   planning has nothing to compare, so one created by someone else before
   the publication is published into, as native.
-  (c) The upgrade's offer of new scope (`setup_upgrade_plan.go`
-  readUpgradeSkillScope, readUpgradeHookScope): any provider whose
-  directory is under a linked ancestor is reported needsApproval with the
-  open's error, where native's `plans_with` plans it
-  (`setup_command/guided/upgrade.rs` :23-124, through `plan_for` and
-  `read_provider_settings`, which ask nothing of the ancestors).
-  Untouched by this port.
   (d) Not a divergence, a note: `confirmClaudeSetupPaths` leaves an Lstat
   error on the settings file other than "it is a link" to the read that
   follows, which reports it.

@@ -491,6 +491,33 @@ func publishGuide(directory *os.Root, name, source string, mode guidePublishMode
 
 // publishMissingSetupGuidance uses the same bundled generation, lock, intent
 // and link writer as setup, but the approved target must still be absent.
+var errChangedGuideScope = errors.New("A new provider skill target changed after approval; run setup again.")
+
+// openPlannedGuideDirectory opens the skills directory of an approved new
+// skill through whatever is above it, as native's publication does
+// (skill_installation/files.rs resolved :46-66), and refuses a directory
+// that is no longer the one the offer resolved. A directory the offer did
+// not find has no pin and may be created.
+func openPlannedGuideDirectory(guide SetupUpgradeSkill, create bool) (*os.Root, error) {
+	directory := filepath.Dir(guide.Path)
+	if create {
+		if err := os.MkdirAll(directory, 0755); err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, err
+	}
+	if guide.plannedDir != nil {
+		if info, err := root.Stat("."); err != nil || !os.SameFile(info, guide.plannedDir) {
+			root.Close()
+			return nil, errChangedGuideScope
+		}
+	}
+	return root, nil
+}
+
 func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) error {
 	source, err := skills.BundledSourceRoot(root)
 	if err != nil {
@@ -510,12 +537,12 @@ func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) err
 		}
 		targets := make([]string, 0, len(guides))
 		for _, guide := range guides {
-			parent, err := openUnlinkedSetupRoot(filepath.Dir(guide.Path))
+			parent, err := openPlannedGuideDirectory(guide, false)
 			if err == nil {
 				_, err = parent.Lstat(guide.Name)
 				parent.Close()
 				if err == nil {
-					return errors.New("A new provider skill target changed after approval; run setup again.")
+					return errChangedGuideScope
 				}
 			}
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -531,7 +558,7 @@ func publishMissingSetupGuidance(root home.Root, guides []SetupUpgradeSkill) err
 			return err
 		}
 		for _, guide := range guides {
-			parent, err := openOrCreateUnlinkedSetupRoot(filepath.Dir(guide.Path))
+			parent, err := openPlannedGuideDirectory(guide, true)
 			if err != nil {
 				return err
 			}

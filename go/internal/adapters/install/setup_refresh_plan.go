@@ -103,7 +103,7 @@ func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.Setup
 	if entry.Settings != filepath.Clean(entry.Settings) || filepath.Base(entry.Settings) != settingsName {
 		return refuse(integrationSkipped, "settings_unavailable", "The record does not name an approved provider settings file.")
 	}
-	before, err := readRecordedIntegrationSettings(entry.Driver, entry.Settings)
+	before, err := readRecordedIntegrationSettings(entry.Settings)
 	if err != nil {
 		return refuse(integrationSkipped, "settings_unavailable", err.Error())
 	}
@@ -155,19 +155,14 @@ func recordedIntegrationUsage(entries []usage.SetupHookConsent, entry usage.Setu
 	return stop
 }
 
-func readRecordedIntegrationSettings(driver, path string) ([]byte, error) {
-	refused := errors.New("Could not verify the unlinked recorded provider settings path.")
-	open := os.OpenRoot
-	if !followsLinkedSetupAncestors(driver) {
-		if err := requireUnlinkedSetupPath(path); err != nil {
-			return nil, refused
-		}
-		open = openUnlinkedSetupRoot
-	} else if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		// The settings file itself is never followed, on either side.
-		return nil, refused
+// readRecordedIntegrationSettings reads a recorded settings file through
+// whatever is above it, as native read_settings does (setup/publication.rs
+// :102-112); the settings file itself is never followed, on either side.
+func readRecordedIntegrationSettings(path string) ([]byte, error) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("Could not verify the unlinked recorded provider settings path.")
 	}
-	root, err := open(filepath.Dir(path))
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

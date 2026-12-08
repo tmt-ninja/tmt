@@ -312,16 +312,6 @@ func confirmClaudeSetupPaths(settings string) error {
 	return nil
 }
 
-// confirmUnlinkedSetupPaths adds the refusal of a link anywhere above the
-// settings, for a provider whose recorded settings are not followed through
-// one (followsLinkedSetupAncestors).
-func confirmUnlinkedSetupPaths(settings string) error {
-	if err := requireUnlinkedSetupPath(filepath.Dir(settings)); err != nil {
-		return err
-	}
-	return confirmClaudeSetupPaths(settings)
-}
-
 func (p SetupPlan) AllowancePreview() string {
 	if p.allowance == nil {
 		return ""
@@ -382,7 +372,7 @@ func (p SetupPlan) applyAllowance() (*SetupModChange, error) {
 	if state == modAbsent || state == modForeign {
 		return change, nil
 	}
-	return change, mod.removeClaudeSetup(true)
+	return change, mod.removeClaudeSetup()
 }
 
 // Apply publishes settings first, then adopts their exact launcher and usage
