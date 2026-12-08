@@ -148,7 +148,7 @@ func removeHooks(root home.Root, step hookStep) ([]string, error) {
 		if step.mod == nil {
 			return nil
 		}
-		if err := step.mod.removeClaudeSetup(); err != nil {
+		if err := step.mod.removeClaudeSetup(false); err != nil {
 			return err
 		}
 		removed = append(removed, step.mod.target)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -29,19 +31,11 @@ import (
 //   - a marker without a binding: the same pane, given a fresh process once
 //     more after the first talk has reconciled that binding away.
 //
-// The last two hold a DIVERGENCE for the final gap review (Ben decides;
-// PORTING, check and talk endpoint text, (d)), and their rows say so. Native
-// resolves the raw pane through binding::pane_presence, which reconciles
-// first, and then routes a pane with no active binding as unbound whatever
-// marker it carries (talk_command.rs target resolve, observation.rs
-// pane_presence, preparation.rs): it stores the request and types the frame
-// (seat run 47968080149 for the stale marker). Go refuses a marked pane that
-// has no active binding with its own sentence before anything is stored
-// (cli/talk_direct.go resolveDirectTalkPane). Each arm's own outcome is
-// pinned; whether Go should type into a pane whose marker says it belonged
-// to an identity is the owner's decision, not this test's.
+// Native reconciles before choosing the route (binding/observation.rs:
+// pane_presence). Both arms must store and deliver a raw-pane request
+// once no binding remains, including when an old marker still exists.
 //
-// The fake answers one frame and exits, so a pane that received a frame is
+// // The fake answers one frame and exits, so a pane that received a frame is
 // given a new process before it is used again.
 //
 // The panes run the shared compiled fake provider, which answers a pasted
@@ -49,7 +43,6 @@ import (
 // reached the pane.
 func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 	identifier := regexp.MustCompile(`req_[0-9a-f-]{36}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|v2_[A-Za-z0-9_-]+|\b1[0-9]{12}\b`)
-	const refusal = "Could not verify the recipient's tmux endpoint."
 	rows := map[string]map[string]string{}
 	for _, implementation := range []struct{ name, path string }{
 		{"Go", ""}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
@@ -141,32 +134,38 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				return n
 			}
 			mask := strings.NewReplacer(server.Socket, "<socket>", world, "<world>")
-			// talk runs one row and returns its line: the document, what was
-			// stored, and whether the pane answered a frame.
-			talk := func(t *testing.T, row, pane, text string) string {
+			talk := func(t *testing.T, pane, text string) string {
 				t.Helper()
-				before, replies := count(t, "SELECT COUNT(*) FROM request_attempts"), count(t, "SELECT COUNT(*) FROM request_responses")
+				before := count(t, "SELECT COUNT(*) FROM request_attempts")
 				result := run(t, executable, "talk", pane, text, "--detach", "--no-preamble", "--json")
-				stored := count(t, "SELECT COUNT(*) FROM request_attempts") - before
-				answered := false
-				if stored > 0 {
-					// The fake's reply is a separate process: wait for it, bounded.
-					deadline := time.Now().Add(10 * time.Second)
-					for !answered && time.Now().Before(deadline) {
-						if answered = count(t, "SELECT COUNT(*) FROM request_responses") > replies; !answered {
-							select {
-							case <-t.Context().Done():
-								t.Fatal(t.Context().Err())
-							case <-time.After(100 * time.Millisecond):
-							}
-						}
-					}
+				var sent talkReport
+				if err := json.Unmarshal(result.Stdout, &sent); err != nil || result.ExitCode != 0 ||
+					sent.Status != "sent" || sent.RequestID == "" || sent.Pane != pane {
+					t.Fatalf("talk exit=%d stdout=%q stderr=%q (%v)", result.ExitCode, result.Stdout, result.Stderr, err)
 				}
-				line := fmt.Sprintf("status=%d stdout=%s stderr=%s stored=%d answered=%t", result.ExitCode,
+				if stored := count(t, "SELECT COUNT(*) FROM request_attempts") - before; stored != 1 {
+					t.Fatalf("talk stored %d requests, want 1", stored)
+				}
+				var route, storedPane, message string
+				err := db.QueryRowContext(t.Context(), "SELECT route_kind, pane_id, message_text FROM request_attempts WHERE request_id = ?", sent.RequestID).
+					Scan(&route, &storedPane, &message)
+				if err != nil || route != "pane" || storedPane != pane || message != text {
+					t.Fatalf("durable request %s: route=%q pane=%q prompt=%q (%v)", sent.RequestID, route, storedPane, message, err)
+				}
+				var answer string
+				waitForPrivateFake(t, t.Context(), func() (bool, error) {
+					err := db.QueryRowContext(t.Context(), "SELECT body FROM request_responses WHERE request_id = ?", sent.RequestID).Scan(&answer)
+					if err == sql.ErrNoRows {
+						return false, nil
+					}
+					return err == nil, err
+				})
+				if want := "ack: " + text; answer != want {
+					t.Fatalf("pane answered %q, want %q", answer, want)
+				}
+				return fmt.Sprintf("status=%d stdout=%s stderr=%s", result.ExitCode,
 					identifier.ReplaceAllString(mask.Replace(string(result.Stdout)), "<id>"),
-					identifier.ReplaceAllString(mask.Replace(string(result.Stderr)), "<id>"), stored, answered)
-				t.Logf("%s %s: %s; bindings stored: %d", implementation.name, row, line, count(t, "SELECT COUNT(*) FROM bindings"))
-				return line
+					identifier.ReplaceAllString(mask.Replace(string(result.Stderr)), "<id>"))
 			}
 			lines := map[string]string{}
 			rows[implementation.name] = lines
@@ -175,11 +174,7 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			t.Run("unmarked", func(t *testing.T) {
 				unmarked := newPane(provider("unmarked"))
 				ready(t, unmarked, "unmarked")
-				line := talk(t, "unmarked", unmarked, "unmarked row")
-				lines["unmarked"] = line
-				if !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
-					t.Errorf("%s unmarked: %s", implementation.name, line)
-				}
+				lines["unmarked"] = talk(t, unmarked, "unmarked row")
 			})
 
 			// Bound while it runs a plain shell, then given another process:
@@ -230,38 +225,44 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				server.Run(append(append([]string{"respawn-pane", "-k", "-t", marked}, paneEnv...), provider(generation))...)
 				ready(t, marked, generation)
 			}
-			const stale, markerOnly = "stale marker (divergence: native delivers, Go refuses)",
-				"marker without a binding (divergence: native delivers, Go refuses)"
-			// marked pins one marked row to its arm's own outcome.
-			markedRow := func(t *testing.T, row, text, generation string, wantDead bool) {
-				respawn(t, generation, wantDead)
-				line := talk(t, row, marked, text)
-				lines[row] = line
-				if native {
-					// Native routes the pane as unbound: accepted, stored,
-					// and the frame answered by the pane (binding/observation.rs
-					// pane_presence :217-256 never consults the marker).
-					if !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
-						t.Errorf("Rust %s: %s\nwant the request accepted, stored and answered (PORTING, endpoint text (d))", row, line)
-					}
-					return
-				}
-				// Go refuses the marked pane before anything is stored.
-				if !strings.HasPrefix(line, "status=1 ") || !strings.Contains(line, refusal) || !strings.HasSuffix(line, " stored=0 answered=false") {
-					t.Errorf("Go %s: %s\nwant Go's refusal %q with nothing stored", row, line, refusal)
-				}
+			readMarker := func() string {
+				return strings.TrimSpace(server.Run("show-options", "-p", "-t", marked, "-v", tmux.AgentOption))
 			}
-			// The plain shell is still running when the first marked row starts.
-			t.Run(stale, func(t *testing.T) { markedRow(t, stale, "stale marker row", "stale", false) })
-			// After it native's provider has answered and exited; Go's was
-			// never reached and still runs.
-			t.Run(markerOnly, func(t *testing.T) { markedRow(t, markerOnly, "marker only row", "marker-only", native) })
+			originalMarker := readMarker()
+			if originalMarker == "" {
+				t.Fatal("the fixture's binding did not write a marker")
+			}
+			t.Run("stale marker", func(t *testing.T) {
+				respawn(t, "stale", false)
+				if got := readMarker(); got != originalMarker {
+					t.Fatal("the replaced pane did not retain its original marker")
+				}
+				lines["stale marker"] = talk(t, marked, "stale marker row")
+				if bound := count(t, "SELECT COUNT(*) FROM bindings"); bound != 0 {
+					t.Fatalf("the stale binding was not cleared: %d bindings remain", bound)
+				}
+			})
+			t.Run("marker without a binding", func(t *testing.T) {
+				respawn(t, "marker-only", true)
+				if got := readMarker(); got != originalMarker {
+					t.Fatal("the unbound pane did not retain the stale marker")
+				}
+				if bound := count(t, "SELECT COUNT(*) FROM bindings"); bound != 0 {
+					t.Fatalf("the marker-only fixture has %d bindings", bound)
+				}
+				lines["marker without a binding"] = talk(t, marked, "marker only row")
+				if bound := count(t, "SELECT COUNT(*) FROM bindings"); bound != 0 {
+					t.Fatalf("raw-pane talk created %d bindings", bound)
+				}
+			})
 		})
 	}
 	if rows["Rust"] == nil {
 		return
 	}
-	if rows["Go"]["unmarked"] != rows["Rust"]["unmarked"] {
-		t.Errorf("unmarked pane differs\n  Go: %s\nRust: %s", rows["Go"]["unmarked"], rows["Rust"]["unmarked"])
+	for _, name := range []string{"unmarked", "stale marker", "marker without a binding"} {
+		if rows["Go"][name] != rows["Rust"][name] {
+			t.Errorf("%s differs\n  Go: %s\nRust: %s", name, rows["Go"][name], rows["Rust"][name])
+		}
 	}
 }

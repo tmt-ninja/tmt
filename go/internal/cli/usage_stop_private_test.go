@@ -80,13 +80,12 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 		}
 		type usageCase struct{ consented, missingQueue bool }
 		cases := []usageCase{{true, false}, {false, false}}
-		if provider.label == "" {
-			// The hook queue removed before the Stop: the capture is committed
-			// directly and native runs the same usage follow-up after it
-			// (provider_hook_command.rs:619-623). The Stop that names no
-			// turn has no direct capture and is not ported there (PORTING).
-			cases = append(cases, usageCase{true, true})
-		}
+		// The hook queue removed before the Stop: the capture is committed
+		// directly and native runs the same usage follow-up after it
+		// (provider_hook_command.rs:619-623). The Stop that names no turn
+		// has no direct capture (:586-592) and still gets that follow-up,
+		// without a receipt.
+		cases = append(cases, usageCase{true, true})
 		for _, row := range cases {
 			consented := row.consented
 			name, want := label+"/consented", provider.want

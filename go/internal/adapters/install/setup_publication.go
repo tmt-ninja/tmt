@@ -25,6 +25,24 @@ type setupFilePlan struct {
 	strictPaths bool
 	recorded    bool
 	newScope    bool
+	// plannedDir is the settings directory as the plan resolved it, for a
+	// provider followed through a linked ancestor. The publication goes
+	// through a link that was there at planning; a directory that is no
+	// longer the planned one (a parent that BECAME a link, or was swapped)
+	// is the changed-after-planning class and refuses. Go only: native's
+	// apply publishes into whatever the path names then (labelled).
+	plannedDir os.FileInfo
+}
+
+// pinSetupDirectory records the directory a followed provider's settings
+// resolve to at planning; a directory that does not exist yet has no pin.
+func (p *setupFilePlan) pinSetupDirectory() {
+	if !followsLinkedSetupAncestors(p.provider.agent) {
+		return
+	}
+	if info, err := os.Stat(filepath.Dir(p.provider.settings)); err == nil && info.IsDir() {
+		p.plannedDir = info
+	}
 }
 
 func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool, checkTarget func(string) error) (setupFilePlan, error) {
@@ -45,7 +63,11 @@ func prepareSetupFileFrom(provider guidanceProvider, launcher string, removing, 
 
 func (p setupFilePlan) confirm() error {
 	if p.strictPaths {
-		if err := confirmClaudeSetupPaths(p.provider.settings); err != nil {
+		confirmPaths := confirmUnlinkedSetupPaths
+		if followsLinkedSetupAncestors(p.provider.agent) {
+			confirmPaths = confirmClaudeSetupPaths
+		}
+		if err := confirmPaths(p.provider.settings); err != nil {
 			return err
 		}
 	}
@@ -79,6 +101,14 @@ func (p setupFilePlan) confirm() error {
 	return nil
 }
 
+// followsLinkedSetupAncestors is the one place that says for which provider
+// a recorded settings path is reached through a link above it (a
+// dotfiles-managed ~/.claude), as native does for every provider
+// (setup/refresh.rs refresh_one :114 reads with read_settings, which refuses
+// only a settings file that is itself a link). Claude by Ben's decision of
+// 12-08; the other providers keep Go's refusal until he decides.
+func followsLinkedSetupAncestors(driver string) bool { return driver == "claude" }
+
 // apply publishes the approved bytes under the provider's native setup lock.
 func (p setupFilePlan) apply() (backup string, err error) {
 	unchanged := bytes.Equal(p.before, p.after)
@@ -88,6 +118,8 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	parent := filepath.Dir(p.provider.settings)
 	var root *os.Root
 	switch {
+	case p.recorded && followsLinkedSetupAncestors(p.provider.agent):
+		root, err = os.OpenRoot(parent)
 	case p.recorded:
 		root, err = openUnlinkedSetupRoot(parent)
 	case p.newScope:
@@ -102,6 +134,11 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		return "", err
 	}
 	defer root.Close()
+	if p.plannedDir != nil {
+		if info, err := root.Stat("."); err != nil || !os.SameFile(info, p.plannedDir) {
+			return "", setupInputChanged
+		}
+	}
 	directory, err := root.Open(".")
 	if err != nil {
 		return "", err
@@ -137,8 +174,12 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	}
 	if p.recorded {
 		confirm = func() error {
-			if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
-				return err
+			// A followed provider's directory was compared with the planned
+			// one when it was opened, and the open handle cannot change.
+			if !followsLinkedSetupAncestors(p.provider.agent) {
+				if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
+					return err
+				}
 			}
 			current, err := readSetupInputEntry(directory, filepath.Base(p.target), setupSettingsLimit, true)
 			if err != nil {
