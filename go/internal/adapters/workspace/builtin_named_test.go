@@ -45,7 +45,7 @@ func TestWorkspaceBuiltinNamedSavesListAndRemoveBesideTheGenerations(t *testing.
 	if _, err := readBuiltinDocument(store, "saved-"+name+".json"); err != nil {
 		t.Fatalf("the built-in reader on its own save: %v", err)
 	}
-	if document, err := acquireSnapshot(store, "/tmp/example/socket", "saved-"+name+".json"); err == nil {
+	if document, err := acquireSnapshot(store, "", "saved-"+name+".json"); err == nil {
 		t.Fatalf("a tmux reader admitted the built-in store's bytes: %s", document.Bytes)
 	}
 	if err := RemoveBuiltinNamed(root, name); err != nil {
