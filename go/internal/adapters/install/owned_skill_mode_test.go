@@ -20,8 +20,17 @@ func TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative(t *testing.T) {
 	if err := materializeOwnedSkill(state, "ops", "abc", skill); err != nil {
 		t.Fatal(err)
 	}
+	// The umask of the host applies to both: compare with a directory made
+	// 0755 here, which is drwxr-xr-x under the usual umask.
+	if err := state.Mkdir("reference", 0755); err != nil {
+		t.Fatal(err)
+	}
+	reference, err := state.Lstat("reference")
+	if err != nil {
+		t.Fatal(err)
+	}
 	info, err := state.Lstat(filepath.Join(skillAssetDir, "owners", "ops", "abc", "ops-test"))
-	if err != nil || info.Mode().Perm() != 0755 {
-		t.Fatalf("%v %v, want drwxr-xr-x", info.Mode(), err)
+	if err != nil || info.Mode().Perm() != reference.Mode().Perm() {
+		t.Fatalf("%v %v, want %v", info.Mode(), err, reference.Mode())
 	}
 }

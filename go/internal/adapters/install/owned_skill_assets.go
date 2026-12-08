@@ -56,8 +56,10 @@ func materializeOwnedSkill(state *os.Root, owner, digest string, skill OwnedSkil
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(version), ".stage-"+rand.Text())
-	// Native's owner directories take the process default mode (assets.rs
-	// :244-249, fs::create_dir), and the stage becomes the skill's directory.
+	// The stage becomes the skill's directory: 0755 less the umask, which is
+	// native's result under the usual umask (assets.rs :244-249 asks for the
+	// process default with fs::create_dir; under a umask that leaves group or
+	// other write, Go stays the stricter one).
 	if err := state.Mkdir(stage, 0755); err != nil {
 		return err
 	}
