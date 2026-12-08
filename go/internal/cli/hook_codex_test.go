@@ -217,6 +217,59 @@ func TestCodexStartWarnsForEmptyScopedBinding(t *testing.T) {
 	}
 }
 
+func TestCodexPromptAndTurnEndRejectEmptyScopedBinding(t *testing.T) {
+	for _, row := range []struct {
+		name, payload          string
+		failed, turnEnd, warns bool
+	}{
+		{"prompt without turn", `{"hook_event_name":"UserPromptSubmit","session_id":"thread"}`, true, false, true},
+		{"stop without turn", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":null}`, true, true, false},
+		{"interrupt with turn", `{"hook_event_name":"Interrupt","session_id":"thread","turn_id":"turn"}`, true, true, false},
+		{"malformed stop envelope", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":42}`, false, true, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "absent")
+			t.Setenv(home.EnvHome, dir)
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			_, writeErr := writer.WriteString(row.payload)
+			if err := errors.Join(writeErr, writer.Close()); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{
+				codexChannelBindingEnv:    "",
+				codexChannelGenerationEnv: "40000000-0000-4000-8000-000000000001",
+			}
+			app := application{stdin: reader, caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatal("empty channel binding reached a host probe")
+					return core.EndpointProbe{}, nil
+				},
+			}}
+			run := app.observeHook(t.Context(), root, invocation{operands: []string{"codex"}}, false)
+			var stdout, stderr bytes.Buffer
+			status := publish(&stdout, &stderr, run.report, false)
+			want := ""
+			if row.warns {
+				want = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+			}
+			if run.failed != row.failed || run.turnEnd != row.turnEnd || status != 0 ||
+				stdout.Len() != 0 || stderr.String() != want {
+				t.Fatalf("failed=%t turnEnd=%t status=%d stdout=%q stderr=%q; want failed=%t turnEnd=%t status=0 empty stdout stderr=%q",
+					run.failed, run.turnEnd, status, &stdout, &stderr, row.failed, row.turnEnd, want)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("callback created the missing state root: %v", err)
+			}
+		})
+	}
+}
+
 type codexHookWriteStore struct {
 	ports.Store
 	ports.StoreTx
