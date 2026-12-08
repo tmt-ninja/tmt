@@ -162,6 +162,61 @@ func TestCodexLifecycleProviderReportAndExistingStoreGate(t *testing.T) {
 	}
 }
 
+func TestCodexStartWarnsForEmptyScopedBinding(t *testing.T) {
+	const (
+		start      = `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`
+		resume     = `{"hook_event_name":"SessionStart","source":"resume","session_id":"fixture"}`
+		end        = `{"hook_event_name":"SessionEnd","session_id":"fixture"}`
+		generation = "40000000-0000-4000-8000-000000000001"
+	)
+	for _, row := range []struct {
+		name, body string
+		env        map[string]string
+		warn       bool
+	}{
+		{"start with empty binding", start, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: generation}, true},
+		{"resume with both empty", resume, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: ""}, true},
+		{"empty binding without generation", start, map[string]string{codexChannelBindingEnv: ""}, false},
+		{"generation without binding", start, map[string]string{codexChannelGenerationEnv: generation}, false},
+		{"known binding with empty generation", start, map[string]string{codexChannelBindingEnv: generation, codexChannelGenerationEnv: ""}, false},
+		{"end with empty binding", end, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: generation}, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			_, writeErr := writer.WriteString(row.body)
+			if err := errors.Join(writeErr, writer.Close()); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "absent")
+			t.Setenv(home.EnvHome, dir)
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+			app := application{stdin: reader, caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := row.env[key]; return value, ok },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatal("invalid channel scope reached a host probe")
+					return core.EndpointProbe{}, nil
+				},
+			}}
+			var stdout, stderr bytes.Buffer
+			status := app.runHookParent(t.Context(), root, invocation{operands: []string{"codex"}}, &stdout, &stderr)
+			want := ""
+			if row.warn {
+				want = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+			}
+			if status != 0 || stdout.Len() != 0 || stderr.String() != want {
+				t.Fatalf("status %d, stdout %q, stderr %q, want stderr %q", status, &stdout, &stderr, want)
+			}
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("callback created the missing state root: %v", err)
+			}
+		})
+	}
+}
+
 type codexHookWriteStore struct {
 	ports.Store
 	ports.StoreTx
