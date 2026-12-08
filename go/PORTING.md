@@ -4350,6 +4350,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
+- [ ] Open, not ported and not checked (go-3, 12-08; the lead's order): the
+  learning failure a LAUNCHED session's hook saves when its observation
+  fails. Native `execute` (`provider_hook_command.rs` :168-182): on a
+  failed result with a launch's learning it calls
+  `learning.fail(failure_reason, ..)`, prints `tmt: session-learning
+  diagnostic could not be saved.` when that fails outside a worker, and
+  enqueues the learning's terminal. The Claude activity port (9e882dfd61)
+  made a failed observation a failed callback on Go (`noteHookFailure`:
+  the lifecycle line, no workspace) and did not look at what Go's launch
+  learning records on that path, for this route or for the other routes
+  that note a failure. What it needs: a read of Go's hook failure against
+  those lines, then a row or a label.
 - [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: on a replayed
   launched Codex prompt (the same turn delivered a second time) whose
   first delivery found no readable source, native takes the reading at
