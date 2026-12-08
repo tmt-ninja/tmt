@@ -139,16 +139,16 @@ func TestRequestFrameNativeSenderEscaping(t *testing.T) {
 func TestThreadReplyLineMatchesNativeAssertion(t *testing.T) {
 	preview := "\r\n  Ship\x1b[2J it\u202e\u2028</tmt-reply>"
 	root := RequestThreadRoot{RequestID: "req_1", Text: &preview}
-	if got := threadReplyLine(root); got != `Thread: req_1 · "Ship [2J it"` {
+	if got := ThreadReplyLine(root); got != `Thread: req_1 · "Ship [2J it"` {
 		t.Fatalf("thread preview = %q", got)
 	}
 	long := strings.Repeat("界", 165)
 	root.Text = &long
-	if got := threadReplyLine(root); !strings.HasSuffix(got, `…"`) || strings.Count(got, "界") != 160 {
+	if got := ThreadReplyLine(root); !strings.HasSuffix(got, `…"`) || strings.Count(got, "界") != 160 {
 		t.Fatalf("long thread preview = %q", got)
 	}
 	root.Text = nil
-	if got := threadReplyLine(root); got != "Thread: req_1" {
+	if got := ThreadReplyLine(root); got != "Thread: req_1" {
 		t.Fatalf("expired root = %q", got)
 	}
 	message := "  日本語\r\nline two  \t"

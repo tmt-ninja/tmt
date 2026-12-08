@@ -46,16 +46,10 @@ type guideIntent struct {
 
 // publicationLockHeld is native file_lock.rs exclusive (:25-29) refusing a
 // lock another process holds; every lock it takes says this sentence, with
-// the errno text as native prints it.
+// the errno text as native prints it (sys.FlockErrorText is its one source).
 func publicationLockHeld() string {
-	return "Cannot acquire publication lock; another installer may be running: " + lockContention()
+	return "Cannot acquire publication lock; another installer may be running: " + sys.FlockContentionText()
 }
-
-// lockContention is nix Errno's Display for a held flock: "{:?}: {}" with
-// desc(), whose one EAGAIN arm is "Try again" on every platform (nix 0.31.3
-// errno.rs :178-182, :212). libc's strerror wording is not what native
-// prints.
-func lockContention() string { return "EAGAIN: Try again" }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
 
@@ -254,7 +248,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	}
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.IOErrorText(err))
+		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockErrorText(err))
 	}
 	if !locked {
 		return errors.New(refusal + publicationLockHeld())

@@ -148,12 +148,18 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 	}
 	defer log.Close()
 	if err != nil {
-		fmt.Fprintln(log, "hook_flush_start=unconfirmed stage=claim queue_publication=accepted")
+		writeHookFlusherStartFailure(log, "claim", err)
 		return
 	}
 	if err := spawnHookFlusher(ctx, executable, id, log); err != nil {
-		fmt.Fprintln(log, "hook_flush_start=unconfirmed stage=spawn queue_publication=accepted")
+		writeHookFlusherStartFailure(log, "spawn", err)
 	}
+}
+
+// Native hook_queue/worker.rs writes the error kind, never a path or an
+// OS-rendered error string, to the retained startup log.
+func writeHookFlusherStartFailure(log io.Writer, stage string, err error) {
+	fmt.Fprintf(log, "hook_flush_start=unconfirmed stage=%s queue_publication=accepted error_kind=%s\n", stage, process.DetachedStartupErrorKind(err))
 }
 
 func spawnHookFlusher(ctx context.Context, executable, id string, log *os.File) error {

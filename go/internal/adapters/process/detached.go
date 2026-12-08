@@ -17,6 +17,9 @@ const detachedLogPruneLimit = 64
 // EnterDetachedSession is the worker's child-only entry before opening state.
 func EnterDetachedSession() error { return sys.NewDetachedSession() }
 
+// DetachedStartupErrorKind returns the native worker log's error-kind token.
+func DetachedStartupErrorKind(err error) string { return sys.IOErrorKind(err) }
+
 // PruneDetachedLogs mirrors tmt-adapters process/detached.rs::prune_failed_logs.
 // The caller supplies the native worker's generated-name rule. It removes
 // at most 64 regular owned logs strictly older than 14 days, visiting them
