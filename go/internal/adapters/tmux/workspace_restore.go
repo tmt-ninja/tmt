@@ -66,7 +66,9 @@ var (
 // be observed live says the restore ran out of time once its deadline has
 // passed, and that the server changed otherwise.
 func restoreGoneOrLate(ctx context.Context) error {
-	if ctx.Err() != nil {
+	// Only a passed deadline is the time limit; a context cancelled for
+	// another reason is not (native has no cancellation here).
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return errRestoreTimedOut
 	}
 	return errRestoreServerChanged
@@ -551,6 +553,11 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		if row[0] != strconv.Itoa(h.server.PID) || row[1] != h.nativeTime {
 			return nil, ErrWorkspaceRestoreChanged
 		}
+		// Native parses the window index of every admitted row as a decimal
+		// u64 (:761-769, number :1264-1269), before any planning.
+		if _, err := strconv.ParseUint(row[5], 10, 64); err != nil || !decimal(row[5]) {
+			return nil, restoreUnexpected("a number")
+		}
 		session := sessions[row[2]]
 		if session == nil {
 			session = &pending{name: row[3], marker: row[10], first: row}
@@ -573,7 +580,8 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		row := session.first
 		evidence := RestoreSessionEvidence{Name: session.name, Marker: session.marker}
 		if session.count == 1 && session.marker == "" && row[8] == "" && row[9] == "" {
-			// Native number(window_index) (:767).
+			// The scan has shown it is a number; a fresh target's index
+			// must also fit tmux's own bound (Go-only, same sentence).
 			index, err := strconv.ParseUint(row[5], 10, 31)
 			if err != nil {
 				return nil, restoreUnexpected("a number")

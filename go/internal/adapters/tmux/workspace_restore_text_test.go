@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -184,8 +185,8 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 	t.Run("past the time limit", func(t *testing.T) {
 		const late = "The restore ran past its time limit and stopped part way. " +
 			"Run the restore again; it finishes only what is missing"
-		spent, cancel := context.WithCancel(t.Context())
-		cancel()
+		spent, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
 		// The first server read.
 		tmux := &scriptedRestoreTmux{answers: []string{row(socket, self, "22")}}
 		host := &WorkspaceRestoreHost{client: Client{Path: scriptedTmuxPath, Process: tmux}, socket: socket,
@@ -203,6 +204,10 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		host.owned[target.Pane] = target
 		require(t, host.MarkSession(spent, target, "7/$1"), late)
 		require(t, host.ReleaseWindowSize(spent, target), late)
+		// A restore cancelled for another reason did not run out of time.
+		cancelled, stop := context.WithCancel(t.Context())
+		stop()
+		require(t, host.MarkSession(cancelled, target, "7/$1"), server)
 	})
 
 	// Native inspect_live (:767, :771-773).
