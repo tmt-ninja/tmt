@@ -3391,6 +3391,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
     Stop` rows and the two claude-channel `resumed channel` rows need.
+    Not yet ported, and the cause is not established (12-08, go-3's
+    correction of go-2's reading): Go already stores a launched Claude's
+    LOCATOR at SessionStart (`cli/hook_claude_usage.go`
+    `rememberClaudeStartupSource`), with no reading, and nothing for Codex.
+    The two rows also fail differently (Claude's counter never advances,
+    :421; Codex's bucket output stays 0, :534). The diagnostic pair
+    `TestLaunchedPromptSampleFactsMatchNative` runs the row's sequence on
+    both arms through the compiled fakes and logs what each arm has stored
+    after the SessionStart, after the prompt and after one sampler tick
+    (the `consumption_sources` row, the bucket totals, the listed resume
+    facts, the sampler's own tick lines). It pins native's last step to the
+    row's figure and each arm's callbacks to success; Go's stored facts are
+    logged, not pinned, until the port's head pins them.
+  - [ ] The woken-turn half of the same native condition is a second part,
+    after the first has landed: a prompt that starts a turn with a wake
+    pending takes a reading too (`woken_turn_start` :2839), and falls back
+    to the stored locator when the payload carries none (:2847-2859,
+    #6582). Go has neither.
 - [ ] `CLI-29` Open, no code (go-3 reading of integration run 47930377158,
   12-08): an independent Claude prompt can admit the session and then answer
   nothing, silently, in three shapes native does not have. Native admits and
