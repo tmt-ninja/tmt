@@ -4124,31 +4124,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
     (as Claude's `CollectStoredUsage`), passed as the stored collector at
     `cli/hook_codex_activity.go`, and the discovery by session.
-- [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
-  integration run 47930377158, corrected 12-08): an independent Claude
-  prompt can admit the session and then answer nothing, exit 0, empty
-  stderr, with the session already recorded. The first reading said native
-  has no such shape because it admits and observes in one writer. That was
-  wrong. Native adopts in a write of its own before the prompt's writer
-  (`provider_hook_command.rs` `adopt_initial_session` :287-355, called at
-  :2595; `commit_initial_session` :357), then checks the binding, the
-  remembered session and the live probe again (:2630-2646) and stops with
-  `run.stopped(Stop::NotCurrent)` and an empty observation (:2685-2686;
-  also :2607-2611 when the activity process is not the caller's).
-  `stopped` writes only into a launch's learning (:1586-1592), which an
-  independent caller has not, so native is silent there too. Go's three
-  returns are the same class: after `AdoptInitialSession`
-  (`admitIndependentHookKey`, `cli/hook_context.go`), the first read of
-  `commitManagedPrompt`, and `ObserveDigestPrompt` returning false.
-  What is left, and why it is open and not a label: Go re-reads the
-  snapshot from the store after the adoption, native goes on with the
-  snapshot it holds in memory, updated by hand (:351-353). So a writer
-  that changes the binding between the two steps stops Go at the re-read
-  and lets native reach its prompt writer; what that writer does on its
-  lost fence (`commit_main_event_turn_with` :2804-2960) was not read to
-  the end. No difference is known on any input a test can make without a
-  second writer; none of the three is known to have fired; the pair's
-  failure message tells them from a dropped extension line.
+- [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
+  independent prompt whose binding another writer changes between its
+  adoption and its observation (go-3, read to the end 12-08; no code, no
+  row: it needs a second writer inside one hook). Both arms adopt the
+  session in a write of its own and then check again; a prompt that is no
+  longer current answers nothing, exit 0, empty stderr, with the session
+  already recorded, on both arms (native `provider_hook_command.rs`
+  `adopt_initial_session` :287-355, called at :2595; the checks
+  :2630-2646; `run.stopped(Stop::NotCurrent)` :2685-2686 and :2607-2611,
+  which writes only into a launch's learning, :1586-1592. Go
+  `admitIndependentHookKey` (`cli/hook_context.go`), the first read of
+  `commitManagedPrompt`, `ObserveDigestPrompt` returning false). The
+  first reading of integration run 47930377158 said native has no such
+  shape; that was wrong. The one difference: after the adoption Go
+  re-reads the snapshot from the store and native goes on with the one
+  it holds, updated by hand (:351-353). A writer that changes the binding
+  in that gap stops Go at the re-read: silent, before the context is
+  rendered, so no extension callback runs. Native renders the context
+  (the callback runs), reaches its prompt writer, loses the fence there
+  (`commit_main_event_turn_with` :2936-2960: `commit_observation`
+  returns false, `return Err(())`), and the hook ends as a failed
+  callback: no context, the lifecycle diagnostic of a failed hook
+  (execute, :150-162). So in that race Go is quiet where native prints
+  its failure line and has run the extension. None of the three Go
+  returns is known to have fired; the pair's failure message tells them
+  from a dropped extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
