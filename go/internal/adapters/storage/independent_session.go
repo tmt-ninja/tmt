@@ -50,8 +50,9 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	selected := current.Selected
 	keepsProcess := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil &&
 		*state.Runtime == *next.Runtime && state.ProviderSessionID != nil
-	matchesOldKey := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
-		selected != nil && selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	matchesRememberedKey := keepsProcess && selected != nil &&
+		selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	matchesOldKey := matchesRememberedKey && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver
 	matchesOld := matchesOldKey && selected.Mode == event.Mode
 	// Shared attribution supplies the new Codex mode. Native keys the
 	// proposal on the thread and incarnation, independent of the saved mode.
@@ -84,8 +85,14 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		}
 	}
 
+	// Native remembers the same harness across a same-process Clear or Resume,
+	// even when a prior prompt admitted the old key without a preference.
+	runningCodexSwitch := matchesRememberedKey && selected.Mode == event.Mode && state.RuntimeState == "running" &&
+		event.Driver == core.DriverCodex && event.Mode == core.ResumeRuntimeEmbedded &&
+		(transition == core.LaunchTransitionCleared || transition == core.LaunchTransitionResumed)
 	var previous *core.ResumeDriverState
-	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession {
+	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession ||
+		runningCodexSwitch && readDriverState(selected.State) != nil {
 		previous = selected.State
 	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
 		matchesOld && state.RuntimeState == "unknown" && state.LastTransition != nil &&

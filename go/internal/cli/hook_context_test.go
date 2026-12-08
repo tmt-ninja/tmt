@@ -689,6 +689,10 @@ func TestIndependentCodexPromptContextMatchesNative(t *testing.T) {
 	checkIndependentContextPair(t, "codex", "")
 }
 
+func TestIndependentCodexRunningKeyTransitionsMatchNative(t *testing.T) {
+	checkIndependentContextPair(t, "codex", "running-key")
+}
+
 func TestDigestWakePromptExpandsVerifiedChecklistMatchesNative(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "digest-wake") })
@@ -921,7 +925,7 @@ IFS= read -r keep
 	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pid}"))
 	paneEnv := invoke.OverlayEnv(env, []string{"TMUX=" + server.Socket + "," + serverPID + ",0", "TMUX_PANE=" + pane.PaneID})
 	const session = "11111111-1111-4111-8111-111111111111"
-	send := func(index int, payload string) string {
+	sendResult := func(index int, payload string) (string, string) {
 		t.Helper()
 		stage := fmt.Sprintf("event-%d", index)
 		published := time.Now()
@@ -941,8 +945,13 @@ IFS= read -r keep
 		input, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
 		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
 			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
+		return out, stderr
+	}
+	send := func(index int, payload string) string {
+		t.Helper()
+		out, stderr := sendResult(index, payload)
 		if stderr != "" {
-			t.Fatalf("%s diagnostic = %q", stage, stderr)
+			t.Fatalf("event-%d diagnostic = %q", index, stderr)
 		}
 		return out
 	}
@@ -973,6 +982,115 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "running-key" {
+		const cleared = "22222222-2222-4222-8222-222222222222"
+		const resumed = "33333333-3333-4333-8333-333333333333"
+		const foreign = "44444444-4444-4444-8444-444444444444"
+		start := func(source, thread string) string {
+			return fmt.Sprintf(`{"hook_event_name":"SessionStart","source":%q,"session_id":%q}`, source, thread)
+		}
+		end := func(thread string) string {
+			return fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, thread)
+		}
+		normalizer := strings.NewReplacer(string(named.ID), "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
+		var outputs []string
+		contextLine := func(index int, payload string) {
+			t.Helper()
+			out := send(index, payload)
+			if !strings.Contains(out, string(named.ID)) {
+				t.Fatalf("event-%d did not render its stored identity: %q", index, out)
+			}
+			outputs = append(outputs, normalizer.Replace(out))
+		}
+		row := func() independentPromptRow {
+			return independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID)
+		}
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		check := func(want independentPromptRow, open int, refusal string) {
+			t.Helper()
+			if got := row(); got != want {
+				t.Fatalf("stored lifecycle = %+v, want %+v", got, want)
+			}
+			var model, reason string
+			var batches int
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(p.driver_state,'$.model'),''),
+				COALESCE(json_extract(b.runtime_start_refusal,'$.reason'),''),
+				(SELECT count(*) FROM capture_batches WHERE binding_id=b.id AND closed_ms IS NULL)
+				FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+				WHERE b.identity_id=?`, named.ID).Scan(&model, &reason, &batches); err != nil ||
+				model != "fixture-model" || reason != refusal || batches != open {
+				t.Fatalf("model=%q refusal=%q open=%d (%v), want fixture-model %q %d", model, reason, batches, err, refusal, open)
+			}
+		}
+		contextLine(2, `{"hook_event_name":"SessionStart","source":"startup","session_id":"11111111-1111-4111-8111-111111111111","model":"fixture-model"}`)
+		current := independentPromptRow{binding: baseline.binding, state: "running", transition: "started",
+			runtime: pid, start: row().start, observed: session, remembered: session, driver: "codex", mode: "embedded"}
+		if current.start == "" {
+			t.Fatal("running key has no process start")
+		}
+		event(3, session)
+		check(current, 1, "")
+
+		// A forged direct callback has the pane's locator but no provider
+		// process on that pane's ancestry.
+		forged, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: launcher, Env: paneEnv, Dir: world,
+			Args: []string{"__hook", "codex"}, Stdin: []byte(start("clear", cleared)),
+			Timeout: 5 * time.Second, MaxOut: 8192})
+		if err != nil || forged.ExitCode != 0 || strings.Contains(string(forged.Stdout), string(named.ID)) {
+			t.Fatalf("forged callback = %+v (%v)", forged, err)
+		}
+		check(current, 1, "")
+
+		// The real provider cannot move the observation to another pane by
+		// supplying that pane's locator. Both pane coordinates stay private.
+		otherPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sh", "-c", "IFS= read -r hold"))
+		if otherPane == "" || otherPane == pane.PaneID {
+			t.Fatalf("invalid foreign private pane: %q", otherPane)
+		}
+		publishFixtureFile(t, filepath.Join(world, "event-4.env"), []byte("TMUX_PANE="+otherPane))
+		if out, stderr := sendResult(4, start("clear", cleared)); strings.Contains(out, string(named.ID)) || strings.Contains(stderr, "\nexit:") {
+			t.Fatalf("moved callback stdout=%q stderr=%q", out, stderr)
+		}
+		check(current, 1, "")
+		if marker := strings.TrimSpace(server.Run("display-message", "-p", "-t", otherPane, "#{"+tmux.AgentOption+"}")); marker != "" {
+			t.Fatalf("moved callback marked the other pane: %q", marker)
+		}
+
+		contextLine(5, start("clear", cleared))
+		current.observed, current.remembered, current.transition = cleared, cleared, "cleared"
+		check(current, 0, "")
+		event(6, cleared)
+		check(current, 1, "")
+
+		contextLine(7, start("resume", resumed))
+		current.observed, current.remembered, current.transition = resumed, resumed, "resumed"
+		check(current, 0, "")
+		event(8, resumed)
+		check(current, 1, "")
+
+		contextLine(9, start("fork", resumed))
+		current.transition = "forked"
+		check(current, 1, "")
+		wantWarning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+		if out, stderr := sendResult(10, start("fork", foreign)); out != "" || stderr != wantWarning {
+			t.Fatalf("different-thread Fork stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
+		}
+		check(current, 1, "admission_refused")
+		if out, stderr := sendResult(11, end(cleared)); out != "" || stderr != wantWarning {
+			t.Fatalf("old-thread End stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
+		}
+		check(current, 1, "admission_refused")
+		if out := send(12, end(resumed)); out != "" {
+			t.Fatalf("successor End returned context: %q", out)
+		}
+		current.state, current.transition = "unknown", "ended"
+		check(current, 0, "admission_refused")
+		return strings.Join(outputs, "\n")
 	}
 	if stopMode == "compact-turnover" {
 		const successor = "22222222-2222-4222-8222-222222222222"
