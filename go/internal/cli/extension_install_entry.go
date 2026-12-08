@@ -252,7 +252,8 @@ func newExtensionSkillPublication(available []string) *extensionSkillPublication
 }
 
 // refreshExtensionSkills is native skills.rs settle_skills after an upgrade:
-// the activated release's skills are settled against the discovered root
+// the activated release's skills are read first (refreshSkillsInOrder), then
+// settled against the discovered root
 // (settle_publication :166, ConfigPaths::discover), so the default root's
 // managed move happens, or is refused, before the owners are read or
 // written; a refusal is the publication's warning, not the upgrade's failure.
