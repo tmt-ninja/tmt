@@ -195,7 +195,7 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 		}
 		return struct {
 			boundIdentityDocument
-			AgentName map[string]string    `json:"agentName,omitempty"`
+			AgentName *agentNameDocument   `json:"agentName,omitempty"`
 			Warnings  []any                `json:"warnings,omitempty"`
 			Session   bindingCallerSession `json:"session"`
 		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, warnings, completion.document()}
@@ -254,10 +254,10 @@ func builtInNameDocument(entry bindingEntry) func(bindCompletion) any {
 		}
 		return struct {
 			boundIdentityDocument
-			AgentName map[string]string    `json:"agentName"`
+			AgentName *agentNameDocument   `json:"agentName"`
 			Session   bindingCallerSession `json:"session"`
 			Warnings  []any                `json:"warnings,omitempty"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), map[string]string{"status": "not_linked"},
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), agentNameMember("not_linked", "", ""),
 			completion.document(), warnings}
 	}
 }
@@ -1372,7 +1372,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled
 				PreviousName core.Name           `json:"previousName"`
 				Identity     identityDocument    `json:"identity"`
 				Pane         *refresh            `json:"pane"`
-				AgentName    map[string]string   `json:"agentName,omitempty"`
+				AgentName    *agentNameDocument  `json:"agentName,omitempty"`
 				Warnings     []map[string]string `json:"warnings,omitempty"`
 			}{changed, entry.identity.Name, identityJSON(renamed), pane, names.agentName, names.warnings},
 				render: func(w io.Writer) error {

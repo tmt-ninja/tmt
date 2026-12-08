@@ -891,7 +891,7 @@ func (r bindingListReport) withDetected(observed output.Report, inv invocation) 
 	rows := make([]discoveryRow, 0, len(scan.Candidates))
 	for _, row := range scan.Candidates {
 		_, bound := r.bound[row.location]
-		driver, _ := row.Runtime["driver"].(*string)
+		driver := row.Runtime.Driver
 		if !bound && row.Identity == nil && (row.Display.AgentName != nil || driver != nil && nativeRunProvider(*driver)) {
 			rows = append(rows, row)
 		}

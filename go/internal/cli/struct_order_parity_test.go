@@ -152,3 +152,61 @@ func TestListRowCarriesThePaneAgentNameAsNative(t *testing.T) {
 		t.Fatalf("ls row without an agent name = %s (%v)", bare, err)
 	}
 }
+
+// Native agent_name_json (binding_command/presentation.rs :923-942) writes
+// the agentName member as status, name, message. A Go map is written with
+// its keys sorted: name before status, message first.
+func TestAgentNameMemberKeepsNativeOrder(t *testing.T) {
+	for want, member := range map[string]any{
+		`{"status":"set","name":"Fresh"}`:                       agentNameMember("set", "Fresh", ""),
+		`{"status":"not_linked"}`:                               agentNameMember("not_linked", "", ""),
+		`{"status":"refused","name":"Fresh","message":"taken"}`: agentNameMember("refused", "Fresh", "taken"),
+	} {
+		if body, err := json.Marshal(member); err != nil || string(body) != want {
+			t.Errorf("agentName = %s (%v), want %s", body, err, want)
+		}
+	}
+}
+
+// Native discovery_command.rs row_document :32 writes a row's nested
+// objects in its literal's order: server pid, start, identity; runtime
+// driver, state, reason, recordedState; identity id, name, binding. Go
+// built them as maps, which are written with sorted keys.
+func TestDiscoveryRowNestedMembersKeepNativeOrder(t *testing.T) {
+	row := classifyDiscovery(discoveryCandidate{
+		row: discoveryRow{Host: "tmux", Pane: "%1", Display: discoveryDisplay{Command: "claude"}},
+		fence: discoveryFence{server: core.ServerEvidence{Socket: "/s", ID: "srv"},
+			serverProcess: core.ProcessIncarnation{PID: 1, StartIdentity: "a"},
+			process:       core.ProcessIncarnation{PID: 2, StartIdentity: "b"}},
+	}, nil)
+	body, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"server":{"pid":1,"start":"a","identity":"srv"}`,
+		`"native":{"pid":2,"start":"b"}`,
+		`"runtime":{"driver":"claude","state":"unknown","reason":"executable_hint_is_advisory","recordedState":null}`,
+		`"identity":null`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("discovery row = %s\nwant it to hold %s", body, want)
+		}
+	}
+	owner, err := json.Marshal(discoveryOwnerDocument("i", "n", "b"))
+	if err != nil || string(owner) != `{"id":"i","name":"n","binding":"b"}` {
+		t.Errorf("identity = %s (%v)", owner, err)
+	}
+}
+
+// Native workspace_restore_command.rs :572-582 writes the tmux restore
+// document's literal (through failures and revival) and then assigns
+// report, so report is the last member. Go wrote it before sessions.
+func TestWorkspaceRestoreReportPathIsTheLastMember(t *testing.T) {
+	path := "/private/report"
+	body, err := json.Marshal(workspaceRestoreReport{Version: 1, Status: "completed", Report: &path})
+	if err != nil || !strings.HasSuffix(string(body), `"failures":null,"report":"/private/report"}`) ||
+		!strings.Contains(string(body), `"status":"completed","sessions":`) {
+		t.Fatalf("restore report = %s (%v)", body, err)
+	}
+}

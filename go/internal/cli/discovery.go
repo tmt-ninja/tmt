@@ -42,7 +42,7 @@ type discoveryRow struct {
 	Pane      string           `json:"pane"`
 	Target    *string          `json:"target"`
 	Native    any              `json:"native"`
-	Runtime   map[string]any   `json:"runtime"`
+	Runtime   discoveryRuntime `json:"runtime"`
 	Identity  any              `json:"identity"`
 	State     string           `json:"state"`
 	Reason    *string          `json:"reason"`
@@ -50,6 +50,32 @@ type discoveryRow struct {
 	Display   discoveryDisplay `json:"display"`
 	Adoptable bool             `json:"adoptable"`
 	Expect    *string          `json:"expect"`
+}
+
+// The nested objects of a row in native row_document's literal order
+// (discovery_command.rs :32).
+type discoveryRuntime struct {
+	Driver        *string `json:"driver"`
+	State         string  `json:"state"`
+	Reason        string  `json:"reason"`
+	RecordedState any     `json:"recordedState"`
+}
+
+type discoveryServerDocument struct {
+	PID      any `json:"pid"`
+	Start    any `json:"start"`
+	Identity any `json:"identity"`
+}
+
+type discoveryProcessDocument struct {
+	PID   any `json:"pid"`
+	Start any `json:"start"`
+}
+
+type discoveryIdentityDocument struct {
+	ID      any `json:"id"`
+	Name    any `json:"name"`
+	Binding any `json:"binding"`
 }
 
 type discoveryDisplay struct {
@@ -357,15 +383,15 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 	row, fence := candidate.row, candidate.fence
 	row.location = discoveryLocation{row.Host, fence.server.Socket, row.Pane}
 	row.State = "unknown"
-	row.Runtime = map[string]any{"driver": nil, "state": "unknown", "reason": "executable_hint_is_advisory", "recordedState": nil}
+	row.Runtime = discoveryRuntime{State: "unknown", Reason: "executable_hint_is_advisory"}
 	fenced := fence.serverProcess.StartIdentity != "" && fence.process.StartIdentity != ""
 	driver := discoveryDriver(row.Display.Command)
 	if fenced {
 		row.Socket = &fence.server.Socket
-		row.Server = map[string]any{"pid": fence.serverProcess.PID, "start": fence.serverProcess.StartIdentity,
-			"identity": discoveryOptional(fence.server.ID)}
-		row.Native = map[string]any{"pid": fence.process.PID, "start": fence.process.StartIdentity}
-		row.Runtime["driver"] = discoveryOptional(driver)
+		row.Server = discoveryServerDocument{fence.serverProcess.PID, fence.serverProcess.StartIdentity,
+			discoveryOptional(fence.server.ID)}
+		row.Native = discoveryProcessDocument{fence.process.PID, fence.process.StartIdentity}
+		row.Runtime.Driver = discoveryOptional(driver)
 	}
 	switch {
 	case len(owners) > 1:
@@ -378,8 +404,8 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 		state, _ := core.EvaluateBinding(owner.Identity, &owner.Binding, probe)
 		if state == core.BindingActive {
 			row.State = "known"
-			row.Identity = map[string]any{"id": owner.Identity.ID, "name": owner.Identity.Name, "binding": owner.Binding.ID}
-			row.Runtime["recordedState"] = owner.Binding.Session.RuntimeState
+			row.Identity = discoveryOwnerDocument(owner.Identity.ID, owner.Identity.Name, owner.Binding.ID)
+			row.Runtime.RecordedState = owner.Binding.Session.RuntimeState
 		} else {
 			row.State, row.Reason = "stale", discoveryOptional("stored_binding_stale")
 		}
@@ -390,6 +416,11 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 		row.Adoptable, row.Expect = true, discoveryOptional(discoveryDigest(fence, row.Pane, driver))
 	}
 	return row
+}
+
+// discoveryOwnerDocument is a known row's identity member.
+func discoveryOwnerDocument(id, name, binding any) any {
+	return discoveryIdentityDocument{id, name, binding}
 }
 
 func discoveryOptional(value string) *string {

@@ -95,8 +95,9 @@ type workspaceRestoreReport struct {
 	Digest     string  `json:"digest"`
 	LayoutOnly bool    `json:"layoutOnly"`
 	Status     string  `json:"status"`
-	Report     *string `json:"report"`
 	workspace.LayoutRestoreResult
+	// Native assigns report after its literal: the last member.
+	Report *string `json:"report"`
 }
 
 func (r workspaceRestoreReport) JSON() any                  { return r }

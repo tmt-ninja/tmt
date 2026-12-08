@@ -7460,10 +7460,43 @@ both runtimes after receiving sync was added.
   skills report, guided setup's agentErrors and error, uninstall, the
   complete extension plan and both results, the hook launch wire and
   hook output, the schema export record. Three members native writes and
-  Go does not are the next item (store-backed). Not read: nested order
-  below the top level of the 94 script-matched structs, the upgrade
-  report, the workspace restore reports, the discovery display, the
-  guarded add document, the native handoff result.
+  Go does not are the next item (store-backed).
+  Second pass, the script's false matches read by hand: three more
+  differences, fixed. A Go map is written with sorted keys, so (1) the
+  `agentName` member of a bind's document was name, status (message
+  first when refused) where native `agent_name_json`
+  (`binding_command/presentation.rs` :923-942) writes status, name,
+  message: now `agentNameDocument`, unit
+  `TestAgentNameMemberKeepsNativeOrder`;
+  `TestAddExternalHostTargetMatchesNative` accepted either order and now
+  expects native's. (2) A `discover` / `ls --detected` row's nested
+  objects (`discovery_command.rs` row_document :32): server pid, start,
+  identity; runtime driver, state, reason, recordedState; identity id,
+  name, binding; Go wrote identity first in server, state last in
+  runtime, binding first in identity: ordered structs, unit
+  `TestDiscoveryRowNestedMembersKeepNativeOrder`. (3) The tmux `workspace
+  restore` document: native assigns `report` after its literal
+  (`workspace_restore_command.rs` :572-582), the last member; Go wrote it
+  before `sessions`: unit `TestWorkspaceRestoreReportPathIsTheLastMember`.
+  Equal by lines: the upgrade report's top level, its CLI product row,
+  integration rows and warning, failure with suggestion and cause
+  (`native_upgrade_command.rs` :561-611, :694-704, :739-744); the native
+  handoff result (`handoff.rs` Response :245-249, `InstallReport`
+  `mod.rs` :128-133); the guarded add document's top level
+  (`binding_command.rs` :1151); the discovery row's top level and
+  display; the built-in restore report and its member rows
+  (`workspace_restore_command/builtin.rs` :441-456).
+  Seen in the workspace adapter, not ported (go-3's package), both
+  sides' lines: native's tmux restore document always carries `revival`
+  unless `--layout-only` and it is empty (:583-585), Go's
+  `LayoutRestoreResult.Revival` is `omitempty` (`adapters/workspace/
+  restore.go` :27), so a full restore that revives nothing has no
+  `revival` in Go and `[]` in native; and the report FILE is written
+  before `report` is assigned on native (:580-582), so the file has no
+  `report` member, where Go marshals the struct with `"report":null`.
+  Not read: nested order below the top level of the 94 script-matched
+  structs (their Go maps first: every map-typed member is written
+  sorted).
 - [ ] Three `--json` members native writes and Go does not, store-backed
   (go-1; found by go-4's member-order audit, both sides' lines):
   (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
