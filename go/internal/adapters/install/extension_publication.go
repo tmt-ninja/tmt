@@ -747,7 +747,11 @@ func createNativePrefixAncestors(path string) error {
 	if err := createNativePrefixAncestors(parent); err != nil {
 		return err
 	}
-	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+	// An ancestor of the prefix is not TMT's own: native makes a missing one
+	// with fs::create_dir_all, the process default mode (publication.rs
+	// :491-506). 0755 less the umask is that under the usual umask; the
+	// prefix itself and what is inside it are made 0700 by their own callers.
+	if err := os.Mkdir(path, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	directory, err := os.Open(parent)

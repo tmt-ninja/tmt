@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
@@ -49,13 +51,13 @@ func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
 			name, want = "no consent", "driver:claude model:model-a usage:none"
 		}
 		t.Run(name, func(t *testing.T) {
-			facts := launchedClaudeUsage(t, ctx, launcher, flavor.EnvHome, bin, claudeFake, line+"\n", consented)
+			facts := launchedClaudeUsage(t, ctx, launcher, flavor.EnvHome, bin, claudeFake, line+"\n", consented, nil)
 			t.Logf("Go %s: %s", name, facts)
 			if facts != want {
 				t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
 			}
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				nativeFacts := launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, line+"\n", consented)
+				nativeFacts := launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, line+"\n", consented, nil)
 				t.Logf("native %s: %s", name, nativeFacts)
 				if nativeFacts != want || nativeFacts != facts {
 					t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
@@ -63,12 +65,118 @@ func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
 			}
 		})
 	}
+	// Native keeps the one-hour part of a model's cache writes
+	// (ModelUsage.cache_write_1h_tokens, runtime/consumption/attribution.rs
+	// :8-63; read from cache_creation.ephemeral_1h_input_tokens,
+	// consumption.rs:428-435). The fixture's record has 569 cache writes,
+	// all for one hour. A first turn end takes the baseline of a transcript
+	// without it; the record is then appended and a second turn ends, so the
+	// second reading attributes it. Each arm's stored rows are logged and
+	// must be the same bytes: the model row in the source's latest reading
+	// and in the bucket (named, with cacheWrite1hTokens) and the compact row
+	// of the driver state (six members). First run declared.
+	t.Run("one-hour cache writes", func(t *testing.T) {
+		if !strings.Contains(line, `"ephemeral_1h_input_tokens": 569`) || !strings.Contains(line, `"cache_creation_input_tokens": 569`) {
+			t.Fatalf("the fixture's first record no longer has 569 one-hour cache writes: %s", line)
+		}
+		stored := launchedOneHour{record: line + "\n"}
+		launchedClaudeUsage(t, ctx, launcher, flavor.EnvHome, bin, claudeFake, "", true, &stored)
+		t.Logf("Go stored rows: %s", stored.rows)
+		for _, member := range []string{`"cacheWriteTokens":569,"cacheWrite1hTokens":569`, `,569,569]`} {
+			if !strings.Contains(stored.rows, member) {
+				t.Errorf("Go stored rows hold no %s:\n%s", member, stored.rows)
+			}
+		}
+		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+			nativeStored := launchedOneHour{record: line + "\n"}
+			launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, "", true, &nativeStored)
+			t.Logf("native stored rows: %s", nativeStored.rows)
+			if nativeStored.rows != stored.rows {
+				t.Errorf("stored model rows differ\nnative: %s\n    Go: %s", nativeStored.rows, stored.rows)
+			}
+		}
+	})
+}
+
+// launchedOneHour asks launchedClaudeUsage for a second turn: record is
+// appended to the transcript after the first turn end, and rows receives the
+// arm's stored model rows after the second.
+type launchedOneHour struct{ record, rows string }
+
+// launchedModelRows reads Worker's stored model rows, read-only: the latest
+// reading's deltaByModel, each bucket's byModel and the driver state's
+// compact deltaByModel. Both arms keep them in the same tables.
+func launchedModelRows(t *testing.T, ctx context.Context, root home.Root) (rows string, attributed bool) {
+	t.Helper()
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(root.Database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	member := func(document sql.NullString, path ...string) string {
+		var value any
+		if !document.Valid || json.Unmarshal([]byte(document.String), &value) != nil {
+			return "none"
+		}
+		for _, key := range path {
+			object, _ := value.(map[string]any)
+			value = object[key]
+		}
+		if value == nil {
+			return "none"
+		}
+		// The member's own bytes, as stored.
+		var raw map[string]json.RawMessage
+		current := json.RawMessage(document.String)
+		for _, key := range path {
+			if json.Unmarshal(current, &raw) != nil {
+				return "none"
+			}
+			current = raw[key]
+		}
+		return string(current)
+	}
+	var latest, state sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT s.latest, p.driver_state FROM identities i
+LEFT JOIN consumption_sources s ON s.identity_id = i.id
+LEFT JOIN identity_session_preferences p ON p.identity_id = i.id WHERE i.name = 'Worker'`).Scan(&latest, &state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buckets []string
+	details, err := db.QueryContext(ctx, `SELECT b.details FROM consumption_buckets b JOIN identities i ON i.id = b.identity_id
+WHERE i.name = 'Worker' ORDER BY b.from_ms`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer details.Close()
+	for details.Next() {
+		var document sql.NullString
+		if err := details.Scan(&document); err != nil {
+			t.Fatal(err)
+		}
+		if row := member(document, "byModel"); row != "none" {
+			buckets = append(buckets, row)
+		}
+	}
+	if err := details.Err(); err != nil {
+		t.Fatal(err)
+	}
+	reading := member(latest, "consumption", "deltaByModel")
+	if !latest.Valid {
+		reading = "unsampled"
+	}
+	rows = fmt.Sprintf("latest=%s buckets=%s state=%s", reading, strings.Join(buckets, "|"),
+		member(state, "consumption", "value", "deltaByModel"))
+	return rows, reading != "unsampled" && reading != "none" && reading != "[]"
 }
 
 // launchedClaudeUsage runs one arm: 'run --save Worker claude' in a private
 // tmux pane, the fake's startup and prompt, a Stop with the transcript path,
 // then the listed resume facts of Worker.
-func launchedClaudeUsage(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, record string, consented bool) string {
+func launchedClaudeUsage(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, record string, consented bool,
+	second *launchedOneHour,
+) string {
 	t.Helper()
 	// The shared fake's own session.
 	const session = "55555555-5555-4555-8555-555555555555"
@@ -100,6 +208,17 @@ func launchedClaudeUsage(t *testing.T, ctx context.Context, executable, rootKey,
 	}
 	if err := os.WriteFile(filepath.Join(claudeDir, "stop.json"), stop, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if second != nil {
+		prompt, err := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "private prompt"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string][]byte{"prompt2.json": prompt, "stop2.json": stop} {
+			if err := os.WriteFile(filepath.Join(claudeDir, name), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
@@ -205,6 +324,48 @@ IFS= read -r keep
 			t.Fatal(ctx.Err())
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+	if second != nil {
+		// The first turn end has taken its baseline once a reading is
+		// stored. Then the record arrives and a second turn ends.
+		within := func(what string, ready func() bool) {
+			t.Helper()
+			for limit := time.Now().Add(10 * time.Second); !ready(); {
+				if time.Now().After(limit) {
+					rows, _ := launchedModelRows(t, ctx, root)
+					t.Fatalf("%s: %s within 10 s; stored rows: %s", filepath.Base(executable), what, rows)
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		}
+		within("no first reading", func() bool {
+			rows, _ := launchedModelRows(t, ctx, root)
+			return !strings.HasPrefix(rows, "latest=unsampled")
+		})
+		file, err := os.OpenFile(source, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.WriteString(second.record)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		send("payload prompt2")
+		poll("claude second prompt", exists(filepath.Join(claudeDir, "prompt2")))
+		send("payload stop2")
+		poll("claude second Stop", exists(filepath.Join(claudeDir, "stop2")))
+		within("the appended record was not attributed", func() bool {
+			_, attributed := launchedModelRows(t, ctx, root)
+			return attributed
+		})
+		second.rows, _ = launchedModelRows(t, ctx, root)
 	}
 	send("exit")
 	poll("claude run exit", exists(marks+".run"))

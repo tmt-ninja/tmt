@@ -286,7 +286,7 @@ func ProbeExternalBindingForRebind(ctx context.Context, root home.Root, runner p
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
-	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, true, nil)
+	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, refuseUnsampled, nil)
 }
 
 // ClearExternalBinding retires only the recorded marker via the host CAS.
@@ -315,7 +315,7 @@ func externalBindingDriver(ctx context.Context, root home.Root, runner ports.Pro
 }
 
 func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string) (core.EndpointProbe, error) {
-	return d.observeScopedPanes(ctx, server, panes, cwd, false, nil)
+	return d.observeScopedPanes(ctx, server, panes, cwd, dropUnsampled, nil)
 }
 
 // ProbeExternalServer is native ExternalDriver::probe
@@ -325,6 +325,33 @@ func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server c
 // driver cannot give is Unknown, and otherwise the scoped snapshot is Live,
 // with each observed pane's display row.
 func ProbeExternalServer(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, panes []string,
+) (core.EndpointProbe, []ExternalPane, error) {
+	return probeExternalServer(ctx, root, runner, server, panes, dropUnsampled)
+}
+
+// ProbeExternalRecipient is the same probe of one bound pane for a reader
+// that decides on its absence (talk's status): a pane the driver returned
+// stays in the answer when its process start could not be sampled, as in
+// native, so it is never taken for a pane that is gone.
+func ProbeExternalRecipient(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) (core.EndpointProbe, error) {
+	probe, _, err := probeExternalServer(ctx, root, runner, binding.Server, []string{binding.PaneID}, keepUnsampled)
+	return probe, err
+}
+
+// SnapshotExternalBinding is native ExternalDriver::snapshot
+// (host/external/session.rs :589-605) of one bound pane for a reader that
+// reconciles what it sees: ProbeExternalBinding, with a returned pane kept
+// when its process start could not be sampled.
+func SnapshotExternalBinding(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) (core.EndpointProbe, error) {
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	return driver.observeScopedPanes(ctx, binding.Server, []string{binding.PaneID}, nil, keepUnsampled, nil)
+}
+
+func probeExternalServer(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, panes []string,
+	unsampled unsampledPane,
 ) (core.EndpointProbe, []ExternalPane, error) {
 	unknown := core.EndpointProbe{}
 	if !validFocusServer(server) {
@@ -348,7 +375,7 @@ func ProbeExternalServer(ctx context.Context, root home.Root, runner ports.Proce
 		return unknown, nil, nil
 	}
 	var rows []ExternalPane
-	probe, err := driver.observeScopedPanes(ctx, server, panes, nil, false, func(pane driverprotocol.Pane) {
+	probe, err := driver.observeScopedPanes(ctx, server, panes, nil, unsampled, func(pane driverprotocol.Pane) {
 		row := ExternalPane{ID: pane.ID, PID: pane.PanePID, Target: pane.Target, Command: pane.Command, AgentName: pane.AgentName}
 		if pane.Cwd != nil {
 			row.CWD = *pane.Cwd
@@ -364,7 +391,24 @@ func ProbeExternalServer(ctx context.Context, root home.Root, runner ports.Proce
 	return probe, rows, nil
 }
 
-func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string, requireStarts bool,
+// unsampledPane says what a scoped observation does with a pane the driver
+// returned whose process start this machine could not sample.
+type unsampledPane int
+
+const (
+	// dropUnsampled leaves the pane out: every pane in the result has a
+	// start, which callers that fence on it read without a check.
+	dropUnsampled unsampledPane = iota
+	// refuseUnsampled fails the observation.
+	refuseUnsampled
+	// keepUnsampled returns the pane with no start, native's own shape
+	// (host/external/session.rs observe :524-534, observation :559-566):
+	// its PID and marker still decide (core.EvaluateBinding). For a reader
+	// that reconciles, where a dropped pane would read as a lost one.
+	keepUnsampled
+)
+
+func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string, unsampled unsampledPane,
 	display func(driverprotocol.Pane),
 ) (core.EndpointProbe, error) {
 	// Native external/session.rs::observe uses a scoped snapshot and local
@@ -396,8 +440,11 @@ func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.Ser
 		start := starts[int(pane.PanePID)]
 		delete(starts, int(pane.PanePID))
 		if !start.Valid() {
-			if requireStarts {
+			switch unsampled {
+			case refuseUnsampled:
 				return core.EndpointProbe{}, ErrExternalFocusChanged
+			case keepUnsampled:
+				result.Panes = append(result.Panes, core.PaneObservation{ID: pane.ID, PID: pane.PanePID, Marker: externalMarker(pane.Marker)})
 			}
 			continue
 		}
