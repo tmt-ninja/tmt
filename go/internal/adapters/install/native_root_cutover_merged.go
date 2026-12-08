@@ -14,16 +14,18 @@ import (
 )
 
 // PrepareManagedNativeRootCutover moves an admitted former default root as a
-// single directory. Only this invocation's successful rename returns moved.
-func PrepareManagedNativeRootCutover(env home.Env, cwd, userHome, executable string) (moved bool, err error) {
+// single directory. Only this invocation's successful rename returns moved,
+// with the two directories for the caller's report.
+func PrepareManagedNativeRootCutover(env home.Env, cwd, userHome, executable string) (former, current string, moved bool, err error) {
 	former, current, source, err := home.PlanNativeRootCutover(env, cwd, userHome)
 	if err != nil || former == "" {
-		return false, err
+		return "", "", false, err
 	}
-	return moveNativeRoot(former, current, source, func() error {
+	moved, err = moveNativeRoot(former, current, source, func() error {
 		_, err := InspectNativeInstallation(executable)
 		return err
 	}, sys.RenameNoReplace)
+	return former, current, moved, err
 }
 
 func moveNativeRoot(former, current string, source fs.FileInfo, admit func() error, rename func(string, string) error) (bool, error) {

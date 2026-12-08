@@ -7885,6 +7885,23 @@ paired row or a port closes it.
   is error, status, identities, detected in native
   (`binding_command/presentation.rs` :150-164) and identities, detected,
   status, error in Go (`binding_list.go` :944).
+- [ ] The default-root move's notice and the owner skill directory's mode
+  (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
+  in run 47970902515. (1) Native tells the user on stderr when a command
+  moved the former default data directory: `tmt: moved Core data directory
+  "<former>" to "<current>"` (`config/paths.rs` :119-123, paths in Rust's
+  Debug); Go printed nothing in any command. Ported in
+  `activatedWorkerRoot` through `writeRootMoveNotice`; silent for the four
+  commands whose native side passes an empty report
+  (`discover_with_move_report(|_, _| {})`: database rename, database
+  compaction, the skill refresh, the setup refresh), which use
+  `quietCutover`. (2) Native creates an owner's skill directory with the
+  process default mode (`skill_installation/assets.rs` :244-249); Go's
+  stage was 0700 and became the skill's directory. Now 0755. Units
+  `TestRootMoveNoticeIsNativeSentence`,
+  `TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative`. The TypeScript
+  case that reads the notice (`native-installation.test.ts` :158) is not
+  checked against the Go arm here. Open until the pair is green.
 - [ ] JSON written with `json.Marshal` (go-4): `encoding/json` escapes the
   angle brackets, the ampersand, U+2028 and U+2029, six bytes for one;
   serde_json writes them raw. 75 non-test calls used it (123 more are
