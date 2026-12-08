@@ -386,8 +386,20 @@ func TestDirectCheckLookupErrorsMatchNativeFailure(t *testing.T) {
 		{name: "scoped snapshot output limit", failAt: "list-panes", err: process.ErrOutputLimit, status: 1,
 			json:  `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ENOBUFS)."}}` + "\n",
 			human: "error: Could not execute tmux operation (ENOBUFS)\n"},
+		// Native pane_presence takes current_snapshot's error to
+		// binding_failure (target.rs :112, binding_error.rs :42-68): the
+		// TmuxError's Display, which says a failed cleanup after its cause
+		// (tmux/mod.rs :261-263).
 		{name: "scoped snapshot cleanup not confirmed", failAt: "list-panes",
-			err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed), status: 1, json: generic, human: genericHuman},
+			err:    errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed),
+			status: 1,
+			json:   `{"error":{"code":"RECONCILIATION_FAILED","message":"Could not execute tmux operation (ETIMEDOUT) (cleanup failed)."}}` + "\n",
+			human:  "error: Could not execute tmux operation (ETIMEDOUT) (cleanup failed)\n"},
+		// GO ONLY, not native's failure: native's snapshot of a pane target
+		// reads no process (its session has no discovery fence,
+		// tmux/binding.rs :279-299; host.rs for_target :646-659), so it has
+		// no such refusal and no sentence for it. Go proves the pane's
+		// process and says so in its own words.
 		{name: "pane process proof timed out", failAt: "ps", err: context.DeadlineExceeded, status: 1, json: generic, human: genericHuman},
 		{name: "resolved pane", reply: ports.Bounded{Stdout: []byte(socket + "\t" + target + "\n")},
 			json:  `{"target":"%4","pane":"%4","lines":2,"output":"private capture"}` + "\n",

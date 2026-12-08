@@ -3012,15 +3012,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     on. Go's two callers read the snapshot form and turn its error into
     unknown: the API remove refuses with AGENT_RUNNING (the host could
     not be observed) and guarded add is unverified.
-  - [ ] An installed external driver whose capabilities declare no
-    capture op: Go's check never starts the driver and answers "Failed
-    to capture pane fixture_1 on host fixture: Host driver fixture is not
-    installed.", a wrong sentence; native starts it and reports the
-    driver's own failure, "Failed to capture pane fixture_1 on host
-    fixture: Driver fixture: External command failed: Exit { code:
-    Some(93), signal: None }" (run 47989332150, both arms). To port
-    with a both-arm row on a fixture without the op, after native's
-    capture path and `captureExternalCheck` are read.
+  - [x] An installed external driver whose capabilities declare no
+    capture op is called for a capture, as native calls it
+    (host/external/session.rs capture :923-945 asks nothing of the
+    capabilities; only a host with no approved driver is "not
+    installed"). Go refused before starting the driver and said "Host
+    driver fixture is not installed."; it now reports the driver's own
+    failure, "Driver fixture: External command failed: Exit { code:
+    Some(93), signal: None }" (`host.CaptureExternalPane`;
+    `TestCheckOfADriverWithoutACaptureOpMatchesNative`, check by name
+    and by target on both arms). Go only: a pane ID outside the
+    driver's declared syntax is still refused before the call.
   - [ ] Go stops one step earlier than native could: an external check
     of an Active pane with no sampled start reaches the idle flush as
     in native (check_command.rs :53-66), but Go's flush proves idleness
@@ -3030,10 +3032,44 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
     first (`talkRecipientObservation`).
-  - [ ] "Could not verify the recipient's tmux endpoint." is in no
-    native source. It remains at about twenty other sites (check's direct and
-    listing paths, channel, the external target, add): each needs its
-    native sentence read (label for the gap review).
+  - [ ] "Could not verify the recipient's tmux endpoint." and its
+    sibling "…built-in terminal endpoint." are in no native source.
+    38 return sites printed one of them; 35 still do. Ported, each
+    with a failing row first: channel by name on tmux
+    (`TestChannelByNameReportsATmuxErrorAsNative`; it also read a
+    failed listing as a lost pane), a pane target's lookup in channel
+    and the pane snapshot's command and evidence errors in check
+    (`paneLookupFailure`, `paneSnapshotFailure`), a failed process
+    read after an external driver's snapshot
+    (`TestExternalObservationProcessReadFailureIsTheDriversAsNative`),
+    and a built-in pane target whose socket cannot be looked at
+    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). The 35:
+    - 11: talk_direct.go's tmux resolution (10) and talk_live.go at
+      send time (1). They wait for native's resolve_target, discovery
+      and send-now to be read per condition; the unbound marked pane
+      among them is core-codex's.
+    - 4 built-in sites that hold no cause (check by name, channel by
+      name, two in talk_direct.go): `adapters/pty` answers every failed
+      inspection with one `ErrTerminalUnverified`, where native says
+      "Built-in host: <io error>" or "Host driver pty: <reason>." with
+      a reason per condition (host/pty.rs :81-640). To port, the
+      adapter has to carry the cause.
+    - 1 with a native sentence not yet ported: the built-in server
+      that cannot be recorded (talk_direct.go; native HostError
+      ::ServerIds, "Could not record the host server: <error>").
+    - 6 where no error is in hand and native has no such outcome (a
+      probe that is not Live, or a pane not active, with no error:
+      native's snapshot is Ok or Err). Three of them, after an external
+      probe, cannot be reached as far as the code reads.
+    - 9 Go-only guards: missing wiring (a nil client factory, no
+      capture, a store that cannot record a server), a duplicate
+      built-in row, a pane or a scan other than the one resolved.
+    - 4 Go-only refusals that keep the sentence on purpose: the process
+      proof of a pane target, which native's snapshot does not make
+      (tmux/binding.rs :279-299); an external error that is not a
+      driver's (a pane outside the requested scope); a tmux client
+      that cannot be built for a reason with no errno, in check and in
+      channel.
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its
