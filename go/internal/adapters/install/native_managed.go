@@ -196,7 +196,10 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 		// Native verifies the former payload before using it as a fallback
 		// from an intact but unactivated replacement layout.
 		verifyPayload = verifyPayload || fallback
-	} else if readMode == nativeActiveInstallation && flavor.NativeCompatible {
+	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible {
+		// Native has one inspection of a current layout (managed.rs
+		// inspect_layout :112-119): both command links, each absent, the
+		// managed target or the former installation's.
 		if err := checkNativeInspectionLinks(prefix, true); err != nil {
 			return NativeInstallation{}, err
 		}

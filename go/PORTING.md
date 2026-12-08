@@ -9122,15 +9122,34 @@ both runtimes after receiving sync was added.
   build; the trial build never publishes and the isolated flavor owns one
   link. Unit `TestOrdinaryPublishRepairsCommandLinksAsNative` (seven
   shapes on a private prefix).
-  Open, its own line: a `tmt` link that names the former installation
-  while `lib/tmt` is current. Native's `check_links` allows the former
-  target and `ensure_links` retargets it. Go's publish confirm reads the
-  installation with `ReadNativeInstallation` (`native_managed.go`
-  `readNativeInstallation`, mode `nativeCurrentInstallation`), whose last
-  branch calls `checkNativeLauncher`: that accepts only an absent link or
-  the managed target, so the upgrade is refused before the stage with the
-  refusing-to-replace text and the repair never runs for the main link
-  (it does for `tmux-team`, which that reader does not look at).
+  Ported since (go-4; the lead read native first): a `tmt` link that
+  names the former installation while `lib/tmt` is current. Native has
+  ONE inspection of a current layout (`managed.rs` inspect_layout
+  :112-119, again under the lock in with_active_product :162), and it
+  calls `check_links(true)` for EVERY link of the product: absent, the
+  managed target or the former installation's pass, anything else is the
+  refusing-to-replace sentence; `ensure_links` retargets a former link
+  after the publish. Go's `ReadNativeInstallation` (mode
+  `nativeCurrentInstallation`) called `checkNativeLauncher` instead: the
+  `tmt` link alone, absent or the managed target only. In the merged
+  build (the trial flavor of it included; its own refusals to publish are
+  elsewhere and unchanged) that mode now takes
+  `checkNativeInspectionLinks(prefix, true)`, the check
+  `InspectNativeInstallation` already had; the isolated build keeps
+  `checkNativeLauncher`, owning one link and no former installation.
+  Both halves are native's, for every caller of that reader, the publish
+  confirm (`native_activation.go`), the managed handoff
+  (`native_managed.go`), the skills refresh (`guidance_refresh.go`) and
+  the uninstall plan (`native_uninstall_plan.go`, twice): a `tmt` link
+  that still names the former installation no longer stops them, and a
+  foreign `bin/tmux-team`, file or link, now stops them with native's
+  sentence. `TestInstallationReaderChecksBothCommandLinksAsNative`: six
+  shapes on a release without a receipt, told apart by which refusal
+  answers (the link check comes before the receipt); the former-link
+  shape and the two foreign `tmux-team` shapes were red.
+  `TestOrdinaryPublishRepairsCommandLinksAsNative` passed its "both name
+  the former installation" shape before, because it hands
+  `nativePublishLinks` a stand-in confirm and never enters the reader.
   Two outcomes users will see, both native's: an installation with only
   the `tmt` link gains `tmux-team` at its next upgrade, and a foreign
   `bin/tmux-team` (a real file or another link, such as an old package's)
