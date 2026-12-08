@@ -15,6 +15,7 @@ import {
   sendChat,
 } from './harness/ask.js';
 import { withWorld } from './harness/with-world.js';
+import type { AcceptanceWorld } from './harness/world.js';
 
 /** A new design system's creation, as its dialog reports it (#7240). Creating copies the template's
  * pages and then publishes the first version; the dialog's status line names each step, says "Still
@@ -798,23 +799,41 @@ test('every remaining hosted route starts below the pill, and a centred notice k
   });
 });
 
+function createStructuredScrollPage(world: AcceptanceWorld, title: string) {
+  return JSON.parse(
+    run(world, world.binaries.colab, ['page', 'create', '--title', title, '--no-open', '--json']),
+  ) as { pageId: string; path: string };
+}
+
+function seedWorkScrollCatalog(world: AcceptanceWorld): number {
+  const count = 28;
+  for (let i = 1; i <= count; i++) {
+    const entry = createStructuredScrollPage(world, 'Private catalog page ' + i);
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      entry.pageId,
+      '--type',
+      'todo',
+      '--text',
+      'Review the release checklist for page ' + i,
+      '--props',
+      JSON.stringify({ assignee: 'Release reviewer' }),
+      '--json',
+    ]);
+  }
+  return count;
+}
+
 test('hosted routes scroll behind the floating pill without clipping or blocking content (#7242)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const owner = await pairBrowser(world, 'shared-shell-scroll');
-    const create = (title: string) =>
-      JSON.parse(
-        run(world, world.binaries.colab, [
-          'page',
-          'create',
-          '--title',
-          title,
-          '--no-open',
-          '--json',
-        ]),
-      ) as { pageId: string; path: string };
-    const colab = create('A long Colab page heading that must leave room beside the pill');
+    const colab = createStructuredScrollPage(
+      world,
+      'A long Colab page heading that must leave room beside the pill',
+    );
     run(
       world,
       world.binaries.colab,
@@ -828,22 +847,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         })),
       ),
     );
-    const catalogSize = 28;
-    for (let i = 1; i <= catalogSize; i++) {
-      const entry = create(`Private catalog page ${i}`);
-      run(world, world.binaries.colab, [
-        'block',
-        'insert',
-        entry.pageId,
-        '--type',
-        'todo',
-        '--text',
-        `Review the release checklist for page ${i}`,
-        '--props',
-        JSON.stringify({ assignee: 'Release reviewer' }),
-        '--json',
-      ]);
-    }
+    const catalogSize = seedWorkScrollCatalog(world);
 
     const page = await owner.context.newPage();
     const shellMain = page.locator('.tmt-ui-shell-main');
@@ -1103,7 +1107,18 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         }
       }
     }
+  });
+});
 
+test('Work tabs scroll from the keyboard and restore their exact position on browser Back', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'work-keyboard-scroll');
+    seedWorkScrollCatalog(world);
+    const page = await owner.context.newPage();
+    const shellMain = page.locator('.tmt-ui-shell-main');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const frame = shellMain.locator('.work-frame');
     const scrollTop = () => frame.evaluate((node) => node.scrollTop);
     const workTabs = [
@@ -1115,20 +1130,45 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       await page.setViewportSize({ width, height: 460 });
       for (const tab of workTabs) {
         const url = new URL(tab.path, door.origin).href;
-        await test.step('Work keyboard scrolling: ' + tab.path + ' at ' + width, async () => {
+        const openView = async () => {
           await page.goto(url);
           await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
           await expect
             .poll(() => frame.evaluate((node) => node.scrollHeight - node.clientHeight))
-            .toBeGreaterThan(30);
+            .toBeGreaterThan(48);
+          expect(await scrollTop()).toBe(0);
+        };
+        const pressAndSettle = async (key: string) => {
+          await frame.evaluate((node) => {
+            node.removeAttribute('data-test-scroll-ended');
+            node.addEventListener(
+              'scrollend',
+              () => node.setAttribute('data-test-scroll-ended', ''),
+              {
+                once: true,
+              },
+            );
+          });
+          await page.keyboard.press(key);
+          await expect(frame, key).toHaveAttribute('data-test-scroll-ended', '');
+          return scrollTop();
+        };
+        await test.step('Work keyboard scrolling: ' + tab.path + ' at ' + width, async () => {
+          const offsets: Record<string, number> = {};
           for (const key of ['PageDown', 'Space', 'ArrowDown']) {
-            await frame.evaluate((node) => node.scrollTo(0, 0));
-            await page.keyboard.press(key);
-            await expect.poll(scrollTop, { message: key }).toBeGreaterThan(0);
+            await openView();
+            offsets[key] = await pressAndSettle(key);
+            expect(offsets[key], key).toBeGreaterThan(0);
           }
-          const down = await scrollTop();
-          await page.keyboard.press('ArrowUp');
-          await expect.poll(scrollTop).toBeLessThan(down);
+          await openView();
+          const beforeUp = await pressAndSettle('PageDown');
+          expect(beforeUp).toBeGreaterThan(offsets.ArrowDown);
+          const afterUp = await pressAndSettle('ArrowUp');
+          console.log(
+            'Work keyboard ' + JSON.stringify({ width, tab: tab.path, offsets, beforeUp, afterUp }),
+          );
+          expect(afterUp).toBeLessThan(beforeUp);
+          expect(beforeUp - afterUp).toBe(offsets.ArrowDown);
           expect(await page.evaluate(() => window.scrollY)).toBe(0);
         });
 
@@ -1140,16 +1180,27 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
                 .getByRole('listitem')
                 .last()
                 .getByRole('link');
-          await link.scrollIntoViewIfNeeded();
-          if (!(await scrollTop())) await frame.evaluate((node) => node.scrollTo(0, 24));
-          await expect(link).toBeInViewport({ ratio: 1 });
+          await link.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+          const hit = () =>
+            link.evaluate((node) => {
+              const box = node.getBoundingClientRect();
+              const x = box.left + box.width / 2;
+              const y = box.top + box.height / 2;
+              return node.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+            });
+          await expect.poll(hit).not.toBeNull();
+          const point = (await hit())!;
           const before = await scrollTop();
           expect(before).toBeGreaterThan(0);
-          await link.click();
+          await page.mouse.click(point.x, point.y);
           await expect(shellMain.locator('.page-mobile-title h1')).toBeVisible();
           await page.goBack();
           await expect(page).toHaveURL(url);
           await expect.poll(scrollTop).toBe(before);
+          console.log(
+            'Work Back ' +
+              JSON.stringify({ width, tab: tab.path, before, restored: await scrollTop() }),
+          );
         });
       }
     }
