@@ -3367,19 +3367,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     collector's own parse of the stored counter, so a counter it cannot
     continue counts as none; and Go reads the usage target once more
     before the prompt's write, where native has it in the stored entry.
-    A launched Codex prompt replayed for the SAME turn takes no reading:
-    Go returns at the unchanged turn before the sample is written
-    (`storage/codex_activity.go`), where native drops the duplicate activity
-    transition but keeps the sampled state and commits the reading with no
-    turn boundary (`binding/session/activity.rs` :92-113,
-    `provider_hook_command.rs` :2898-2906, :2936-2960; go-1's reading), a
-    first-reading gap when the first delivery of that turn had no readable
-    source.
     The reading's bound drops a late answer: a collector that returns
     after the bound leaves the prompt to commit without a reading. It does
     not make a collector return; one that blocks past the hook's deadline
     still fails the hook, as on native, and that every collector returns
     when its context ends is unverified (go-3's open line).
+  - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
+    lead, 12-08): a launched Codex prompt delivered a second time for the
+    SAME turn takes no reading. Go returns at the unchanged turn before the
+    sample is written (`storage/codex_activity.go`); native drops the
+    duplicate activity transition but keeps the sampled state and commits
+    the reading with no turn boundary (`binding/session/activity.rs`
+    :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
+    only when the first delivery of that turn had no readable source and
+    the replay has one. Still unread: what native prints for the replay,
+    which decides the result shape (Go answers "not committed" there and
+    prints no context).
   - [ ] The woken-turn half of the same native condition is a second part,
     after the first has landed: a prompt that starts a turn with a wake
     pending takes a reading too (`woken_turn_start` :2839), and falls back
