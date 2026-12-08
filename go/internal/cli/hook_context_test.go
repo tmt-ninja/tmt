@@ -707,6 +707,44 @@ func TestExternalIndependentCompactionAndRememberedRefusalMatchNative(t *testing
 	}
 }
 
+// TestExternalIndependentClaudeFormsMatchNative: an independent Claude on a
+// pure approved external host has its approval prompts and finished tools
+// observed like one in a tmux pane (native observe_activity_event and
+// observe_main_event take the host's evidence, provider_hook_command.rs
+// :2462-2562; Go ObserveClaudeActivity takes independentHookHost).
+func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	fake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
+	got := checkExternalIndependentHooks(t, ctx, fake, launcher, "claude", true)
+	lines := strings.Split(got, "\n")
+	for _, line := range lines {
+		t.Logf("Go: %s", line)
+	}
+	for i, want := range []string{"prompt err=\"\" activity=working kinds=[] ", "question out=\"\" err=\"\" activity=waiting kinds=[question] ",
+		"permission out=\"\" err=\"\" activity=waiting kinds=[question permission] ",
+		"finished out=\"\" err=\"\" activity=working kinds=[question permission] "} {
+		if i >= len(lines) || !strings.HasPrefix(lines[i], want) {
+			t.Errorf("Go event %d\n got: %s\nwant it to start: %s", i+1, strings.Join(lines[min(i, len(lines)-1):min(i, len(lines)-1)+1], ""), want)
+		}
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || flavor.Trial || native == "" {
+		return
+	}
+	nativeGot := checkExternalIndependentHooks(t, ctx, fake, native, "claude", true)
+	for _, line := range strings.Split(nativeGot, "\n") {
+		t.Logf("native: %s", line)
+	}
+	if nativeGot != got {
+		t.Errorf("an external independent Claude's events differ\n    Go:\n%s\nnative:\n%s", got, nativeGot)
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
@@ -758,7 +796,7 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
 			if stopMode == "external-compact-bind" {
-				contexts[rt.name] = checkExternalIndependentHooks(t, ctx, fake, rt.binary, provider)
+				contexts[rt.name] = checkExternalIndependentHooks(t, ctx, fake, rt.binary, provider, false)
 				return
 			}
 			note := func(line string) { extension[rt.name] = append(extension[rt.name], line) }
@@ -1747,7 +1785,11 @@ func paneProcesses(ctx context.Context, tty string) string {
 // The private tmux pane is only a process container. The callback sees one
 // approved external locator and no tmux locator, and all binding I/O for that
 // pane goes through the fake driver's caller, snapshot and marker operations.
-func checkExternalIndependentHooks(t *testing.T, ctx context.Context, fake, launcher, provider string) string {
+// With forms set (Claude only) the fixture stops after the eligible start
+// and sends a prompt, a question, a permission request and a finished tool
+// instead of the compactions: it returns one line per event with the hook's
+// output and diagnostic, the stored activity and the stored forms.
+func checkExternalIndependentHooks(t *testing.T, ctx context.Context, fake, launcher, provider string, forms bool) string {
 	t.Helper()
 	const (
 		blocked = "11111111-1111-4111-8111-111111111111"
@@ -1938,6 +1980,38 @@ IFS= read -r keep
 		key.owner != 0 || key.state != "running" || key.transition != "started" ||
 		!strings.Contains(read("marker"), readerID) || ownerMarker() != originalMarker {
 		t.Fatalf("eligible external remembered start = %q, binding = %+v", started, key)
+	}
+	if forms {
+		hook := func(event, rest string) string {
+			return `{"hook_event_name":"` + event + `","session_id":"` + session + `"` + rest + `}`
+		}
+		question := `,"tool_name":"AskUserQuestion","tool_use_id":"toolu_q","tool_input":{"questions":[{"question":"Which file?","header":"File",` +
+			`"multiSelect":false,"options":[{"label":"a.txt","description":"first"},{"label":"b.txt"}]}]}`
+		var lines []string
+		for i, step := range []struct{ name, payload string }{
+			{"prompt", hook("UserPromptSubmit", `,"prompt":"hello"`)},
+			{"question", hook("PreToolUse", question)},
+			{"permission", hook("PermissionRequest", `,"tool_name":"Bash","tool_input":{"command":"ls"}`)},
+			{"finished", hook("PostToolUse", `,"tool_name":"AskUserQuestion","tool_use_id":"toolu_q"`)},
+		} {
+			event := fmt.Sprintf("event-%d", i+3)
+			calls := read("calls")
+			file(event, step.payload)
+			read(event + ".done")
+			// A prompt prints the arm's own context, with this world's ids.
+			reported := fmt.Sprintf("out=%q err=%q", read(event+".out"), read(event+".err"))
+			if step.name == "prompt" {
+				reported = fmt.Sprintf("err=%q", read(event+".err"))
+			}
+			activity := value(`SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none')
+				FROM identity_session_preferences WHERE identity_id=?`, id)
+			stored := value(`SELECT COALESCE((SELECT group_concat(kind || ' ' || document || ' session=' || provider_session, ' | ')
+				FROM (SELECT kind, document, provider_session FROM provider_forms ORDER BY opened_ms, kind)),'')`)
+			kinds := value(`SELECT COALESCE((SELECT group_concat(kind, ' ') FROM (SELECT kind FROM provider_forms ORDER BY opened_ms, kind)),'')`)
+			lines = append(lines, fmt.Sprintf("%s %s activity=%s kinds=[%s] driver-wrote=%t forms=[%s]", step.name, reported, activity, kinds,
+				driverMutated(calls), stored))
+		}
+		return strings.Join(lines, "\n")
 	}
 
 	// Keep real runtime coordinates but fix the activity and counter clocks.
