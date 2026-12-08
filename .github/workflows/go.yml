@@ -1858,22 +1858,13 @@ jobs:
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
-      # Use the runner's plugin if primary setup failed, as in ci.yml;
-      # neither Buildx setup failure nor compiler failure retries cold.
-      - name: Verify runner-provided Buildx for fallback
-        if: steps.e2e-admission.outputs.usable == 'true' && steps.e2e-mirror-builder.outcome == 'failure'
-        run: docker buildx version
-      - name: Fall back to runner-provided Buildx
-        if: steps.e2e-admission.outputs.usable == 'true' && steps.e2e-mirror-builder.outcome == 'failure'
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        with:
-          cache-binary: false
       - name: Build the existing native E2E images once
         working-directory: .
         env:
           DEPENDENCY_HIT: ${{ steps.e2e-dependencies.outputs.cache-hit }}
           DEPENDENCY_RESTORE: ${{ steps.e2e-dependencies.outcome }}
           DEPENDENCY_USABLE: ${{ steps.e2e-admission.outputs.usable }}
+          BUILDX_SETUP: ${{ steps.e2e-mirror-builder.outcome }}
         run: |
           set -euo pipefail
           start=$(date +%s)
@@ -1887,18 +1878,31 @@ jobs:
             cache=refused
           fi
           printf 'TypeScript native dependency cache: %s\n' "$cache" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          reason=
           if [ "$cache" = admitted ]; then
             rendered="$RUNNER_TEMP/typescript-parity-cache.Dockerfile"
-            node --input-type=module - "$dockerfile" "$rendered" <<'JS'
+            if [ "$BUILDX_SETUP" != success ]; then
+              reason='Buildx setup failed'
+            elif node --input-type=module - "$dockerfile" "$rendered" <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
           import { renderDependencyDockerfile } from './typescript/scripts/e2e-dependency-cache.mjs';
 
           const [source, destination] = process.argv.slice(2);
           writeFileSync(destination, renderDependencyDockerfile(readFileSync(source, 'utf8')));
           JS
-            dockerfile="$rendered"
-            build=(docker buildx build --load --build-context "tmtdeps=$RUNNER_TEMP/tmt-e2e-dependencies")
+            then
+              dockerfile="$rendered"
+              build=(docker buildx build --load --build-context "tmtdeps=$RUNNER_TEMP/tmt-e2e-dependencies")
+            else
+              reason='Dependency Dockerfile could not be rendered'
+            fi
           fi
+          if [ -n "$reason" ]; then
+            printf 'TypeScript native dependency cache cold fallback: %s\n' "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          # Buildx uses the same exit status for build and infrastructure errors.
+          # Once a build starts, propagate its failure without a cold retry.
           "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
           "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
           docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
