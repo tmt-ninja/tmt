@@ -60,3 +60,42 @@ func TestNativeUninstallPlanKeepsAForeignSecondCommandBesideAnInstallation(t *te
 		t.Fatalf("the removal's confirmation refused the planned installation: %v", err)
 	}
 }
+
+// The same plan with a tmt link that still names the FORMER installation
+// beside the current one: native lists that link for removal (remove.rs
+// plan_current_product_removal :131-143). Go's plan stopped on it.
+func TestNativeUninstallPlanRemovesAFormerCommandLinkBesideAnInstallation(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("the merged build owns the shared prefix")
+	}
+	const current = "b28484aa-b05d-45ed-a4da-915f7d943cc6"
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageUninstallRelease(t, prefix, "tmt", current)
+	bin := filepath.Join(prefix, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	links := []string{filepath.Join(bin, "tmt"), filepath.Join(bin, "tmux-team")}
+	for _, link := range links {
+		if err := os.Symlink(nativeFormerLinkTarget(), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := PlanNativeUninstall(filepath.Join(prefix, "absent"), prefix, t.TempDir(), home.Root{Dir: filepath.Join(t.TempDir(), "tmt")}, false)
+	if err != nil {
+		t.Fatalf("the plan was refused: %v", err)
+	}
+	removed := map[string]bool{}
+	for _, item := range plan.Entries {
+		removed[item.Path] = true
+	}
+	if !removed[links[0]] || !removed[links[1]] || !removed[filepath.Join(prefix, "lib", "tmt")] {
+		t.Fatalf("plan entries %+v\nkept %+v\nwant both former links and TMT's files removed", plan.Entries, plan.Kept)
+	}
+	if err := confirmNativeRemoval(*plan.installation); err != nil {
+		t.Fatalf("the removal's confirmation refused the planned installation: %v", err)
+	}
+}
