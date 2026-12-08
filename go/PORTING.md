@@ -8360,10 +8360,12 @@ both runtimes after receiving sync was added.
   reply removal, the kept replies page and its cursor
   (`storage/requests/kept.rs` :126-147), the digest flush answer
   (`api/digest.rs` :372-394).
-  Open: the stored job schedule text is written by
-  `storage/orchestration_job_write.go` `encodeJobWriteSchedule` from a map,
-  so a job Go stores has its schedule members sorted where native stores
-  kind, zone, …; both sides parse either. Storage is go-1's: not changed.
+  Ported (go-1): `storage/orchestration_job_write.go`
+  `encodeJobWriteSchedule` writes kind, zone and the variant members in
+  native `orchestration/jobs.rs:14–56` order, with explicit null from/on
+  and the supplied cron expression. `TestStoredJobScheduleUsesNativeOrderAndReadsOldRows`
+  pins stored bytes on create/edit, reads legacy sorted rows unchanged,
+  and keeps a no-op save from rewriting the legacy document.
   Unread, wires and stored state only a program reads: the api request
   wire, exthooks collector, runtime usage state, resume state, the Codex
   hook and model cache, skills inventory, the tmux publication option, the
