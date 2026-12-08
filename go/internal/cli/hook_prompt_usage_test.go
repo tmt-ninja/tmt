@@ -60,7 +60,11 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 		session string
 		collect promptUsageCollector
 		spent   bool
-		want    bool
+		// pending is a handed-over request no turn has accompanied yet;
+		// textless is a prompt hook whose payload carried no prompt text.
+		pending  bool
+		textless bool
+		want     bool
 		// reads is whether the store is asked at all.
 		reads int
 	}{
@@ -72,6 +76,17 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 		{name: "no launch owner", binding: unowned, source: &source, collect: collected},
 		{name: "a consumption is already remembered", binding: binding, source: &source,
 			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected, reads: 1},
+		// Native's second term (:2839): woken_turn_start = a wake pending
+		// and a prompt with text; it takes a reading although a
+		// consumption is remembered.
+		{name: "a woken turn starts with a consumption remembered", binding: binding, source: &source, pending: true,
+			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected, want: true, reads: 1},
+		{name: "a wake pending but no prompt text", binding: binding, source: &source, pending: true, textless: true,
+			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected, reads: 1},
+		{name: "a woken turn without a launch owner", binding: unowned, source: &source, pending: true,
+			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected},
+		{name: "a woken turn without a path in the payload", binding: binding, pending: true,
+			state: &core.ResumeDriverState{Version: 4, JSON: string(remembered)}, collect: collected},
 		{name: "no usage consent", binding: binding, source: &source, collect: claude.CollectQueuedUsage, reads: 1},
 		{name: "a source the collector does not locate", binding: binding, source: &source, reads: 1,
 			collect: func(context.Context, home.Root, core.RuntimeUsageTarget, *string, uint64) (*core.RuntimeUsageObservation, error) {
@@ -91,7 +106,7 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 				remembered = tc.session
 			}
 			store := &promptUsageTestStore{target: &core.RuntimeUsageTarget{Binding: tc.binding, Driver: core.DriverClaude,
-				Mode: "default", Session: remembered, State: tc.state, Fence: "fence"}}
+				Mode: "default", Session: remembered, State: tc.state, Fence: "fence", HandoverPending: tc.pending}}
 			called := false
 			collect := func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, path *string, now uint64) (*core.RuntimeUsageObservation, error) {
 				called = true
@@ -107,7 +122,7 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), limit)
 			defer cancel()
-			sample := promptUsageSample(ctx, home.Root{Dir: world}, store, tc.binding, core.DriverClaude, session, tc.source, collect)
+			sample := promptUsageSample(ctx, home.Root{Dir: world}, store, tc.binding, core.DriverClaude, session, tc.source, !tc.textless, collect)
 			if (sample != nil) != tc.want {
 				t.Fatalf("sample = %+v, want one: %t", sample, tc.want)
 			}

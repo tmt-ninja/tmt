@@ -263,7 +263,7 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 						text, err := renderPromptBoundary(ctx, root, store, target, observation.Prompt, &observation.KeepOwner)
 						if err == nil {
 							observation.Usage = promptUsageSample(ctx, root, store, target.binding, core.DriverCodex, event.Session,
-								event.Transcript, codex.CollectQueuedUsage)
+								event.Transcript, observation.Prompt != nil, codex.CollectQueuedUsage)
 						}
 						return text, err
 					},

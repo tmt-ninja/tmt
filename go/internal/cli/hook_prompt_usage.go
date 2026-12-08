@@ -30,8 +30,9 @@ type promptUsageCollector func(ctx context.Context, root home.Root, target core.
 // spent bound, like every other refusal, returns nil and the prompt commits
 // as it would without a reading.
 func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, binding core.Binding, driver core.DriverName,
-	session string, source *string, collect promptUsageCollector,
+	session string, source *string, prompted bool, collect promptUsageCollector,
 ) *core.PromptUsageSample {
+	_ = prompted
 	if source == nil || *source == "" || binding.Session.LaunchOwner == nil {
 		return nil
 	}

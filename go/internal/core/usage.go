@@ -59,6 +59,12 @@ type RuntimeUsageTarget struct {
 	Locator *string
 	Fence   string
 	Family  *UsageFamilySnapshot // present for a live Codex target
+	// HandoverPending is native has_pending (storage/requests/turns.rs
+	// :7-35): a request handed to this identity inside the bound window
+	// that no turn has accompanied yet. It follows the clock and the
+	// request tables, not the binding, so only the public read fills it;
+	// a target read to be compared with another one always holds false.
+	HandoverPending bool
 }
 
 // PromptUsageSample is the reading a launched session's prompt hook took
