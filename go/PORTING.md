@@ -2290,6 +2290,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   binding whose server is alive but whose PID this process cannot see
   (another PID namespace, a container) from being detached or retired
   while its socket is still there.
+- [ ] Divergence for the final gap review (Ben decides): a raw focus
+  target carrying a marker with no stored binding returns
+  `FOCUS_CHANGED` in Go. Native resolves it as an unbound pane and takes
+  plain focus (`target.rs` :95-113, `binding/observation.rs` :235-255,
+  `focus_command.rs` :168-187). The raw-pane rows of
+  `TestFocusTmuxCommandsAgainstNative` use unmarked panes.
+- [ ] Divergence for the final gap review (Ben decides): plain focus by
+  name in Go rereads the binding by endpoint after the first probe
+  (`cli/focus.go` `plainFocusTarget`) and refuses if the stored entry
+  changed. Native reconciles during identity presence
+  (`target.rs` :135-158, `binding/observation.rs` :292-316), then checks
+  host presence before the action (`focus_command.rs` :189-198,
+  `host/driver.rs` :346-368). Go's extra read is in storage and issues no
+  tmux command.
 - Reservation conflict on the target pane: native `binding/operations.rs`
   reserve (:519-543) reports a reservation of the pane that appeared since
   the observation, or whose publisher is alive, as PaneAlreadyBound
