@@ -4392,7 +4392,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   consumption after an identity rename` (no consumption row, :1927);
   usage-hooks `samples claude before Stop and seeds closed history without
   recounting` (the foreground counter never advances, :421) and `samples
-  codex before Stop without recounting` (output stays 0, :534). Batch A (12-03):
+  codex before Stop without recounting` (output stays 0, :534).
+  State of those five (go-3, 12-08 review): three have a selection row now
+  and run on both arms (`.github/workflows/go.yml`: the activity-hooks
+  form case and the two usage-hooks `samples ... before Stop` cases; the
+  e2e legs were green in landing run 48002690628). The two claude-channel
+  `a resumed channel=true|false Claude records activity and consumption
+  after an identity rename` cases have none. Their cause then, no
+  consumption row at :1927, is the first reading inside the prompt hook,
+  ported 12-08 (the `CLI-29` usage entry); whether they pass on Go now is
+  not known, because nothing runs them: a seat cannot run an unselected
+  case (the workflow takes no case input, and the selection is the
+  lead's file). Open with the lead: select the two for one run. Batch A (12-03):
   the ten `typescript/test/native/api.test.ts` cases that the TS-parity
   manifest lacked pass as paired native/Go tests in
   `internal/adapters/api/api_native_parity_test.go` (outside `internal/cli`,
