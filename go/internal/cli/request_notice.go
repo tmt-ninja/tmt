@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -116,7 +117,7 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 				return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 			}
 			if err := scheduleReplyNoticeBatch(work, root, batches, batch); err != nil && stderr != nil {
-				_ = warn(stderr, fmt.Sprintf("Reply notice queued but worker unavailable; inspect %s result %s.", flavor.Binary, hint.RequestID))
+				_ = warn(stderr, fmt.Sprintf("Reply notice queued but worker unavailable: %s; inspect %s result %s.", err.Error(), flavor.Binary, hint.RequestID))
 			}
 			return "queued"
 		}
@@ -338,6 +339,9 @@ func (app application) scheduleRequestObserver(ctx context.Context, root home.Ro
 		err = startNoticeWorker(ctx, root, log, "__request-observer", string(id))
 	}
 	if err != nil && app.requestDiagnostics != nil {
-		_ = warn(app.requestDiagnostics, fmt.Sprintf("Timeout notification unavailable; the request is retained. Inspect with %s result %s.", flavor.Binary, id))
+		file, _ := app.requestDiagnostics.(*os.File)
+		_ = clistyle.WriteWarning(app.requestDiagnostics, clistyle.DiagnosticTerminal(file, nil),
+			fmt.Sprintf("Timeout notification unavailable (%s); the request is retained.", err.Error()),
+			fmt.Sprintf("do not resend; inspect it with %s result %s", flavor.Binary, id))
 	}
 }
