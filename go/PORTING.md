@@ -3469,10 +3469,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   installed-observer arbitration. The paired child and exec-pane fixture
   pins NoAdmittedStart with an unbatched failure only for a supplied final,
   activity-only disposition, empty interrupt refusal and exact pane
-  interruption. **Parity divergence — Agy independent Stop adoption: native
-  accepts stored pane-start drift with an intact marker; Go refuses.**
-  `TestPrivateAgyInitialPromptAdoptionMatchesNative` pins both stored outcomes
-  with the same private child fixture and unchanged marker.
+  interruption. **Divergence for the final gap review (Ben decides): Agy
+  independent Stop with a conflicting stored tmux pane start.** Native's
+  scoped hook snapshot omits the observed pane start
+  (`provider_hook_command.rs:1180-1186`, `tmux/mod.rs:550-571`,
+  `tmux/evidence.rs:131-141`), so PID and marker can still prove the binding
+  (`binding/observation.rs:61-87`). Go's `ProbeBinding` observes the current
+  start and refuses a known conflict, preserving the guard against PID reuse.
+  The paired fixture creates that conflict by editing the stored token
+  while keeping the pane and marker intact, and pins both outcomes.
   First PreInvocation on an exact default unowned tmux binding with a
   current matching remembered Agy session follows native
   `observe_bound_main_event_with` into the Resumed lifecycle writer.
