@@ -26,7 +26,12 @@ import (
 // :2917-2934): the Waiting period this event leaves, or, when nothing was
 // written, the stored document's Waiting period whatever made the
 // transition decline. A tool finish returns none.
-func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, error) {
+func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, bool, error) {
+	since, err := r.observeClaudeActivity(event)
+	return since, err == nil, err
+}
+
+func (r bindingRows) observeClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, error) {
 	independent := event.Owner == (core.ProcessIncarnation{})
 	if event.Kind != ports.ClaudeApprovalPrompt && event.Kind != ports.ClaudeToolFinished ||
 		!safeTime(event.ObservedAtMs) || !independent && (!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity)) ||

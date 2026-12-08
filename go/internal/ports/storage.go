@@ -123,7 +123,10 @@ type BindingRepo interface {
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
 	// ObserveClaudeActivity commits a main-session approval prompt or tool
 	// finish and returns the waiting period an approval prompt shows in.
-	ObserveClaudeActivity(ClaudeActivityObservation) (*uint64, error)
+	// observed says the event was verified against the current session,
+	// whether or not it changed the activity: native names the bound
+	// server for exactly those (provider_hook_command.rs :2781-2784).
+	ObserveClaudeActivity(ClaudeActivityObservation) (waitingSince *uint64, observed bool, err error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
