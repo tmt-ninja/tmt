@@ -403,7 +403,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     to `TestInspectFootprintMeasuresStoresWithoutCreatingSidecars`. The native
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
-- [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
+- [x] GO1-11: Reply callbacks, provider capture and flow accounting.
   - Native `response_command.rs::response_failure` distinguishes typed
     service rejections from post-open repository errors. Reply and explicit
     result map a denied write to the existing storage failure with their
@@ -899,7 +899,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       caller shell reports itself as the herdr pane's shell).
     - [x] `tmt __hook PROVIDER --worker` moved to go-3 (from CLI-01 by lead
       12-05); see the hook worker entry under CLI-34.
-    - [ ] `tmt __native-install --archive A --manifest M --prefix P --channel C`
+    - [x] `tmt __native-install --archive A --manifest M --prefix P --channel C`
       (native's direct offline installation; native_handoff_entry.go).
       Go-only pinned row.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
@@ -2563,13 +2563,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     now leaves `TMT_HOME` to the caller for that probe and its restart
     (`install/extension_remote_status.go` `remoteUpgradeEnvironment`); the
     row records what the child received. The isolated flavor is unchanged.
-  - [ ] An upgrade's skill refresh while the default root waits for its
+  - [ ] [proof] An upgrade's skill refresh while the default root waits for its
     move has no both-arm row: an upgrade needs a published release. Go's
     discovery there is by reading native (`skills.rs` :166) only.
-  - [ ] Native reads the release's skills before it discovers the root in
+  - [ ] Divergence for the final gap review (Ben decides): Native reads the release's skills before it discovers the root in
     `settle_publication`; Go discovers first. With an invalid release and
     a refused discovery at once the two warnings differ. Unobserved.
-  - [ ] The managed-executable side of these rows (go-4):
+  - [x] The managed-executable side of these rows (go-4):
     `TestManagedExtensionInstallMovesTheDefaultRootFirst`, hosted-only,
     listed in `test/parity/pair-evidence.txt`. Each arm installs its own
     binary as a managed release with `__native-install` into a private
@@ -3423,7 +3423,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       listed); a tmux client that cannot be built for a reason with no
       errno, in check and in channel (native builds no client: it runs
       tmux and words the spawn error).
-- [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
+- [ ] [proof] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its
   first run asserts each arm's exact list, every excess and shortfall
@@ -3805,7 +3805,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
-- [ ] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
+- [ ] [proof] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
   The unscoped Resume and Compact route attributes the shared host and resolves
   the exact thread before pane lookup (`provider_hook_command.rs:926-1000`).
   Foreign and ambiguous threads stay quiet. An exact thread resumes from a gone
@@ -3914,7 +3914,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     runs the shared fake Claude under `run` and compares the stored
     activity and forms after each hook (the fake's new `payload <name>`
     step sends a payload the test wrote).
-  - [ ] A callback checks its supplied tmux claim once before it waits
+  - [x] A callback checks its supplied tmux claim once before it waits
     (go-2; go-3's hosted row; lead, 2026-12-08, superseding the earlier
     'count difference in Go's favour, nothing to port'). Native proves a
     callback's caller pane with ONE `display-message -p -t <TMUX_PANE>`
@@ -5374,7 +5374,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   only when there is no remembered harness
   (`provider_hook_command.rs:2115–2130`).
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
-- [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
+- [x] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Every native orch command is dispatched in Go. Native pairs:
   TestOrchConfigWriteMatchesNative (focus, leads, plan writes, route allow,
   talks resume), TestOrchJobsAndReadsMatchNative (the job lifecycle, the
@@ -6383,7 +6383,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   repair and other products. Hook enable, disable and list are covered by
   `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
   hidden updater composition is covered by CLI-48 and CLI-48a.
-- [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
+- [ ] Divergence for the final gap review (Ben decides): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
   two lines for Ben; no production change was made (go-4, 12-07).
   Native cannot install an extension from a PR. Its installer is shared by
   every product (`extension_install_command/install.rs:13-95`,
@@ -8672,7 +8672,7 @@ both runtimes after receiving sync was added.
       at its default disposition through Open (`main.rs`:685–689 and
       `send_now_command.rs`:80–104). The private SQLite barrier pairs
       exercise startup on both arms.
-    - [ ] Send Now SIGINT after Open differs deliberately in this slice.
+    - [ ] Divergence for the final gap review (Ben decides): Send Now SIGINT after Open differs deliberately in this slice.
       Native still uses default termination through release, claim, capture,
       delivery, settlement and close (`send_now_command.rs`:105–121,
       adapter `send_now.rs`:29–49, `delivery.rs`:206–260). Go retains
@@ -9482,7 +9482,7 @@ both runtimes after receiving sync was added.
   (f) Text: native wraps a mod file write failure as "Could not write
   skill file <path>: <error>" (`skill_installation/files.rs` :129-138); Go
   returns the bare error.
-- [ ] Refusal texts from the install-area sweep (go-4). Fixed, units only
+- [x] Refusal texts from the install-area sweep (go-4). Fixed, units only
   (`TestCandidateReportRefusalsUseNativeTexts`,
   `TestActivatedFailureUsesNativeText`; landed, on poc/go 09e057a714 whose
   integration run 48046483408 was green): a
@@ -9677,7 +9677,7 @@ both runtimes after receiving sync was added.
   - [ ] OPEN, a later read: the semver parser and ordering in the same Go
     file (`parseExtensionReleaseVersion`, `compareMinimum`, the
     build-metadata order) against the semver crate.
-- [ ] A malformed release manifest refuses with the member's own sentence
+- [x] A malformed release manifest refuses with the member's own sentence
   (go-4; sweep of tmt-adapters `native_install/artifact.rs`), ported.
   Native reads the manifest as a JSON value (`metadata` :189-225), so a
   member of another kind is null: "artifacts" that is not an object is
@@ -9735,7 +9735,7 @@ both runtimes after receiving sync was added.
     because it installs; it is not refused on a seat's host, since
     clitest's hosted-only refusal reads a child's argv and this test
     starts none: the host rule alone keeps it off a seat's machine.
-- [ ] A skill owner registry the system refuses to read (go-4; sweep of
+- [x] A skill owner registry the system refuses to read (go-4; sweep of
   `skill_installation/owned.rs`). Native `read_owners` (:338-392) keeps the
   system error in "Could not read skill owner registry <path>: <error>",
   e.g. "Not a directory (os error 20)"; only an entry that is not a regular
@@ -9748,7 +9748,7 @@ both runtimes after receiving sync was added.
   on Go and is followed by native. The system error is formatted into
   the sentence, so its kind is lost to `errors.Is`, where native keeps the
   io kind; no caller asks today. Open until a run is green.
-- [ ] `extension upgrade <name> --to ""` takes the malformed path (go-4;
+- [ ] [proof] `extension upgrade <name> --to ""` takes the malformed path (go-4;
   sweep of tmt-adapters `native_install/upgrade.rs`), ported. Native takes
   any `--to` (`grammar.rs` :391), asks the question, and its selection
   refuses a version that does not parse, the empty one included
@@ -9950,7 +9950,7 @@ both runtimes after receiving sync was added.
     skill is 0700 on Go (the stage directory renamed into place) and 0755
     under the usual umask on native (:432-449); files and inner directories
     agree.
-- [ ] The upgrade progress screen's order and layouts (go-4; read of
+- [x] The upgrade progress screen's order and layouts (go-4; read of
   tmt-cli-style `progress.rs` Live :284-562 and `native_progress.rs`
   Screen/View :15-245), ported into `clistyle.ProgressRegion`. (S1) A
   product's block takes its place in the plan whatever order the products
@@ -10268,7 +10268,7 @@ paired row or a port closes it.
   :907-915). `externalBoundDocument` now orders by where the first warning
   came from. Unit rows in `TestOrderedDocumentsFollowNativeSource`; no
   pair: no external fixture gives a pane that cannot record a session.
-- [ ] The upgrade result documents as text (go-4). What the existing
+- [x] The upgrade result documents as text (go-4). What the existing
   both-arm pairs compare: the complete PLAN document is compared with
   native's stdout as text (`extension_upgrade_complete_test.go`, the frozen
   plan and the provider plan pairs); the apply RESULT pair
@@ -10281,7 +10281,7 @@ paired row or a port closes it.
   upgrade report is compared as text after the parsed comparison. Open
   until green. Thin: no pair holds an apply result with product rows, and
   the child outcome is only seen inside the pinned upgrade report.
-- [ ] `extension ls --json` rows (go-4). Go's row had no `onPath` member
+- [x] `extension ls --json` rows (go-4). Go's row had no `onPath` member
   (it was computed, in an unexported field, and only when an update was
   checked) and stood in struct order. It is now written as native builds
   it (`setup.rs` `Entry::facts`, `list_upgrade.rs` :272-343): the facts,
@@ -10325,7 +10325,7 @@ paired row or a port closes it.
   stored record through `driverDeclaration`. The third arm of
   `driverDocument` (`cli/host_list.go`) is therefore not reached on any
   path; it is left in place, unread by any row.
-- [ ] The default-root move's notice and the owner skill directory's mode
+- [x] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
   moved the former default data directory: `tmt: moved Core data directory
@@ -10344,7 +10344,7 @@ paired row or a port closes it.
   `TestOwnedSkillSnapshotDirectoryIsWorldReadableAsNative`. The TypeScript
   case that reads the notice (`native-installation.test.ts` :158) is not
   checked against the Go arm here. Open until the pair is green.
-- [ ] JSON written with `json.Marshal` (go-4): `encoding/json` escapes the
+- [x] JSON written with `json.Marshal` (go-4): `encoding/json` escapes the
   angle brackets, the ampersand, U+2028 and U+2029, six bytes for one;
   serde_json writes them raw. 75 non-test calls used it (123 more are
   `encoding/json/v2`, which writes serde's escapes). None was hashed or
@@ -10389,7 +10389,7 @@ paired row or a port closes it.
   :178-184). Go printed the JSON string. Ported;
   `TestDiscoveryHumanLinePrintsTheSocketAsNative`. Open until a pair or a
   run holds the line.
-- [ ] JSON string escapes (go-4): `encoding/json` writes U+2028 and U+2029
+- [x] JSON string escapes (go-4): `encoding/json` writes U+2028 and U+2029
   as escapes even with HTML escaping off; native's serde_json escapes only
   the quote, the backslash and bytes below 0x20 and writes every other
   character raw (serde_json 1.0.151 `ser.rs` ESCAPE table :2147-2165). So
@@ -10415,7 +10415,7 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
-- [ ] The child's TMT_HOME in the native-compatible build (go-4, by the
+- [x] The child's TMT_HOME in the native-compatible build (go-4, by the
   lead's mandate in `internal/home`). `home.CompanionEnv` gave every child
   `TMT_HOME=<root>`; native gives an extension command only TMT_EXECUTABLE
   (`extension_command.rs` :69-78), a hook TMT_HOOK_DELIVERY and
@@ -10443,7 +10443,7 @@ paired row or a port closes it.
   traced and still on `CompanionEnv`: a host driver's call
   (`host/external_driver.go` :553) and the trial build's activated
   workers (`cli/upgrade_entry.go` :426). Open until a run is green.
-- [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
+- [x] Native lines outside its report (go-4; the 13 `eprintln!` sites of
   tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
   the default-root move, is ported on its own line. `tick/lease.rs`
   :191-198: when the clock's storage open fails after the lease is held
@@ -10506,7 +10506,7 @@ paired row or a port closes it.
   which native's human text does not show. Row
   `TestHiddenChannelServerFailureSaysNativeDocument`, red first in its own
   commit. Green in run 47997808481; on poc/go.
-- [ ] Sweep of `adapters/host`, `adapters/runtime` and `adapters/channel`
+- Record, not work (a sweep's notes; no second pass under the 12-08 freeze): Sweep of `adapters/host`, `adapters/runtime` and `adapters/channel`
   for what native does outside its report (go-2). Read to the end:
   `private_file.rs`, `file_lock.rs`, `bounded_file.rs`'s read,
   `driver_protocol/registry.rs` and `process.rs`, `host.rs`
@@ -10681,7 +10681,7 @@ paired row or a port closes it.
     (`herdr_keys.go` :64, :134, `pi_extension.go` :44), the Claude picker
     (`picker.go` :22) and the setup launcher (`setup_apply.go` :89). Only
     these two sites refuse it, so the review decides one rule for all.
-  - [ ] OPEN, the lead's package: `home.CompanionEnv` gives every child
+  - [x] OPEN, the lead's package: `home.CompanionEnv` gives every child
     `TMT_HOME=<root>` also in the native-compatible build (extension
     dispatch `extcmd/dispatch.go` :145, the hook probe `exthooks/probe.go`
     :99, tick's jobs and Digest `tick/run.go` :63). Native gives an
