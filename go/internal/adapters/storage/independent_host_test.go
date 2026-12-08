@@ -62,8 +62,8 @@ func TestIndependentCompactKeepsLegacyExternalBinding(t *testing.T) {
 					return nil
 				})
 				editResumeFixture(t, store, "UPDATE bindings SET transport=?, pane_incarnation=NULL WHERE id=?", row.host, binding.ID)
-				editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=1, driver_state='{"model":"fixture-model"}'
-					WHERE identity_id=?`, binding.IdentityID)
+				editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness=?, driver_state_version=1,
+					driver_state='{"model":"fixture-model"}' WHERE identity_id=?`, driver, binding.IdentityID)
 				before := resumeFixtureSnapshot(t, store, binding.IdentityID)
 				want := *before.PriorBinding
 				var ok bool
