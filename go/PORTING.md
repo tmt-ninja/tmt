@@ -3867,18 +3867,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
-  - [ ] Stays open, proof (go-3, 12-08 review): an independent Claude on a
-    pure approved external host has its approval prompts and finished
-    tools observed (`ObserveClaudeActivity` takes `independentHookHost`),
-    proven by the storage unit
-    `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
-    drives a Claude form on an external host. Why open: the code is
-    written and no difference is known; the missing piece is a pair that
-    joins the external fixture driver of
-    `TestExternalIndependentCompactionAndRememberedRefusalMatchNative`
-    with the form payloads of
-    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
-    dispatch.
+  - [x] An independent Claude on a pure approved external host has its
+    approval prompts and finished tools observed (`ObserveClaudeActivity`
+    takes `independentHookHost`; go-3, 12-08). Hosted pair
+    `TestExternalIndependentClaudeFormsMatchNative`: the external
+    independent fixture's forms mode sends, after the eligible start, a
+    prompt, a question, a permission request and a finished tool; per
+    event the hook's output and diagnostic, the stored activity, the
+    stored forms and whether the host driver was asked to write are
+    compared whole with native, and Go is pinned to working, waiting
+    [question], waiting [question permission], working. Green on both arms
+    at its first run (48046936537); the storage unit
+    `TestClaudeActivityOfAnIndependentCallerOnItsHost` stays.
   - [x] A repeated envelope member (go-3, 12-08): the typed envelope
     refuses a repeat of a member it names and takes a repeat of one it
     does not, on both arms (serde: `duplicate field` for a struct field,
