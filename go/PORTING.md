@@ -7857,6 +7857,33 @@ paired row or a port closes it.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
+  - [ ] Divergence for the final gap review (Ben decides): the protocol
+    messages of mcp and of the Claude channel server, and the requests to
+    the Codex app-server, are written with sorted keys
+    (`adapters/mcp/protocol.go` `json.Deterministic`, `adapters/channel/
+    wire.go`, `plan.go`, `codex_*.go` from maps) where native writes its
+    literal's order. Member order is not part of JSON-RPC, and no pair or
+    TypeScript case compares these bytes. Examples (go, then native):
+    initialize `{"id":1,"jsonrpc":"2.0","result":{"capabilities":…,
+    "instructions":…,"protocolVersion":…,"serverInfo":…}}` against
+    `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":…,
+    "capabilities":…,"serverInfo":…,"instructions":…}}` (`mcp.rs` :55,
+    :130-132); an error `{"error":{…},"id":2,"jsonrpc":"2.0"}` against
+    `{"jsonrpc":"2.0","id":2,"error":{…}}` (:51); a tool result
+    content, isError, structuredContent against structuredContent,
+    content, isError (:160); a tool definition and its inputSchema
+    (`mcp/tools.rs` :189-193); the Claude `--mcp-config` argument
+    `{"mcpServers":{name:{"args":[…],"command":…}}}` against command
+    then args (`drivers/claude/channel.rs` :274-286).
+    The tool result's TEXT needs no port: a tool's resource is the cli
+    report's own document (`cli/mcp_entry.go` :50-53, :109-148), written
+    in its struct order; the only maps inside those reports are written
+    sorted by the cli too, and are sorted on native (a failure's
+    `current`). No resource reachable from the eight tools is or holds a
+    map whose native order is not the sorted one.
+  Equal by lines: the terminal row, the room document, the identity
+  action result, the consumption reading's top level with rateLimits,
+  account and credits.
 - [x] Driver address colour (go-4, from go-5). Native `cli/src/driver_style.rs:7`
   `token` maps a driver descriptor's hue to a style role (magenta review,
   cyan link, amber waiting, green working, neutral or not built in dimmed)
