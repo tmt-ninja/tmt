@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,9 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 		status  int
 		restore bool
 		bound   bool
+		// denied puts a real socket that refuses this user at the recorded
+		// path and has tmux say it could not connect to it.
+		denied bool
 	}{
 		{name: "the listing ran out of its deadline", listErr: context.DeadlineExceeded,
 			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ETIMEDOUT).", status: 1, restore: true, bound: true},
@@ -45,6 +49,10 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 			code: "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains conflicting pane evidence.", status: 1, restore: true, bound: true},
 		{name: "no tmux client", noTmux: errors.New("fixture: no tmux"),
 			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation.", status: 1, restore: true, bound: true},
+		// Native recipient_failure (target.rs :171-197): a denied socket is
+		// its own document, with no server to restore.
+		{name: "the socket refuses this user", denied: true,
+			code: "TMUX_PERMISSION_DENIED", message: "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", status: 1, bound: true},
 		// The control: a snapshot that answers without the pane is the loss.
 		{name: "the pane is gone", list: "",
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3},
@@ -59,6 +67,28 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 			defer store.Close()
 			server := core.ServerEvidence{Host: "tmux", ID: "11111111-1111-4111-8111-111111111111",
 				Socket: filepath.Join(world, "private.sock"), PID: 432, StartTime: "124"}
+			if tc.denied {
+				// A socket address has a short limit, so this one lives in
+				// its own short directory, removed entry by entry.
+				short, err := os.MkdirTemp("/tmp", "tmt-denied-")
+				if err != nil {
+					t.Fatal(err)
+				}
+				server.Socket = filepath.Join(short, "s")
+				listener, err := net.Listen("unix", server.Socket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					_ = listener.Close()
+					_ = os.Remove(server.Socket)
+					_ = os.Remove(short)
+				})
+				if err := os.Chmod(server.Socket, 0); err != nil {
+					t.Fatal(err)
+				}
+				tc.reply = ports.Bounded{ExitCode: 1, Stderr: []byte("error connecting to " + server.Socket + " (Permission denied)\n")}
+			}
 			member := core.Identity{ID: "33333333-3333-4333-8333-333333333333", Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
 			start := "fixture-start"
 			binding := core.Binding{ID: "44444444-4444-4444-8444-444444444444", IdentityID: member.ID, Server: server,

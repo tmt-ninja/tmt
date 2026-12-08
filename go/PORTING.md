@@ -2517,7 +2517,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     a server that has ended, a socket hidden while its server lives and a
     socket that refuses the user, Go pinned to one `list-panes`, status 1
     and no write, with RECONCILIATION_FAILED for the first two and
-    TMUX_PERMISSION_DENIED for the third. Still by source reading and
+    TMUX_PERMISSION_DENIED for the third. The third was a difference the
+    pair found (run 48010935691): Go answered the classified tmux error
+    with the restore suggestion, because `tmux.PaneLookupSocketPermissionDenied`
+    recognised a denied socket only from a failed `display-message`, and
+    this path fails in the scoped `list-panes`. Native asks
+    socket_permission_denied of whatever command failed (`target.rs`
+    recipient_failure :171-197). The recogniser now also takes the listing
+    of a recorded server on its recorded socket, the rest of its test
+    unchanged (`adapters/tmux/resolve.go`; unit rows red first); check and
+    channel by name share it (`TestChannelByNameReportsATmuxErrorAsNative`,
+    the denied row, on a real socket that refuses the user). Its two other
+    callers (`cli/binding_commands.go`, the caller's own pane lookup and
+    resolve_target) pass a lookup's error and are not reached by a
+    listing. Still by source reading and
     units only, with why: a listed live pane (its capture commands are
     outside this table).
   - [ ] Divergence for the final gap review (Ben decides): for a listed
