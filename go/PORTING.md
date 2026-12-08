@@ -8373,9 +8373,14 @@ both runtimes after receiving sync was added.
   `TestReadExtensionUpgradeChildPlanUsesPrivateExecutable`, which runs a
   worker and so only in CI. Limits: a failure that is only an unconfirmed
   cleanup is worded "Io (cleanup failed)" because Go's runner does not
-  keep the kind beside it; `adapters/host/external_driver.go` still holds
-  its own copy of this wording (its owner may switch to the helper). Open
-  until a run is green.
+  keep the kind beside it. `adapters/host/external_driver.go` takes its
+  kinds from the same helper (go-2; `driverRunFailure`,
+  `driverExitFailure`), with no text changed: unit
+  `TestDriverCommandFailureTextIsNativeDisplay` holds each one. Kept in
+  host: `OutputLimit` for an answer past the bound, `Io` for an error that
+  is not the runner's own (a cancelled caller, which native's call cannot
+  be), and no text for a status that is neither a signal nor a positive
+  code. Open until a run is green.
   Labelled Go-only for the final gap review: on this path Go's planning
   calls stop with the caller's context and the outcome reports
   interrupted, where native's are not cancellable and say false; Go
