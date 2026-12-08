@@ -1153,7 +1153,7 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 	var waitingSince *uint64
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
-		waitingSince, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+		waitingSince, _, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 			Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Kind: kind,
 			Model: event.Model, ObservedAtMs: hookNowMs(),
 		})
