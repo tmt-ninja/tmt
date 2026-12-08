@@ -138,7 +138,7 @@ func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.Setup
 }
 
 func sameIntegration(a, b usage.SetupHookConsent) bool {
-	return a.Driver == b.Driver && a.Settings == b.Settings
+	return a.For(b.Driver, b.Settings)
 }
 
 func recordedIntegrationUsage(entries []usage.SetupHookConsent, entry usage.SetupHookConsent, stop bool) bool {

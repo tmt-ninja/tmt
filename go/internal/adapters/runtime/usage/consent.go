@@ -4,6 +4,7 @@ package usage
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -13,8 +14,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -35,6 +38,37 @@ type SetupHookConsent struct {
 	Settings string `json:"settings"`
 	Launcher string `json:"launcher"`
 	Usage    *bool  `json:"usage,omitempty"`
+}
+
+// For reports whether the entry is the driver's for that settings file.
+// Native compares the two paths (setup/record.rs :56, :68, :220, :229,
+// :286), so by their components and not as text.
+func (h SetupHookConsent) For(driver, settings string) bool {
+	return h.Driver == driver && core.ComparePaths(h.Settings, settings) == 0
+}
+
+// CompareSetupHooks is native's derived order of RecordedHooks
+// (setup/record.rs :17-26): driver, the settings and launcher paths by
+// components, then usage with none before false before true. Zero is
+// native's equality of two entries.
+func CompareSetupHooks(a, b SetupHookConsent) int {
+	return cmp.Or(cmp.Compare(a.Driver, b.Driver), core.ComparePaths(a.Settings, b.Settings),
+		core.ComparePaths(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
+}
+
+// CompareSetupLaunches is native's derived order of RecordedPerLaunch.
+func CompareSetupLaunches(a, b SetupLaunchConsent) int {
+	return cmp.Or(cmp.Compare(a.Driver, b.Driver), cmp.Compare(setupUsageOrder(&a.Usage), setupUsageOrder(&b.Usage)))
+}
+
+func setupUsageOrder(use *bool) int {
+	if use == nil {
+		return -1
+	}
+	if *use {
+		return 1
+	}
+	return 0
 }
 
 // SetupLaunchConsent is the user choice for a per-launch driver.
@@ -63,7 +97,7 @@ func settingsAllowed(record SetupRecord, err error, driver, settings string) boo
 		return false
 	}
 	for _, hook := range record.Hooks {
-		if hook.Driver == driver && hook.Settings == settings && hook.Usage != nil && !*hook.Usage {
+		if hook.For(driver, settings) && hook.Usage != nil && !*hook.Usage {
 			return false
 		}
 	}
@@ -184,6 +218,12 @@ func decodeSetupRecord(data []byte) (SetupRecord, bool) {
 			result.PerLaunch = append(result.PerLaunch, SetupLaunchConsent{Driver: name, Usage: *enabled})
 		}
 	}
+	// Native sorts and deduplicates what it reads (read_document :175-176,
+	// :206-207); the sort is stable and the first of equal entries stays.
+	slices.SortStableFunc(result.Hooks, CompareSetupHooks)
+	result.Hooks = slices.CompactFunc(result.Hooks, func(a, b SetupHookConsent) bool { return CompareSetupHooks(a, b) == 0 })
+	slices.SortStableFunc(result.PerLaunch, CompareSetupLaunches)
+	result.PerLaunch = slices.Compact(result.PerLaunch)
 	return result, true
 }
 
