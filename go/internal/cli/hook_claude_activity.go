@@ -100,9 +100,16 @@ func recordClaudeActivity(ctx context.Context, store ports.Store, activity claud
 // whether the event was observed. Native returns the binding's server with
 // every observed main event (:2757-2783), changed or not: the hook's
 // workspace note. It refreshes no pane badge here; that belongs to the
-// lifecycle paths (:1994, :2052).
+// lifecycle paths (:1994, :2052). An event of another session ends as
+// Observation::default(): no server and no failure (:2543-2562,
+// :2630-2646). A failed observation is native's Err (:2936-2960): the
+// callback is reported failed and names nothing.
 func noteClaudeActivity(ctx context.Context, server core.ServerEvidence, observed bool, err error) bool {
 	if err != nil {
+		noteHookFailure(ctx)
+		return false
+	}
+	if !observed {
 		return false
 	}
 	noteHookWorkspace(ctx, server)
