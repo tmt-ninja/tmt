@@ -67,7 +67,7 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 		t.Run(provider.name, func(t *testing.T) {
 			want := fmt.Sprintf("at the prompt: sequence=1 gap=true buckets=1; after the tick: sequence=2 gap=false bucket output=%d",
 				provider.addedOutput)
-			facts := launchedPromptSampleFacts(t, ctx, launcher, flavor.EnvHome, bin, provider)
+			facts := launchedPromptSampleFacts(t, ctx, launcher, flavor.EnvHome, bin, provider, false)
 			for _, line := range facts.lines {
 				t.Logf("Go %s: %s", provider.name, line)
 			}
@@ -78,7 +78,7 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 			if !flavor.NativeCompatible || flavor.Trial || native == "" {
 				return
 			}
-			nativeFacts := launchedPromptSampleFacts(t, ctx, native, "TMT_HOME", bin, provider)
+			nativeFacts := launchedPromptSampleFacts(t, ctx, native, "TMT_HOME", bin, provider, false)
 			for _, line := range nativeFacts.lines {
 				t.Logf("native %s: %s", provider.name, line)
 			}
@@ -86,6 +86,53 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 				t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", provider.name, nativeFacts.pinned, want, facts.pinned)
 			}
 		})
+	}
+}
+
+// TestLaunchedCodexPromptReplayShowsItsContextMatchesNative delivers one
+// turn's prompt to a launched Codex twice. Native returns the prompt's
+// context both times: the activity of an unchanged turn is dropped
+// (tmt-core binding/session/activity.rs :92-113), nothing is committed
+// (provider_hook_command.rs :2936) and the rendered context is still encoded
+// and returned (:2757-2784), for a launched caller as for any other
+// (observe :1464, observe_main_event :2530, no branch on the launch owner).
+func TestLaunchedCodexPromptReplayShowsItsContextMatchesNative(t *testing.T) {
+	codexLine, err := os.ReadFile("../../../rust/crates/tmt-adapters/src/runtime/fixtures/codex-token-count.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	codexFake := filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, codexFake, "../../test/fixtures/fakeprovider")
+	tmuxtest.TraceWrapper(t, bin)
+	provider := promptSampleProvider{name: "codex", fake: codexFake, line: string(codexLine)}
+	const want = `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Extension ctxfix (informational): \"launched replay context\"\n"}}`
+	check := func(arm string, facts promptSampleFacts) {
+		t.Helper()
+		for _, line := range facts.lines {
+			t.Logf("%s codex: %s", arm, line)
+		}
+		if strings.TrimSpace(facts.first) != want {
+			t.Errorf("%s: the prompt reported\n got: %s\nwant: %s", arm, facts.first, want)
+		}
+		if facts.again != facts.first {
+			t.Errorf("%s: the same prompt again reported\n got: %s\nwant the first report: %s", arm, facts.again, facts.first)
+		}
+	}
+	facts := launchedPromptSampleFacts(t, ctx, launcher, flavor.EnvHome, bin, provider, true)
+	check("Go", facts)
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || flavor.Trial || native == "" {
+		return
+	}
+	nativeFacts := launchedPromptSampleFacts(t, ctx, native, "TMT_HOME", bin, provider, true)
+	check("native", nativeFacts)
+	if nativeFacts.first != facts.first || nativeFacts.again != facts.again {
+		t.Errorf("the arms differ\n    Go: %q then %q\nnative: %q then %q", facts.first, facts.again, nativeFacts.first, nativeFacts.again)
 	}
 }
 
@@ -99,6 +146,9 @@ type promptSampleFacts struct {
 	lines []string
 	// pinned is the compared line: the reading at the prompt and after the tick.
 	pinned string
+	// first and again are what the prompt hook reported for one turn's
+	// prompt and for the same payload delivered a second time (replay only).
+	first, again string
 }
 
 // codexTenMoreOutputTokens is the row's appended Codex record: the fixture's
@@ -132,7 +182,7 @@ func codexTenMoreOutputTokens(t *testing.T, line []byte) string {
 // launchedPromptSampleFacts runs one arm: 'run --save Worker <provider>' in
 // a private tmux pane, the two callbacks, the append and one tick, reading
 // the arm's store after each.
-func launchedPromptSampleFacts(t *testing.T, ctx context.Context, executable, rootKey, bin string, provider promptSampleProvider) promptSampleFacts {
+func launchedPromptSampleFacts(t *testing.T, ctx context.Context, executable, rootKey, bin string, provider promptSampleProvider, replay bool) promptSampleFacts {
 	t.Helper()
 	claude := provider.name == "claude"
 	// Each fake's own first session.
@@ -177,7 +227,9 @@ func launchedPromptSampleFacts(t *testing.T, ctx context.Context, executable, ro
 		t.Fatal(err)
 	}
 	// The row's callbacks (:334-343): every member on both events.
-	for name, event := range map[string]string{"start": "SessionStart", "prompt": "UserPromptSubmit"} {
+	// "again" is the prompt's own payload under a second name: the same
+	// session and turn, delivered twice.
+	for name, event := range map[string]string{"start": "SessionStart", "prompt": "UserPromptSubmit", "again": "UserPromptSubmit"} {
 		body, err := json.Marshal(map[string]any{"hook_event_name": event, "session_id": session, "turn_id": "turn-one",
 			"source": "startup", "model": "model-a", "transcript_path": source})
 		if err != nil {
@@ -195,6 +247,31 @@ func launchedPromptSampleFacts(t *testing.T, ctx context.Context, executable, ro
 	// first ticks and their outcome on stderr.
 	env := clitest.RequireEnvironment(t, append(append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir,
 		flavor.EnvHome+"="+root.Dir, "PATH="+panePath, "TMT_EXECUTABLE="+executable, "TMT_SAMPLE_DEBUG=1"), providerEnv...))
+	if replay {
+		// A prompt's context is what its extensions contribute, so the
+		// replay needs one: the extension-context scenario's, enabled the
+		// way that scenario enables it.
+		if err := os.WriteFile(filepath.Join(world, "tmt-ctxfix"), []byte(`#!/bin/sh
+case "$1/$2/$3" in
+  __tmt-hooks/1/capabilities) printf 'TMT-HOOKS/1\ncontext_v1\n' ;;
+  __tmt-hooks/1/context)
+    /bin/cat > /dev/null || exit 2
+    printf 'context\n' >> "${0%/*}/ctxfix-calls" || exit 2
+    printf '%s\n' '{"summary":"launched replay context"}'
+    ;;
+  *) exit 2 ;;
+esac
+`), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		enable := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir,
+			flavor.EnvHome+"="+root.Dir, "PATH="+world+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable))
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Env: enable, Dir: world,
+			Args: []string{"extension", "hooks", "enable", "ctxfix", "--json"}, Timeout: 10 * time.Second, MaxOut: 8192})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatalf("%s: extension hooks enable ctxfix: %+v (%v)", filepath.Base(executable), result, err)
+		}
+	}
 	host, err := newTmuxClient()
 	if err != nil {
 		t.Fatal(err)
@@ -288,6 +365,22 @@ IFS= read -r keep
 		t.Errorf("%s %s: the prompt hook with its reading took %s, outside the two-second budget", arm, provider.name, took)
 	}
 	atPrompt := stored("after UserPromptSubmit")
+	if replay {
+		facts.first = out
+		out, took = callback("again")
+		facts.lines = append(facts.lines, fmt.Sprintf("UserPromptSubmit again, the same turn, reported %q within %s", out, took.Round(time.Millisecond)))
+		requireCallbackSucceeded(t, arm, provider.name, "UserPromptSubmit again", out)
+		facts.again = out
+		calls, _ := os.ReadFile(filepath.Join(world, "ctxfix-calls"))
+		facts.lines = append(facts.lines, fmt.Sprintf("the extension's context calls so far: %q", calls))
+		stored("after the same prompt again")
+		send(quit)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, err := os.Stat(exitFile)
+			return err == nil, nil
+		})
+		return facts
+	}
 	file, err := os.OpenFile(source, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
