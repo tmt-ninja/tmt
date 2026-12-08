@@ -7036,6 +7036,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - `rust/crates/tmt-adapters/src/runtime/launch_preset.rs` model, explicit environment and same-basename fallback assertions, plus the exec-wrapper assertions in `typescript/test/e2e/run-harness.e2e.test.ts` → `TestResumePreparationReplaysSavedSettingsWithoutChangingParent` and `TestResumeForegroundUsesSavedCodexSession/saved_exec_wrapper`. The private fixture verifies replayed argv, the exact admitted provider session, receipt-bound delivery and ended runtime state.
 - `rust/crates/tmt-adapters/src/request_frame.rs` frame guidance, byte stability and sender escaping → `go/internal/output/output_test.go` coverage in `TestRequestFrameOneClosingGuidance` and `TestRequestFrameNativeSenderEscaping`.
 - `rust/crates/tmt-cli/src/exchange_command/presentation.rs` incoming reply command in JSON and human presentation → `TestExchangeListAndShowProtectContentBoundaries` in `go/internal/cli/exchange_test.go`.
+- `exchange_command/presentation.rs:89-94,128-137` and
+  `answer_command.rs:232-248` → `TestStoredThreadAndInboxRoomJSONMatchesNative`.
+  Exchange JSON reads the stored root ID as `parentRequestId`; `x show`
+  formats the same bounded thread line used for delivery and keeps the ID
+  when the preview expires. Inbox JSON projects the request's stored
+  `roomId`. Unthreaded and roomless requests omit the optional members.
 - `typescript/test/e2e/talk-completion.e2e.test.ts` receipt line and request correlation → `TestLiveTalkGetsDurableReplyFromPrivateFakeProvider` in `go/internal/cli/talk_private_test.go`, with the exact line pinned by the output frame tests.
 
 ## go-4 (install, extensions, api, mcp, digest, tick)

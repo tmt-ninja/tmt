@@ -39,6 +39,7 @@ type exchangeItemDocument struct {
 	Acknowledged         bool                  `json:"acknowledged"`
 	Settled              bool                  `json:"settled"`
 	RetentionExpiresAtMs uint64                `json:"retentionExpiresAtMs"`
+	ParentRequestID      *core.RequestID       `json:"parentRequestId,omitempty"`
 }
 
 func exchangeItemJSON(item core.XItem, detailed bool) exchangeItemDocument {
@@ -64,6 +65,7 @@ func exchangeItemJSON(item core.XItem, detailed bool) exchangeItemDocument {
 		RecipientIdentityID: item.Recipient, PreparedAtMs: item.PreparedAtMs, Delivery: item.Delivery,
 		MessageState: deliveryJSON(item.MessageState), Final: final, Revision: item.Revision,
 		Acknowledged: item.Acknowledged, Settled: item.Settled, RetentionExpiresAtMs: item.RetentionExpiresAtMs,
+		ParentRequestID: item.ThreadRootRequestID,
 	}
 }
 
@@ -133,10 +135,15 @@ type exchangeReplyDocument struct {
 	Command string       `json:"command"`
 }
 
+type exchangeThreadDocument struct {
+	Line string `json:"line"`
+}
+
 type exchangeDetailDocument struct {
 	exchangeItemDocument
-	Prompt exchangePromptDocument `json:"prompt"`
-	Reply  *exchangeReplyDocument `json:"reply,omitempty"`
+	Prompt exchangePromptDocument  `json:"prompt"`
+	Thread *exchangeThreadDocument `json:"thread,omitempty"`
+	Reply  *exchangeReplyDocument  `json:"reply,omitempty"`
 }
 
 type exchangeShowReport struct {
@@ -234,6 +241,11 @@ func (app application) exchangeForIdentity(ctx context.Context, inv invocation, 
 		report := exchangeDetailDocument{
 			exchangeItemDocument: exchangeItemJSON(detail.Exchange, true),
 			Prompt:               exchangePromptJSON(detail),
+		}
+		if root := detail.ThreadRoot; root != nil {
+			report.Thread = &exchangeThreadDocument{
+				Line: output.ThreadReplyLine(output.RequestThreadRoot{RequestID: string(root.RequestID), Text: root.Text}),
+			}
 		}
 		if direction == core.XIncoming && detail.Receipt != nil {
 			report.Reply = &exchangeReplyDocument{
