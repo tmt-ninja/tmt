@@ -9250,11 +9250,18 @@ both runtimes after receiving sync was added.
   appends it (last in the item; `thread` after `prompt`).
 - [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
-  One text differs: native `native_install/hosted_tree.rs` :22 refuses a
-  hosted path on a product without a hosted tree with "This product
-  carries no hosted tree."; Go collects `dist-hosted/` paths only for
-  colab (`install/extension_receipt.go` :598), so the same input ends as
-  another refusal. Reached only by a foreign archive.
+  One text was listed here as differing and does not (go-4, corrected
+  after reading the function to its end and its callers): native
+  `native_install/hosted_tree.rs` `validate` :22-24 holds "This product
+  carries no hosted tree.", but both of its callers hand it only the
+  paths `is_file(product, name)` admits (`artifact.rs` :529-539,
+  `receipt.rs` :345-349), and `is_file` :8-13 is false for every path of
+  a product without a hosted tree; `validate` returns `Ok(())` on the
+  empty set (:19-21) before that line, and `artifact.rs` :534-538 has
+  already refused the empty set with "The release declares a hosted tree
+  but carries none.". So no input reaches the text on native. Go has the
+  same filter (`install/extension_receipt.go`, `product == "colab"`
+  before the `dist-hosted/` prefix) and no such text. Nothing to port.
   Nine refusals are in Go production with native's text and in no Go
   test, no TypeScript case and no native test by text (grep of the texts
   and of shorter fragments): "Unexpected hosted archive path.",
