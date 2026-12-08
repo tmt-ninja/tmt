@@ -130,18 +130,20 @@ function reportCompanionHashes(shard, directories) {
   }
 }
 
-function verifyColab(directory) {
-  const shards = acceptanceCasesPerShard.map((_, index) => index + 1);
+function verifyColab(directory, count) {
+  const expectedCounts = acceptanceCasesPerShard(count);
+  const shards = expectedCounts.map((_, index) => index + 1);
   const name = (shard, arm) => 'colab-parity-proof-' + shard + '-' + arm;
   requireLegs(directory, shards.flatMap((shard) => arms.map((arm) => name(shard, arm))));
   let totalSkips = 0;
+  let discoverySha256;
   for (const shard of shards) {
     const proofs = arms.map((arm) => {
       const dir = join(directory, name(shard, arm));
       const proof = read(join(dir, 'reports', arm + '-identity-proof.json'), 'Colab identity proof');
       context(proof, arm);
       const verdict = read(join(dir, arm, 'colab-acceptance-results', 'outcomes.json'), 'Colab accepted execution report');
-      const expected = acceptanceCasesPerShard[shard - 1];
+      const expected = expectedCounts[shard - 1];
       check(proof.shard === shard &&
         proof.identities === expected &&
         (proof.skipped === 0 || proof.skipped === 1) &&
@@ -152,6 +154,11 @@ function verifyColab(directory) {
         verdict.tests.filter((row) => row.outcome === 'expected').length === proof.passed &&
         verdict.tests.filter((row) => row.outcome === 'skipped').length === proof.skipped &&
         /^[a-f0-9]{64}$/.test(proof.identitySha256 ?? ''), 'Incomplete Colab case proof');
+      // Each leg proved its subset of the same complete discovery. The
+      // planner checks that the file partitions are disjoint and exhaustive.
+      check(/^[a-f0-9]{64}$/.test(proof.discoverySha256 ?? ''), 'Missing Colab discovery digest');
+      discoverySha256 ??= proof.discoverySha256;
+      check(discoverySha256 === proof.discoverySha256, 'Colab legs discovered different case inventories');
       return proof;
     });
     check(proofs[0].identitySha256 === proofs[1].identitySha256 &&
@@ -167,7 +174,7 @@ function verifyColab(directory) {
 try {
   const [mode, directory, plan] = process.argv.slice(2);
   if (mode === 'typescript') verifyTypeScript(directory, plan);
-  else if (mode === 'colab') verifyColab(directory);
+  else if (mode === 'colab') verifyColab(directory, Number(plan));
   else throw new Error('Expected typescript or colab proof mode');
 } catch (error) {
   console.error(error.message);
