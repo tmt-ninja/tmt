@@ -4473,7 +4473,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [x] Go's general restore refusal, mapped per site (go-3, 12-08) and
     ported where native has a sentence. `adapters/tmux/workspace_restore.go`
     returned the one sentence `ErrWorkspaceRestoreChanged` at 28 sites that
-    are its own checks. Seventeen now say native's
+    are its own checks. Those with a native sentence now say native's
     (`tmux/workspace_restore.rs:1202-1228`), as error values that are still
     `ErrWorkspaceRestoreChanged` to `errors.Is`: `server_changed` for a
     first server read that is not three fields or names another socket, a
