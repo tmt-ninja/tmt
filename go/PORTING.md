@@ -1868,6 +1868,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pane proofs for project directories. The native `runtime/skills.rs`
     stat recipe returns unchanged without reading any skill front matter.
     Unknown and unsupported drivers see only TMT's published sources.
+    An identity with no current entry (unknown or retired) answers
+    TMT-only roots with a null driver even when a driver is remembered
+    for it, as native `api/agent_skills.rs` roots :64-71: go-1 confirms
+    `ReadSkillTarget` returns a nil driver there (`storage/identities.go`
+    :68-69 excludes retired rows, `storage/resume.go` :139-147 returns
+    before the remembered harness is read).
     Run `go/internal/adapters/api/testdata/native_skills_inventory_wire.py`
     with the main-derived Rust and nativecompat Go binaries. It compares
     exact stamps and ordered roots, owner fallback, no-follow behavior,
@@ -5555,7 +5561,52 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   guide targets and unrecorded file hooks with exact before/after SHA-256.
   Occupied or unreadable targets need manual approval. A linked Agy input
   is inspected only when its destination is another `hooks.json`; other
-  leaves need manual review before any input is read. Private fake homes
+  leaves need manual review before any input is read. DIVERGENCE, Go only,
+  for the gap review: that refusal is "The linked settings target is
+  outside the upgrade preview scope; review setup manually."; native's
+  plan follows any regular target the user owns. When a provider's skills
+  plan and its hook plan both fail, the one message told is native's
+  choice: the skills plan's I/O error first, in std's text
+  (`guided.rs` `plan_for` :122; `setup_plan.rs` `core_state` :115), then
+  the settings or hook error (`upgrade.rs` :76-78), then an occupied
+  target (:88-96); Go told the hook's first and printed Go's own text for
+  the I/O error ("open <path>: not a directory").
+  `TestProviderOfferTellsNativeErrorWhenSkillsAndHooksBothFail` holds four
+  rows on Go; native's half is its lines and std's documented error
+  format, not a run. Labels: `setup/mod.rs` `PlanError::UnresolvedLink`
+  ("Provider settings is a link that does not resolve to a regular file
+  you own; setup will not replace it.") has no holder on Go; native
+  reaches it only if an Agy settings link stops resolving between the
+  caller's read and the plan. Open line: the setup record's entry for a
+  settings file is found by path equality, by components on native and by
+  text on Go; TMT writes that path itself, so no spelling is known that
+  makes them differ. Between the skills and the hooks native's plan reads
+  the owned-skill record (`guided.rs` `plan_for` :126, `plan_owned`): its
+  result is no part of an upgrade offer, but when the record cannot be
+  read, or a recorded skill's place in the provider's root cannot be
+  looked at, the provider's row needs approval with that error. Go read no
+  record there and OFFERED ON; `upgradeOwnedScopeError` is that read
+  through `skills.ReadOwners`.
+  `TestProviderOfferNeedsApprovalWhenTheOwnerRecordCannotBeRead` holds two
+  rows, red first; native's half is its lines. The OS cause inside "Could
+  not publish skill at <target>: <cause>" and "Could not write skill file
+  <path>: <cause>" is std's text as native's `{error}`
+  (`skill_installation/files.rs` `link`, `atomic_write`), "Permission
+  denied (os error 13)", not Go's wrapped call ("symlinkat /nowhere tmt:
+  permission denied"): seven places through `skillCause`, which still
+  unwraps to the OS error and leaves a sentence as it is; an eighth, the
+  bare cause in "Skill refresh failed: <cause>" (`refresh.rs` :33), goes
+  the same way. Label: a home that cannot be resolved ends native's plan
+  per provider with std's text (`plan_owned` :195); Go resolves the home
+  once and answers the single "providers" row. Unit
+  `TestSkillPublicationCauseIsStdText` holds the form on the call
+  `owned_skills.go` makes; the whole publications are hosted rows, unrun
+  here. Open line: six sentences of `files.rs` have no holder on Go; five
+  need a path without a parent or a name ("Cannot resolve installation
+  path.", "Skill target has no parent.", "Skill target has no name.",
+  "Skill backup location has no parent.", "Publication path has no
+  parent."), which TMT's own targets never are; "Could not release skill
+  installation lock" is the flock family above. Private fake homes
   pin scope order, shared roots, recorded targets, and matching native
   hook digests. Bounded v2 encoding follows `complete.rs::Plan::document`.
   Private frozen product and provider fixtures compare the whole document
@@ -8071,6 +8122,74 @@ both runtimes after receiving sync was added.
   it draws on; and where that ioctl fails Go appends plain rows while
   native may still get a height from `tput`. Go's source is the screen
   being drawn, so this is kept; no row, it needs two terminals.
+- [ ] An extension hook executable is verified before its directory
+  (go-4; sweep of tmt-adapters `extension_hooks.rs`), ported:
+  `executable_trust.rs::verify_ownership` (:45-66) checks the file, then
+  its owner and write bits, then the directory, so a file wrong in itself
+  says so; Go asked the directory first. Unit
+  `TestExecutableIsVerifiedBeforeItsDirectoryAsNative`. Open until a run
+  is green.
+  - LABELS, Go only, for the final gap review: `Consent.Verified` also
+    requires protocol "1" (native `verified` :370-379 does not look at it);
+    the executable is fingerprinted again around the probe and before the
+    consent is published ("The extension executable changed during
+    verification."); a consent file owned by another user is refused, where
+    native's `private_consent` (:176-197) only checks the mode of a file it
+    owns.
+  - OPEN, not compared: `tmt_extension_state::Document` (the lock and
+    publication of the consent file) against `exthooks/update.go`.
+- [ ] A recorded directory that is no longer a real directory is a changed
+  inventory (go-4; sweep of tmt-adapters `native_install/receipt.rs`),
+  ported. Native looks at a recorded tree's root (`verify_identity`
+  :506-510, :518-521) and at what is below it (`verify_tree` :47-63)
+  without following: a link or a file there is "Installed release
+  inventory has changed.". Go opened it without following and returned the
+  open's or the read's own failure ("openat skills: too many levels of
+  symbolic links"), which is never damage. `verifyExtensionDirectory` now
+  answers the inventory sentence. The CLASS follows native's with no
+  further change: `repair.rs::required` (:41-75) offers the repair only
+  when `safe_layout` (:91-122) finds real files and directories, so a link
+  inside the release leaves the plain sentence (an `invalid` row), and a
+  plain file where the tree was is repairable damage; Go's
+  `extensionRepairLayoutSafe` gates the offer the same way. Unit
+  `TestALinkedRecordedTreeIsAChangedInventoryAsNative` holds the sentence
+  and the layout's answer for the three cases. Open until a run is green;
+  no hosted row damages a release this way.
+  - STRUCTURE, not now (core-opus's review; lead): the verifier carries the
+    directory's path beside its handle only to look at an entry without
+    following it. A handle-relative look (fstatat with no-follow beside
+    `sys.OpenEntryNoFollow`) would drop the path; the answer is the same
+    either way, since admission is the no-follow open and the handle's own
+    type.
+- [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
+  `file_lock.rs`). Open until a run is green.
+  - A lock another process holds is refused in native's words with the
+    errno text (`file_lock.rs::exclusive` :25-29): "Cannot acquire
+    publication lock; another installer may be running: EAGAIN: Resource
+    temporarily unavailable" on macOS and "EAGAIN: Try again" on Linux, as
+    nix prints it there. Go ended at "running." for `.tmt-setup.lock`,
+    `setup-record.lock` and `install.lock`; all three and the skill lock
+    now share `publicationLockHeld`.
+  - Uninstall takes `.tmt-setup.lock` before unlinking it, as `remove_lock`
+    (:213-224), so it refuses under a running publication
+    (`removeSetupLock`).
+  - Unit `TestHeldLocksSayTheCauseAndTheSetupLockIsRemovedHeldAsNative`
+    holds both on temporary directories. OPEN proof: no hosted row races an
+    uninstall with a setup; the uninstall rows are hosted and none holds
+    the lock.
+  - OPEN, by reading (go-2's review): native maps EVERY error of the flock,
+    not only contention, to the same sentence with that errno as nix
+    prints it ("EINTR: Interrupted system call"). Go returns such an error
+    bare at the setup, setup-record and install locks and in
+    `removeSetupLock`, and the skill lock prints it through
+    `sys.IOErrorText`, which is Rust's io::Error form, not nix's. Not
+    ported: no row can force an flock error other than contention, and
+    nix's text needs its errno name table.
+  - LABEL, Go only, for the final gap review: a lock that is not a regular
+    file says "Publication lock is not a regular file owned by the current
+    user." for `.tmt-setup.lock` and `install.lock`, where native says
+    "Publication lock is not a regular file." The longer sentence names an
+    owner check Go makes and native does not; it stays with that guard.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

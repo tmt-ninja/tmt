@@ -178,7 +178,7 @@ func publishGuidedCoreSkills(root home.Root, planned []GuidedCoreSkill) (linked 
 			}
 			changed, err := publishGuidedSkillLink(actual, filepath.Join(generation, target.name), replaceGuideDirectory)
 			if err != nil {
-				return fmt.Errorf("Could not publish skill at %s: %w", target.path, err)
+				return fmt.Errorf("Could not publish skill at %s: %w", target.path, skillCause(err))
 			}
 			if changed {
 				linked++
@@ -242,7 +242,7 @@ func publishGuidedOwnedSkills(root home.Root, planned []GuidedOwnedSkill) (linke
 				continue
 			}
 			if err != nil {
-				return fmt.Errorf("Could not publish skill at %s: %w", skill.Path, err)
+				return fmt.Errorf("Could not publish skill at %s: %w", skill.Path, skillCause(err))
 			}
 			owner.Targets = append(owner.Targets, skill.Path)
 			owners[skill.Name] = owner

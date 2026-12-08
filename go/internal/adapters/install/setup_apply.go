@@ -506,7 +506,7 @@ func withSetupRecordLock(root home.Root, work func(*os.Root, *os.File, usage.Set
 		return err
 	}
 	if !held {
-		return errors.New("Cannot acquire publication lock; another installer may be running.")
+		return errors.New(publicationLockHeld())
 	}
 
 	record, err := usage.ReadSetupRecordIn(dir)

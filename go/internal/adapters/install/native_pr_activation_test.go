@@ -210,7 +210,8 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 									directory.Close()
 									t.Fatal("schema observation ran without the publication lock")
 								}
-								if err.Error() != "Cannot acquire publication lock; another installer may be running." {
+								// Native file_lock.rs :25-29 ends with the errno text.
+								if err.Error() != publicationLockHeld() {
 									t.Fatalf("could not verify contention on %q: %v", path, err)
 								}
 							}
