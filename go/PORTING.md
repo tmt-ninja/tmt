@@ -2700,21 +2700,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestTalkFailuresUseNativeInspectionForms` pins the literals no
   private fixture reaches as a failure; TS `talk-interruption.test.ts`
   (4 rows) is selected.
-- [ ] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
+- [x] Talk preparation status (core-opus; core-codex reviews the talk.go hunk).
   Native delivery::status (delivery.rs :340-392) decides the recipient
   once, before the delay and before anything is stored
   (preparation.rs :53-71). Go's one owner is `talkRecipientAvailability`.
-  Ported: Offline for a named tmux member, and NotAgent on every host: a
+  Ported: Offline and NotAgent for a named member on every host: a
   present binding with a plain program is refused with not_agent
   (:468-479) and nothing is stored
   (`TestTalkRefusesAPlainProgramRecipientBeforeTheDelayAndTheStore`, and
   the external-host row of `TestTalkToExternalHostTargetMatchesNative`).
-  Open: Offline on other hosts. Observed on the native arm (run
-  47782393022): a named member on an external host whose recorded
-  runtime is gone is queued offline (exit 0, "offline": true,
-  recipient_recovery as the suggestion), where Go refuses with
-  unverified_delivery; that pair row returns with it, and
-  unverified_delivery has no both-arm row until then. Ported: recipient
+  Offline on a host other than tmux is native's one status sequence
+  (host/driver.rs status :232-260) with that host's probe: the pane gone
+  from an external driver's snapshot, or a present pane whose recorded
+  runtime ended and was not replaced, after recovery's write
+  (`talkBindingStatus`, `talkHostProbe`; `RecordRuntimeLost` and
+  `RecoverRuntime` lost their tmux-only condition, native's recover has
+  none). `TestTalkAvailabilityOnAnExternalHostIsNativeStatus` holds the
+  rows on an injected probe; `TestTalkToExternalHostTargetMatchesNative`
+  has the two rows back on both arms (queued offline with the
+  recipient_recovery suggestion, nothing sent to the driver, the loss
+  written). The built-in host takes the same path from its supervisor's
+  state; it has no pair, and a terminal that ended is still native's
+  Ended at send time. Not ported: the pane badge refresh after the loss
+  on an external host (native refreshes on any host). Ported: recipient
   resolution at preparation for a named tmux member (target.rs
   :135-197): `resolveTalkRecipient` refuses a server that could not be
   observed with `recipientEndpointFailure` before the store, and
@@ -2839,14 +2847,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   are not edited for the port. A both-arm pin needs a tmux wrapper that
   fails after the real paste (about an hour on tmuxtest.TraceWrapper)
   and a mock-agent member both arms type into, which is the real cost.
-- [ ] Talk resolution edges (core-opus, open; from go-2's review).
+- [x] Talk resolution edges (core-opus; from go-2's review).
   A listed pane that is there but not Active (its marker missing or
-  another binding's) is left to the send-time checks; native reconciles
-  it at preparation and answers NAME_NOT_FOUND before storing. For an
-  error that is not a tmux command failure (a process observation in
-  the listing), `recipientEndpointFailure` prints the fixed endpoint
-  sentence with the Restore access suggestion; native prints that
-  error's own text.
+  another binding's), or gone, is reconciled at preparation as native
+  does for every snapshot (target.rs resolve_identity :135-168, core
+  binding/observation.rs current_presence): the binding is detached (a
+  temporary identity on a lost pane retired) and the name refused with
+  NAME_NOT_FOUND before anything is stored
+  (`TestTalkResolutionReconcilesAListedPaneThatIsNotActive`; two rows of
+  `TestNamedTalkPreparationMatchesNative` with what each arm stored). An
+  error of the observation that is not a tmux command's prints the
+  operation sentence with its cause (`tmux.OperationDiagnostic`, native
+  TmuxError::command(Evidence, error), tmux/binding.rs :288-291), no
+  longer Go's endpoint sentence. Go only: native reads the pane
+  processes in that snapshot only under a discovery fence, so for a
+  recorded server it cannot fail there; Go reads them always and can.
+  - [ ] "Could not verify the recipient's tmux endpoint." is in no
+    native source. It remains at about twenty other sites (check's direct and
+    listing paths, channel, the external target, add): each needs its
+    native sentence read (label for the gap review).
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its

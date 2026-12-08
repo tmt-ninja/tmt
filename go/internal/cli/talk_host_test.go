@@ -212,7 +212,8 @@ snapshot)
   case "$request" in
   *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
   *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
-  *) printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}' ;;
+  *) if [ -f "$FIXTURE_GONE" ]; then printf '%%s\n' '{"ok":{"panes":[]}}'
+     else printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}'; fi ;;
   esac ;;
 prompt|input)
   printf '%%s %%s\n' "$3" "$request" >> "$FIXTURE_TRACE"
@@ -263,7 +264,7 @@ esac
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
 				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace,
-				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"))
+				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"), "FIXTURE_GONE="+filepath.Join(private, "gone"))
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -393,6 +394,61 @@ esac
 		// An unbound recipient waits for its inbox pull: the timeout carries
 		// native inspection()'s unbound form (talk_command.rs :127-137).
 		row += failed("unbound timeout", "Idle", "unbound member talk", "--timeout", "1")
+		// Native delivery::status on a host other than tmux (delivery.rs
+		// :339-392, host/driver.rs status :232-260). A present pane whose
+		// RECORDED runtime is gone and was not replaced is Offline: the
+		// request is queued for the inbox, nothing reaches the driver, and
+		// the loss is written. Then the pane itself gone from the driver's
+		// snapshot: Offline again, from the first status read.
+		agent := exec.CommandContext(ctx, "/bin/sleep", "120")
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		var recorded runtime.Incarnation
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			found, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, agent.Process.Pid)
+			recorded = found.Incarnation
+			return err == nil && recorded.Valid(), err
+		})
+		// The stand-in is this test's own child, ended and reaped here.
+		_ = agent.Process.Kill()
+		_ = agent.Wait()
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			found, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, recorded.PID)
+			return err == nil && found.State == runtime.Gone, nil
+		})
+		state := func(query string, args ...any) (value string) {
+			t.Helper()
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.QueryRowContext(ctx, query, args...).Scan(&value); err != nil {
+				t.Fatal(err)
+			}
+			return value
+		}
+		db, err = sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE bindings SET plain_program=NULL, runtime_state='running', last_transition='started',
+			runtime_pid=?2, runtime_start_identity=?3 WHERE identity_id=?1`, identityID, recorded.PID, recorded.Start); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		storedBefore, writesBefore = attempts(), driverWrites()
+		row += failed("recorded runtime gone", "Worker", "offline member talk", "--detach")
+		row += fmt.Sprintf(" attempts stored=%d driver writes=%d runtime state=%s", attempts()-storedBefore, driverWrites()-writesBefore,
+			state("SELECT runtime_state FROM bindings WHERE identity_id=?1", identityID))
+		if err := os.WriteFile(filepath.Join(private, "gone"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		storedBefore, writesBefore = attempts(), driverWrites()
+		row += failed("pane gone", "Worker", "gone pane talk", "--detach")
+		row += fmt.Sprintf(" attempts stored=%d driver writes=%d bindings of the member=%s", attempts()-storedBefore, driverWrites()-writesBefore,
+			state("SELECT COUNT(*) FROM bindings WHERE identity_id=?1", identityID))
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}

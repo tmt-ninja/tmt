@@ -1226,8 +1226,8 @@ func TestExternalHostTalkNeverTypesIntoAPlainProgram(t *testing.T) {
 	}
 	// No pane incarnation: preparation cannot prove presence.
 	app := application{}
-	if app.talkBindingPresent(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, binding) {
-		t.Fatal("preparation proved a presence it cannot observe")
+	if present, lost := app.talkBindingStatus(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, &binding); present || lost {
+		t.Fatalf("preparation proved what it cannot observe: present %t, lost %t", present, lost)
 	}
 	report := talkReport{RequestID: "req_1", Target: string(recipient.Name), Pane: binding.PaneID,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName}}
