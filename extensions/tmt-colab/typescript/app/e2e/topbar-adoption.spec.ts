@@ -79,7 +79,7 @@ test('the shortcut opens one dialog from anywhere and Escape returns focus to th
   await expect(shellPill(page)).toBeFocused();
 });
 
-test('Search opens on Colab settings too, a route the old header never searched from', async ({
+test('Search opens on Work settings too, a route the old header never searched from', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -87,7 +87,7 @@ test('Search opens on Colab settings too, a route the old header never searched 
   await (
     await openShellMenu(page)
   )
-    .getByRole('link', { name: 'Colab settings', exact: true })
+    .getByRole('link', { name: 'Work settings', exact: true })
     .click();
   await expect(
     page.getByRole('heading', { level: 1, name: 'Settings', exact: true }),

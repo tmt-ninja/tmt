@@ -437,7 +437,7 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
       {
         name: 'all-pages',
         path: '/colab/work/list',
-        heading: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
+        heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
@@ -539,7 +539,7 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
                 controls.getByRole('button', { name: /^Shown version: Draft$/ }),
               ).toBeVisible();
               await expect(
-                controls.getByRole('link', { name: 'Open in Colab', exact: true }),
+                controls.getByRole('link', { name: 'Open in Work', exact: true }),
               ).toBeVisible();
               await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
               const actions = await controls.locator('.design-header-actions').boundingBox();
@@ -859,7 +859,7 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'all-pages',
         path: '/colab/work/list',
-        ready: page.getByRole('heading', { level: 2, name: 'All pages', exact: true }),
+        ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
         inner: '.home[data-page-list]',
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({

@@ -186,7 +186,7 @@ test('a forged current-frame request without activation prompts and does not nav
   }
   const before = page.url();
   expect(await forge(page, `/p/${second.slice(0, 8)}#details`)).toBe(false);
-  await expect(bar(page)).toHaveAccessibleName('Open another Colab page?');
+  await expect(bar(page)).toHaveAccessibleName('Open another Work page?');
   await expect(bar(page)).toContainText('This page asked to switch pages.');
   await expect(bar(page).locator('.page-link-url')).toHaveText(`/p/${second.slice(0, 8)}#details`);
   await expect(page).toHaveURL(before);
@@ -208,7 +208,7 @@ test('external link always confirms its full frozen URL; cancel makes no request
   await frame(page).getByRole('link').click();
   await expect(bar(page)).toHaveAccessibleName('Open this link in a new tab?');
   await expect(bar(page).locator('.page-link-url')).toHaveText(outside);
-  await expect(bar(page)).toContainText('Outside Colab');
+  await expect(bar(page)).toContainText('Outside Work');
   await expect(bar(page).getByRole('button', { name: 'Open', exact: true })).toBeFocused();
   await forge(page, 'https://outside.example/replaced');
   await expect(bar(page).locator('.page-link-url')).toHaveText(outside);
@@ -267,7 +267,7 @@ for (const scheme of [
     await mount(page, `<a href="${scheme}">Refused</a>`);
     await frame(page).getByRole('link').click();
     await expect(bar(page)).toHaveAccessibleName(
-      'Pages can open https links and other Colab pages only.',
+      'Pages can open https links and other Work pages only.',
     );
     await expect(bar(page)).not.toContainText(scheme);
     await expect(bar(page).getByRole('button', { name: 'Close', exact: true })).toHaveAttribute(
@@ -350,7 +350,7 @@ for (const width of [1440, 390])
       await expect(bar(page)).toHaveCount(0);
       await forge(page, 'data:text/html,private');
       await expect(bar(page)).toHaveAccessibleName(
-        'Pages can open https links and other Colab pages only.',
+        'Pages can open https links and other Work pages only.',
       );
       if (directory) await page.screenshot({ path: `${directory}/refused-${width}-${theme}.png` });
     });

@@ -202,6 +202,7 @@ import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
+import { WorkFrame } from './work-frame.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
@@ -1027,16 +1028,21 @@ function HomePending() {
   );
 }
 
-const workOverview = createRoute({
+const work = createRoute({
   getParentRoute: () => root,
-  path: WORK_HOME_PATH,
-  validateSearch: validateWorkSearch,
-  // Ages and periods are measured from when this list was read, so a render stays pure.
+  id: '_work',
+  // The same owner catalog supplies the overview, views, list and tab count.
   loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
-  component: WorkHome,
+  component: WorkFrame,
   pendingComponent: HomePending,
   pendingMs: 150,
   pendingMinMs: 300,
+});
+const workOverview = createRoute({
+  getParentRoute: () => work,
+  path: WORK_HOME_PATH,
+  validateSearch: validateWorkSearch,
+  component: WorkHome,
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
@@ -1046,14 +1052,10 @@ const oldWork = createRoute({
   },
 });
 const workList = createRoute({
-  getParentRoute: () => root,
+  getParentRoute: () => work,
   path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
-  loader: loadSpaceHome,
-  component: () => <Home routeId={WORK_LIST_PATH} />,
-  pendingComponent: HomePending,
-  pendingMs: 150,
-  pendingMinMs: 300,
+  component: Home,
 });
 const allPages = createRoute({
   getParentRoute: () => root,
@@ -5394,9 +5396,8 @@ export function createAppRouter(
   if (space) keepListSearch(history);
   const router = createRouter({
     routeTree: root.addChildren([
-      workOverview,
+      work.addChildren([workOverview, workList]),
       oldWork,
-      workList,
       allPages,
       page,
       shortPage,

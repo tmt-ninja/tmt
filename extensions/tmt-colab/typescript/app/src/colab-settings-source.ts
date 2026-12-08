@@ -41,7 +41,7 @@ export const mockColabSettingsSource: ColabSettingsSource = {
 export const colabSettingsSource: ColabSettingsSource = {
   async read() {
     return {
-      unavailable: 'Colab settings are not in the browser yet.',
+      unavailable: 'Work settings are not in the browser yet.',
       command: 'tmt colab settings',
     };
   },

@@ -1,5 +1,5 @@
 /* Work, All pages and Templates share the same content column. */
-.home[data-page-list],
+:is(.home[data-page-list], .work-frame),
 .colab-catalog-column {
   /* The column's measure, which a scroll-under gutter also reads (#7113). */
   --colab-catalog-max: 960px;
@@ -16,7 +16,7 @@
   padding-inline: var(--colab-catalog-gutter);
 }
 @media (max-width: 760px) {
-  .home[data-page-list],
+  :is(.home[data-page-list], .work-frame),
   .colab-catalog-column {
     --colab-catalog-gutter: var(--tmt-ui-ref-space-4);
   }
@@ -57,7 +57,7 @@
 }
 
 /* Home owns layout; shared page insets and control presentation remain in the leaf. */
-.home[data-page-list] {
+:is(.home[data-page-list], .work-frame) {
   --colab-list-top: var(--tmt-ui-space-l);
   --page-columns: 48px minmax(0, 280.7fr) minmax(150px, 140.3fr) minmax(0, 193.1fr)
     minmax(0, 139.2fr) minmax(0, 150fr) minmax(0, 172.7fr) 36px;
@@ -79,11 +79,11 @@
 }
 /* Scroll the full shell width so the gutter also passes under the floating pill.
    The existing reading column keeps the same inline measure. */
-.tmt-ui-shell .home[data-page-list][data-shell-scroll-under] {
+.tmt-ui-shell :is(.home[data-page-list], .work-frame)[data-shell-scroll-under] {
   max-inline-size: none;
   padding-inline: var(--tmt-ui-scroll-under-gutter);
 }
-.home[data-page-list] > .colab-catalog-head {
+:is(.home[data-page-list], .work-frame) > .colab-catalog-head {
   margin-block: var(--colab-list-top) var(--tmt-ui-space-m);
 }
 

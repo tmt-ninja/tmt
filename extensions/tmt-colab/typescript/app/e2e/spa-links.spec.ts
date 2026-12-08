@@ -341,7 +341,7 @@ test.describe('the door serving the TMT app', () => {
     const renderer = await request.get(`${door!.mount}renderer.html`);
     expect(renderer.ok()).toBe(true);
     expect(renderer.headers()['content-security-policy']).toBe(RENDERER_POLICY);
-    expect(await renderer.text()).toContain('Colab page renderer');
+    expect(await renderer.text()).toContain('Work page renderer');
     // The app origin has no renderer of its own: the frame never loads from the app document's path.
     expect((await request.get(`${origin}/colab/renderer.html`)).status()).toBe(404);
   });
@@ -409,7 +409,7 @@ test.describe('the door serving the TMT app', () => {
         page.frameLocator('iframe').getByRole('heading', { name: 'Restart content' }),
       ).toBeVisible();
       await expect(
-        (await openShellMenu(page)).getByRole('link', { name: 'Colab', exact: true }),
+        (await openShellMenu(page)).getByRole('link', { name: 'Work', exact: true }),
       ).not.toHaveAttribute('aria-disabled', 'true');
     });
 
@@ -456,7 +456,7 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       await expect(page.locator('[data-update-notice]')).toHaveCount(0);
       await expect(page.locator('.tmt-ui-shell-bar .tmt-ui-shell-notices')).toHaveCount(0);
-      await (await openShellMenu(page)).getByRole('link', { name: 'Colab', exact: true }).click();
+      await (await openShellMenu(page)).getByRole('link', { name: 'Work', exact: true }).click();
       await expect(page.locator('.colab-route')).toBeVisible();
       await expect(row).toBeVisible();
       await below();

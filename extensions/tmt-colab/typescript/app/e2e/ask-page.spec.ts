@@ -3574,7 +3574,7 @@ for (const width of [1440, 390])
       await expect(ticket).toHaveCount(0);
       await expect(github).toBeFocused();
 
-      for (const link of [colab, stage.getByRole('link', { name: 'Colab page', exact: true })]) {
+      for (const link of [colab, stage.getByRole('link', { name: 'Work page', exact: true })]) {
         await link.click();
         const title = link === colab ? 'W-182 · Release checklist' : 'Release checklist';
         const drawer = page.getByRole('dialog', { name: title, exact: true });

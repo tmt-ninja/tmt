@@ -4786,7 +4786,7 @@ uses the ordinary conflict checks, and is never sent or merged automatically.
 
 ### Owner page and space-home header
 
-Owner page and space-home header presentation follows the [page-chrome reference](../../../.agents/skills/tmt-colab/references/page-chrome.md): one row with the title, an original-author caption next to it, and compact actions in More (inside the TMT web shell the row sits in the shell's header slot and draws the title alone, because the rail carries the mark and names the module; a standalone row starts with the TMT mark and Colab, below 480px the mark only, the wordmark kept in the brand's name). The display-only Remote identity (`local · <device>`) is in the header's accessible name (the brand link's name and title in a standalone row); it never supplies connection state or authority, and the connection chip retains its existing owner (below 480px its words lead the More menu as a non-interactive line instead of a visible header chip).
+Owner page and space-home header presentation follows the [page-chrome reference](../../../.agents/skills/tmt-colab/references/page-chrome.md): one row with the title, an original-author caption next to it, and compact actions in More (inside the TMT web shell the row sits in the shell's header slot and draws the title alone, because the rail carries the mark and names the module; a standalone row starts with the TMT mark and Work, below 480px the mark only, the wordmark kept in the brand's name). The display-only Remote identity (`local · <device>`) is in the header's accessible name (the brand link's name and title in a standalone row); it never supplies connection state or authority, and the connection chip retains its existing owner (below 480px its words lead the More menu as a non-interactive line instead of a visible header chip).
 
 ### Transient reply notifications (#2726, #2727)
 
@@ -6431,16 +6431,16 @@ successful comparison is retained per PR, merge and candidate tag; a positive re
 retained and never polled again for that filter. The reader requests only the checks rollup state.
 No GitHub output is added to page HTML, and share readers receive none of these observations.
 
-Work is the landing at `/colab/`. The former `/colab/work` index replaces its history entry
+The browser calls this module Work. Extension and CLI identifiers remain `colab`. Work Overview is the landing at `/colab/`. The former `/colab/work` index replaces its history entry
 with `/colab/` and carries its search. All pages keeps `/colab/work/list`, including the public
 `?work=list` form. The explicit `/colab/all` alias replaces its entry with List and forwards validated
-list search. The Colab menu opens Work, All pages and saved shortcuts.
+list search. Overview, All pages, Team and To-dos share a title row and tabs in Work. On phones, the tabs scroll horizontally. The Work menu also opens Work, All pages and saved shortcuts.
 
-At desktop width, Work places In progress on the left and Pinned and Recently updated on the
-right. Needs you sits above In progress. It shows one row per page with a `waitingQuestion`
+Work Overview is one column: Pinned chips, Needs you, In progress, then Recently updated.
+Pinned chips scroll on phones. It shows one row per page with a `waitingQuestion`
 summary, with the oldest dated question first and pages without a date ordered after those by
 title. The row shows that prompt and its age if known, with a count badge for multiple questions.
-A page shown there is excluded from In progress. The columns stack at phone width. Empty sections
+A page shown there is excluded from In progress. Empty sections
 are absent. Recently updated shows the
 five latest active non-dashboard pages by catalog time, with their title and age, and links to
 All pages. Pinned uses the same admitted non-archived pins as the catalog. In progress includes
@@ -6450,7 +6450,7 @@ tracker progress, count, section and state align across rows. On phones the titl
 a line, then the bar and the section each take their own line. A working page without sections
 shows its title, state and last activity, with its time on a second line on phones.
 
-The Work menu's Team, To-dos only and Pages only links use `view=team`, `view=todos` and `view=pages`
+The Work menu's Team, To-dos only and Pages only links still use `view=team`, `view=todos` and `view=pages`
 on the Work address. A bare address always opens the landing. `project` selects a project in the
 filtered views, `period` selects today or month (omitting it selects week), and `status` selects an
 overview count. `day` identifies a chart cell by its start in Unix milliseconds. `more` lists
@@ -6630,8 +6630,7 @@ characters; filters retain the list's existing bounds.
 
 The Colab side menu is a fixed list (#5662): All pages, a Shortcuts group of the saved shortcuts
 in their order (with Manage and **+ New shortcut**), Dashboards (the space's shell pages, when it
-has any), then Colab settings. Exactly one row is selected, and a list showing a shortcut is titled
-with the shortcut's name. It lists no project and
+has any), then Work settings. Exactly one row is selected. A saved shortcut selects All pages under the shared Work title and applies its removable filters. It lists no project and
 the browser has no Pin to sidebar or pin-order controls; All projects… and New project… sit in a ⋯
 beside the list's project filter. When a managing list loads, it migrates the owner's explicit pins
 (`automatic:false`) once, in order, into project-only shortcuts; automatic recent-project

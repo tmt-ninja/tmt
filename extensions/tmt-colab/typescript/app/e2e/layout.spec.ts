@@ -129,7 +129,7 @@ for (const width of [1440, 390])
       // The module and the connection identity stay in the title group's accessible name.
       await expect(title.locator('.colab-topbar-identity')).toHaveAttribute(
         'aria-label',
-        'Colab · local · Studio Mac · Release notes',
+        'Work · local · Studio Mac · Release notes',
       );
       // The connection words stay in the document for assistive technology; nothing shows.
       await expect(bar.locator('.page-connection')).toHaveText('Private · Live');

@@ -968,7 +968,7 @@ fn pages_follow_the_forwarded_owner_context_within_the_door_bounds() {
     let server = Running::start(Tunnels::PRODUCT);
     let private = server.request(&Running::get("/", ""));
     assert!(private.starts_with("HTTP/1.1 200"));
-    assert!(private.contains("<title>Colab</title>"));
+    assert!(private.contains("<title>Work</title>"));
     assert!(private.contains("<h2 class=\"tmt-ui-notice-heading\">Could not reconnect</h2>"));
     assert!(private.contains("<p>Reopen the page to try again.</p>"));
     assert!(!private.contains("Your pairing is unchanged."));
@@ -1019,15 +1019,15 @@ fn pages_follow_the_forwarded_owner_context_within_the_door_bounds() {
     let owner_header = owner(DEVICE);
     let owned = server.request(&Running::get("/", &format!("{owner_header}\r\n")));
     assert!(owned.contains(&format!(
-        "Colab space {} is running. You are signed in as &lt;b&gt;Laptop&lt;/b&gt;.",
+        "Work space {} is running. You are signed in as &lt;b&gt;Laptop&lt;/b&gt;.",
         server.space,
     )));
     assert!(owned.contains("tmt extension upgrade colab"));
-    assert!(owned.contains("Update Colab to open this page"));
+    assert!(owned.contains("Update Work to open this page"));
     assert!(owned.contains("Update needed"));
     assert!(owned.contains("data-tone=\"waiting\""));
     assert!(!owned.contains("guidance-mark live"));
-    assert!(!owned.contains("Colab is running"));
+    assert!(!owned.contains("Work is running"));
     assert!(!owned.contains(tmt_colab::assets::BUILD_HINT));
     for context in [
         "tmt-device-context: {}\r\n",
@@ -2794,7 +2794,7 @@ fn owner_static_assets_have_exact_bytes_types_and_no_filesystem_path_resolution(
     assert!(guidance.contains(r#"</svg><span class="tmt-ui-wordmark">Colab</span></span>"#));
     assert!(!guidance.contains(r#"<span class="tmt-ui-mark""#));
     assert!(guidance.contains("<svg class=\"guidance-mark lucide\""));
-    assert!(guidance.contains("<h2 class=\"tmt-ui-notice-heading\">Opening Colab</h2>"));
+    assert!(guidance.contains("<h2 class=\"tmt-ui-notice-heading\">Opening Work</h2>"));
     assert!(!guidance.contains("tmt remote pair"));
     assert!(guidance.contains("<link rel=\"stylesheet\" href=\"./assets/chrome.css\">"));
     assert!(guidance.contains("<main class=\"guidance-main\">"));
@@ -7598,7 +7598,7 @@ fn describe_keeps_navigation_without_unknown_counts_and_during_busy_catalog() {
     let answer = running.request(&callback);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let body: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(body["rail"]["label"], "Colab");
+    assert_eq!(body["rail"]["label"], "Work");
     assert!(
         body.get("needsYou").is_none(),
         "unknown must never become zero"
@@ -7624,7 +7624,7 @@ fn describe_keeps_navigation_without_unknown_counts_and_during_busy_catalog() {
     let answer = running.request(&callback);
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let body: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(body["rail"]["label"], "Colab");
+    assert_eq!(body["rail"]["label"], "Work");
     assert_eq!(body["menu"][0]["path"], "/work/list");
     assert_eq!(body["menu"][0]["label"], "All pages");
     assert_eq!(body["entry"], "/assets/colab-module.js");
