@@ -70,6 +70,30 @@ func TestIndependentStartupRefusesAnUnprovedProcess(t *testing.T) {
 	}
 }
 
+func TestIndependentCodexReplacementFencesIncumbentAndCaller(t *testing.T) {
+	for _, scenario := range []string{"live", "unknown", "gone", "live-ended", "forged", "stale-fence", "raced-end"} {
+		t.Run(scenario, func(t *testing.T) {
+			testIndependentStartupProof(t, core.DriverCodex, "replacement/"+scenario, true)
+		})
+	}
+}
+
+func TestIndependentCodexReplacementRejectsOtherPaneBeforeRead(t *testing.T) {
+	app := application{store: refusingHookStore{t: t}}
+	claim := callerClaim{pane: ports.PaneRef{PaneID: "%1"}}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive,
+		Panes: []core.PaneObservation{{ID: "%2", Marker: &core.BindingMarker{}}}}
+	use := func(ports.Store, *core.ResumeSnapshot, core.EndpointProbe, core.ProcessIncarnation,
+		func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		t.Fatal("replacement callback received a different pane")
+		return hookReport{}
+	}
+	if _, handled := app.withIndependentProbe(t.Context(), home.Root{}, "codex", nil, claim, probe, nil, use); handled {
+		t.Fatal("replacement matched another pane")
+	}
+}
+
 func testIndependentStartup(t *testing.T, driver core.DriverName, endReason string) {
 	t.Helper()
 	testIndependentStartupProof(t, driver, endReason, true)
@@ -202,6 +226,10 @@ func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason
 		state.ProviderSessionID == nil || *state.ProviderSessionID != session || state.LaunchOwner != nil {
 		t.Fatalf("startup stored the wrong runtime key: %+v", state)
 	}
+	if scenario, ok := strings.CutPrefix(endReason, "replacement/"); ok {
+		checkIndependentCodexReplacement(t, scenario, after, read, callback)
+		return
+	}
 	if endReason == "" {
 		return
 	}
@@ -282,6 +310,89 @@ func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason
 		t.Fatalf("foreign preference SessionEnd stdout = %q, stderr = %q", text, diagnostic)
 	}
 	assertUnchanged(next)
+}
+
+func checkIndependentCodexReplacement(t *testing.T, scenario string, before *core.ResumeSnapshot,
+	read func() (*core.ResumeSnapshot, error),
+	callback func(*core.ResumeSnapshot, core.ProcessIncarnation, string) (string, string),
+) {
+	t.Helper()
+	incumbent := *before.PriorBinding.Session.Runtime
+	replacement := core.ProcessIncarnation{PID: incumbent.PID + 1, StartIdentity: "replacement-start"}
+	const successor = "replacement-thread"
+	end := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, *before.PriorBinding.Session.ProviderSessionID)
+	if scenario == "live-ended" {
+		callback(before, incumbent, end)
+		var err error
+		before, err = read()
+		if err != nil || before.PriorBinding.Session.RuntimeState != "unknown" {
+			t.Fatalf("incumbent End = %+v (%v)", before, err)
+		}
+	}
+	wantSnapshot := before
+	if scenario == "stale-fence" {
+		stale := *before
+		stale.Fence.Digest[0]++
+		before = &stale
+	}
+	var incumbentReads int
+	storedRuntimeLiveness = func(_ context.Context, stored core.ProcessIncarnation) runtimeLiveness {
+		incumbentReads++
+		if stored != incumbent {
+			t.Fatalf("observed the wrong stored process: %+v", stored)
+		}
+		switch scenario {
+		case "live", "live-ended":
+			return livenessAlive
+		case "unknown":
+			return livenessUnknown
+		case "raced-end":
+			callback(before, incumbent, end)
+			var err error
+			wantSnapshot, err = read()
+			if err != nil || wantSnapshot.PriorBinding.Session.RuntimeState != "unknown" {
+				t.Fatalf("raced incumbent End = %+v (%v)", wantSnapshot, err)
+			}
+		}
+		return livenessGone
+	}
+	movableMainInPane = func(context.Context, int, int, string) (runtime.Incarnation, error) {
+		start := replacement.StartIdentity
+		if scenario == "forged" {
+			start = "forged-start"
+		}
+		return runtime.Incarnation{PID: int(replacement.PID), Start: start}, nil
+	}
+	body := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup"}`, successor)
+	text, diagnostic := callback(before, replacement, body)
+	if incumbentReads != 1 {
+		t.Fatalf("incumbent observations = %d, want one", incumbentReads)
+	}
+	got, err := read()
+	if err != nil || got == nil {
+		t.Fatalf("read after callback = %+v (%v)", got, err)
+	}
+	if scenario == "gone" || scenario == "live-ended" {
+		state := got.PriorBinding.Session
+		if !strings.Contains(text, string(got.Identity.ID)) || diagnostic != "" ||
+			state.RuntimeState != "running" || state.Runtime == nil || *state.Runtime != replacement ||
+			state.ProviderSessionID == nil || *state.ProviderSessionID != successor ||
+			got.Selected == nil || got.Selected.ProviderSession != successor || got.Selected.State == nil ||
+			got.Selected.State.JSON != `{"model":"fixture-model"}` {
+			t.Fatalf("replacement did not keep the model and name the exact new key: state %+v, selected %+v, stdout=%q stderr=%q",
+				state, got.Selected, text, diagnostic)
+		}
+		return
+	}
+	wantReason := map[string]string{
+		"live": string(ports.StartRefusalPreviousLive), "unknown": string(ports.StartRefusalPreviousUnknown),
+		"forged": string(ports.StartRefusalProcessUnverified),
+	}[scenario]
+	reason, bare := refusedStart(got)
+	if text != "" || reason != wantReason || !reflect.DeepEqual(bare, wantSnapshot) {
+		t.Fatalf("refused %s wrote beyond %q or rendered context: reason %q state %+v stdout=%q stderr=%q",
+			scenario, wantReason, reason, bare, text, diagnostic)
+	}
 }
 
 func TestBoundedPromptContextPreservesIncomingAndDropsWholeLines(t *testing.T) {
@@ -693,6 +804,10 @@ func TestIndependentCodexRunningKeyTransitionsMatchNative(t *testing.T) {
 	checkIndependentContextPair(t, "codex", "running-key")
 }
 
+func TestIndependentCodexProcessReplacementMatchesNative(t *testing.T) {
+	checkIndependentContextPair(t, "codex", "replacement")
+}
+
 func TestDigestWakePromptExpandsVerifiedChecklistMatchesNative(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "digest-wake") })
@@ -852,14 +967,27 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
+	replacementDir := ""
+	if stopMode == "replacement" {
+		replacementDir = filepath.Join(world, "sibling")
+		if err := os.Mkdir(replacementDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "independent-context", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Env: env, Args: []string{"-c", `
 unset TMT_HOOK_DELIVERY
 [ "${TMT_HOOK_DELIVERY+x}" != x ] || exit 91
+if [ -n "$3" ]; then
+    TMT_HOOK_CALLER_DIR="$3" "$1" &
+    sibling=$!
+fi
 "$1"
-printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
+status=$?
+if [ -n "$3" ]; then wait "$sibling" || exit; fi
+printf '%s\n' "$status" > "$2.tmp" && /bin/mv "$2.tmp" "$2"
 IFS= read -r keep
-`, "fixture", fake, filepath.Join(world, "caller-exit")}}})
+`, "fixture", fake, filepath.Join(world, "caller-exit"), replacementDir}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -878,6 +1006,9 @@ IFS= read -r keep
 	}
 	t.Cleanup(func() {
 		publishFixtureFile(t, filepath.Join(world, "stop"), nil)
+		if replacementDir != "" {
+			publishFixtureFile(t, filepath.Join(replacementDir, "stop"), nil)
+		}
 		waitPrivateLaunchSettled(t, filepath.Join(world, "caller-exit"), root)
 	})
 	pid, err := strconv.Atoi(read(ctx, "ready"))
@@ -887,9 +1018,9 @@ IFS= read -r keep
 	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.PaneID, "#{pid}"))
 	paneEnv := invoke.OverlayEnv(env, []string{"TMUX=" + server.Socket + "," + serverPID + ",0", "TMUX_PANE=" + pane.PaneID})
 	const session = "11111111-1111-4111-8111-111111111111"
-	sendResult := func(index int, payload string) (string, string) {
+	sendResultAt := func(directory string, index int, payload string) (string, string) {
 		t.Helper()
-		stage := fmt.Sprintf("event-%d", index)
+		stage := filepath.Join(directory, fmt.Sprintf("event-%d", index))
 		published := time.Now()
 		publishFixtureFile(t, filepath.Join(world, stage), []byte(payload))
 		read(ctx, stage+".done")
@@ -908,6 +1039,9 @@ IFS= read -r keep
 		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
 			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
 		return out, stderr
+	}
+	sendResult := func(index int, payload string) (string, string) {
+		return sendResultAt("", index, payload)
 	}
 	send := func(index int, payload string) string {
 		t.Helper()
@@ -944,6 +1078,151 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "replacement" {
+		const successor = "55555555-5555-4555-8555-555555555555"
+		const replacement = "66666666-6666-4666-8666-666666666666"
+		start := func(source, thread string) string {
+			return fmt.Sprintf(`{"hook_event_name":"SessionStart","source":%q,"session_id":%q}`, source, thread)
+		}
+		observer := runtime.Observer{Process: process.Runner{}}
+		siblingPID, err := strconv.Atoi(read(ctx, "sibling/ready"))
+		if err != nil || siblingPID <= 1 || siblingPID == pid {
+			t.Fatalf("private sibling PID = %d (%v)", siblingPID, err)
+		}
+		proveProcess := func(target int) runtime.Incarnation {
+			t.Helper()
+			got, err := observer.Observe(ctx, target)
+			if err != nil || got.State != runtime.Alive || !got.Incarnation.Valid() {
+				t.Fatalf("private process %d = %+v (%v)", target, got, err)
+			}
+			return got.Incarnation
+		}
+		oldProcess, sibling := proveProcess(pid), proveProcess(siblingPID)
+		waitProcess := func(expected runtime.Incarnation, state runtime.State) {
+			t.Helper()
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				got, err := observer.Observe(ctx, expected.PID)
+				if state == runtime.Gone {
+					return got.Match(expected) == runtime.Gone, err
+				}
+				return got.State == state && got.Incarnation == expected, err
+			})
+		}
+		signal := func(name string) {
+			t.Helper()
+			result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Env: env, Dir: world,
+				Args: []string{name, strconv.Itoa(oldProcess.PID)}, Timeout: time.Second, MaxOut: 4096})
+			if err != nil || result.ExitCode != 0 {
+				t.Fatalf("signal %s to private incumbent: %+v (%v)", name, result, err)
+			}
+		}
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		check := func(want independentPromptRow, open int, refusal string) {
+			t.Helper()
+			if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != want {
+				t.Fatalf("replacement row = %+v, want %+v", got, want)
+			}
+			var model, reason string
+			var batches int
+			if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(p.driver_state,'$.model'),''),
+				COALESCE(json_extract(b.runtime_start_refusal,'$.reason'),''),
+				(SELECT count(*) FROM capture_batches WHERE binding_id=b.id AND closed_ms IS NULL)
+				FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+				WHERE b.identity_id=?`, named.ID).Scan(&model, &reason, &batches); err != nil ||
+				model != "fixture-model" || reason != refusal || batches != open {
+				t.Fatalf("model=%q refusal=%q open=%d (%v), want fixture-model %q %d", model, reason, batches, err, refusal, open)
+			}
+		}
+		normalize := strings.NewReplacer(string(named.ID), "<identity>", filepath.Base(launcher)+" ", "<tmt> ")
+		var outputs []string
+		contextLine := func(out, stderr string) {
+			t.Helper()
+			if stderr != "" || !strings.Contains(out, string(named.ID)) {
+				t.Fatalf("replacement stdout=%q stderr=%q, want context for %s", out, stderr, named.ID)
+			}
+			outputs = append(outputs, normalize.Replace(out))
+		}
+		warning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+		refused := func(out, stderr string) {
+			t.Helper()
+			if out != "" || stderr != warning {
+				t.Fatalf("replacement stdout=%q stderr=%q, want only %q", out, stderr, warning)
+			}
+		}
+		contextLine(sendResult(2, `{"hook_event_name":"SessionStart","source":"startup","session_id":"11111111-1111-4111-8111-111111111111","model":"fixture-model"}`))
+		current := independentPromptRow{binding: baseline.binding, state: "running", transition: "started",
+			runtime: pid, start: oldProcess.Start, observed: session, remembered: session, driver: "codex", mode: "embedded"}
+		event(3, session)
+		check(current, 1, "")
+
+		forged, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: launcher, Env: paneEnv, Dir: world,
+			Args: []string{"__hook", "codex"}, Stdin: []byte(start("resume", successor)),
+			Timeout: 5 * time.Second, MaxOut: 8192})
+		if err != nil || forged.ExitCode != 0 || strings.Contains(string(forged.Stdout), string(named.ID)) {
+			t.Fatalf("forged replacement = %+v (%v)", forged, err)
+		}
+		check(current, 1, "")
+
+		otherPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sh", "-c", "IFS= read -r hold"))
+		if otherPane == "" || otherPane == pane.PaneID {
+			t.Fatalf("invalid foreign private pane: %q", otherPane)
+		}
+		publishFixtureFile(t, filepath.Join(replacementDir, "event-1.env"), []byte("TMUX_PANE="+otherPane))
+		if out, stderr := sendResultAt("sibling", 1, start("resume", successor)); strings.Contains(out, string(named.ID)) || strings.Contains(stderr, "\nexit:") {
+			t.Fatalf("wrong-pane replacement stdout=%q stderr=%q", out, stderr)
+		}
+		check(current, 1, "")
+
+		refused(sendResultAt("sibling", 2, start("resume", successor)))
+		check(current, 1, "previous_session_live")
+		oldEnd := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, session)
+		if out := send(4, oldEnd); out != "" {
+			t.Fatalf("incumbent End returned context: %q", out)
+		}
+		current.state, current.transition = "unknown", "ended"
+		check(current, 0, "previous_session_live")
+
+		if proveProcess(pid) != oldProcess {
+			t.Fatal("incumbent changed before suspended control")
+		}
+		signal("-STOP")
+		stopped := true
+		defer func() {
+			if stopped {
+				signal("-CONT")
+			}
+		}()
+		waitProcess(oldProcess, runtime.Suspended)
+		refused(sendResultAt("sibling", 3, start("resume", successor)))
+		check(current, 0, "previous_session_unknown")
+		signal("-CONT")
+		stopped = false
+		waitProcess(oldProcess, runtime.Alive)
+
+		contextLine(sendResultAt("sibling", 4, start("resume", successor)))
+		current.runtime, current.start, current.state, current.transition = siblingPID, sibling.Start, "running", "resumed"
+		current.observed, current.remembered = successor, successor
+		check(current, 0, "")
+		prompt := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"turn_id":"replacement-turn","prompt":"private prompt"}`, successor)
+		if out, stderr := sendResultAt("sibling", 5, prompt); out == "" || stderr != "" {
+			t.Fatalf("successor prompt stdout=%q stderr=%q", out, stderr)
+		}
+		check(current, 1, "")
+
+		publishFixtureFile(t, filepath.Join(replacementDir, "stop"), nil)
+		waitProcess(sibling, runtime.Gone)
+		refused(sendResult(5, start("clear", replacement)))
+		check(current, 1, "admission_refused")
+		contextLine(sendResult(6, start("fork", replacement)))
+		current.runtime, current.start, current.transition = oldProcess.PID, oldProcess.Start, "forked"
+		current.observed, current.remembered = replacement, replacement
+		check(current, 0, "")
+		return strings.Join(outputs, "\n")
 	}
 	if stopMode == "running-key" {
 		const cleared = "22222222-2222-4222-8222-222222222222"
