@@ -9537,6 +9537,36 @@ both runtimes after receiving sync was added.
   the lock go, whether the link stays), and `--yes` again. Native's lines
   to read first: `setup/removal.rs` remove_hooks :108-125 and remove_mod
   :135-140 for a settings file and a mod directory that cannot be opened.
+- [x] The layout refusals of the prefix-based extension reads (go-4; a
+  read the lead asked after the former-link head). Native's
+  `inspect_product_prefix` (`native_install/managed.rs` :68-70) admits the
+  layout with `existing_identity` (`publication.rs` :91-115): the prefix,
+  then lib, bin, the product's directory and its releases, each a real
+  directory by `directory` (:60-75). Go's `inspectExtensionReceipt`
+  checked the same five and refused the same states, so no read of Go's
+  follows where native refuses; the TEXTS differed and are ported: an
+  entry that is there and not a real directory is "Native installation
+  directory is occupied by another entry." (Go: "invalid native extension
+  installation"), a missing one is the io error, "No such file or
+  directory (os error 2)" (Go: os.Lstat's own text), in native's order.
+  The io error keeps its cause, which the use check and the use rows ask
+  for "missing". The frames around the text were already the same on
+  both sides: the listing's "<status>: <path> (<detail>)" (`list_upgrade.rs`
+  :360-366, `extension_list.go`), "<product> could not be verified:
+  <error>. Inspect with: ..." (`setup.rs` recovery :151-155,
+  `extension_upgrade_plan.go`) and "<error> Inspect with: tmt extension
+  ls" (`extension_install_command.rs` failure :199-222,
+  `extension_install_entry.go`). Four of native's seven callers discard
+  the error (`native_upgrade_command.rs` :303, `upgrade_all.rs` :203,
+  `complete.rs` :517 and :860). `TestExtensionLayoutRefusalsUseNativeTexts`:
+  six shapes, each red first, every path below t.TempDir.
+  Beside it, for the CLI's own reader, so nobody asks again: the
+  publication read requires only `bin` as a real directory and that is
+  native's rule too. Both cut the prefix from the RESOLVED executable
+  path (native canonicalize, Go EvalSymlinks), so lib, the namespace and
+  releases are components of a path with no link left in it and only
+  `bin` stands beside it. Both share the window between that resolve and
+  the later opens.
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
