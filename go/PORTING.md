@@ -3555,7 +3555,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pair drives it on both arms: under `run` the sampler reads the same
     transcript within its cadence, so the arms' stores agree with or
     without this event; the route in `hook_callback.go` has no row of its
-    own. Queue only, as the independent one: the line above.
+    own. Queue only, as the independent one: the line above. An
+    unavailable queue is silent here, as native's arm (:583-623: no
+    capture for no activity, no failure recorded, the callback succeeds;
+    go-2's finding). The INDEPENDENT usage-only Stop still notes a hook
+    failure for an unavailable queue
+    (`observeIndependentCodexUsageStop`), where native is silent: open,
+    go-2's package, to change with the receipt-free seam.
   - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
     capture, taken when the hook queue file is missing or its schema is not
     this binary's. Native runs the same `flush_capture_follow_up` there as

@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -383,7 +385,10 @@ func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore
 	if event == nil {
 		return
 	}
-	if _, err := publish(ctx, *event); err != nil {
+	// Native's unavailable arm is no failure (:583-623): nothing is
+	// captured for no activity and the callback succeeds. Every other
+	// unpublished answer fails the hook (:625-628).
+	if _, err := publish(ctx, *event); err != nil && !errors.Is(err, storage.ErrHookQueueUnavailable) {
 		noteHookFailure(ctx)
 	}
 }
