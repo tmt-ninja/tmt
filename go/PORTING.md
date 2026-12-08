@@ -7910,8 +7910,13 @@ paired row or a port closes it.
   older than this whose socket path holds one of the five characters
   carries the old encoding in its opened option, so closing it keeps the
   pane (never closes a wrong one); accepted before launch, no reader of
-  the old form is kept. No pair holds such text; open until a run is
-  green.
+  the old form is kept. Line-delimited frames now carry U+2028 and
+  U+2029 raw, as native's do: the Pi extension's reader waits for byte 10
+  and parses the whole line (`channel-extension.mjs` :50-61, embedded
+  byte for byte) and Go's socket reader splits on `\n`
+  (`channel/wire.go` :128-138), so neither cuts a frame there; Claude's
+  own MCP stdio reader is outside this tree and is not read. No pair
+  holds such text; open until a run is green.
 - [ ] `ls --detected` human line (go-4): native prints the socket with a
   serde_json Value's Debug, `"tmux" on String("/path"): ok` and `Null` for
   none (`discovery_command.rs` :331-338; serde_json `value/mod.rs`
