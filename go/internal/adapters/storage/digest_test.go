@@ -399,6 +399,55 @@ func TestActiveDigestReadFailureCarriesNativeText(t *testing.T) {
 	}
 }
 
+func TestDigestReadsClassifyFailuresByNativeOperation(t *testing.T) {
+	for _, tc := range []struct {
+		name, fault, operation, cause string
+	}{
+		{"exact checklist", "", "Read digest checklist attempt", "created_at_ms"},
+		{"stranded claim", "", "Read stranded digest claim", "created_at_ms"},
+		{"history watermark", "ALTER TABLE change_cursor RENAME COLUMN value TO fixture_value", "Read checklist history watermark", "value"},
+		{"history retention", "ALTER TABLE focus_checklists RENAME COLUMN settlement_sequence TO fixture_sequence", "Read retained checklist history evidence", "settlement_sequence"},
+		{"history prepare", "ALTER TABLE focus_checklists RENAME COLUMN opportunity TO fixture_opportunity", "Prepare checklist history", "opportunity"},
+		{"history scan", "", "Read checklist history", "created_at_ms"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			ctx := t.Context()
+			if tc.fault != "" {
+				editResumeFixture(t, store, tc.fault)
+			} else {
+				editResumeFixture(t, store, "PRAGMA ignore_check_constraints=ON")
+				editResumeFixture(t, store, `INSERT INTO focus_checklists
+					(id,identity_id,attempt_token,through_sequence,state,created_at_ms,opportunity)
+					VALUES(?,?,?,1,'claimed',-1,'turn_boundary')`, digestTestChecklist, bindingOwnerID, digestTestToken)
+				if tc.name == "history scan" {
+					editResumeFixture(t, store, `UPDATE focus_checklists SET
+						state='delivered',settlement_sequence=1,settled_at_ms=12000 WHERE id=?`, digestTestChecklist)
+				}
+			}
+			err := store.transact(ctx, true, func(r records) error {
+				switch tc.name {
+				case "exact checklist":
+					_, err := exactDigest(r, bindingOwnerID, digestTestChecklist)
+					return err
+				case "stranded claim":
+					_, err := digestStale(r, bindingOwnerID, 22000)
+					return err
+				default:
+					_, err := readDigestHistory(r, core.DigestChecklistQuery{IdentityID: bindingOwnerID, NowMs: 22000, Limit: 1})
+					return err
+				}
+			})
+			if err == nil || err.Error() != tc.operation+" failed" {
+				t.Fatalf("read error = %v, want %q", err, tc.operation+" failed")
+			}
+			if cause := errors.Unwrap(err); cause == nil || !strings.Contains(cause.Error(), tc.cause) {
+				t.Fatalf("read cause = %v, want detail %q", cause, tc.cause)
+			}
+		})
+	}
+}
+
 func TestDigestLaunchRechecksAndReapsStrandedTurn(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

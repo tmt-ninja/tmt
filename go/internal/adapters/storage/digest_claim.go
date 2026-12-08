@@ -33,7 +33,7 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 				return err
 			}
 		}
-		current, err := readDigestChecklist(r, "id=?", q.ChecklistID)
+		current, err := readDigestChecklist(r, "Read digest checklist attempt", "id=?", q.ChecklistID)
 		if err != nil {
 			return err
 		}
@@ -229,7 +229,7 @@ func digestStale(r records, id core.IdentityID, now uint64) (*digestChecklistRow
 	if now <= 10000 {
 		return nil, nil
 	}
-	return readDigestChecklist(r, "identity_id=? AND state='claimed' AND opportunity='turn_boundary' AND created_at_ms<=?", id, now-10000)
+	return readDigestChecklist(r, "Read stranded digest claim", "identity_id=? AND state='claimed' AND opportunity='turn_boundary' AND created_at_ms<=?", id, now-10000)
 }
 
 func reapDigestClaim(r records, c *digestChecklistRow, now uint64) error {

@@ -10724,13 +10724,12 @@ paired row or a port closes it.
     `sql: Scan error …`. `adapters/storage/digest.go` activeDigest now
     answers "Read active digest checklist failed" with the driver error
     kept as its cause (`TestActiveDigestReadFailureCarriesNativeText`).
-  - [ ] Open: only the active read carries native's label, because it is
-    the one a user reads. Native labels every checklist read the same way
-    and Go's others still return the driver's text: "Read digest checklist
-    attempt" (`digest.rs` checklist :305-315, Go exactDigest), "Read
-    stranded digest claim" (:540-548, Go `digest_claim.go` :232) and "Read
-    checklist history" (:745-763). Whether to label each site or add one
-    helper is go-1's decision for its package.
+  - [x] Checklist-attempt and stranded-claim reads use native's operation
+    labels (`storage/requests/digest.rs:305–315,534–549`). Checklist history
+    distinguishes the watermark read, retained evidence read, statement
+    preparation and row read (`:713–763`). Each retains its SQLite cause.
+    `TestDigestReadsClassifyFailuresByNativeOperation` pins the six
+    failure paths without changing the stored evidence.
   - [x] Digest API. The first reading ("no pair found") was wrong: the
     accepted path of `digest.policy.set`, `clear`, `show` and
     `digest.stats.show` is in `TestAPIValidInputAnswersMatchNativeBytes`,
