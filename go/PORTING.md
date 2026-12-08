@@ -7774,6 +7774,41 @@ paired row or a port closes it.
   `talk --json` wrote '<', '>' and '&' in a member (a reply body) as
   \u003c, \u003e and \u0026; with the one helper it writes them as they
   are, as serde_json does. By reading; no pair.
+- [x] `name` on an external host pane (go-4): when the agent-name step gave
+  a member and only the session added a warning, Go wrote agentName,
+  warnings, session; native writes agentName, session, warnings, because
+  the session's warning starts the array after session
+  (`binding_command.rs` :953-972, `presentation.rs` `add_agent_name`
+  :907-915). `externalBoundDocument` now orders by where the first warning
+  came from. Unit rows in `TestOrderedDocumentsFollowNativeSource`; no
+  pair: no external fixture gives a pane that cannot record a session.
+- [ ] The upgrade result documents as text (go-4). What the existing
+  both-arm pairs compare: the complete PLAN document is compared with
+  native's stdout as text (`extension_upgrade_complete_test.go`, the frozen
+  plan and the provider plan pairs); the apply RESULT pair
+  (`TestApplyCompleteProviderOffersPrivate`, native selected shared roots)
+  parsed the document and compared only the providers rows as text; the
+  pinned upgrade pair (`TestPinnedUpgradeRetiredSquadHintMatchesNative`)
+  compared the parsed report. Added in those pairs, no new fixture: the
+  apply result must be products, then exactly the expected providers rows,
+  then interrupted, on native and on Go's own result type; the pinned
+  upgrade report is compared as text after the parsed comparison. Open
+  until green. Thin: no pair holds an apply result with product rows, and
+  the child outcome is only seen inside the pinned upgrade report.
+- [ ] `extension ls --json` rows (go-4). Go's row had no `onPath` member
+  (it was computed, in an unexported field, and only when an update was
+  checked) and stood in struct order. It is now written as native builds
+  it (`setup.rs` `Entry::facts`, `list_upgrade.rs` :272-343): the facts,
+  channel, pinned, commands, onPath, shadowedBy, update when checked, a
+  partial removal's status and hint, then cli and uses, and last an
+  issue's status, path, detail and hint; onPath is computed for every row.
+  Native's `frozen` member is not written: no listed product is frozen
+  (`INSTALLABLE_EXTENSIONS` is the whole product list). Unit
+  `TestExtensionListRowFollowsNativeMemberOrder`; pair
+  `TestExtensionListJSONBytesMatchNative` (whole document as text on a
+  private prefix: nothing installed, ops installed, its link removed, a
+  foreign command), open until green. Thin: an issue row with cli and uses,
+  and `--check`, are in the unit only.
 - [ ] Ordered documents pinned to native's source by a Go unit only
   (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
   inspect` with an enrollment, a compacted or refused compaction, `host ls`

@@ -186,22 +186,40 @@ func (b bindingCLI) externalBoundReport(ctx context.Context, entry bindingEntry,
 	report := bindingSuccess(entry)
 	report.badge = nil
 	report.complete = func(completion bindCompletion) any {
-		var warnings []any
-		for _, warning := range names.warnings {
-			warnings = append(warnings, warning)
-		}
-		if warning := completion.jsonWarning(); warning != nil {
-			warnings = append(warnings, warning)
-		}
+		return externalBoundDocument(boundIdentityJSON(entry.identity, entry.binding.PaneID), names, completion)
+	}
+	report.document = report.complete(bindCompletion{})
+	return guardedAddSuccess{report, names.diagnostic, names.hint}
+}
+
+// externalBoundDocument is native binding_command.rs Bound json (:953-972):
+// the bound members, then what the agent-name step adds (presentation.rs
+// add_agent_name :907-915: its member, or its warning as a new warnings
+// array), then session, then the session's own warning, which joins an
+// existing warnings array in place or starts one after session. So warnings
+// stands before session only when the agent name put it there.
+func externalBoundDocument(bound boundIdentityDocument, names guardedAgentNaming, completion bindCompletion) any {
+	var warnings []any
+	for _, warning := range names.warnings {
+		warnings = append(warnings, warning)
+	}
+	if warning := completion.jsonWarning(); warning != nil {
+		warnings = append(warnings, warning)
+	}
+	if len(names.warnings) != 0 {
 		return struct {
 			boundIdentityDocument
 			AgentName map[string]string    `json:"agentName,omitempty"`
 			Warnings  []any                `json:"warnings,omitempty"`
 			Session   bindingCallerSession `json:"session"`
-		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), names.agentName, warnings, completion.document()}
+		}{bound, names.agentName, warnings, completion.document()}
 	}
-	report.document = report.complete(bindCompletion{})
-	return guardedAddSuccess{report, names.diagnostic, names.hint}
+	return struct {
+		boundIdentityDocument
+		AgentName map[string]string    `json:"agentName,omitempty"`
+		Session   bindingCallerSession `json:"session"`
+		Warnings  []any                `json:"warnings,omitempty"`
+	}{bound, names.agentName, completion.document(), warnings}
 }
 
 // Resolve the external pane in preflight before reading binding settings.

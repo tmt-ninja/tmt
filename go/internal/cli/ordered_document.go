@@ -18,6 +18,11 @@ import (
 // setup documents, which read their rows back with get). put writes the
 // value at once, as the CLI's report encoder writes a plain member, and
 // changes the document in place.
+//
+// A document is not forked by value: a copy shares its backing array, so
+// setting an existing name through one copy changes the other, and two
+// copies of one base that each append can write the same spare slot. Build
+// each document from its own literal or its own empty value.
 type orderedDocument []orderedField
 
 type orderedField struct {

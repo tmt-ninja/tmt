@@ -936,6 +936,13 @@ func TestApplyCompleteProviderOffersPrivate(t *testing.T) {
 					json.Unmarshal(result.Stdout, &doc) != nil || doc.Interrupted || string(doc.Providers) != string(want) {
 					t.Fatalf("native apply = %s %s (%v, exit %d), want providers %s", result.Stdout, result.Stderr, err, result.ExitCode, want)
 				}
+				// The apply result as text: products, then the providers rows
+				// exactly as expected, then interrupted.
+				if text := string(result.Stdout); !strings.HasPrefix(text, `{"products":`) ||
+					!strings.HasSuffix(text, `,"providers":`+string(want)+`,"interrupted":false}`+"\n") {
+					t.Fatalf("native apply result's member order = %s, want products, providers %s, interrupted", text, want)
+				}
+				t.Logf("COMPLETE_APPLY_RESULT_TEXT arm=native %q", result.Stdout)
 			} else {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -953,6 +960,12 @@ func TestApplyCompleteProviderOffersPrivate(t *testing.T) {
 				got, encodeErr := jsonv2.Marshal(rows)
 				if err != nil || encodeErr != nil || interrupted != (tc.name == "interrupted") || string(got) != string(want) {
 					t.Fatalf("Go apply = %s (interrupted=%t, %v, %v), want %s", got, interrupted, err, encodeErr, want)
+				}
+				// Go's whole apply result, in the same shape native's is held to.
+				document, documentErr := jsonv2.Marshal(completeExtensionApplyResult{Products: []any{}, Providers: rows, Interrupted: interrupted})
+				if text := string(document); documentErr != nil || !strings.HasPrefix(text, `{"products":`) ||
+					!strings.HasSuffix(text, fmt.Sprintf(`,"providers":%s,"interrupted":%t}`, want, interrupted)) {
+					t.Fatalf("Go apply result's member order = %s (%v), want products, providers %s, interrupted", text, documentErr, want)
 				}
 			}
 			if tc.wantStatus != "changed" {
