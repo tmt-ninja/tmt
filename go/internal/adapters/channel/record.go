@@ -63,6 +63,10 @@ type channelDir struct {
 }
 
 func openChannelDir(root home.Root, create bool) (*channelDir, error) {
+	return openChannelDirWithMode(root, create, 0077)
+}
+
+func openChannelDirWithMode(root home.Root, create bool, forbiddenMode fs.FileMode) (*channelDir, error) {
 	if !filepath.IsAbs(root.Dir) {
 		return nil, ErrEnrollment
 	}
@@ -71,7 +75,7 @@ func openChannelDir(root home.Root, create bool) (*channelDir, error) {
 		return nil, err
 	}
 	defer base.Close()
-	dir, err := openPrivateChannelChild(base, channelDirectory, create)
+	dir, err := openChannelChild(base, channelDirectory, create, forbiddenMode)
 	if !create && errors.Is(err, fs.ErrNotExist) {
 		return nil, errNoChannelDirectory
 	}
@@ -79,6 +83,14 @@ func openChannelDir(root home.Root, create bool) (*channelDir, error) {
 }
 
 func openPrivateChannelChild(base *os.Root, name string, create bool) (*channelDir, error) {
+	return openChannelChild(base, name, create, 0077)
+}
+
+func openChannelChild(base *os.Root, name string, create bool, forbiddenMode fs.FileMode) (*channelDir, error) {
+	trusted := func(info fs.FileInfo) bool {
+		mode := info.Mode().Perm()
+		return info.IsDir() && mode&0700 == 0700 && mode&forbiddenMode == 0 && sys.FileOwnedByEffectiveUser(info)
+	}
 	if create {
 		if err := base.Mkdir(name, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
@@ -88,7 +100,7 @@ func openPrivateChannelChild(base *os.Root, name string, create bool) (*channelD
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 || !sys.FileOwnedByEffectiveUser(info) {
+	if !trusted(info) {
 		return nil, errors.New("channel directory must be an owner-only directory")
 	}
 	dir, err := base.OpenRoot(name)
@@ -101,7 +113,7 @@ func openPrivateChannelChild(base *os.Root, name string, create bool) (*channelD
 		return nil, err
 	}
 	opened, err := fd.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Mode().Perm() != 0700 || !sys.FileOwnedByEffectiveUser(opened) {
+	if err != nil || !os.SameFile(info, opened) || !trusted(opened) {
 		fd.Close()
 		dir.Close()
 		return nil, errors.New("channel directory changed while opening it")

@@ -47,6 +47,15 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 			return false, err
 		}
 	}
+	if catalogue != nil {
+		// Native publish_with (generations.rs :203-211): only a changed
+		// snapshot's publication checks the retained generations and reads
+		// the protected one, so an unchanged capture spends none of its
+		// budget on them.
+		if err := store.verifyRetained(catalogue); err != nil {
+			return false, err
+		}
+	}
 	if catalogue == nil {
 		catalogue = &Catalogue{}
 		if previous != nil {
@@ -116,7 +125,11 @@ func (s *publicationStore) commitCatalogue(catalogue *Catalogue) error {
 
 // previous refuses unreadable legacy bytes even when the index is usable. The
 // latest committed generation wins over the legacy projection after a crash.
+// It reads what native read_previous reads (workspace.rs :477-509):
+// latest.json, the index and the latest generation; verifyRetained has the
+// rest, for a publication.
 func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error) {
+	s.socket = socket
 	legacy, err := acquireSnapshot(s.directory, socket, "latest.json")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, err
@@ -132,18 +145,27 @@ func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error
 		}
 		return nil, nil, nil
 	}
+	last := catalogue.Entries[len(catalogue.Entries)-1]
+	document, err := acquireGeneration(s.directory, socket, catalogue, last)
+	return &document, catalogue, err
+}
+
+// verifyRetained never lets a publication replace a missing or foreign
+// retained generation or forget a damaged pin: every retained file is a
+// private regular file and the protected generation, when it is not the
+// latest one previous has verified, reads back as its index entry.
+func (s *publicationStore) verifyRetained(catalogue *Catalogue) error {
 	if err := s.verifyRetainedFiles(catalogue); err != nil {
-		return nil, nil, err
+		return err
 	}
 	last := catalogue.Entries[len(catalogue.Entries)-1]
 	if catalogue.Protected != nil && *catalogue.Protected != last.ID {
 		protected, _ := catalogue.Find(*catalogue.Protected)
-		if _, err := acquireGeneration(s.directory, socket, catalogue, protected); err != nil {
-			return nil, nil, err
+		if _, err := acquireGeneration(s.directory, s.socket, catalogue, protected); err != nil {
+			return err
 		}
 	}
-	document, err := acquireGeneration(s.directory, socket, catalogue, last)
-	return &document, catalogue, err
+	return nil
 }
 
 func (s *publicationStore) verifyRetainedFiles(catalogue *Catalogue) error {
@@ -260,6 +282,9 @@ type publicationStore struct {
 	directory *os.File
 	root      *os.Root
 	lock      *os.File
+	// socket is the one previous read with; verifyRetained reads the
+	// protected generation under the same check.
+	socket string
 }
 
 func ensureWorkspaceStore(root home.Root, key string) error {

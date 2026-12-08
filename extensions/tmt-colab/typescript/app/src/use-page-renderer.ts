@@ -4,6 +4,7 @@ import { followedSystem, type DesignSystemSource } from './design-system.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
 import type { OutlineSnapshot, PageScheme, RenderState, SelectionRect } from './renderer.js';
 import type { QuoteSelector } from './thread-records.js';
+import type { DocumentImageInput } from './document-images.js';
 import { toolbarInset } from './toolbar-inset.js';
 import type { PageSnapshot, PageView } from './transport.js';
 
@@ -65,6 +66,7 @@ export function usePageRenderer({
   designSystem,
   pageView,
   workBundle,
+  images,
 }: {
   snapshot: PageSnapshot;
   view: PageView;
@@ -89,6 +91,9 @@ export function usePageRenderer({
   designSystem?: DesignSystemSource;
   pageView?: RendererOptions['pageView'];
   workBundle?: RendererOptions['workBundle'];
+  /** The page's images: the binding and list its blocks read through too, and whether they can be
+   * read yet (#6976). The frame's images wait for that as the blocks' do (#7402). */
+  images: DocumentImageInput;
 }) {
   const taskCheckboxes = !!handlers.onTaskCheckbox;
   // Admission can temporarily disappear on reconnect. Keep the admitted frame drawn while the
@@ -140,14 +145,14 @@ export function usePageRenderer({
   const contentApplied = useRef(onContentApplied);
   contentApplied.current = onContentApplied;
 
-  const imageBinding = snapshot.binding?.files?.attachments;
+  const imageBinding = images.binding;
   const imageScope = imageBinding?.scope?.();
-  const imageDescriptors = JSON.stringify(view.attachments ?? []);
-  const imageInput = useRef({ binding: imageBinding, descriptors: view.attachments ?? [] });
-  imageInput.current = { binding: imageBinding, descriptors: view.attachments ?? [] };
+  const imageDescriptors = JSON.stringify(images.descriptors);
+  const imageInput = useRef(images);
+  imageInput.current = images;
   useEffect(() => {
     renderer.current?.images(imageInput.current);
-  }, [renderer, imageBinding, imageScope, imageDescriptors]);
+  }, [renderer, imageBinding, imageScope, imageDescriptors, images.ready]);
 
   useEffect(() => {
     setResolved([]);

@@ -1684,6 +1684,9 @@ function OpenPage({
   const [pinRequest, setPinRequest] = useState<PagePinRequest>();
   const requestPin = (action: PagePinRequest['action']) =>
     setPinRequest((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
+  // The binding `view` was taken from. For one render after a reopen the page holds the new
+  // binding beside the old one's view, which says nothing about what the new one can read (#7402).
+  const [viewBinding, setViewBinding] = useState(snapshot.binding);
   const [view, setView] = useState<PageView>({
     discussionPending: snapshot.discussionPending,
     attachmentsReady: snapshot.attachmentsReady,
@@ -1948,6 +1951,7 @@ function OpenPage({
       asks: snapshot.asks,
       threads: snapshot.threads,
     });
+    setViewBinding(snapshot.binding);
     connectionOwner.reset();
     let firstView = true;
     const unsubscribe = snapshot.binding?.subscribe(
@@ -2672,13 +2676,26 @@ function OpenPage({
       ? reference.target
       : undefined;
 
-  const blockImageSource = useMemo(
+  // The one gate for every image the page reads, in its blocks (#6976) and in its frame (#7402):
+  // nothing is read until this binding's own view says its attachments are ready.
+  const imageSource = useMemo(
     () => ({
       binding: imageBinding,
       descriptors: view.attachments ?? [],
-      ready: !liveError && (view.attachmentsReady ?? !discussionPending),
+      ready:
+        viewBinding === snapshot.binding &&
+        !liveError &&
+        (view.attachmentsReady ?? !discussionPending),
     }),
-    [discussionPending, imageBinding, liveError, view.attachments, view.attachmentsReady],
+    [
+      discussionPending,
+      imageBinding,
+      liveError,
+      snapshot.binding,
+      view.attachments,
+      view.attachmentsReady,
+      viewBinding,
+    ],
   );
   // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
   // page (#6005): never in the parent's DOM.
@@ -2773,6 +2790,7 @@ function OpenPage({
     designSystem: designSystems,
     pageView: pageViewSource,
     workBundle: workSource,
+    images: imageSource,
     handlers: {
       onTaskCheckbox: taskCheckbox.nominate,
       onSelection,
@@ -4319,7 +4337,7 @@ function OpenPage({
                     onCopyBlockLink={embedded ? undefined : copyBlockLink}
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
-                    imageSource={blockImageSource}
+                    imageSource={imageSource}
                     onDownloadFile={(id) => attachmentDownload.request(id)}
                     questionPage={{
                       title: view.title || snapshot.title,
