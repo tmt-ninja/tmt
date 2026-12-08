@@ -237,7 +237,7 @@
   content: '';
 }
 .page-outline[data-strip]:not(.html-outline *)
-  > .page-outline-strip:is(:hover, [aria-expanded='true'])
+  > .page-outline-strip
   > .page-outline-strip-ticks
   > .page-outline-bar {
   margin-inline-start: calc(
@@ -245,7 +245,7 @@
   );
 }
 .page-outline[data-strip]:not(.html-outline *)
-  > .page-outline-strip:is(:hover, [aria-expanded='true'])
+  > .page-outline-strip
   .page-outline-topic
   > .page-outline-bar {
   margin-inline-start: calc((var(--page-outline-topic-tick) - var(--page-outline-tick-width)) / 2);

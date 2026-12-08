@@ -1871,9 +1871,13 @@ for (const theme of ['light', 'dark'] as const)
       await expect(strip.locator('.page-outline-bar[data-level="3"]')).toHaveCount(1);
       await expect(strip.locator('.page-outline-bar[data-current]')).toHaveCount(1);
       await expect(strip.locator('.page-outline-ask')).toHaveCount(1);
-      const rest = await ticks.evaluateAll((nodes) =>
-        nodes.map((node) => node.getBoundingClientRect().toJSON()),
-      );
+      const barEdges = () =>
+        ticks.evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { left, right } = node.getBoundingClientRect();
+            return { left, right };
+          }),
+        );
       const band = () =>
         outline.evaluate((node) => {
           const nav = node.getBoundingClientRect();
@@ -1898,6 +1902,8 @@ for (const theme of ['light', 'dark'] as const)
         });
       await expect(strip).toHaveAttribute('aria-expanded', 'false');
       expect((await band()).colour).toBe('rgba(0, 0, 0, 0)');
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const rest = await barEdges();
       await strip.hover();
       const float = outline.locator('.page-outline-float');
       await expect(float).toBeVisible();
@@ -1905,6 +1911,8 @@ for (const theme of ['light', 'dark'] as const)
       if (topics && process.env.COLAB_OUTLINE_HOVER_CAPTURES)
         await page.screenshot({ path: capturePath(`7437-hover-1440-${theme}.png`) });
 
+      expect(await strip.evaluate((button) => button.matches(':hover'))).toBe(true);
+      expect(await barEdges()).toEqual(rest);
       const painted = await band();
       expect(painted.colour).not.toBe('rgba(0, 0, 0, 0)');
       for (const { left, right } of painted.gaps) {
@@ -1915,15 +1923,14 @@ for (const theme of ['light', 'dark'] as const)
       expect((await float.boundingBox())!.x).toBeGreaterThan(painted.right);
       await float.hover();
       await expect(float).toBeVisible();
+      await expect(strip).toHaveAttribute('aria-expanded', 'true');
+      expect(await strip.evaluate((button) => button.matches(':hover'))).toBe(false);
+      expect(await barEdges()).toEqual(rest);
       expect(await band()).toEqual(painted);
       await page.mouse.move(720, 450);
       await expect(strip).toHaveAttribute('aria-expanded', 'false');
       expect((await band()).colour).toBe('rgba(0, 0, 0, 0)');
-      expect(
-        await ticks.evaluateAll((nodes) =>
-          nodes.map((node) => node.getBoundingClientRect().toJSON()),
-        ),
-      ).toEqual(rest);
+      expect(await barEdges()).toEqual(rest);
     });
 
 // Visual review evidence for #7243: the topic surface, its chip and the outline, at both widths and
