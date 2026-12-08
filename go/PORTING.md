@@ -8796,6 +8796,51 @@ paired row or a port closes it.
   runtime capabilities: Go writes name, path, sha256, protocol,
   approvedAtMs; native's `record_json` always writes version, ops and
   callerEnv as well (null without them). As before; unobserved.
+- [ ] JSON written with `json.Marshal` (go-4): `encoding/json` escapes the
+  angle brackets, the ampersand, U+2028 and U+2029, six bytes for one;
+  serde_json writes them raw. 75 non-test calls used it (123 more are
+  `encoding/json/v2`, which writes serde's escapes). None was hashed or
+  compared as text in a way an escape could split (the upgrade fingerprint
+  holds a number and two hex digests; the pane's opened option is compared
+  with Go's own writing; the driver state compare-and-set and the pane's
+  agent option bind the text as read). What differed: text a person reads
+  (`config set user.name` with an ampersand wrote `\u0026` into the config
+  file, native `config/document.rs` :366-368 `to_vec_pretty`; the nested
+  source of `ls --detected --json`; a failed row of `upgrade --json`; the
+  pane's agent option) and every byte bound measured on the encoding
+  (1024 progress line, 2048 pty marker, 4096 driver and usage state, the
+  operation's answer bound, 32 KiB pane option, 64 KiB Codex control,
+  1 MiB driver request and discovery truncation), where Go refused or
+  trimmed a text native kept. One definition now, `output.Marshal`
+  (`jsonv2.Marshal` with `DefaultOptionsV1`, `EscapeForHTML(false)`,
+  `EscapeForJS(false)`: `encoding/json`'s document, serde's escapes), and
+  `output.EncodeJSON` is its text indented. `internal/jobcalendar` and
+  `internal/driverprotocol` are pure leaves and keep a private copy of the
+  expression; `TestMarshalWritesSerdeEscapes` in the three packages holds
+  one text. No bound's value changed: the pi frame (7 MiB) and the Claude
+  frame (6 x content + 4096) stay sized for six bytes a character, now with
+  slack. Red-first rows: config file, discovery source, failed upgrade
+  row, progress line (1024), driver state and usage state (4096), driver
+  answer (4 KiB). Bounds with no pure row (they need a pty, tmux or a
+  process): pty marker, pane option, Codex control, driver request,
+  channel record, discovery truncation. A pane opened by a Go build
+  older than this whose socket path holds one of the five characters
+  carries the old encoding in its opened option, so closing it keeps the
+  pane (never closes a wrong one); accepted before launch, no reader of
+  the old form is kept. If tmt-go is ever installed before this
+  lands in a release, revisit. Line-delimited frames now carry U+2028 and
+  U+2029 raw, as native's do: the Pi extension's reader waits for byte 10
+  and parses the whole line (`channel-extension.mjs` :50-61, embedded
+  byte for byte) and Go's socket reader splits on `\n`
+  (`channel/wire.go` :128-138), so neither cuts a frame there; Claude's
+  own MCP stdio reader is outside this tree and is not read. No pair
+  holds such text; open until a run is green.
+- [ ] `ls --detected` human line (go-4): native prints the socket with a
+  serde_json Value's Debug, `"tmux" on String("/path"): ok` and `Null` for
+  none (`discovery_command.rs` :331-338; serde_json `value/mod.rs`
+  :178-184). Go printed the JSON string. Ported;
+  `TestDiscoveryHumanLinePrintsTheSocketAsNative`. Open until a pair or a
+  run holds the line.
 - [ ] JSON string escapes (go-4): `encoding/json` writes U+2028 and U+2029
   as escapes even with HTML escaping off; native's serde_json escapes only
   the quote, the backslash and bytes below 0x20 and writes every other

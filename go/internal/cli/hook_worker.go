@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"strconv"
 	"time"
@@ -92,7 +91,7 @@ func (app application) runHookWorker(ctx context.Context, root home.Root, inv in
 		observation.Workspace = &hookObservationServe{Host: server.Host, ID: server.ID, Socket: server.Socket,
 			PID: server.PID, Start: server.StartTime}
 	}
-	body, err := json.Marshal(observation)
+	body, err := output.Marshal(observation)
 	if err != nil {
 		return 1
 	}

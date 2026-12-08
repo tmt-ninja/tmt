@@ -5,7 +5,6 @@ package install
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // OfflineCLIInstallation is the native direct installer report.
@@ -281,7 +281,7 @@ func activateNativeCLI(ctx context.Context, requested string, candidate localCLI
 			if next.PinnedVersion != "" {
 				pinned = &next.PinnedVersion
 			}
-			pinJSON, err := json.Marshal(pinned)
+			pinJSON, err := output.Marshal(pinned)
 			return nativeInstallReceipt{
 				SchemaVersion: 1, ReleaseID: id, Prefix: prefix.Name(), Version: next.Version,
 				Channel: next.Channel, PinnedVersion: pinJSON, Archive: candidate.name, Target: candidate.target,
