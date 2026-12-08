@@ -10,7 +10,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--tmt-ui-space-xs);
+  gap: var(--tmt-ui-space-s);
 }
 .work-landing-actions .work-landing-search {
   justify-content: flex-start;
@@ -273,7 +273,8 @@
     display: none;
   }
 }
-.work-frame > .tmt-page-list-pins {
+.work-frame > .work-catalog-pins {
+  flex: none;
   margin-block-start: var(--tmt-ui-space-m);
 }
 .work-home-projects {

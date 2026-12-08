@@ -1146,7 +1146,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   await mount(page, 'shells');
   await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
-    'Colab',
+    'Work',
     'ShortcutsManage',
     'Dashboards',
   ]);
