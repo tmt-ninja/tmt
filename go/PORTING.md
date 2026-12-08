@@ -3268,16 +3268,38 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
     it is fenced out of the direct capture, as native skips that capture
     when there is no activity (`provider_hook_command.rs:586-592`), but
-    native then samples usage directly (:619-623) and Go does not.
+    native then runs the usage follow-up (:623) and Go does not. Needs a
+    storage entry that writes a `not_applicable` receipt without a capture
+    (go-1's file); not taken with the direct follow-up above.
   - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
     (`runCodexLifecycle`); native queues the same usage-only event for it.
-  - [ ] The independent Stop's queue-unavailable branch closes its direct
-    writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
-    follows a successful direct capture with the usage follow-up
-    (`provider_hook_command.rs:603-624`). The owned turn ends have the same
-    gap (go-2): `publishPreparedProviderCaptureWithFailure` runs a follow-up
-    after a direct commit only for Agy (`cli/hook_capture_publish.go:27-33`),
-    so a Claude or Codex turn end settled directly drops its usage silently.
+  - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
+    capture, taken when the hook queue file is missing or its schema is not
+    this binary's. Native runs the same `flush_capture_follow_up` there as
+    the queue's flusher (`provider_hook_command.rs:619-623`, `:648-725`).
+    Go now does for every provider with a collector after
+    `commitDirectProviderCapture` (it was Agy only, so Pi and the launched
+    Claude and Codex turn ends dropped it) and after the independent Stop's
+    `CommitIndependentDirectCapture` (`finishDirectHookUsage`). The
+    independent direct writer no longer closes the wake turn before a usage
+    follow-up that can measure it. Pair: the `missing queue` cases of
+    `TestHandRunStopRecordsUsageMatchesNative`, first run declared.
+    As in native, that follow-up shares the hook's own work deadline: a
+    slow collector can spend it and turn the hook's answer into its failure
+    output although the capture and its receipt are committed
+    (`cli/hook_callback.go`, the spent check after dispatch); the queued
+    path does this work in the flusher, outside the hook. No guard added
+    that native lacks (go-2's read).
+  - [ ] An independent direct capture that has to CREATE its batch (a
+    provisional or absent batch at preparation) still gets no usage: its
+    receipt records no batch while the capture now has one, so the usage
+    read finds no target. Native adopts the new batch from a fresh snapshot
+    (`adopt_direct_batch`, `hook_queue/capture.rs:250-289`). go-1's design:
+    a direct-specific branch of the usage reader that proves the original
+    event, identity and receipt, adopts under native's fresh-snapshot fence,
+    and carries the receipt batch and the adopted batch as separate
+    coordinates rechecked in `CommitHookUsage`. That capture closes its wake
+    turn unmeasured meanwhile.
   - [ ] Route of a turn end with no follow-up, older than the usage port
     (seen in seat run 47906141008): native commits it directly and queues
     nothing (`provider_hook_command.rs:586-600`); Go publishes it through
