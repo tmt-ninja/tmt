@@ -58,6 +58,15 @@ func channelLaunchFailure(err error) *output.Failure {
 	return bindingFailure("CHANNEL_UNAVAILABLE", "Could not prepare the Codex message channel. No agent was launched.", 1)
 }
 
+// runChannelServerCommand is the hidden channel server's entry. This stub
+// keeps the old silence so the row can be seen red.
+func (app application) runChannelServerCommand(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	if inv.operands[0] == "claude" {
+		return app.serveClaudeChannel(ctx, root, inv.operands, stdout)
+	}
+	return app.runChannelServer(ctx, root, inv, stdout)
+}
+
 func (app application) runChannelServer(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
 	out, ok := stdout.(*os.File)
 	if !ok {
