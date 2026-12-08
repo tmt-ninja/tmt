@@ -3453,13 +3453,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the change, same commit). Left: `EvidenceError.Error()`'s own sentence
   ("Channel evidence … at %q") is Go's diagnostic text, in no native
   source, and keeps %q. Green in run 48007792906; on poc/go.
-- [ ] Talk socket permission (open). Native Delivery::Transport splits a
-  denied tmux socket off to socket_error (talk_command.rs :249-256,
-  :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
-  such site; `paneRouteFailure` reports it as a staged
-  DELIVERY_PREPARATION_FAILED. Also open: a both-arm tmux pair for paste
-  and submit faults (TS transport-safety :159/:273 and request-state :194
-  assert only code and stage; the whole document is pinned by a unit).
+- [x] Talk socket permission during staged transport. Native
+  `talk_command.rs` :249-256, :536-551, :588-590 reports a confirmed
+  denial from the prepare operation as TMUX_PERMISSION_DENIED with the
+  retained request. `TestTalkReportsTransportSocketDenialBeforeInput`
+  pins named and raw Talk, and holds the existing result for a different
+  socket, a secondary cleanup denial, and a failure after paste starts.
+  Also open: a both-arm tmux pair for paste and submit faults
+  (TS transport-safety :159/:273 and request-state :194 assert only code
+  and stage; the whole document is pinned by a unit).
 - [x] `CLI-15` Removed with native's Remote relay (#7263, Step 0): `talk --remote`, its
   parse rules and `adapters/remotemsg` are gone; `--remote` is an unexpected argument.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
