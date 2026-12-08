@@ -29,6 +29,13 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 	if raw != nil && (version == nil || readDriverState(&core.ResumeDriverState{Version: *version, JSON: *raw}) == nil) {
 		return false, nil
 	}
+	// The reading is admitted before the turn start and written after it: a
+	// declined or unchanged turn has written nothing.
+	usage, err := stagePromptUsage(event.Usage, core.DriverCodex, event.Session)
+	if err != nil {
+		return false, err
+	}
+	raw, version = usage.state(raw, version)
 	document, previous, valid := loadActivityDocument(raw, version)
 	if !valid {
 		return false, nil
@@ -55,8 +62,13 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 		encoded, next, binding.IdentityID, core.DriverCodex, event.Session); err != nil {
 		return false, err
 	}
+	read, err := usage.record(r.records, binding, core.DriverCodex, event.Session)
+	if err != nil {
+		return false, err
+	}
 	if err := recordPromptBoundary(r.records, promptBoundary{
 		binding: binding, driver: core.DriverCodex, runtime: event.Runtime, session: event.Session, turn: &event.Turn, now: event.ObservedAtMs,
+		read: read,
 	}, event.Prompt, event.KeepOwner); err != nil {
 		return false, err
 	}
