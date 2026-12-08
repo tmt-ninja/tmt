@@ -9054,6 +9054,38 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
+  tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
+  the default-root move, is ported on its own line. `tick/lease.rs`
+  :191-198: when the clock's storage open fails after the lease is held
+  (`tick/clock.rs` :73-79) and releasing the dropped lease fails too,
+  native writes "Tick lease cleanup unconfirmed: <code>" to stderr and
+  still reports the open's error; Go discarded the release error. Ported
+  in `finishClock`; unit `TestFailedOpenTellsAnUnconfirmedLeaseCleanupAsNative`.
+  Native's 8 `io::stderr()` uses read too: six lines (the pane border
+  hint, the two hook storage failure relays, the session-learning line,
+  the hook budget and unavailable-context lines, `observer_pid=`), each
+  with the same sentence in Go; one is a descriptor duplicate and one a
+  test.
+- [ ] Codex cleanup lines (open; go-2 ports, go-1 reads; found by go-4).
+  Native tells a failed cleanup on stderr in seven places and Go has none
+  of the sentences. In the launcher (`drivers/codex/supervisor.rs`):
+  "Codex supervisor startup cleanup: <error>" (:187, enrollment failed
+  and retiring failed), "Codex supervisor: <error>" (:272 withdraw, :279
+  Drop), where <error> is "Codex supervisor failed; enrollment evidence
+  is retained unless cleanup was confirmed", "Codex supervisor cleanup
+  unconfirmed; enrollment retained" (:224-231) or an I/O error. In the
+  hidden supervisor process: "Codex enrollment cleanup failed: <error>"
+  (`lease.rs` :171), "Codex channel cleanup failed: <error>"
+  (`server.rs` :197), "Codex process cleanup failed: <error>" (:234),
+  "Codex file cleanup failed: <error>" (:305). Go's two sites: the
+  launcher's deferred cleanup warns "could not clean up the Codex message
+  channel; inspect before retrying" (`cli/run_foreground.go` :128-136),
+  and the hidden supervisor returns a joined error
+  (`channel/codex_supervisor.go` :341-345). Untraced: what Go's hidden
+  supervisor entry prints for that returned error, and whether an
+  enrollment failure reaches the launcher's deferred warning. All seven
+  fire only when a cleanup fails; no pair reaches one.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
