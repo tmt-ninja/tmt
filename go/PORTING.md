@@ -5724,9 +5724,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     session list parses the window index of every listed row as a decimal
     u64, as native `inspect_live` (`:761-769`), not only a fresh
     candidate's (core-codex's read).
-  - [ ] Stays open, a read not done (lifted from the line above, 12-08):
-    Go's revival context is derived from its caller's, which was not
-    traced.
+  - [x] The revival's context, traced (go-3, 12-08): each revival has its
+    own three seconds on both arms. Native gives `workspace_start_pane`
+    `Instant::now() + 3 s` per pane (`workspace_restore_command.rs:388`),
+    independent of the layout deadline. Go's `revivePane` takes
+    `context.WithTimeout(ctx, 3 s)` (`adapters/workspace/restore.go`) on the
+    context `Restore` received BEFORE it applied the layout budget
+    (`callerCtx`, kept for exactly this call), and that is the command's
+    own: `runWorkspaceRestore` adds no deadline and `cli.go` starts from
+    `context.Background()`. So a layout that used its whole budget leaves a
+    revival its three seconds on Go as on native. By reading; no row.
   - [ ] Stays open, no owner named (lifted from this entry's hook
     paragraph, 12-08): an Agy tool-activity hook names no server for its
     committed observation (its storage reports only `waitingSince`), where
