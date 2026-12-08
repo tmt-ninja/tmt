@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -96,13 +95,10 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
 		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=?`,
 		encoded, next, current.IdentityID, core.DriverClaude, event.ProviderSession))
-	if err != nil {
+	// An admitted transition whose write is not committed fails the hook
+	// on native (provider_hook_command.rs :2957-2959).
+	if err := requiredMutation(changed, err, "Claude preferences changed during activity"); err != nil {
 		return nil, false, err
-	}
-	if !changed {
-		// An admitted transition whose write is not committed fails the
-		// hook on native (provider_hook_command.rs :2957-2959).
-		return nil, false, errors.New("Claude preferences changed during activity")
 	}
 	if !approval {
 		return nil, true, nil
