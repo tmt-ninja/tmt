@@ -7766,7 +7766,9 @@ paired row or a port closes it.
     Go only: a manifest that is not JSON keeps "Invalid native manifest
     JSON." where native passes serde_json's text on; the version is
     returned as written and admitted by each caller's comparison, where
-    native parses it in `metadata` ("Native release version is invalid.").
+    native parses it in `metadata` ("Native release version is invalid."):
+    a manifest version that is not one ends as the caller's disagreement
+    sentence, the same refusal with other words.
     `nativeManifestCoreSchema` needed no change: native decodes
     `tmt_application_schema` into a typed value as well.
     `nativeArchiveInventory` (native `inventory_bytes` :236-287, the CLI

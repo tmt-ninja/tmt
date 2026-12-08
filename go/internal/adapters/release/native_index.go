@@ -550,12 +550,6 @@ func manifestTextIs(value jsontext.Value, want string) bool {
 	return ok && text == want
 }
 
-// manifestNames reports whether a release's artifacts array holds name.
-func manifestNames(release jsontext.Value, name string) bool {
-	assets, _ := manifestElements(manifestMember(release, "artifacts"))
-	return slices.ContainsFunc(assets, func(asset jsontext.Value) bool { return manifestTextIs(asset, name) })
-}
-
 // manifestTargets is native's `value["target_triples"] == json!([target])`.
 func manifestTargets(entry jsontext.Value, target string) bool {
 	triples, _ := manifestElements(manifestMember(entry, "target_triples"))
@@ -593,12 +587,34 @@ func selectNativeManifestArchive(body []byte, app, target string) (nativeManifes
 		jsonv2.Unmarshal(raw, &artifacts, jsontext.AllowDuplicateNames(true)) != nil {
 		return selection, errors.New("Native manifest artifacts are missing.")
 	}
+	// Each release is read once: the package it belongs to and the archive
+	// names its artifacts array holds as text. A release of another shape
+	// names nothing.
+	type owner struct {
+		release jsontext.Value
+		names   []string
+	}
+	owners := make([]owner, 0, len(releases))
+	for _, release := range releases {
+		assets, _ := manifestElements(manifestMember(release, "artifacts"))
+		row := owner{release: release}
+		for _, asset := range assets {
+			if name, ok := manifestText(asset); ok {
+				row.names = append(row.names, name)
+			}
+		}
+		owners = append(owners, row)
+	}
+	var packaged []string
+	for _, row := range owners {
+		if manifestTextIs(manifestMember(row.release, "app_name"), app) {
+			packaged = append(packaged, row.names...)
+		}
+	}
 	var matches []string
 	for name, entry := range artifacts {
 		if manifestTextIs(manifestMember(entry, "kind"), "executable-zip") && manifestTargets(entry, target) &&
-			slices.ContainsFunc(releases, func(release jsontext.Value) bool {
-				return manifestTextIs(manifestMember(release, "app_name"), app) && manifestNames(release, name)
-			}) {
+			slices.Contains(packaged, name) {
 			matches = append(matches, name)
 		}
 	}
@@ -617,16 +633,16 @@ func selectNativeManifestArchive(body []byte, app, target string) (nativeManifes
 	if !lowerHex(digest, 64) {
 		return selection, errors.New("Native archive requires a SHA-256 checksum.")
 	}
-	var owners []jsontext.Value
-	for _, release := range releases {
-		if manifestNames(release, name) {
-			owners = append(owners, release)
+	var named []jsontext.Value
+	for _, row := range owners {
+		if slices.Contains(row.names, name) {
+			named = append(named, row.release)
 		}
 	}
-	if len(owners) != 1 || !manifestTextIs(manifestMember(owners[0], "app_name"), app) {
+	if len(named) != 1 || !manifestTextIs(manifestMember(named[0], "app_name"), app) {
 		return selection, errors.New("Native archive must belong to exactly one TMT release.")
 	}
-	version, ok := manifestText(manifestMember(owners[0], "app_version"))
+	version, ok := manifestText(manifestMember(named[0], "app_version"))
 	if !ok {
 		return selection, errors.New("Native release version is missing.")
 	}
