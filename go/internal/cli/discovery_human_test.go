@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // Native's human `ls --detected` line is "{:?} on {:?}: {}" with the socket a
@@ -26,7 +28,7 @@ func TestDiscoveryHumanLinePrintsTheSocketAsNative(t *testing.T) {
 func TestRustDebugStringEscapesAsRust(t *testing.T) {
 	text := "a" + string(rune(9)) + string(rune(0x1b)) + string(rune(0)) + string(rune(0xe9)) + string(rune(0xad)) + `"` + `\` + string(rune(0x7f))
 	want := `"a\t\u{1b}\0` + string(rune(0xe9)) + `\u{ad}\"\\\u{7f}"`
-	if got := rustDebugString(text); got != want {
+	if got := output.RustDebug(text); got != want {
 		t.Fatalf("%s, want %s", got, want)
 	}
 	socket := "/tmp/a" + string(rune(0x1b)) + "b"

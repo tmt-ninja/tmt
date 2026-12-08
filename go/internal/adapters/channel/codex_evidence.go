@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -111,8 +112,8 @@ func codexPaneEvidence(ctx context.Context, runner ports.Process, root home.Root
 // record of the pane's own binding.
 func codexOwnRecordInvalid(path string, pane paneRecord) *EvidenceError {
 	return &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: fmt.Sprintf(
-		"Record %q belongs to this binding. Verify pane %q on server %q no longer runs the original foreground or owned app-server before removing only that named stale record. Recovery pastes nothing.",
-		path, pane.PaneID, pane.ServerID)}
+		"Record %s belongs to this binding. Verify pane %s on server %s no longer runs the original foreground or owned app-server before removing only that named stale record. Recovery pastes nothing.",
+		output.RustDebug(path), output.RustDebug(pane.PaneID), output.RustDebug(pane.ServerID))}
 }
 
 // codexUnverified carries native codex/record.rs recovery (:556-582) as the
@@ -121,17 +122,17 @@ func codexOwnRecordInvalid(path string, pane paneRecord) *EvidenceError {
 func codexUnverified(path string, record codexRecord) *EvidenceError {
 	pane := "the original pane (attribution is unavailable)"
 	if attribution := record.Attribution; attribution != nil {
-		pane = fmt.Sprintf("pane %q (pid %d) on server %q at %q", attribution.PaneID, attribution.PanePID,
-			attribution.ServerID, attribution.SocketPath)
+		pane = fmt.Sprintf("pane %s (pid %d) on server %s at %s", output.RustDebug(attribution.PaneID), attribution.PanePID,
+			output.RustDebug(attribution.ServerID), output.RustDebug(attribution.SocketPath))
 	}
 	foreground := "the original foreground (its incarnation was not published)"
 	if process := record.Foreground.Process; record.Foreground.State == "known" && process != nil {
-		foreground = fmt.Sprintf("the original foreground pid %d start %q", process.PID, process.Start)
+		foreground = fmt.Sprintf("the original foreground pid %d start %s", process.PID, output.RustDebug(process.Start))
 	}
 	return &EvidenceError{Fault: ChannelUnverifiable, Path: path, Detail: fmt.Sprintf(
-		"Enrollment record %q. Verify %s no longer runs the opted-in session, and that %s, the launch owner and the owned app-server are gone. "+
+		"Enrollment record %s. Verify %s no longer runs the opted-in session, and that %s, the launch owner and the owned app-server are gone. "+
 			"Only after verification, recover it with: %s. It refuses while a recorded process runs or cannot be observed, and sends or pastes nothing.",
-		path, pane, foreground, recoverCommand(record.BindingID, record.Generation))}
+		output.RustDebug(path), pane, foreground, recoverCommand(record.BindingID, record.Generation))}
 }
 
 func (a codexAttribution) pane() paneRecord {

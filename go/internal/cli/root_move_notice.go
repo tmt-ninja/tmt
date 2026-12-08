@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // writeRootMoveNotice is native's report of a successful move of the former
@@ -15,7 +17,7 @@ func writeRootMoveNotice(w io.Writer, former, current string) {
 	if w == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "tmt: moved Core data directory %s to %s\n", rustDebugString(former), rustDebugString(current))
+	_, _ = fmt.Fprintf(w, "tmt: moved Core data directory %s to %s\n", output.RustDebug(former), output.RustDebug(current))
 }
 
 // quietCutover is the application for a command that reports a move in its

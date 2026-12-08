@@ -41,6 +41,15 @@ func providerPathsFromEnv(cwd string, lookup func(string) (string, bool)) (provi
 	explicit, _ := lookup("CODEX_HOME")
 	if explicit == "" {
 		home, _ := lookup("HOME")
+		if home == "" {
+			// Native captures the invocation home before applying nonempty
+			// child overrides. HomeDir preserves the private fixture guard.
+			var err error
+			home, err = invoke.HomeDir()
+			if err != nil {
+				return providerPaths{}, ErrHookSources
+			}
+		}
 		if !filepath.IsAbs(home) {
 			return providerPaths{}, ErrHookSources
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -150,26 +151,15 @@ func keepStateGrant(args []string, inspect func(*string) sandboxMode) bool {
 }
 
 func codexLaunchHome(command ports.ProcessSpec) string {
-	var home, codexHome string
-	for _, line := range command.Env {
-		name, value, _ := strings.Cut(line, "=")
-		switch name {
-		case "HOME":
-			home = value
-		case "CODEX_HOME":
-			codexHome = value
-		}
-	}
-	if codexHome == "" {
-		if !filepath.IsAbs(home) {
-			return ""
-		}
-		return filepath.Join(home, ".codex")
-	}
-	if !filepath.IsAbs(codexHome) && !filepath.IsAbs(command.Dir) {
+	lookup := func(key string) (string, bool) { return invoke.EnvValue(command.Env, key) }
+	if explicit, _ := lookup("CODEX_HOME"); explicit != "" && !filepath.IsAbs(explicit) && !filepath.IsAbs(command.Dir) {
 		return ""
 	}
-	return resolve(command.Dir, codexHome)
+	paths, err := providerPathsFromEnv(command.Dir, lookup)
+	if err != nil {
+		return ""
+	}
+	return paths.home
 }
 
 func localSandboxMode(home string, profile *string) sandboxMode {
