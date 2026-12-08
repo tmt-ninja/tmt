@@ -11007,3 +11007,11 @@ each holds a commit that is not on `poc/go` by patch id.
   [], "removed": []})` set before the failing read. Go:
   `extension_install_entry.go` `newExtensionSkillPublication(installed.Skills)`,
   the names of the receipt.
+
+- (go-4) NOT COMPARED: a release of a product without a hosted tree that
+  declares one. Native: `native_install/artifact.rs` :534-538,
+  `"The release declares a hosted tree but carries none."`, since
+  `hosted_tree::is_file` admits no path of such a product. Go:
+  `install/extension_receipt.go` collects `dist-hosted/` paths with
+  `product == "colab"` first; what it answers for that release was not
+  read.
