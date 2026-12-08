@@ -9450,7 +9450,7 @@ paired row or a port closes it.
     (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
     "Codex file cleanup failed: <error>" (:305), each from the Drop of its
     own owner. Go's hidden entry answers a failed teardown with status 1
-    and no text (`cli/run_codex_channel.go` runChannelServer), and its
+    and the server's failure document below, without those lines, and its
     teardown is not owner by owner: one `ownedCodexServer.stop` covers the
     process and its files, and `codexLease.withdraw` runs it and then the
     record's retirement and stops at the first error. A native prefix
@@ -9459,6 +9459,62 @@ paired row or a port closes it.
     the hidden process's stderr.
   All seven fire only when a cleanup fails; no pair reaches one. Open
   until a run is green.
+- [ ] The hidden channel server's failure document (go-2; sweep of the
+  adapter areas). Native `channel_server_command.rs` publishes a failure
+  with status 1 when `__channel-server` cannot serve: CHANNEL_UNSUPPORTED
+  "No message channel is registered for that agent driver." for a harness
+  with no registered channel, CHANNEL_SERVER_FAILED "The message channel
+  server stopped." when the registered channel's server ends with an error
+  (Pi registers a channel with no stdio server, `runtime/channel.rs`
+  :585-595, so it is the second). Go answered status 1 and printed nothing
+  on every path. Now `runChannelServerCommand`
+  (`cli/run_codex_channel.go`). The serve error is the failure's cause,
+  which native's human text does not show. Row
+  `TestHiddenChannelServerFailureSaysNativeDocument`, red first in its own
+  commit. Open until a run is green.
+- [ ] Sweep of `adapters/host`, `adapters/runtime` and `adapters/channel`
+  for what native does outside its report (go-2). Read to the end:
+  `private_file.rs`, `file_lock.rs`, `bounded_file.rs`'s read,
+  `driver_protocol/registry.rs` and `process.rs`, `host.rs`
+  CallerEnvironment, the Claude and Pi channel's creation sites, the Codex
+  supervisor's stop. Only searched, a second pass is owed:
+  `host/external/{session,caller,discovery}.rs`, `host/{launch,nested,
+  driver}.rs`, `executable_trust.rs`, `runtime/session_presence.rs`,
+  `check_command.rs`. Not covered: `host/pty.rs`.
+  - Ported: the caller-refusal cache creates its missing directory, as
+    native's `private_file::replace` does before it writes
+    (`runtime/caller_refusals.go`; Go recorded nothing there). Row
+    `TestCallerRefusalIsRecordedWhenItsDirectoryIsMissing`, red first.
+  - Equal: publication locks, the staged driver registry and Claude and Pi
+    records are 0600; the registry is read with no mode test; the channel
+    socket is bound and then set 0600; enrollment makes `channels` and
+    `channels/pi` 0700 and refuses an existing one that is not private
+    (native's `ensure_private_directory` does not change a mode, so native
+    cannot enroll Claude or Pi under a `channels` that Codex made 0755
+    either); a runtime driver's locations request carries only the
+    declared names that are set; the driver-call guard is presence; the
+    Codex app-server is ended with SIGKILL to its group.
+  - Labels, Go names a mode where native takes the default (the family of
+    the install item "Modes of what ... creates"): a missing data root
+    made for the driver registry lock is 0700 (native `create_dir_all`,
+    0755), and so are the hints file's directory and now the refusal
+    cache's.
+  - Labels for the final gap review, Go refuses what native never creates:
+    a Claude or Pi record that is not 0600 and the effective user's
+    (`channel/record.go` privateRegular; native `read_no_follow` tests
+    only a regular file within the bound, so it reads a 0644 record); a
+    channel lock that is not 0600 and owned; a channel socket that is not
+    0600 and owned before the sender connects; a channel directory that is
+    not exactly 0700 on the strict opens (native's test is no group or
+    other bit). Each is a safety gate and stays.
+  - Open, a port in its own head: what a driver child is given. Native
+    gives core's environment unchanged plus `TMT_DRIVER_CALL=1`
+    (`driver_protocol/process.rs` :276-296); Go builds it with
+    `home.CompanionEnv`, which sets `TMT_HOME`
+    (`host/external_driver.go`). It moves to `home.ChildEnv` when that
+    helper is on the base.
+  - Not observable in normal operation: a staged file's name (native
+    `.<name>.<pid>.tmp` created new, Go a random suffix).
 - [ ] Modes of what the install, skills and setup code creates (go-4; 30
   native sites that create or set a mode, against Go's). Equal under umask
   022: every publication lock 0600; published files, provider mod files and
