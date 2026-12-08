@@ -72,8 +72,9 @@ it('the preview root loads Work without rewriting its URL', async () => {
     await router.load();
     router.history.flush();
     expect(window.location.hash).toBe('');
-    expect(router.state.matches.at(-1)).toMatchObject({
-      routeId: '/',
+    expect(router.history.location.pathname).toBe('/');
+    expect(router.state.matches.at(-1)).toMatchObject({ routeId: '/_work/', status: 'success' });
+    expect(router.state.matches.find((match) => match.routeId === '/_work')).toMatchObject({
       status: 'success',
       loaderData: { pages: [] },
     });
@@ -94,12 +95,13 @@ it('the explicit All pages alias redirects to Work List with its validated searc
 });
 
 it.each([
-  ['Work', '/', '/'],
-  ['old Work', '/#/work', '/work'],
-  ['Work list', '/#/work/list', '/work/list'],
-] as const)('the %s route matches its own page', async (_name, href, route) => {
+  ['Work', '/', '/', '/_work/'],
+  ['old Work', '/#/work', '/work', '/work'],
+  ['Work list', '/#/work/list', '/work/list', '/_work/work/list'],
+] as const)('the %s route matches its own page', async (_name, href, pathname, route) => {
   const router = await start(href, 'preview');
   try {
+    expect(router.history.location.pathname).toBe(pathname);
     expect(router.matchRoutes(router.state.location).at(-1)?.routeId).toBe(route);
   } finally {
     router.history.destroy();
@@ -111,7 +113,7 @@ it('replaces old Work with the root and keeps the query', async () => {
   try {
     await router.load();
     router.history.flush();
-    expect(router.state.matches.at(-1)?.routeId).toBe('/');
+    expect(router.state.matches.at(-1)?.routeId).toBe('/_work/');
     expect(router.history.location.pathname).toBe('/');
     expect(router.history.location.state.__TSR_index ?? 0).toBe(0);
     expect(Object.fromEntries(new URLSearchParams(router.history.location.search))).toEqual({
@@ -145,12 +147,12 @@ it('reads and emits the Work view search on public and owner entries', async () 
 });
 
 it.each([
-  ['the bare mount opens Work', '/colab/', '/', '/', '/colab/'],
+  ['the bare mount opens Work', '/colab/', '/', '/_work/', '/colab/'],
   [
     '?work=list opens Work list',
     '/colab/?work=list',
     '/work/list',
-    '/work/list',
+    '/_work/work/list',
     '/colab/?work=list',
   ],
 ] as const)(

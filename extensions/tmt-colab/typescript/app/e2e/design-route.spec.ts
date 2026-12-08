@@ -833,7 +833,7 @@ for (const width of [1440, 390])
       }, componentPage);
       await expect(page.getByRole('button', { name: 'Publish 0.1.2', exact: true })).toBeEnabled();
       await expect(designFrame(page).locator('table')).toContainText('variant');
-      await expect(page.getByRole('link', { name: 'Open in Colab', exact: true })).toHaveAttribute(
+      await expect(page.getByRole('link', { name: 'Open in Work', exact: true })).toHaveAttribute(
         'href',
         /\/colab\/pages\/[0-9a-f-]+$/,
       );
@@ -936,7 +936,10 @@ for (const width of [1440, 390])
       });
       expect(tree, 'the new design system is not nested under another page').toBe(false);
       await railMenu(page);
-      await page.locator('.tmt-ui-rail').getByRole('link', { name: 'Colab', exact: true }).click();
+      await page
+        .locator('.tmt-ui-rail a[data-id="colab"]')
+        .getByText('Colab', { exact: true })
+        .click();
       await expect(page.locator('.design-workspace')).toHaveCount(0);
       await expect(page).toHaveURL(/\/colab\/$/);
       await railMenu(page);
@@ -1148,7 +1151,7 @@ test('standalone Design keeps its docs, system cards and editing links on their 
   await expect(
     designFrame(page).getByRole('heading', { name: 'Button', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open in Colab', exact: true })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'Open in Work', exact: true })).toHaveAttribute(
     'href',
     /^http:\/\/127\.0\.0\.1:[0-9]+\/colab\/pages\/[0-9a-f-]+$/,
   );

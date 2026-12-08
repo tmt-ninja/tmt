@@ -13,19 +13,19 @@ export const listUrl = (base: string) => `${base}#/work/list`;
 export const LIST_ADDRESS = /\/colab\/\?work=list$/;
 /** A mounted owner enters through Work and uses the admitted catalog on the shell’s List route. */
 export async function openMountedList(page: Page, mount: string, listPath = '/colab/?work=list') {
-  await page.goto(mount);
-  const admittedMount = new URL(mount, page.url());
-  await expect(workLanding(page)).toBeVisible();
   const [catalog] = await Promise.all([
     page.waitForResponse(
       (response) =>
         response.request().method() === 'GET' &&
         new URL(response.url()).pathname.endsWith('/api/pages'),
     ),
-    backToPageList(page),
+    page.goto(mount),
   ]);
+  const admittedMount = new URL(mount, page.url());
   expect(catalog.url()).toBe(new URL('api/pages', admittedMount).href);
   expect(catalog.ok()).toBe(true);
+  await expect(workLanding(page)).toBeVisible();
+  await backToPageList(page);
   await expect(homeList(page)).toBeVisible();
   await expect(page).toHaveURL(new URL(listPath, admittedMount).href);
 }

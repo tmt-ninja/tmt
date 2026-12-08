@@ -70,7 +70,7 @@ for (const width of [1440, 390])
       await expect(page.locator('.tmt-ui-header')).toHaveCount(0);
       await expect(dialog(page).getByRole('group')).toHaveCount(3);
       await expect(dialog(page).getByRole('group', { name: 'Navigation' })).toBeVisible();
-      await expect(dialog(page).getByRole('group', { name: 'Colab' })).toBeVisible();
+      await expect(dialog(page).getByRole('group', { name: 'Work' })).toBeVisible();
       await expect(dialog(page).getByRole('group', { name: 'Digest' })).toBeVisible();
       // Remote has no admitted snapshot: no heading and no row, not a labelled empty.
       await expect(dialog(page).getByRole('group', { name: 'Remote' })).toHaveCount(0);
@@ -86,7 +86,7 @@ for (const width of [1440, 390])
         'Activity window',
       ]);
       expect(await active(page)).toEqual({ title: 'Home', marked: ['Home'] });
-      await expect(dialog(page).locator('.quick-switcher-scope')).toHaveText('Colab:');
+      await expect(dialog(page).locator('.quick-switcher-scope')).toHaveText('Work:');
       // The field names the groups that are ready, not Remote (no admitted snapshot) or devices.
       await expect(input(page)).toHaveAttribute(
         'data-placeholder',
@@ -225,7 +225,7 @@ test('the groups stay when the pages cannot be read, and it says so beneath them
   await mount(page, 'cold-failed');
   await opener(page).click();
   await expect(dialog(page).getByRole('group', { name: 'Navigation' })).toBeVisible();
-  await expect(dialog(page).getByRole('group', { name: 'Colab' })).toHaveCount(0);
+  await expect(dialog(page).getByRole('group', { name: 'Work' })).toHaveCount(0);
   await expect(dialog(page).getByRole('status')).toHaveText(
     "Couldn't load pages. Close and try again.",
   );

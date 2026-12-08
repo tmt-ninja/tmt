@@ -1355,7 +1355,7 @@ impl Registration {
         let DescribeFeatures { modules, home } = features;
         let mut answer = serde_json::json!({
             "version":1,
-            "rail":{"label":"Colab","icon":"file-text","path":"/","order":100},
+            "rail":{"label":"Work","icon":"file-text","path":"/","order":100},
             "menu":[{"id":"pages","label":"All pages","path":"/work/list"}],
             "settings":[],
             "entry":"/assets/colab-module.js"
@@ -3458,7 +3458,7 @@ mod describe_tests {
             let answer: serde_json::Value =
                 serde_json::from_slice(&service.describe(DescribeFeatures::default()).unwrap())
                     .unwrap();
-            assert_eq!(answer["rail"]["label"], "Colab");
+            assert_eq!(answer["rail"]["label"], "Work");
             assert!(answer.get("needsYou").is_none());
             assert_eq!(
                 answer["menu"][0]["count"]["value"], 1,
