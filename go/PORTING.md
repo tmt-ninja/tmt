@@ -560,7 +560,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - `TestReadSessionLearningUsesOnlyTheNewestUnexpiredLaunch` maps
     `storage/launch_observations.rs::latest`, including native tie breaks
     and suppression of older diagnostics by a newer diagnostic-free row.
-- [ ] GO1-15: Resume move, new and driver switching.
+- [x] GO1-15: Resume move, new and driver switching. (Closed at the 12-08 count, go-3 and go-2: every line of its "still reach Go's unported marker" list is ticked, and by Go's grammar and dispatch no command path reaches the marker; the 12-01 slice sentence "CLI selection, verified stop and handoff remain open" is answered by the later ticked steps. The count's table called it a real port in error.)
   - Landed (go-2, 12-01): the pure handoff pieces, in `cli/switch_driver.go`
     and `cli/notes.go`. `switchRerun`/`switchRetry`/`switchChannelRetry`/
     `switchChannelRefusal` are native switch_driver.rs rerun, retry,
@@ -3579,7 +3579,33 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [x] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), green on both arms since 47737122898.
-- [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-27`]: a child
+  Stopped before admission, for Agy and Pi (go-3, 12-08; shown by both
+  sides' lines, not ported by the lead's word: an existing guard with
+  rows is Ben's to decide). Native `run_command/admission.rs` :172-186
+  records a Stopped child for every driver (`record_stopped_launch`, the
+  key and the owner kept for duplicate refusal, no delivery; a staged
+  session is dropped, :168). Go's storage refuses it for Agy and Pi on
+  purpose (`adapters/storage/launch_intent.go` validLaunchChannel
+  :352-354, "Stopped holds no lease", held by `pi_launch_test.go` :192
+  and :253), and the cli offers it only for a Claude or Codex launch
+  without a lease or an npm launcher (`cli/run_foreground.go` :249-252).
+  So a stopped Agy or Pi child, and a stopped child of a channel or npm
+  launch, stays on Go's live loop.
+- [ ] Not compared: needs a read of native, for the final gap review
+  [`CLI-27`] (go-3, 12-08; under the freeze nothing is read now). Three
+  cases the entry below still called open: an exit before admission
+  behind an npm launcher; the same on a Claude channel lease; and an Agy
+  resume, which Go's resume branch may already cover. Native's lines:
+  `run_command/admission.rs` :61-62, :168-176, :279-290 and `run.rs`
+  :868-918.
+- [x] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  (Closed 12-08, go-3: what stays open of it stands on the two lines
+  above. In the tree: the owned child is observed once before Wait,
+  `cli/run_foreground.go` :229-237; a Stopped Claude or Codex child is
+  admitted, :249-252; an exit before admission is recorded for a fresh
+  plain Claude, Codex or Agy, a fresh Pi, a fresh Codex lease and a
+  resume, :262 on and :471-482. The text below is the record as it was.)
   Open (go-3, in progress 12-07): native admit_foreground observes the
   unreaped owned child once and admits Live (admit_launched),
   UnreapedZombie (client_exit, ended) or Stopped (record_stopped_launch)
@@ -4539,7 +4565,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Idle fence. `TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime`
   pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins drift and rollback.
-- [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
+- [ ] `CLI-29b`. UNDECIDED at the 12-08 count (go-3): no sentence here says what is missing, and one test it names, `TestAgyPTYStopCaptureRequiresExactOwnedScope`, is not in the tree. Agy built-in PTY and remaining host callbacks.
   Fresh managed plain Agy SessionStart now uses the verified PTY member
   and exact launch owner, following native `observed_hook_pane`,
   `host/pty.rs::caller` and `Learning::defer`. The callback requires a
@@ -9112,7 +9138,7 @@ both runtimes after receiving sync was added.
   (`install/setup_status.go` `setupStatusUsageOff`; unit
   `TestSetupStatusUsageOffSuggestsOnlyAnAcceptedCommand`). Go-only; the
   merged build's note is native's, unchanged.
-- [ ] Struct-built `--json` reports against native's written member order
+- [x] (closed 12-08, go-3: the workspace residue below, a full tmux restore that revives nothing writing no `revival`, and the file's `report` member, were ported in 28ce98683f, landed c6e9576bb8: `workspaceRestoreReport.settle`, row `TestWorkspaceRestoreDocumentsAreNativeBytes` (`cli/workspace_restore_report_test.go`) holding `"revival":[]`; the count's table called it an open port in error) Struct-built `--json` reports against native's written member order
   (go-4). A scripted comparison of the 131 Go JSON structs in the CLI with
   the native `json!` block sharing the most keys found two differences,
   both fixed: a retained final in `x` and `x show` (native status,
@@ -9299,9 +9325,18 @@ both runtimes after receiving sync was added.
   command as kept (`remove.rs` plan_current_product_removal, the plan's
   prefix taking `inspect` only when it succeeds, tmt-cli
   `uninstall_command.rs` :193), and Go's plan fails whole when its read
-  fails. Open against that plan, not ported here: with a `tmt` link that
-  names the former installation Go's uninstall plan still stops where
-  native's lists the link for removal. Native's full removal calls no
+  fails. Ported since (go-4): with a `tmt` link that names the former
+  installation Go's uninstall plan stopped where native's lists the link
+  for removal. The uninstall's read is a mode of its own now
+  (`nativeRemovalInstallation`, for the plan and the removal's two
+  confirmations): the launcher alone, absent, managed or, in the build
+  whose plan removes it, naming the former installation
+  (`checkNativeRemovalLauncher`); `bin` a real directory as before;
+  `tmux-team` left to the plan. Rows:
+  `TestRemovalReaderAdmitsAFormerCommandLinkAsNative` (three shapes on
+  temp paths; the former-link shape red first) and, hosted and not seen
+  red, `TestNativeUninstallPlanRemovesAFormerCommandLinkBesideAnInstallation`.
+  Native's full removal calls no
   `check_links` either (`remove_product` :166-182; the one at :93 is
   `uninstall_extension`'s). go-2 found the plan's regression in the first
   version of this head, and the removal had the same loss a third read
@@ -9492,16 +9527,57 @@ both runtimes after receiving sync was added.
   compares the uninstall preview, `--yes` and its repeat, status, output
   and tree; the record entry and the lock are held by the compared tree
   only. Places 2, 3 and 4 have no hosted row through a link.
-- [ ] Open line (go-4; the lead: not now): a DANGLING link at uninstall,
-  the configuration directory's link left in place and its target removed
-  after setup. Nothing is read of either side for that state. What each
-  arm would have to be asked, in one pair beside the one above: after the
-  seed, remove the link's target; then the uninstall preview (does it
-  list the hooks and the mod, keep them with a reason, or fail), `--yes`
-  (status, what it reports removed or kept, whether the record entry and
-  the lock go, whether the link stays), and `--yes` again. Native's lines
-  to read first: `setup/removal.rs` remove_hooks :108-125 and remove_mod
-  :135-140 for a settings file and a mod directory that cannot be opened.
+- [x] The layout refusals of the prefix-based extension reads (go-4; a
+  read the lead asked after the former-link head). Native's
+  `inspect_product_prefix` (`native_install/managed.rs` :68-70) admits the
+  layout with `existing_identity` (`publication.rs` :91-115): the prefix,
+  then lib, bin, the product's directory and its releases, each a real
+  directory by `directory` (:60-75). Go's `inspectExtensionReceipt`
+  checked the same five and refused the same states, so no read of Go's
+  follows where native refuses; the TEXTS differed and are ported: an
+  entry that is there and not a real directory is "Native installation
+  directory is occupied by another entry." (Go: "invalid native extension
+  installation"), a missing one is the io error, "No such file or
+  directory (os error 2)" (Go: os.Lstat's own text), in native's order.
+  The io error keeps its cause, which the use check and the use rows ask
+  for "missing". The frames around the text were already the same on
+  both sides: the listing's "<status>: <path> (<detail>)" (`list_upgrade.rs`
+  :360-366, `extension_list.go`), "<product> could not be verified:
+  <error>. Inspect with: ..." (`setup.rs` recovery :151-155,
+  `extension_upgrade_plan.go`) and "<error> Inspect with: tmt extension
+  ls" (`extension_install_command.rs` failure :199-222,
+  `extension_install_entry.go`). Four of native's seven callers discard
+  the error (`native_upgrade_command.rs` :303, `upgrade_all.rs` :203,
+  `complete.rs` :517 and :860). `TestExtensionLayoutRefusalsUseNativeTexts`:
+  six shapes, each red first, every path below t.TempDir.
+  Beside it, for the CLI's own reader, so nobody asks again: the
+  publication read requires only `bin` as a real directory and that is
+  native's rule too. Both cut the prefix from the RESOLVED executable
+  path (native canonicalize, Go EvalSymlinks), so lib, the namespace and
+  releases are components of a path with no link left in it and only
+  `bin` stands beside it. Both share the window between that resolve and
+  the later opens.
+- [x] A DANGLING link at uninstall (go-4; port (2) of the four kept
+  under the freeze): the configuration directory's link left in place and
+  its target removed after setup. No difference found, so no code. NATIVE,
+  by its lines: the settings read through the dangling link is NotFound
+  and so `Ok(None)` (`setup/publication.rs` read_regular_settings
+  :114-122); the plan of nothing changes nothing, and a RECORDED entry
+  becomes `HookStep::Forget` (`setup/removal.rs` plan_hook_removal
+  :63-86); the mod's parent is NotFound, so its state is Absent and
+  nothing is pending (`provider_mod.rs` state_for_files :96-104, pending
+  :277-293); `remove_hooks` for Forget forgets the record entry and
+  `remove_lock` returns quietly when the lock is NotFound
+  (`removal.rs` :121-125, `publication.rs` :213-224). GO, by a probe on
+  temp paths (a throwaway test, not committed): `prepareSetupFile` under
+  the dangling link returns no error with empty before and after, the
+  mod's state is absent, `removeSetupLock` returns nil; `planHookRemoval`
+  makes that a `hookStepForget` for a recorded entry. So both forget the
+  entry, remove nothing and leave the link. NOT held by a row: a pair
+  cannot run it, because clitest refuses to start native with a
+  CLAUDE_CONFIG_DIR that crosses a dangling link (`linkedInsideWorld`:
+  "a dangling link is refused"), and what each arm PRINTS for a Forget
+  step was not read.
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
@@ -9659,7 +9735,7 @@ both runtimes after receiving sync was added.
   trial period; both read it as a set. Go also requires that file to be
   owned by the user, and refuses only "/" where native also refuses a
   target ending in "..".
-- [ ] Order of the hook ownership checks (go-4; sweep of
+- [ ] Divergence for the final gap review (Ben decides), for its one residue (the `upgrade_all::complete` sentence below; the rest is ported and landed): Order of the hook ownership checks (go-4; sweep of
   `setup/shipped_hooks.rs`). Native reads every handler of an entry
   before it counts the candidates (`setup/document.rs` owned :171-190) and
   every entry of an event before it counts the owned ones (:147-153), so
@@ -10989,3 +11065,11 @@ each holds a commit that is not on `poc/go` by patch id.
 - `go-3/enxio-probe` (75526f4b47, 2026-12-05): two CI-only probe commits
   for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
   `poc/go`; kept for the next real hit.
+## Found after the freeze (final gap review, not ported)
+
+- (go-4) A FOREIGN `tmt` command link beside a real installation at
+  uninstall. Native: `remove.rs` plan_current_product_removal :144,
+  `Ok(_) => plan.kept.push(link)`, the plan keeps it and goes on. Go:
+  `native_managed.go` checkNativeCommandLink, "Refusing to replace %s.
+  Remove it using its original package manager or choose another
+  prefix.", through the removal read, so the whole plan stops.

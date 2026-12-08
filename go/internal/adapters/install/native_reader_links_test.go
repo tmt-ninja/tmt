@@ -107,3 +107,61 @@ func TestInstallationReaderChecksBothCommandLinksAsNative(t *testing.T) {
 		})
 	}
 }
+
+// Native's uninstall plan sorts each command link itself: the managed
+// target and the FORMER installation's are TMT's and removed, anything else
+// is kept (native_install/remove.rs plan_current_product_removal :127-147).
+// Go's plan first reads the installation, and that read refused a tmt link
+// naming the former installation, so the whole plan stopped. The removal
+// read admits it now; a foreign tmt link is still refused by this read and
+// tmux-team is still the plan's own to sort.
+func TestRemovalReaderAdmitsAFormerCommandLinkAsNative(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("only the merged build that owns the shared prefix knows the former target")
+	}
+	const id = "11111111-1111-4111-8111-111111111111"
+	managed, former := nativeManagedLinkTarget(), nativeFormerLinkTarget()
+	for _, row := range []struct {
+		name    string
+		links   map[string]string
+		refused bool
+	}{
+		{name: "tmt names the former installation", links: map[string]string{flavor.Binary: former, "tmux-team": former}},
+		{name: "tmt managed, a foreign tmux-team", links: map[string]string{flavor.Binary: managed, "tmux-team": "/usr/bin/true"}},
+		{name: "a foreign tmt link", links: map[string]string{flavor.Binary: "/usr/bin/true"}, refused: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			prefix, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, root := filepath.Join(prefix, "bin"), filepath.Join(prefix, "lib", flavor.Binary)
+			release := filepath.Join(root, "releases", id)
+			for _, dir := range []string{bin, release} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			executable := filepath.Join(release, flavor.Binary)
+			if err := os.WriteFile(executable, []byte("not run"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("releases", id), filepath.Join(root, "current")); err != nil {
+				t.Fatal(err)
+			}
+			for name, target := range row.links {
+				if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// No receipt: the link check answers first, the receipt after.
+			_, err = readNativeInstallationForRemoval(executable)
+			if err == nil {
+				t.Fatal("a release without a receipt was read")
+			}
+			if refusing := strings.HasPrefix(err.Error(), "Refusing to replace "); refusing != row.refused {
+				t.Fatalf("removal read = %v, refused %t", err, row.refused)
+			}
+		})
+	}
+}
