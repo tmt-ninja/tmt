@@ -226,15 +226,39 @@ func (mod providerMod) publicationRoot() (*os.Root, error) {
 		}
 		return os.OpenRoot(parent)
 	}
-	config, err := openUnlinkedSetupRoot(filepath.Dir(parent))
+	// Claude's setup and refresh routes: a link above the provider directory
+	// is followed, as native's create_dir_all and rename do (Ben's decision
+	// 12-08). The directory opened is pinned, and the mod's own parent must
+	// be a real directory in it: a linked one is foreign to native
+	// (setup/provider_mod.rs state_for_files :100-105) and never written.
+	config, err := os.OpenRoot(filepath.Dir(parent))
 	if err != nil {
 		return nil, err
 	}
 	defer config.Close()
-	if err := config.Mkdir(filepath.Base(parent), 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+	name := filepath.Base(parent)
+	if err := config.Mkdir(name, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	return openUnlinkedSetupRoot(parent)
+	changed := fmt.Errorf("%s changed while it was being replaced; it was left as it is.", mod.target)
+	info, err := config.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, changed
+	}
+	// The name is resolved again by the open, and os.Root follows a link
+	// that stays inside it: the directory opened must be the one judged.
+	root, err := config.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(opened, info) {
+		root.Close()
+		return nil, changed
+	}
+	return root, nil
 }
 
 // Match the directory used for publication to an independent no-follow walk.
@@ -299,25 +323,18 @@ func requireUnlinkedSetupPath(path string) error {
 	return nil
 }
 
-func (mod providerMod) claudeSetupState() (providerModState, error) {
-	if err := requireUnlinkedSetupPath(mod.target); err != nil {
-		return "", err
+// removeClaudeSetup removes TMT's copy. Claude's setup and refresh routes
+// follow a link above the provider directory, as native's take does
+// (setup/provider_mod.rs :388); uninstall's hook removal still refuses one.
+func (mod providerMod) removeClaudeSetup(followAncestors bool) error {
+	open := os.OpenRoot
+	if !followAncestors {
+		if err := requireUnlinkedSetupPath(mod.target); err != nil {
+			return err
+		}
+		open = openUnlinkedSetupRoot
 	}
-	state, err := mod.state()
-	if err != nil || state == modAbsent {
-		return state, err
-	}
-	if state == modForeign {
-		return "", fmt.Errorf("Refusing to change the unowned Claude allowance module: %s", mod.target)
-	}
-	return state, nil
-}
-
-func (mod providerMod) removeClaudeSetup() error {
-	if err := requireUnlinkedSetupPath(mod.target); err != nil {
-		return err
-	}
-	root, err := openUnlinkedSetupRoot(filepath.Dir(mod.target))
+	root, err := open(filepath.Dir(mod.target))
 	if err != nil {
 		return err
 	}

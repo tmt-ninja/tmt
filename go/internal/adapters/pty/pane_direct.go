@@ -60,7 +60,7 @@ func ObservePane(ctx context.Context, root home.Root, paneID string) (PaneEviden
 		evidence, err = inspectPane(ctx, client, path, paneID)
 		return err
 	})
-	return evidence, err
+	return evidence, exchangeFailure(err)
 }
 
 // DeliverPane is native host/pty.rs input for an explicit pane: paste on one
@@ -116,33 +116,54 @@ func inspectPane(ctx context.Context, client *TerminalConnection, path, paneID s
 	if err != nil {
 		return PaneEvidence{}, err
 	}
-	// Native snapshot_from: an unbound relaunched launcher is inconclusive.
-	if state.Tag != ptyprotocol.ReplyState || state.Relaunching || uint64(state.SupervisorPID) != client.peerPID {
-		return PaneEvidence{}, ErrTerminalUnverified
+	return paneEvidenceFromState(ctx, state, client.peerPID, path, paneID, process.Runner{})
+}
+
+// paneEvidenceFromState is native host/pty.rs resolve (:491-534) of a pane
+// named directly: the supervisor's state, the pair it reports, and both
+// starts, each refusal with native's reason. Two refusals are Go's own and
+// stay bare: a supervisor that is not the connection's peer, and a
+// relaunched launcher that has not bound (native's resolve does not ask;
+// its snapshot does).
+func paneEvidenceFromState(ctx context.Context, state ptyprotocol.ControlReply, peerPID uint64, path, paneID string, runner ports.Process) (PaneEvidence, error) {
+	if state.Tag != ptyprotocol.ReplyState {
+		return PaneEvidence{}, hostEvidence("the supervisor did not return state")
 	}
 	marker, err := terminalMarker(state.Marker)
 	if err != nil {
-		return PaneEvidence{}, err
+		return PaneEvidence{}, hostEvidence("the supervisor returned an invalid marker")
+	}
+	if state.Relaunching || uint64(state.SupervisorPID) != peerPID {
+		return PaneEvidence{}, ErrTerminalUnverified
 	}
 	running := state.Ended == nil && !state.Shell
-	observer := runtime.Observer{Process: process.Runner{}}
+	observer := runtime.Observer{Process: runner}
 	pids := []int{int(state.SupervisorPID)}
 	if running {
 		owned, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
-		if err != nil || !owned {
-			return PaneEvidence{}, ErrTerminalUnverified
+		if err != nil {
+			return PaneEvidence{}, hostEvidence("the pane ancestry is unverified")
+		}
+		if !owned {
+			return PaneEvidence{}, hostEvidence("the supervisor is not the pane process owner")
 		}
 		pids = append(pids, int(state.PanePID))
 	}
 	starts, err := observer.ObserveStarts(ctx, pids)
-	if err != nil || starts[pids[0]].Start == "" {
+	if err != nil {
+		if failure := process.RunFailure(err); failure != nil {
+			return PaneEvidence{}, &HostFailure{Process: failure}
+		}
 		return PaneEvidence{}, ErrTerminalUnverified
+	}
+	if starts[pids[0]].Start == "" {
+		return PaneEvidence{}, hostEvidence("the supervisor process is unverified")
 	}
 	evidence := PaneEvidence{Socket: path, PaneID: paneID, Running: running, Marker: marker, ReportedPanePID: uint64(state.PanePID),
 		Supervisor: core.ProcessIncarnation{PID: uint64(state.SupervisorPID), StartIdentity: starts[pids[0]].Start}}
 	if running {
 		if starts[pids[1]].Start == "" {
-			return PaneEvidence{}, ErrTerminalUnverified
+			return PaneEvidence{}, hostEvidence("the pane process is unverified")
 		}
 		evidence.Pane = core.ProcessIncarnation{PID: uint64(state.PanePID), StartIdentity: starts[pids[1]].Start}
 	}

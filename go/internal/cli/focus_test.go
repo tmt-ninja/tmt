@@ -670,3 +670,160 @@ func TestFocusCallerKeepsTmuxSessionWithOrWithoutPane(t *testing.T) {
 		}
 	}
 }
+
+// TestFocusTmuxCommandsAgainstNative uses go-2's traced private-server pair.
+// It pins the native command order on both arms, including the target
+// checks before the switch, and verifies the switch reaches the exact view.
+func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("nativecompat oracle not configured")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	launcher := cachedFixtureBuild(ctx, "../../cmd/tmt-go")
+	if launcher.err != nil {
+		t.Fatal(launcher.err)
+	}
+	bound := []string{"list-panes", "list-panes", "display-message", "display-message", "list-clients", "switch-client"}
+	warm := []string{"display-message", "show-options", "list-panes", "display-message", "display-message", "list-clients", "switch-client"}
+	// With no previous workspace generation, both CLIs run a due topology
+	// refresh after the focus result (native main.rs -> workspace_command.rs).
+	cold := []string{"display-message", "show-options", "set-option", "show-options", "list-panes", "display-message",
+		"display-message", "list-clients", "switch-client", "list-panes"}
+	arms := []struct{ name, executable string }{{"Go", launcher.path}, {"Rust", native}}
+	for _, arm := range arms {
+		for _, firstUse := range []bool{false, true} {
+			name := arm.name
+			if firstUse {
+				name += " first use"
+			}
+			t.Run(name, func(t *testing.T) {
+				w := newFocusWorld(t)
+				bin := filepath.Join(w.world, "traced-bin")
+				if err := os.Mkdir(bin, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				trace := tmuxtest.TraceWrapper(t, bin)
+				caller := w.initialPane()
+				member := w.newSession("crew")
+				spare := w.newSession("spare")
+				serverPID := w.tmuxText("display-message", "-p", "-t", caller, "#{pid}")
+				session := strings.TrimPrefix(w.tmuxText("display-message", "-p", "-t", caller, "#{session_id}"), "$")
+				nativeRoot, goRoot := filepath.Join(w.world, "unused-native"), w.state
+				if flavor.NativeCompatible {
+					nativeRoot, goRoot = w.state, filepath.Join(w.world, "unused-go")
+				}
+				run := func(args ...string) string {
+					t.Helper()
+					result, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+						Path: arm.executable, Args: args, Dir: w.world, Timeout: 20 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
+						Env: []string{"HOME=" + w.world, "XDG_CONFIG_HOME=" + filepath.Join(w.world, "config"),
+							"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot, "PATH=" + bin + ":" + clitest.ToolPath,
+							"TMUX=" + w.server.Socket + "," + serverPID + "," + session, "TMUX_PANE=" + caller},
+					})
+					if err != nil || result.Truncated || result.ExitCode != 0 {
+						t.Fatalf("%s %v: exit %d, %v\n%s\n%s", arm.name, args, result.ExitCode, err, result.Stdout, result.Stderr)
+					}
+					return string(result.Stdout)
+				}
+				// Untraced: the member, which is also this arm's first use of the
+				// server, so its one-time writes are in no traced row.
+				if !firstUse {
+					run("add", member, "member", "--json")
+				}
+				client := w.attach("t")
+				traced := func(row string, want []string, viewer, pane string, args ...string) {
+					t.Helper()
+					if err := os.WriteFile(trace, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					out := run(args...)
+					data, err := os.ReadFile(trace)
+					if err != nil {
+						t.Fatal(err)
+					}
+					issued := tmuxtest.TraceCommands(data)
+					// The whole lists, verbatim, also when they are as expected.
+					fmt.Fprintf(os.Stdout, "FOCUS_TMUX_COMMANDS %s %s (%d): %s\n", arm.name, row, len(issued), strings.Join(issued, " "))
+					if !slices.Equal(issued, want) {
+						t.Fatalf("%s %s issued %d tmux commands:\n%s\nwant %d:\n%s\ntrace:\n%s\ndocument: %s", arm.name, row,
+							len(issued), strings.Join(issued, " "), len(want), strings.Join(want, " "), data, out)
+					}
+					wantAction := []string{"switch-client", "-c", viewer, "-t", pane, ";",
+						"select-window", "-t", pane, ";", "select-pane", "-t", pane}
+					traceLines := strings.Split(strings.TrimSpace(string(data)), "\n")
+					action := strings.Fields(traceLines[slices.Index(want, "switch-client")])
+					if len(action) < 4 || !slices.Equal(action[:3], []string{"-u", "-S", w.server.Socket}) ||
+						!slices.Equal(action[3:], wantAction) {
+						t.Errorf("%s %s action = %q, want %q", arm.name, row, action, wantAction)
+					}
+					if firstUse {
+						refresh := strings.Fields(traceLines[len(traceLines)-1])
+						if len(refresh) != 7 || !slices.Equal(refresh[:6], []string{"-u", "-S", w.server.Socket, "list-panes", "-a", "-F"}) ||
+							!strings.HasPrefix(refresh[6], "#{@tmt.server-id}__TMT_FIELD_4f1c__#{socket_path}") ||
+							!strings.Contains(refresh[6], "#{window_layout}") {
+							t.Errorf("%s %s workspace refresh = %q", arm.name, row, refresh)
+						}
+					}
+				}
+				if firstUse {
+					// No command of this arm has reached the server yet.
+					traced("unbound pane, first use", cold, client, spare, "focus", spare, "--json")
+					if view := w.views()[client]; !strings.Contains(view, spare) {
+						t.Errorf("%s: the client did not move to the pane %s: %s", arm.name, spare, view)
+					}
+					return
+				}
+				traced("bound member", bound, client, member, "focus", "member", "--json")
+				if view := w.views()[client]; !strings.Contains(view, member) {
+					t.Errorf("%s: the client did not move to the member's pane %s: %s", arm.name, member, view)
+				}
+				// The client goes back to the caller's session: the invoker's
+				// client is the one showing that session.
+				w.tmuxText("switch-client", "-c", client, "-t", "=t:")
+				traced("unbound pane", warm, client, spare, "focus", spare, "--json")
+				if view := w.views()[client]; !strings.Contains(view, spare) {
+					t.Errorf("%s: the client did not move to the pane %s: %s", arm.name, spare, view)
+				}
+
+				// Link a different window to a second session. The caller's
+				// window remains unlinked so client selection is unambiguous.
+				w.tmuxText("switch-client", "-c", client, "-t", "=t:")
+				shared := w.tmuxText("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=t:")
+				window := w.tmuxText("display-message", "-p", "-t", shared, "#{window_id}")
+				w.tmuxText("link-window", "-s", window, "-t", "=spare:10")
+				traced("linked window", warm, client, shared, "focus", shared, "--json")
+				if view := w.views()[client]; !strings.HasSuffix(view, "/"+shared) {
+					t.Errorf("%s: the client did not move to the linked pane %s: %s", arm.name, shared, view)
+				}
+
+				// Both real clients start on the caller's current window.
+				w.tmuxText("switch-client", "-c", client, "-t", "=t:")
+				w.tmuxText("select-window", "-t", caller)
+				other := w.attach("t")
+				w.assertView(client, "t/"+caller)
+				w.assertView(other, "t/"+caller)
+				viewer := ""
+				destination := w.tmuxText("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=t:")
+				var recent uint64
+				for line := range strings.SplitSeq(w.tmuxText("list-clients", "-t", "t", "-F", "#{client_name}|#{client_activity}"), "\n") {
+					name, raw, ok := strings.Cut(line, "|")
+					activity, err := strconv.ParseUint(raw, 10, 64)
+					if !ok || err != nil {
+						t.Fatalf("invalid fixture client evidence: %q", line)
+					}
+					if viewer == "" || activity >= recent {
+						viewer, recent = name, activity
+					}
+				}
+				if viewer != client && viewer != other {
+					t.Fatalf("selected client %q is outside the two-client fixture", viewer)
+				}
+				traced("two viewers, one session", warm, viewer, destination, "focus", destination, "--json")
+				w.assertView(client, "t/"+destination)
+				w.assertView(other, "t/"+destination)
+			})
+		}
+	}
+}

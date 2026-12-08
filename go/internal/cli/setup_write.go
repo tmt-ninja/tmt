@@ -176,12 +176,18 @@ func (r setupWriteReport) Human(w io.Writer) error {
 		if err := success(w, verb+" "+r.Provider+subject); err != nil {
 			return err
 		}
-	} else if r.Mod == nil {
+	} else if r.Mod == nil || r.Mod.Status == install.SetupModBlocked {
+		// Native setup_command.rs :236-260: a blocked mod is no change.
 		if _, err := fmt.Fprintln(w, "Already current; no changes made."); err != nil {
 			return err
 		}
 	}
-	if r.Mod != nil {
+	if r.Mod != nil && r.Mod.Status == install.SetupModBlocked {
+		// Native :262-272, a warning in place of the mod's success line.
+		if err := warn(w, "Left "+r.Mod.Path+" as it is: it is not TMT's, so the "+r.Provider+" mod was not installed"); err != nil {
+			return err
+		}
+	} else if r.Mod != nil {
 		action := strings.ToUpper(r.Mod.Status[:1]) + r.Mod.Status[1:]
 		if err := success(w, action+" the "+r.Provider+" mod"); err != nil {
 			return err

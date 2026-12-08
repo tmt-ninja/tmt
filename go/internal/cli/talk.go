@@ -590,8 +590,10 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		endpoint := core.RequestEndpoint{Server: pane.snapshot.Server, PaneID: pane.snapshot.Pane.PaneID, PanePID: pane.snapshot.Process.PID}
 		req.Route = core.RequestRoute{Kind: core.RequestRoutePane, Pane: &endpoint}
 		return app.deliverTalk(ctx, plan, delivery.PasteTarget{
-			Pane:    pane.snapshot.Pane,
-			Unbound: &delivery.UnboundPasteFence{Server: pane.snapshot.Server, Process: pane.snapshot.Process},
+			Pane: pane.snapshot.Pane,
+			Unbound: &delivery.UnboundPasteFence{
+				Server: pane.snapshot.Server, Process: pane.snapshot.Process, Marker: pane.snapshot.Marker,
+			},
 		}, req, senderName)
 	}
 	req.Route, req.Recipient = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}, &recipient.ID

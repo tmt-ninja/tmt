@@ -212,13 +212,26 @@ func TestRecordedIntegrationPreflightRetainsExplicitUsageAndRefusesInvalidRecord
 // Native setup/record.rs::refresh keeps the consent lock through publication,
 // writes the legacy opt-out first, and preserves it if settings drift.
 func TestRecordedIntegrationPublication(t *testing.T) {
-	for _, scenario := range []string{"updated", "consent changed", "record locked", "settings changed", "parent linked"} {
+	// "parent linked": a parent that BECOMES a link after planning still
+	// refuses the publication (the changed-after-planning class; assertion
+	// unchanged). "standing link": the configuration directory was a link
+	// already at planning (a dotfiles-managed ~/.claude) and the refresh
+	// publishes through it, as native does (Ben's decision 12-08).
+	for _, scenario := range []string{"updated", "consent changed", "record locked", "settings changed", "parent linked", "standing link"} {
 		t.Run(scenario, func(t *testing.T) {
 			world := integrationPlanFixture(t)
 			root := home.Root{Dir: filepath.Join(world, "state")}
 			entry := usage.SetupHookConsent{
 				Driver: "claude", Settings: filepath.Join(world, "fake-claude", "settings.json"),
 				Launcher: filepath.Join(world, "launcher", "tmt"),
+			}
+			if scenario == "standing link" {
+				if err := os.Mkdir(filepath.Join(world, "outside"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(world, "outside"), filepath.Dir(entry.Settings)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			before, _, err := planSetupDocument([]byte(`{"opaque":1e999}`), entry.Driver, entry.Launcher, false, true)
 			if err != nil {
@@ -264,11 +277,19 @@ func TestRecordedIntegrationPublication(t *testing.T) {
 			}
 
 			changed, err := ApplyRecordedIntegration(root, plans[0])
-			if scenario == "updated" {
+			if scenario == "updated" || scenario == "standing link" {
 				if !changed || err != nil {
 					t.Fatalf("publish = %t, %v", changed, err)
 				}
 				assertIntegrationFixture(t, entry.Settings, plans[0].file.after)
+				if scenario == "standing link" {
+					// Published in the directory the link names; the link
+					// stays a link.
+					assertIntegrationFixture(t, filepath.Join(world, "outside", filepath.Base(entry.Settings)), plans[0].file.after)
+					if info, err := os.Lstat(parent); err != nil || info.Mode()&os.ModeSymlink == 0 {
+						t.Fatalf("the linked parent was replaced: %v", err)
+					}
+				}
 				replay, err := PlanRecordedIntegrations(root)
 				if err != nil || len(replay) != 1 {
 					t.Fatalf("replan = %+v, %v", replay, err)
