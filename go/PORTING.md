@@ -60,6 +60,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   read, not ported). Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Open until a
   run is green.
+- [ ] A host driver's environment (go-2). Native starts a driver through
+  `/usr/bin/env`, which "only adds the guard to core's environment"
+  (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the
+  caller's or absent. Go gave every driver the root it had resolved
+  (`home.CompanionEnv`), which reads as the user's choice. Now
+  `home.ChildEnv` plus the guard (`adapters/host/external_driver.go`
+  driverChildEnv): the caller's environment in the native-compatible
+  build, the pinned root unchanged in the isolated one. Rows
+  `TestDriverChildEnvIsTheCallersWithTheGuardAsNative` (nativecompat, red
+  first in its own commit) and `TestDriverChildEnvPinsTheIsolatedRoot`.
+  Open until a run is green.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
@@ -3083,11 +3094,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and test/tmuxtest TraceWrapper refuses every call that names no
   server; the two have different contracts. TraceWrapper stays that
   simple because it guards the host tmux rule.
-- [ ] Channel evidence detail edges (open, low). The details are native's
-  texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
-  native uses {:?}: they agree for ordinary paths and IDs, not for
-  control characters. Native's manual-removal guidance has a second form
-  for a path that is not UTF-8, which Go does not print.
+- [ ] Channel evidence detail edges (go-2). Native writes the names in
+  the Codex details with Rust's Debug (`{:?}`, `codex/record.rs` recovery
+  :556–582, `codex/pane.rs` :67–68); Go wrote them with %q, which differs
+  for a control character (`\a` against `\u{7}`) and for a non-ASCII
+  letter. Now `output.RustDebug`, the function `ls --detected` and the
+  root-move notice already used, moved from cli to `internal/output` so
+  an adapter can call it; its limits are the ones written on it
+  (printable is Go's table; a path that is not UTF-8 prints U+FFFD where
+  native's Path Debug prints the bytes). Native's manual-removal guidance
+  has a second form for a path that is not UTF-8 (`claude/channel.rs`
+  recovery :703–713); the own-record refusal now prints it
+  (`removalAction`), as the unreadable-record refusal of inspect and
+  recover already did. Rows `TestEvidenceDetailsQuoteNamesAsRustDebug`
+  (red first in its own commit) and
+  `TestOwnRecordGuidanceForANonUTF8PathNamesNoCommand` (seen red before
+  the change, same commit). Left: `EvidenceError.Error()`'s own sentence
+  ("Channel evidence … at %q") is Go's diagnostic text, in no native
+  source, and keeps %q. Open until a run is green.
 - [ ] Talk socket permission (open). Native Delivery::Transport splits a
   denied tmux socket off to socket_error (talk_command.rs :249-256,
   :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
@@ -9379,10 +9403,18 @@ paired row or a port closes it.
   inspect` with an enrollment, a compacted or refused compaction, `host ls`
   with an ambiguous caller, the guarded add refusal. Each needs a live
   channel, a database with free pages, two caller hosts or a pane.
-- [ ] `driver ls` and `driver install` for a record with neither host nor
-  runtime capabilities: Go writes name, path, sha256, protocol,
-  approvedAtMs; native's `record_json` always writes version, ops and
-  callerEnv as well (null without them). As before; unobserved.
+- [x] `driver ls` and `driver install` for a record with neither host nor
+  runtime capabilities (go-2, read 2026-12-08): no such record reaches the
+  document on either side, so there is nothing to port. Native's
+  `Declaration` is Host or Runtime and nothing else
+  (`tmt-adapters/src/driver_protocol.rs` :11–26; a missing `kind` is tried
+  as Host and then fails, `kind` being a required member of
+  `Capabilities`, `tmt-driver-protocol/src/wire.rs` :16–20), and Go's
+  `driverDeclaration` answers one of the two or `ErrDriverRegistryInvalid`
+  (`adapters/host/external_driver.go`), which every inventory reader
+  returns before a row is built. The third arm of `driverDocument`
+  (`cli/host_list.go`) is therefore not reached from a stored record; it
+  is left in place, unread by any row.
 - [ ] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
@@ -9534,8 +9566,8 @@ paired row or a port closes it.
     OS's would-block text; no row forces a failing supervisor, so the two
     cli sites are held by the unit on the function they call, not by a
     run.
-  - Hidden supervisor process, NOT ported, labelled for the final gap
-    review: native prints "Codex enrollment cleanup failed: <error>"
+  - [ ] Divergence for the final gap review (Ben decides), the hidden
+    supervisor process: native prints "Codex enrollment cleanup failed: <error>"
     (`lease.rs` :171), "Codex channel cleanup failed: <error>"
     (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
     "Codex file cleanup failed: <error>" (:305), each from the Drop of its
