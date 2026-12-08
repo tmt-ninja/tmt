@@ -28,7 +28,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   isolated build still requires 0700 for the parent. Go creates a missing
   Codex parent at 0700 in every flavor. This applies to direct Codex readers
   and writers.
-- [ ] Channel inspect and pane evidence read under a native-created 0755
+- [x] Channel inspect and pane evidence read under a native-created 0755
   parent (go-2, `adapters/channel`; found by go-1). Native's readers ask
   nothing of the `channels` directory's mode: inspect opens the record by
   path (`drivers/claude/channel/recovery.rs:23–30,95–112`,
@@ -56,8 +56,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   enrollment (native requires a private `channels/` there,
   `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
   server. Not affected, read: Pi's send and receipt window
-  read their record by path and check `channels/pi` alone. Open until a
-  run is green.
+  read their record by path and check `channels/pi` alone. Green in the
+  integration run 47999367593 (macOS included); on poc/go.
 - [ ] The parent check tells an unreadable child from another parent
   (go-2, `adapters/runtime`; handed over by core-opus from its endpoint
   sentence item). Native's built-in host says "the pane ancestry is
@@ -80,7 +80,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   child) or an unreadable link further up, each of which makes native's
   whole chain unavailable, still read as a built chain here; that needs
   native's pinned chain in Go, a larger port. Open until a run is green.
-- [ ] A host driver's environment (go-2). Native starts a driver through
+- [x] A host driver's environment (go-2). Native starts a driver through
   `/usr/bin/env`, which "only adds the guard to core's environment"
   (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the
   caller's or absent. Go gave every driver the root it had resolved
@@ -90,7 +90,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   build, the pinned root unchanged in the isolated one. Rows
   `TestDriverChildEnvIsTheCallersWithTheGuardAsNative` (nativecompat, red
   first in its own commit) and `TestDriverChildEnvPinsTheIsolatedRoot`.
-  Open until a run is green.
+  Green in run 48004769134; on poc/go. No started driver holds it: that
+  no fixture driver relied on a given `TMT_HOME` is shown by the green
+  pairs and TypeScript legs only.
   - [x] `channel recover` reads that parent too (core-opus). Native's
     recover (`recovery.rs:32–56`) reads the record by path and takes its
     lock with no directory-mode test, so on a parent Codex made at 0755 a
@@ -2645,7 +2647,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     server.
     Not read: what `main.rs` does around every command (the post-output
     caller-session step) and Go's equivalent.
-  - [ ] Counted on both arms (go-2), open until a run is green: the
+  - [ ] Counted on both arms (go-2), green on both arms in run 48015013977
+    (rows read in its pair-evidence log), one case still by reading: the
     gone-pane pair TestCheckOfAGonePaneMatchesNative now carries the tmux
     commands the check itself issued on each arm (through
     `tmuxtest.TraceWrapper`, the check alone on the traced PATH), with
@@ -2683,14 +2686,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native `target.rs` recipient_failure :167-196). Rows in
     `check_pane_gone_test.go` (the classified sentences with their
     suggestion) and `check_test.go`.
-  - [ ] A dead server (go-2; go-1's read of e60e1c7512). The check reads
+  - [x] A dead server (go-2; go-1's read of e60e1c7512). The check reads
     through `tmux.ObserveBindings`, which has native's shape on this path:
     no death probe, so a command that fails is the error whatever became
     of the socket or the server process (`adapters/tmux/binding.go`;
     native `tmux/binding.rs` :279-285), and the check renders the
     classified failure and writes nothing. `ProbeBindings`, which the
     other readers keep, still answers Dead there. Pair
-    TestCheckOfAnUnreachableServerMatchesNative; open until a run is green.
+    TestCheckOfAnUnreachableServerMatchesNative; green on both arms in run
+    48015013977.
 - [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
   Colab question): per native, guard removed (go-2, branch
   go-2/focus-native-order). Nothing else is removed under this decision.
@@ -3123,7 +3127,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
   the two unstopped rows): it needs an approved external host whose
   read cannot be stopped.
-- [ ] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
+- [x] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
   "Could not tell which host this command runs in: a process started to
   look for the caller's pane could not be stopped. Nothing was changed;
   run the command again." (`caller_context.rs` selection_failed :66-73,
@@ -3139,8 +3143,35 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native's text for those is the host error's own and is unread. Two
   tests pass a failure with the old sentence through fakes as a fixture
   value (`caller_split_test.go`, `talk_live_test.go`); they assert the
-  pass-through, not the text, and are unchanged. Open until a run is
-  green.
+  pass-through, not the text, and are unchanged. Green in run
+  48001142024; on poc/go.
+  - [ ] Open port (go-2), ONE site ported, the rest read in part: the
+    failures AFTER the selection (`externalFocusFailure`, six sites in
+    `cli/focus_external.go`). Ported: the result of the driver's focus
+    itself (`externalFocusReport`) prints the driver failure's own text as
+    RECONCILIATION_FAILED, native `host/external/session.rs` focus
+    :805-807 (ActionError::Evidence); row
+    `TestExternalFocusFailureIsTheDriversOwnText`, red first in its own
+    commit; open until a run is green. The other five sites are as
+    before: Go
+    answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
+    before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
+    "Could not verify the selected pane. Inspect the client before
+    retrying." for every other error; neither sentence is in a native
+    source. Native, read: a focus action's host error is
+    `ActionError::Evidence(HostError)` and prints through endpoint_failure
+    (`focus_command.rs` identity_failure :52-64, pane_failure :43-50;
+    `binding_error.rs` :35-40): RECONCILIATION_FAILED with the HostError's
+    own Display ("Driver <name>: External command failed: <kind> (cleanup
+    failed)", a driver's refusal, Core's evidence sentence), and any other
+    ActionError is "The identity's pane changed before it could be
+    focused; nothing changed." Go already has that Display
+    (`host.DriverFailure.HostText`, used by check and channel). Not read
+    yet, and needed before the port: which driver errors native's external
+    focus turns into HostUnsupported or Unverified instead of Evidence
+    (`host/external/session.rs`, `host/driver.rs` focus :346-368), and
+    whether the caller's observation at the last site is the selection's
+    failure (`caller_context.rs` :33) rather than a focus one.
 - [ ] Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the
@@ -3342,7 +3373,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and test/tmuxtest TraceWrapper refuses every call that names no
   server; the two have different contracts. TraceWrapper stays that
   simple because it guards the host tmux rule.
-- [ ] Channel evidence detail edges (go-2). Native writes the names in
+- [x] Channel evidence detail edges (go-2). Native writes the names in
   the Codex details with Rust's Debug (`{:?}`, `codex/record.rs` recovery
   :556–582, `codex/pane.rs` :67–68); Go wrote them with %q, which differs
   for a control character (`\a` against `\u{7}`) and for a non-ASCII
@@ -3359,7 +3390,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestOwnRecordGuidanceForANonUTF8PathNamesNoCommand` (seen red before
   the change, same commit). Left: `EvidenceError.Error()`'s own sentence
   ("Channel evidence … at %q") is Go's diagnostic text, in no native
-  source, and keeps %q. Open until a run is green.
+  source, and keeps %q. Green in run 48007792906; on poc/go.
 - [ ] Talk socket permission (open). Native Delivery::Transport splits a
   denied tmux socket off to socket_error (talk_command.rs :249-256,
   :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no
@@ -3562,11 +3593,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   reads a record (`drivers/codex/channel_hooks.rs:108–137`). The hook
   still exits successfully. `TestCodexStartWarnsForEmptyScopedBinding`
   pins the warning, partial locators, empty generation and SessionEnd.
-- [ ] `CLI-29` #7373 hook storage diagnostics. The verified launch-bound
-  Claude SessionStart transaction now reports the first bounded packet under
-  `TMT_HOOK_DEBUG=1`. Native `session_learning.rs` also names pane-context,
-  deferred startup, session open, close, preference, preset and refresh
-  failures. Port those stages and the remaining providers in follow-ups.
+- [ ] `CLI-29` #7373 hook storage diagnostics. Verified launch-bound
+  Claude and embedded Codex startup transactions report the first bounded
+  packet under `TMT_HOOK_DEBUG=1` (`session_learning.rs:47-52,69-111`,
+  `provider_hook_command.rs:1853-1865`). The Codex test pins the packet and
+  untagged ordinary, pending, and terminal callbacks. Pane-context, deferred
+  startup, session open, close, preference, preset and refresh, and remaining
+  provider paths stay open.
   - [x] An exact admitted Claude startup whose write declines reports
     `session-start-transaction - refused - -` with debug enabled. At the
     hook deadline its class is `deadline` (native
@@ -10246,7 +10279,7 @@ paired row or a port closes it.
     the hidden process's stderr.
   All seven fire only when a cleanup fails; no pair reaches one. Open
   until a run is green.
-- [ ] The hidden channel server's failure document (go-2; sweep of the
+- [x] The hidden channel server's failure document (go-2; sweep of the
   adapter areas). Native `channel_server_command.rs` publishes a failure
   with status 1 when `__channel-server` cannot serve: CHANNEL_UNSUPPORTED
   "No message channel is registered for that agent driver." for a harness
@@ -10258,7 +10291,7 @@ paired row or a port closes it.
   (`cli/run_codex_channel.go`). The serve error is the failure's cause,
   which native's human text does not show. Row
   `TestHiddenChannelServerFailureSaysNativeDocument`, red first in its own
-  commit. Open until a run is green.
+  commit. Green in run 47997808481; on poc/go.
 - [ ] Sweep of `adapters/host`, `adapters/runtime` and `adapters/channel`
   for what native does outside its report (go-2). Read to the end:
   `private_file.rs`, `file_lock.rs`, `bounded_file.rs`'s read,
@@ -10294,12 +10327,8 @@ paired row or a port closes it.
     0600 and owned before the sender connects; a channel directory that is
     not exactly 0700 on the strict opens (native's test is no group or
     other bit). Each is a safety gate and stays.
-  - Open, a port in its own head: what a driver child is given. Native
-    gives core's environment unchanged plus `TMT_DRIVER_CALL=1`
-    (`driver_protocol/process.rs` :276-296); Go builds it with
-    `home.CompanionEnv`, which sets `TMT_HOME`
-    (`host/external_driver.go`). It moves to `home.ChildEnv` when that
-    helper is on the base.
+  - Ported since (its own item, "A host driver's environment"): what a
+    driver child is given is `home.ChildEnv` plus the call guard.
   - Not observable in normal operation: a staged file's name (native
     `.<name>.<pid>.tmp` created new, Go a random suffix).
 - [ ] Modes of what the install, skills and setup code creates (go-4; 30

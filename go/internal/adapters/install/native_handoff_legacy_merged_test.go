@@ -17,6 +17,12 @@ import (
 )
 
 func TestLegacyNativeHandoffSameLayoutMatchesNative(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (install, upgrade): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
 	buildNativeManagedFixture(t, goExecutable, "1.2.3-alpha.5")
 	binary, err := os.ReadFile(goExecutable)

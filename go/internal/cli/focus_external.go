@@ -154,6 +154,14 @@ func focusExternalBinding(ctx context.Context, root home.Root, selected *host.Ex
 
 func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 	if err != nil {
+		// Native's driver focus returns its error as ActionError::Evidence
+		// (host/external/session.rs focus :805-807), printed by
+		// endpoint_failure: the HostError's own Display, with its failed
+		// cleanup said in it. A host that cannot focus is asked first.
+		var driver *host.DriverFailure
+		if !errors.Is(err, host.ErrExternalFocusUnsupported) && errors.As(err, &driver) && driver.HostText() != "" {
+			return bindingFailure("RECONCILIATION_FAILED", driver.HostText(), 1)
+		}
 		return externalFocusFailure(err)
 	}
 	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)

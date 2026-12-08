@@ -378,7 +378,7 @@ type liveAPISession struct {
 	frames chan string
 }
 
-func (w *liveAPIWorld) session() *liveAPISession {
+func (w *liveAPIWorld) session(label string) *liveAPISession {
 	w.t.Helper()
 	cmd := exec.CommandContext(w.ctx, w.rt.executable, "api", "--session")
 	cmd.Dir, cmd.Env = w.sandbox, w.outside
@@ -408,7 +408,21 @@ func (w *liveAPIWorld) session() *liveAPISession {
 		}
 	}()
 	s := &liveAPISession{t: w.t, cmd: cmd, stdin: stdin, frames: frames}
-	w.t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	// The child is this test's own unreaped process, so its handle names it
+	// exactly: one that does not end on its input's end is killed, and the
+	// test fails with the session named.
+	w.t.Cleanup(func() {
+		_ = stdin.Close()
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+			w.t.Errorf("%s api --session %q (process %d) did not end within 10s of its input's end", w.rt.name, label, cmd.Process.Pid)
+		}
+	})
 	return s
 }
 
@@ -490,7 +504,7 @@ func TestAPISavedTerminalCommandsMatchNativeBytes(t *testing.T) {
 			return value[name]
 		}
 
-		session := w.session()
+		session := w.session("command target")
 		target := session.request("terminal.command.target", `{"identityId":"`+w.memberID+`"}`)
 		record("target", target...)
 		var observed struct{ Cwd, BindingID, PaneIncarnation string }
@@ -551,7 +565,7 @@ func TestAPISavedTerminalCommandsMatchNativeBytes(t *testing.T) {
 		got = append(got, fmt.Sprintf("saved shell recorded -> %t", shellPID > 0))
 		call("saved.list after remove", "terminal.saved.list", `{}`)
 
-		streamed := w.session()
+		streamed := w.session("command stream")
 		local, _ := json.Marshal(map[string]any{"kind": "local", "cwd": w.sandbox})
 		record("stream run", streamed.request("terminal.command.run",
 			`{"command":"printf a; printf b >&2","target":`+string(local)+`,"stream":true}`)...)

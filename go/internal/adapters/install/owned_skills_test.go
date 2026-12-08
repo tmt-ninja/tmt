@@ -17,6 +17,12 @@ import (
 )
 
 func TestOwnedSkillForceBacksUpTheLinkAndRemovalKeepsChangedEntries(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension install --skills, extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	world := t.TempDir()
 	user := filepath.Join(world, "home")
 	t.Setenv("HOME", user)
@@ -127,6 +133,12 @@ func TestSkillPublicationRootsContainmentIsReadOnly(t *testing.T) {
 }
 
 func TestTrialReleaseSkillPublicationRefusesBeforeReadingThePrefix(t *testing.T) {
+	// This row runs in this process, so clitest's hosted-only guard,
+	// which reads a command's argv, never sees it. This is the same
+	// refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (extension install --skills, extension rm): they write provider or installation state, so they run only in GitHub Actions")
+	}
 	if !flavor.Trial {
 		t.Skip("trial-only publication restriction")
 	}
