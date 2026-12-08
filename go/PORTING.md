@@ -58,6 +58,25 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   server. Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Open until a
   run is green.
+- [ ] The parent check tells an unreadable child from another parent
+  (go-2, `adapters/runtime`; handed over by core-opus from its endpoint
+  sentence item). Native's built-in host says "the pane ancestry is
+  unverified" when the pane's chain cannot be built, which includes a
+  pane process that is gone, and "the supervisor is not the pane process
+  owner" only for a chain that was built and names another parent
+  (`host/pty.rs` verify_pair :382–396, `process/ancestry.rs`
+  pinned_chain). `Observer.IsProcessParent` answered false with no error
+  for both. It now answers `ErrProcessRowUnreadable` when the child's own
+  row cannot be read (ps found no such process, or its answer does not
+  parse or is another process's); its two callers, both in `adapters/pty`,
+  map an error to the first reason and false to the second once
+  core-opus's pty host cause is on poc/go, and treat both alike before
+  it. Row `TestIsProcessParentTellsAnUnreadableChildFromAnotherParent`,
+  red first in its own commit. Not ported, with why: Go reads the one
+  link, so a zombie pane, a reused pid (a parent that started after its
+  child) or an unreadable link further up, each of which makes native's
+  whole chain unavailable, still read as a built chain here; that needs
+  native's pinned chain in Go, a larger port. Open until a run is green.
 - [ ] A host driver's environment (go-2). Native starts a driver through
   `/usr/bin/env`, which "only adds the guard to core's environment"
   (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the

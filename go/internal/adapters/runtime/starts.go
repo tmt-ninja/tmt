@@ -94,14 +94,25 @@ func processDescends(rows map[int]processRow, child, ancestor int) bool {
 var ErrProcessRowUnreadable = errors.New("the process row could not be read")
 
 // IsProcessParent verifies the immediate parent in one bounded observation.
+// A child whose own row cannot be read is ErrProcessRowUnreadable, not
+// "another parent". Go reads the one link; native's chain also fails for a
+// zombie, a reused pid or an unreadable link further up, which this does
+// not see.
 func (o Observer) IsProcessParent(ctx context.Context, child, parent int) (bool, error) {
 	if !validPID(child) || !validPID(parent) || child == parent {
 		return false, nil
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(child), "-o", "pid=,ppid=")
-	if err != nil || got.ExitCode != 0 {
+	if err != nil {
 		return false, err
 	}
+	// ps exits non-zero when it finds no such process. Native reads the
+	// child's link first (process/ancestry.rs pinned_chain) and a link that
+	// is gone or unreadable makes the chain unavailable, which is not the
+	// answer "another process is its parent".
 	fields := strings.Fields(string(got.Stdout))
-	return len(fields) == 2 && fields[0] == strconv.Itoa(child) && fields[1] == strconv.Itoa(parent), nil
+	if got.ExitCode != 0 || len(fields) != 2 || fields[0] != strconv.Itoa(child) {
+		return false, ErrProcessRowUnreadable
+	}
+	return fields[1] == strconv.Itoa(parent), nil
 }
