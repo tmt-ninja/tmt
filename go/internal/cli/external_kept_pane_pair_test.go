@@ -82,12 +82,13 @@ func TestExternalPaneWithNoSampledStartIsNotLostMatchesNative(t *testing.T) {
 [ "$1/$2" = '__tmt-driver/1' ] && [ "$TMT_DRIVER_CALL" = 1 ] || exit 92
 request=$(cat)
 case "$3" in
-capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot"],"paneId":{"prefix":"fixture_"},"target":"fx{n}"}}' ;;
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["server","resolve-target","snapshot","clear"],"paneId":{"prefix":"fixture_"},"target":"fx{n}"}}' ;;
 server) printf '%%s\n' '{"ok":{"server":{"socket":"%s","pid":%d,"startTime":"driver-supplied"}}}' ;;
 resolve-target) printf '%%s\n' '{"ok":{"paneId":"fixture_1"}}' ;;
 snapshot)
   if [ -f "$FIXTURE_GONE" ]; then printf '%%s\n' '{"ok":{"panes":[]}}'
   else printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}'; fi ;;
+clear) printf 'clear\n' >> "$FIXTURE_TRACE"; printf '%%s\n' '{"ok":{"cleared":true}}' ;;
 *) exit 93 ;;
 esac
 `, socket, server.PID, paneID, gone, marker)
@@ -149,13 +150,18 @@ esac
 			query(`INSERT OR REPLACE INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms)
 				VALUES(?1,'fixture',?2,?3,?4,1)`, serverID, socket, server.PID, server.Start)
 		}
+		trace := filepath.Join(private, "trace")
+		var stdin string
 		run := func(args ...string) string {
 			t.Helper()
 			cmd := exec.CommandContext(ctx, tc.executable, args...)
+			if stdin != "" {
+				cmd.Stdin, stdin = strings.NewReader(stdin), ""
+			}
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
 				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath,
-				"FIXTURE_GONE="+filepath.Join(private, "gone"))
+				"FIXTURE_GONE="+filepath.Join(private, "gone"), "FIXTURE_TRACE="+trace)
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -193,11 +199,23 @@ esac
 				fmt.Fprintf(&document, "%s, %s: %s\n  stored: %s\n", row.name, lifetime, out, stored())
 			}
 		}
+		// The API's remove (native verified_stop/identity.rs remove_by_id,
+		// core binding/operations.rs remove_entry :1353-1379): the
+		// identity goes either way, and the driver is asked to clear the
+		// marker only for an Active binding (:1149-1153). Read as lost, the
+		// marker stays on a pane that is there.
+		clears := func() int {
+			written, _ := os.ReadFile(trace)
+			return strings.Count(string(written), "clear\n")
+		}
+		seed("saved")
+		before := clears()
+		stdin = `{"version":1,"operation":"identity.remove","input":{"identityId":"` + identityID + `","expectedName":"Worker"}}` + "\n"
+		fmt.Fprintf(&document, "api remove, saved: %s\n  stored: %s marker clears asked of the driver=%d\n", run("api"), stored(), clears()-before)
 		if tc.flavor == "go" {
-			// Two more readers decide a write on the same evidence and
-			// have no command row here: the API's lifecycle evidence
-			// (remove clears the driver's marker only for an Active
-			// binding; stop reports the pane gone for a lost one) and
+			// Two more readers decide on the same evidence and have no
+			// row of their own: the API's stop (the same lifecycle
+			// evidence; it reports the pane gone for a lost one) and
 			// guarded add (a lost saved binding lets the name be bound
 			// to another pane). Both are asked in this process, over
 			// this arm's approved driver.
@@ -226,7 +244,7 @@ esac
 	}
 	const kept = "live identity rows=1 bindings=1 pane start=" + "ps-v1:Mon Jan 1 00:00:00 2001"
 	got := results["go"]
-	if strings.Count(got, "  stored: "+kept+"\n") != 8 ||
+	if strings.Count(got, "  stored: "+kept+"\n") != 8 || !strings.Contains(got, " marker clears asked of the driver=1\n") ||
 		!strings.Contains(got, "control, the pane is gone, saved: status=3 ") ||
 		!strings.Contains(got, "saved: status=3 {\"error\":{\"code\":\"NAME_NOT_FOUND\"") ||
 		!strings.Contains(got, "  stored: live identity rows=1 bindings=0 pane start=none\n") ||
