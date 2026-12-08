@@ -3367,6 +3367,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     collector's own parse of the stored counter, so a counter it cannot
     continue counts as none; and Go reads the usage target once more
     before the prompt's write, where native has it in the stored entry.
+    The reading's bound drops a late answer: a collector that returns
+    after the bound leaves the prompt to commit without a reading. It does
+    not make a collector return; one that blocks past the hook's deadline
+    still fails the hook, as on native, and that every collector returns
+    when its context ends is unverified (go-3's open line).
   - [ ] The woken-turn half of the same native condition is a second part,
     after the first has landed: a prompt that starts a turn with a wake
     pending takes a reading too (`woken_turn_start` :2839), and falls back
