@@ -2887,12 +2887,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   case. The dead server's row keeps its own lists (absent recorded
   server, open). Not changed: recipients on other hosts make the reads
   they made (one presence read for a plain program).
-- [ ] check.go direct-pane tmux error text through
-  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
-  commit of its own. Goes into the next core-opus commit that touches
-  check.go; only the text source moves (budget and not-started paths),
-  check keeps its gate and its LookPath case; existing units unchanged;
-  go-1 reads.
+- [x] check.go direct-pane tmux error text through the tmux adapter's
+  diagnostic (core-opus). The budget and not-started arms of
+  `paneLookupFailure` print `tmux.OperationDiagnostic(err)`; only the
+  text source moved. check keeps its gates (a tmux command failure with
+  its cleanup confirmed, a spent deadline or output past its bound; a
+  child not started for a permission or a missing file) and its LookPath
+  case, which has no error of the adapter's to word. Existing units
+  unchanged and green: `TestDirectCheckLookupErrorsMatchNativeFailure`,
+  `TestDirectCheckClassifiesTmuxLookupFailure`,
+  `TestDirectCheckReportsSpawnPermissionErrno`,
+  `TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes`. It missed the
+  first commit after the decision that touched check.go and has its own.
 - [x] Named talk settles the recipient before the caller (core-opus).
   Native order (preparation.rs): the implicit caller's host is selected
   (:20-24), then the recipient's status and resolution (:53-97), the

@@ -475,14 +475,9 @@ func paneLookupFailure(ctx context.Context, socket, target string, err error) *o
 	if failure := directCheckTmuxBudgetFailure(err); failure != nil {
 		return failure
 	}
-	if errors.Is(err, process.ErrChildNotStarted) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		errno := process.ExecPermissionErrno(err)
-		if errors.Is(err, os.ErrNotExist) {
-			errno = "ENOENT"
-		}
-		if errno != "" {
-			return directCheckTmuxExecFailure(errno)
-		}
+	if errors.Is(err, process.ErrChildNotStarted) && !errors.Is(err, process.ErrChildCleanupUnconfirmed) &&
+		(process.ExecPermissionErrno(err) != "" || errors.Is(err, os.ErrNotExist)) {
+		return bindingFailure("RECONCILIATION_FAILED", tmux.OperationDiagnostic(err), 1)
 	}
 	return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
 }
@@ -563,14 +558,12 @@ func directCheckTmuxBudgetFailure(err error) *output.Failure {
 	if !tmux.IsCommandFailure(err) || errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return nil
 	}
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return directCheckTmuxExecFailure("ETIMEDOUT")
-	case errors.Is(err, process.ErrOutputLimit):
-		return directCheckTmuxExecFailure("ENOBUFS")
-	default:
-		return nil
+	// The gate is check's; the sentence is the one owner's
+	// (tmux.OperationDiagnostic, native TmuxError's Display).
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, process.ErrOutputLimit) {
+		return bindingFailure("RECONCILIATION_FAILED", tmux.OperationDiagnostic(err), 1)
 	}
+	return nil
 }
 
 func directCheckTmuxExecFailure(errno string) *output.Failure {
