@@ -2713,7 +2713,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (host/driver.rs status :232-260) with that host's probe: the pane gone
   from an external driver's snapshot, or a present pane whose recorded
   runtime ended and was not replaced, after recovery's write
-  (`talkBindingStatus`, `talkHostProbe`; `RecordRuntimeLost` and
+  (`talkBindingStatus`, `talkHostProbe`, which reads an external host
+  with native's probe, `host.ProbeExternalServer`: an empty snapshot is
+  the loss only on a server whose process start was verified,
+  `TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart`;
+  `RecordRuntimeLost` and
   `RecoverRuntime` lost their tmux-only condition, native's recover has
   none). `TestTalkAvailabilityOnAnExternalHostIsNativeStatus` holds the
   rows on an injected probe; `TestTalkToExternalHostTargetMatchesNative`
@@ -2855,13 +2859,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   temporary identity on a lost pane retired) and the name refused with
   NAME_NOT_FOUND before anything is stored
   (`TestTalkResolutionReconcilesAListedPaneThatIsNotActive`; two rows of
-  `TestNamedTalkPreparationMatchesNative` with what each arm stored). An
+  `TestNamedTalkPreparationMatchesNative` with what each arm stored).
+  The same for a recipient on an external host, from its driver's
+  snapshot (`TestTalkResolutionReconcilesAnExternalHostsSnapshot`, and
+  the marker row of `TestTalkToExternalHostTargetMatchesNative`). An
   error of the observation that is not a tmux command's prints the
   operation sentence with its cause (`tmux.OperationDiagnostic`, native
   TmuxError::command(Evidence, error), tmux/binding.rs :288-291), no
   longer Go's endpoint sentence. Go only: native reads the pane
   processes in that snapshot only under a discovery fence, so for a
   recorded server it cannot fail there; Go reads them always and can.
+  - [ ] The built-in host is not read at resolution: a built-in member
+    whose supervisor shows another marker is still stored and refused
+    at send time, where native reconciles the supervisor's snapshot
+    first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." is in no
     native source. It remains at about twenty other sites (check's direct and
     listing paths, channel, the external target, add): each needs its

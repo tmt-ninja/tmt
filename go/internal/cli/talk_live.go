@@ -52,6 +52,8 @@ type liveTalkHost struct {
 	listing func(context.Context, core.Binding) (core.EndpointProbe, error)
 	// hostProbe replaces the status read of a binding on another host.
 	hostProbe func(context.Context, home.Root, core.Identity, core.Binding) core.EndpointProbe
+	// hostSnapshot replaces resolution's snapshot of an external host.
+	hostSnapshot func(context.Context, home.Root, core.Binding) (core.EndpointProbe, error)
 }
 
 // liveInputDriver resolves a proved main provider against native's runtime

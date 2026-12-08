@@ -213,6 +213,7 @@ snapshot)
   *'"panes":["fixture_2"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_2","target":"fx2","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
   *'"panes":["fixture_3"]'*) printf '%%s\n' '{"ok":{"panes":[{"id":"fixture_3","target":"fx3","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
   *) if [ -f "$FIXTURE_GONE" ]; then printf '%%s\n' '{"ok":{"panes":[]}}'
+     elif [ -f "$FIXTURE_UNMARKED" ]; then printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":null}]}}'
      else printf '%%s\n' '{"ok":{"panes":[{"id":"%s","target":"fx1","cwd":null,"command":"claude","panePid":%d,"suggestedName":null,"marker":%s}]}}'; fi ;;
   esac ;;
 prompt|input)
@@ -224,7 +225,7 @@ prompt|input)
   esac ;;
 *) exit 93 ;;
 esac
-`, socket, server.PID, open.PID, refusing.PID, paneID, pane.PID, marker)
+`, socket, server.PID, open.PID, refusing.PID, paneID, pane.PID, paneID, pane.PID, marker)
 	if err := os.WriteFile(driver, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,8 @@ esac
 			cmd.Dir = private
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+home, tc.rootKey+"="+root.Dir,
 				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath, "FIXTURE_TRACE="+trace,
-				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"), "FIXTURE_GONE="+filepath.Join(private, "gone"))
+				"FIXTURE_REFUSE="+filepath.Join(private, "refuse"), "FIXTURE_GONE="+filepath.Join(private, "gone"),
+				"FIXTURE_UNMARKED="+filepath.Join(private, "unmarked"))
 			out, err := clitest.CombinedOutput(cmd)
 			status := 0
 			if err != nil {
@@ -449,6 +451,22 @@ esac
 		row += failed("pane gone", "Worker", "gone pane talk", "--detach")
 		row += fmt.Sprintf(" attempts stored=%d driver writes=%d bindings of the member=%s", attempts()-storedBefore, driverWrites()-writesBefore,
 			state("SELECT COUNT(*) FROM bindings WHERE identity_id=?1", identityID))
+		// The pane is back in the driver's snapshot without the binding's
+		// marker. Status decides nothing (native MarkerMismatch is an
+		// unknown presence), and resolution reconciles the host's fresh
+		// snapshot before anything is stored (target.rs :147-167, core
+		// binding/observation.rs :287-317): the binding is detached and the
+		// name refused.
+		if err := os.Remove(filepath.Join(private, "gone")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(private, "unmarked"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		storedBefore, writesBefore = attempts(), driverWrites()
+		row += failed("marker missing", "Worker", "unmarked pane talk", "--detach")
+		row += fmt.Sprintf(" attempts stored=%d driver writes=%d bindings of the member=%s", attempts()-storedBefore,
+			driverWrites()-writesBefore, state("SELECT COUNT(*) FROM bindings WHERE identity_id=?1", identityID))
 		results[tc.flavor] = row
 		t.Logf("%s\n%s", tc.flavor, results[tc.flavor])
 	}

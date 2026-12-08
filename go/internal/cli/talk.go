@@ -519,7 +519,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		}
 		if !availability.offline {
 			var failure *output.Failure
-			if binding, failure = app.resolveTalkRecipient(ctx, plan.target, *recipient, binding); failure != nil {
+			if binding, failure = app.resolveTalkRecipient(ctx, plan.root, plan.target, *recipient, binding); failure != nil {
 				return failure
 			}
 		}
