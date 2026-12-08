@@ -133,6 +133,13 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 	if !debug {
 		return
 	}
+	outcome := samplerOutcome(result, err)
+	_, _ = fmt.Fprintf(stderr, "tmt: sampler %s\n", outcome)
+}
+
+// samplerOutcome words one debug tick's worker result, native
+// consumption_sample_command.rs tick (:76-91).
+func samplerOutcome(result ports.Bounded, err error) string {
 	outcome := "worker exited without a report"
 	if err != nil {
 		outcome = "worker failed"
@@ -148,7 +155,7 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 			outcome = "counter committed"
 		}
 	}
-	_, _ = fmt.Fprintf(stderr, "tmt: sampler %s\n", outcome)
+	return outcome
 }
 
 func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int {
