@@ -3,7 +3,6 @@
 package codex
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,18 +51,38 @@ func TestNativeCodexLaunchCompositionPreservesSources(t *testing.T) {
 }
 
 func TestNativeCodexLaunchRefusesUnsupportedHookSources(t *testing.T) {
-	for _, tc := range []struct{ name, value string }{
-		{"config.toml", "hooks.Stop=[]"},
-		{"requirements.toml", "allow_managed_hooks_only=true"},
-		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":"'/old/tmt' __hook codex","type":"command","timeout":30}]}]}}`},
-		{"hooks.json", `{"hooks":{},"hooks":{}}`},
+	// The reason is native's: its own unavailable() (drivers/codex/digest.rs
+	// :17-19) for a source it will not compose with, and setup's PlanError
+	// sentence where compose passes owned_event's error through (:52, :56;
+	// setup/mod.rs :112-121).
+	const (
+		invalid = "Provider settings must be valid JSON with unambiguous hook objects and arrays."
+		edited  = "A TMT hook was edited or duplicated; preserve it and resolve the conflict before setup."
+	)
+	for _, tc := range []struct{ name, value, want string }{
+		{"config.toml", "hooks.Stop=[]", ErrHookSources.Error()},
+		{"requirements.toml", "allow_managed_hooks_only=true", ErrHookSources.Error()},
+		{"hooks.json", `{"hooks":{},"hooks":{}}`, ErrHookSources.Error()},
+		// A hook that is not the shipped shape, and the shipped one twice.
+		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":"'/old/tmt' __hook codex","type":"command","timeout":30}]}]}}`, edited},
+		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":"'/old/tmt' __hook codex","type":"command","timeout":3}]},` +
+			`{"hooks":[{"command":"'/old/tmt' __hook codex","type":"command","timeout":3}]}]}}`, edited},
+		// What cannot be read: an event that is no array, an entry that is
+		// no object, an entry without handlers, a command that is no string.
+		{"hooks.json", `{"hooks":{"Stop":{}}}`, invalid},
+		{"hooks.json", `{"hooks":{"Stop":[7]}}`, invalid},
+		{"hooks.json", `{"hooks":{"Stop":[{}]}}`, invalid},
+		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":7}]}]}}`, invalid},
+		// Every handler of an entry is read before a candidate is judged
+		// (setup/document.rs owned :171-190).
+		{"hooks.json", `{"hooks":{"Stop":[{"hooks":[{"command":"'/old/tmt' __hook codex x"},{"command":7}]}]}}`, invalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}
 			fixtureSetting(t, paths.home, tc.name, tc.value)
 			_, err := addLaunchHooks(ports.ProcessSpec{Path: "/fake/codex"}, "/tmp/tmt-go", paths, true)
-			if !errors.Is(err, ErrHookSources) {
-				t.Fatalf("source refusal = %v", err)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("source refusal = %v, want %q", err, tc.want)
 			}
 		})
 	}

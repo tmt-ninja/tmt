@@ -3,21 +3,18 @@ package cli
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"os/user"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -225,14 +222,4 @@ func (app application) prepareExtensionWorkspaceMarker(ctx context.Context, root
 }
 
 // defaultInstallPrefix is native native_install::default_install_prefix.
-func defaultInstallPrefix() (string, error) {
-	dir, present := invoke.LookupEnv("HOME")
-	if !present {
-		account, err := user.Current()
-		if err != nil || account.HomeDir == "" {
-			return "", errors.New("cannot determine the native installation home directory")
-		}
-		dir = account.HomeDir
-	}
-	return filepath.Abs(filepath.Join(dir, ".local"))
-}
+func defaultInstallPrefix() (string, error) { return install.DefaultInstallPrefix() }
