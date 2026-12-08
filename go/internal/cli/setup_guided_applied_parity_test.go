@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +125,36 @@ func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
 		}
 		step(form("setup", "--yes")...)
 		step("setup", "--json")
+		// A second Claude configuration directory beside the first, in the
+		// same world: the record then holds two settings paths of one
+		// driver whose order by path components (native sorts a PathBuf,
+		// setup/record.rs :17-26, :186, :268) and as text differ, since
+		// "claude-work/" sorts before "claude/" as text and after it by
+		// components. The record lives under the Core root, which the tree
+		// rows leave out, so its settings are a row of their own, in the
+		// order the file holds them.
+		work := maps.Clone(env)
+		work["CLAUDE_CONFIG_DIR"] = env["CLAUDE_CONFIG_DIR"] + "-work"
+		workSettings := filepath.Join(work["CLAUDE_CONFIG_DIR"], "settings.json")
+		uninstallWorldGuard(t, root, realHome, work, prefix, workSettings)
+		second := run(t, root, work)
+		status, stdout, stderr := second(form("setup", "--yes")...)
+		rows = append(rows, fmt.Sprintf("second Claude directory: setup --yes -> %d stdout=%q stderr=%q", status,
+			mask.Replace(stdout), mask.Replace(stderr)))
+		record, err := os.ReadFile(filepath.Join(env["TMT_HOME"], "setup-record.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var recorded []string
+		for _, match := range regexp.MustCompile(`"settings"\s*:\s*"([^"]*)"`).FindAllSubmatch(record, -1) {
+			recorded = append(recorded, string(match[1]))
+		}
+		if !slices.Contains(recorded, claudeSettings) || !slices.Contains(recorded, workSettings) {
+			t.Fatalf("the setup record does not hold both Claude directories (%v): %s", recorded, record)
+		}
+		rows = append(rows, "recorded settings, in file order: "+mask.Replace(strings.Join(recorded, " ")))
+		// Back to the first directory for the rows that follow.
+		invoke = run(t, root, env)
 		if asJSON {
 			agyLink := filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
 			agyTarget := filepath.Join(root, "shared-settings.json")

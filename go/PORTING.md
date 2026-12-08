@@ -9011,11 +9011,19 @@ both runtimes after receiving sync was added.
   existing `TestExtensionRemoveConsentAndOwnedSkills` stays hosted (it
   runs `extension rm`); that its one-root question is the same under both
   orders is a read of its assertion, not a run.
-  - [ ] Port still open, what it needs: the damaged-release row
-    (EXTENSION_REPAIR_REQUIRED from `extension rm`) is written in the
-    hosted `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition`
-    and has not been SHOWN to run: a passing hosted row prints nothing.
-    It needs the row's own log line in a hosted run.
+  - [x] The damaged-release row (EXTENSION_REPAIR_REQUIRED from
+    `extension rm`) runs (core-opus, by reading the test, not by a log
+    line): `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition`
+    is one straight sequence in the test process (`application.run`, no
+    child, no hosted gate); its only skip is the trial flavor at its
+    first line, and the removal over damage is asserted at
+    `extension_install_entry_test.go` :179-185 with nothing conditional
+    before it. A run in which that test passes in the default or the
+    native-compatible flavor has therefore executed the row, as
+    poc/go 8265dd5cfd's run 48005704592 did. It was called hosted
+    because it installs; it is not refused on a seat's host, since
+    clitest's hosted-only refusal reads a child's argv and this test
+    starts none: the host rule alone keeps it off a seat's machine.
 - [ ] A skill owner registry the system refuses to read (go-4; sweep of
   `skill_installation/owned.rs`). Native `read_owners` (:338-392) keeps the
   system error in "Could not read skill owner registry <path>: <error>",
@@ -9061,8 +9069,13 @@ both runtimes after receiving sync was added.
   `TestComparePathsOrdersByComponents`,
   `TestSetupRecordOrdersPathsByComponentsAsNative`, and a row in
   `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes`.
-  - [ ] Port still open, what it needs: a pair row. PROOF, stated as it
-    is: Go's old order by a failing row; native's by
+  - [ ] Pair row written, open until its run is green (core-opus): in
+    `TestGuidedSetupAppliedMatchesNative` a second guided setup runs with
+    `CLAUDE_CONFIG_DIR` at a sibling directory, "<first>-work", and the
+    settings paths of `setup-record.json` are a row in the order the
+    file holds them, compared between the arms; the row fails unless
+    the record holds both directories. Hosted only. PROOF until then,
+    stated as it is: Go's old order by a failing row; native's by
     its lines and the standard library's documented path ordering, NOT by a
     run. OPEN proof: one hosted pair row with two settings directories of
     one driver (".claude" and ".claude-work") in one guided setup would
