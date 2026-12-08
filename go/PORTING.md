@@ -6634,7 +6634,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   final gap review, no port: Go still refuses a Herdr configuration that
   is not a regular file ("The Herdr configuration is not a regular file:
   <path>"), which native has no line for (a directory there is
-  `fs::read`'s own error); Go refuses a
+  `fs::read`'s own error). What the removed check also stood for
+  (core-opus's read): with HERDR_CONFIG_PATH naming an executable regular
+  file that is not called `tmt`, a launcher or a script, install now adds
+  the key block to it and keeps it executable, as native; the guard that
+  is left is by name only. Go refuses a
   Herdr target named `tmt` or the flavor's binary; on refresh and
   uninstall of a non-UTF-8 configuration native rewrites the file lossily
   (invalid bytes become U+FFFD) while Go skips the refresh and keeps every
