@@ -138,20 +138,27 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 // PID 1, the unread anchor, or PID 0.
 func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnation, error) {
 	chain := make([]Incarnation, 0, 16)
-	var childStart time.Time
+	var child callerLink
 	for len(chain) < 64 {
 		if !validPID(pid) || slices.ContainsFunc(chain, func(link Incarnation) bool { return link.PID == pid }) {
 			break
 		}
-		observed, parent, err := o.observeCallerLink(ctx, pid)
+		observed, link, err := o.observeCallerLink(ctx, pid)
 		if err != nil {
 			return nil, err
 		}
+		parent := link.parent
 		if ctx.Err() != nil || (observed.State != Alive && observed.State != Suspended) || !observed.Incarnation.Valid() {
 			break
 		}
-		stamp, err := time.Parse("Mon Jan 2 15:04:05 2006", strings.TrimPrefix(observed.Incarnation.Start, "ps-v1:"))
-		if err != nil || !childStart.IsZero() && stamp.After(childStart) {
+		if !link.precise {
+			stamp, err := time.Parse("Mon Jan 2 15:04:05 2006", strings.TrimPrefix(observed.Incarnation.Start, "ps-v1:"))
+			if err != nil || stamp.Unix() < 0 {
+				break
+			}
+			link.seconds = uint64(stamp.Unix())
+		}
+		if len(chain) > 0 && link.laterThan(child) {
 			break
 		}
 		chain = append(chain, observed.Incarnation)
@@ -162,33 +169,37 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 		if parent == 0 || parent == 1 {
 			return chain, nil
 		}
-		pid, childStart = parent, stamp
+		pid, child = parent, link
 	}
 	return nil, errCallerAncestry
 }
 
-func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, int, error) {
+// observeCallerLink reads one link of the pinned chain with its start
+// order: precise from the native read, whole seconds (filled by the caller
+// from the parsed row) from ps.
+func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, callerLink, error) {
 	if reader, ok := o.Process.(nativeProcessReader); ok {
 		raw, ok := reader.NativeProcessStarts(ctx, []int{pid})
 		if ok && len(raw) == 1 {
-			return nativeProcessObservation(pid, raw[0], false), raw[0].Parent, nil
+			return nativeProcessObservation(pid, raw[0], false),
+				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, precise: raw[0].Precise}, nil
 		}
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=")
 	if err != nil {
-		return Observation{}, 0, err
+		return Observation{}, callerLink{}, err
 	}
 	line := strings.TrimSpace(string(got.Stdout))
 	if got.ExitCode != 0 || strings.ContainsRune(line, '\n') {
-		return Observation{}, 0, errCallerAncestry
+		return Observation{}, callerLink{}, errCallerAncestry
 	}
 	rawPID, remainder := splitPSField(line)
 	rawParent, start := splitPSField(remainder)
 	parent, err := strconv.ParseUint(rawParent, 10, 31)
 	if err != nil || rawPID != strconv.Itoa(pid) {
-		return Observation{}, 0, errCallerAncestry
+		return Observation{}, callerLink{}, errCallerAncestry
 	}
-	return parse(pid, []byte(start), false), int(parent), nil
+	return parse(pid, []byte(start), false), callerLink{parent: int(parent)}, nil
 }
 
 // callerLink is native process_info.rs link: a live or stopped process's
@@ -198,10 +209,19 @@ type callerLink struct {
 	seconds uint64
 	micros  uint32
 	stopped bool
+	// precise is a start read natively, with its fraction; a ps start has
+	// whole seconds only.
+	precise bool
 }
 
+// laterThan is native StartOrder::later_than (process/ancestry.rs
+// :603-611): two precise starts compare by seconds and then micros; when
+// either has lost its fraction they compare at whole seconds.
 func (l callerLink) laterThan(other callerLink) bool {
-	return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
+	if l.precise && other.precise {
+		return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
+	}
+	return l.seconds > other.seconds
 }
 
 // nativeLink reads one link from kernel evidence, never ps. A zombie, an
@@ -228,7 +248,7 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return callerLink{}, false
 	}
-	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped}, true
+	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped, precise: true}, true
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
