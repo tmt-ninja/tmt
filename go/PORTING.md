@@ -9357,16 +9357,27 @@ both runtimes after receiving sync was added.
   compares the uninstall preview, `--yes` and its repeat, status, output
   and tree; the record entry and the lock are held by the compared tree
   only. Places 2, 3 and 4 have no hosted row through a link.
-- [ ] Open line (go-4; the lead: not now): a DANGLING link at uninstall,
-  the configuration directory's link left in place and its target removed
-  after setup. Nothing is read of either side for that state. What each
-  arm would have to be asked, in one pair beside the one above: after the
-  seed, remove the link's target; then the uninstall preview (does it
-  list the hooks and the mod, keep them with a reason, or fail), `--yes`
-  (status, what it reports removed or kept, whether the record entry and
-  the lock go, whether the link stays), and `--yes` again. Native's lines
-  to read first: `setup/removal.rs` remove_hooks :108-125 and remove_mod
-  :135-140 for a settings file and a mod directory that cannot be opened.
+- [x] A DANGLING link at uninstall (go-4; port (2) of the four kept
+  under the freeze): the configuration directory's link left in place and
+  its target removed after setup. No difference found, so no code. NATIVE,
+  by its lines: the settings read through the dangling link is NotFound
+  and so `Ok(None)` (`setup/publication.rs` read_regular_settings
+  :114-122); the plan of nothing changes nothing, and a RECORDED entry
+  becomes `HookStep::Forget` (`setup/removal.rs` plan_hook_removal
+  :63-86); the mod's parent is NotFound, so its state is Absent and
+  nothing is pending (`provider_mod.rs` state_for_files :96-104, pending
+  :277-293); `remove_hooks` for Forget forgets the record entry and
+  `remove_lock` returns quietly when the lock is NotFound
+  (`removal.rs` :121-125, `publication.rs` :213-224). GO, by a probe on
+  temp paths (a throwaway test, not committed): `prepareSetupFile` under
+  the dangling link returns no error with empty before and after, the
+  mod's state is absent, `removeSetupLock` returns nil; `planHookRemoval`
+  makes that a `hookStepForget` for a recorded entry. So both forget the
+  entry, remove nothing and leave the link. NOT held by a row: a pair
+  cannot run it, because clitest refuses to start native with a
+  CLAUDE_CONFIG_DIR that crosses a dangling link (`linkedInsideWorld`:
+  "a dangling link is refused"), and what each arm PRINTS for a Forget
+  step was not read.
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
