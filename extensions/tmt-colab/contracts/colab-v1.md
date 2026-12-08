@@ -3178,25 +3178,25 @@ below; any other key, type or shape is refused.
 A deleted block, with everything under it, is hidden; its descendants keep their own state and come
 back with it on `restore`.
 
-| Type          | Text  | Props (all optional unless noted)                                                                                                                              |
-| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                        |
-| `quote`       | rich  | None. Drawn as a quoted passage.                                                                                                                               |
-| `divider`     | none  | None. Drawn as a horizontal rule.                                                                                                                              |
-| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997), `topic` (H2 only, #7243)            |
-| `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                         |
-| `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                  |
-| `table`       | none  | `label`, `columns` (at most 32 of `{id, name, width?, hideNarrow?}`; column IDs are stable), `header`, `density` `roomy\|compact`                              |
-| `card`        | none  | `variant` `card\|section`, `title`, `meta`, `collapsible`, `collapsed`                                                                                         |
-| `question`    | plain | `kind` `single\|multiple\|short`, `agent` (ignored for routing), `choices` (at most 20), `other`, `otherMax`, `state` `waiting\|answered\|dismissed`, `answer` |
-| `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                 |
-| `code`        | plain | `language`, `filename`                                                                                                                                         |
-| `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`           |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`   |
-| `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                              |
-| `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`   |
-| `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                |
-| `diagram`     | plain | `title` (128 bytes)                                                                                                                                            |
+| Type          | Text  | Props (all optional unless noted)                                                                                                                                                                                                      |
+| ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                                                                                                |
+| `quote`       | rich  | None. Drawn as a quoted passage.                                                                                                                                                                                                       |
+| `divider`     | none  | None. Drawn as a horizontal rule.                                                                                                                                                                                                      |
+| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997), `topic` (H2 only, #7243)                                                                                    |
+| `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                                                                                                 |
+| `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                                                                                          |
+| `table`       | none  | `label`, `columns` (at most 32 of `{id, name, width?, hideNarrow?}`; column IDs are stable), `header`, `density` `roomy\|compact`                                                                                                      |
+| `card`        | none  | `variant` `card\|section`, `title`, `meta`, `collapsible`, `collapsed`                                                                                                                                                                 |
+| `question`    | plain | `kind` `single\|multiple\|short`, `description` (see [question description](#question-description-7436)), `agent` (ignored for routing), `choices` (at most 20), `other`, `otherMax`, `state` `waiting\|answered\|dismissed`, `answer` |
+| `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                                                                                         |
+| `code`        | plain | `language`, `filename`                                                                                                                                                                                                                 |
+| `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`                                                                                   |
+| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`                                                                           |
+| `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                                                                                                      |
+| `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`                                                                           |
+| `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                                                                                        |
+| `diagram`     | plain | `title` (128 bytes)                                                                                                                                                                                                                    |
 
 A `chart` (#6746) is data only; the page draws it with the design system's chart, so no block carries
 markup or script for it. `categories` is 1 to 60 non-empty labels of at most 64 bytes. `series` is 1 to
@@ -3402,6 +3402,50 @@ each a list of attachment IDs). Refusals are typed: `COLAB_BLOCK_NOT_FOUND` (an 
 `COLAB_BLOCK_TEXT_AMBIGUOUS` (`replace`), `COLAB_BLOCK_MARKUP` (a mockup's markup has page-check
 findings), `COLAB_BLOCK_ATTACHMENT` ([attachments](#attachments-on-a-page-of-blocks)),
 `COLAB_CAPACITY`, and `COLAB_INPUT_INVALID` for anything else.
+
+#### Question description (#7436)
+
+A question block has a title and a description. The title is the block's text: the decision in one
+line. `props.description` is the background drawn under it, above the choices: plain text, line
+feeds allowed and kept, no other control character, at most 2000 UTF-8 bytes. The shape admits a
+question without one, so questions made before the prop keep decoding, rendering and taking answers;
+nothing migrates them. The batch validator requires it where a question is asked:
+
+- `insert` of a question whose `text` is not blank needs a `description` that is not blank. An
+  untitled insert (the browser's new block, which its editor fills in next) needs none.
+- `props` may not set a blank `description`, nor unset one that is not blank.
+- A question's title is at most 200 code points: `insert` refuses a longer one, and `text` refuses
+  an edit that leaves it both over 200 and longer than it was. A longer title from before the limit
+  stays and can be shortened.
+
+Each is `COLAB_INPUT_INVALID` with a message that names the fix, and nothing is written. A `text`
+op may still give a title to a question that has no description; that gap is accepted, and the
+receipt names the block (below).
+
+The description is not part of the asked form: the [form digest](#question-metadata-5052) keeps its
+title, kind and choices only. Editing a description never reopens an answered question, never marks
+an answer as given to an earlier version and never raises Needs you again. The answer comment, the
+Ask sent to the agent, the Work Needs-you row and `question ls` carry the title, not the
+description.
+
+`question ls` adds `"description": "missing"` to the entry of a live question block that has none.
+A successful `tmt colab block` write that touched such a block (any op naming it) lists its ID in
+`questionsWithoutDescription` and adds the `block-question-description-missing` hint; the member is
+absent when there is none. `page check FILE` on a JSON block batch reports each titled question
+insert without a description as a `blocking` finding `question-description-required` (`element`
+`question`, `ordinal` among the batch's question inserts, `id` the op's ID, `line` where that ID is
+written) and exits 1: the serve would refuse the batch.
+
+In the browser the editor has a Description field under the title. Done does not close a question
+whose description is blank and names what is missing; Esc and focus leaving the editor still close
+it, and a writer then sees "No description yet" with an action that opens the editor, which readers
+never see. The editor shows a field's count from 80% of its limit and an error past it, and sends
+no title or description the validator would refuse; the typed text stays in the field. When the
+serve refuses a description the editor stays open with the text the person typed. Outside the
+editor the page sends no batch these rules refuse either, and says why in a line of its own: undo
+of a question's first description (the step stays taken, so the next undo goes on to the step
+before it), an undo or redo that would make a title longer past the limit, and a copy of a question
+that has no description or whose title is over the limit.
 
 Two blocks have a side effect that the batch carries in the same publication:
 
@@ -4128,7 +4172,29 @@ A choice may contain one optional immediate `span[data-choice-description]` chil
 </span>
 ```
 
-The description is non-empty plain text, with the same whitespace normalization,
+A question may contain one optional immediate `p[data-question-description]` child, its
+background (#7436):
+
+```html
+<tmt-question data-id="10000000-0000-4000-8000-000000000001" data-kind="single">
+  <p data-question>Which heading should we use?</p>
+  <p data-question-description>The current one wraps on a phone.</p>
+  <span data-choice>Keep it</span>
+  <span data-choice>Change it</span>
+</tmt-question>
+```
+
+It is non-empty plain text with the same whitespace normalization, no control characters and at
+most 2000 Unicode code points, so every block description fits when a page of blocks is rendered as
+HTML. Nested markup, comments, more than one marked child, a container other than `p` or invalid
+text cause `question-description-invalid`: a warning on the admitted question that drops the
+description only. The frame draws the child under the question's title in regular weight. The
+admitted question holds `description?`; it is not part of the asked form, the registry or the
+answer. A question with no such child is admitted as before, and `page check` gives the
+`question-description-missing` hint once per page. New questions belong in question blocks, which
+require a description; this child exists so that rendered and older HTML pages can carry one.
+
+A choice description is non-empty plain text, with the same whitespace normalization,
 no control characters and at most 200 Unicode code points. Nested markup,
 comments, multiple marked children, a different container or invalid text cause
 `question-choice-description-invalid`: a warning on the admitted question that
@@ -4209,7 +4275,9 @@ built-in Other with a text field, including questions with absent or false legac
 An authored literal Other label counts as that built-in choice on the answer card only. The
 authored choices, form digest and existing answers keep their original data. The signed
 question-bound comment, exports and agent Ask use the existing body format. The answering card
-has no title or choice edit controls. Block actions → Edit question opens the authoring editor.
+draws the question's description under its title and has no title or choice edit controls; a
+writer sees a missing description named there with an action that opens the editor
+([question description](#question-description-7436)). Block actions → Edit question opens the authoring editor.
 Answer fields handle their keys without invoking page block commands. Partial Sends retain
 untouched and failed drafts.
 A short, a long and an Other answer carry files through the attachment tray of comments
@@ -7897,6 +7965,10 @@ code, never counts as a finding and `--strict` ignores it. For a JSON block batc
 `page check` on a JSON block batch and a successful `block insert` or `block batch` report
 `list-marker-paragraph` when an inserted paragraph starts with a typed list marker. The hint
 recommends a list block and leaves the written text intact.
+`question-description-missing` means an admitted `tmt-question` has no
+`data-question-description` child; it is one hint per page and names no element. A successful
+block write gives `block-question-description-missing` for the question blocks it touched that have
+no description ([question description](#question-description-7436)).
 The `own-style-only` hint means the
 page styles itself (a `<style>` element or a `style` attribute) and carries neither the page-style
 starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor a design-system
@@ -7930,6 +8002,7 @@ the choice-shape rules for a valid kind, so one defect is not reported twice):
 | `question-group-conflict`                                         | ignored  | `data-group` appears inside a wrapper or its ID collides in the shared control namespace                                                                                                  |
 | `question-group-limit`                                            | ignored  | more than 12 raw standalone questions share a logical group; none of its members supplies controls                                                                                        |
 | `question-agent-invalid`                                          | ignored  | `data-agent` over 64 code points or with a control character                                                                                                                              |
+| `question-description-invalid`                                    | warning  | a `data-question-description` child that is not exactly one immediate `p` of non-empty plain text within 2000 code points and without a control character: the description is dropped     |
 | `question-marker-misplaced`                                       | warning  | an element with `data-question` or `data-choice` whose parent is not a `tmt-question`: plain content to the browser                                                                       |
 | `group-id-invalid` / `-duplicate`                                 | ignored  | a group `data-id` missing or not a canonical lowercase UUID, or shared (see the namespace below); every holder is ignored                                                                 |
 | `group-nested`                                                    | ignored  | a group inside another group or inside a `tmt-question`                                                                                                                                   |

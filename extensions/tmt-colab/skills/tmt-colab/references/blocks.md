@@ -211,7 +211,8 @@ card.
 A `question` block registers itself in the page's questions with the batch that adds it, as a
 `<tmt-question>` does (the entry stays if you delete or edit the block); the page's creator receives
 the answers, unless the page's owner picks another agent on the question editor's recipient line in
-the browser. Block `props.agent` is ignored for routing. Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
+the browser. Block `props.agent` is ignored for routing. A question needs `props.description`, its
+background, beside a one-line title ([questions](questions.md)). Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
 as `COLAB_BLOCK_MARKUP`. Check it first in a file that starts with the pin, `<meta name="tmt-ds" content="tmt-gui">`.
 Besides unknown components and props, the check refuses a `data-tmt-ds-scope` stage whose `style`
 sets no height and a `var(--tmt-ui-…)` token the system does not have.

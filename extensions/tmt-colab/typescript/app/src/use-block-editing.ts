@@ -25,7 +25,9 @@ import {
   moveBlock,
   newQuestionProps,
   nudgeBlock,
+  QUESTION_TITLE_POINTS,
   type QuestionEdit,
+  questionRefusal,
   splitBlock,
 } from './block-ops.js';
 import {
@@ -2090,6 +2092,22 @@ export function useBlockEditing(
     ],
   );
 
+  /** Whether `ops` hold a write the serve refuses for a question (#7436). The page then says why
+   * in a person's words and sends nothing: the serve's own sentence is written for the CLI, and a
+   * batch drawn until it is refused would show the question changed for a moment. */
+  const questionRefused = useCallback((ops: readonly BlockOp[]): boolean => {
+    const refusal = questionRefusal(treeRef.current, ops);
+    if (!refusal) return false;
+    noticeRef.current(
+      refusal === 'undescribed'
+        ? strings.blockEdit.questionUndescribed
+        : refusal === 'description-kept'
+          ? strings.blockEdit.questionDescriptionKept
+          : strings.blockEdit.questionTitleLong(QUESTION_TITLE_POINTS),
+    );
+    return true;
+  }, []);
+
   /** Take this tab's latest gesture back (or make it again), as a new batch that merges with what
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
@@ -2101,6 +2119,9 @@ export function useBlockEditing(
       const ops: BlockOp[] = recorded.map((op) =>
         op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
       );
+      // A step a question cannot take back (its first description) stays taken, so the next ⌘Z
+      // goes on to the step before it.
+      if (questionRefused(ops)) return;
       if (fits && !fits(ops)) {
         if (direction === 'undo') history.current.redo();
         else history.current.undo();
@@ -2154,19 +2175,20 @@ export function useBlockEditing(
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
       void out(undefined, ops);
     },
-    [out, fits, open],
+    [out, fits, open, questionRefused],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
 
-  /** One gesture of this tab: recorded for ⌘Z, then sent. */
+  /** One gesture of this tab: recorded for ⌘Z, then sent. `false` when nothing was sent. */
   const gesture = useCallback(
-    (ops: BlockOp[]) => {
-      if (!ops.length) return;
+    (ops: BlockOp[]): boolean => {
+      if (!ops.length || questionRefused(ops)) return false;
       history.current.record(treeRef.current, ops);
       void out(undefined, ops);
+      return true;
     },
-    [out],
+    [out, questionRefused],
   );
   /** A to-do's checkbox: one gesture, recorded for ⌘Z. */
   const check = useCallback(
@@ -2179,13 +2201,17 @@ export function useBlockEditing(
     [gesture],
   );
 
-  /** One edit in the question editor: one gesture, recorded for ⌘Z. */
+  /** One edit in the question editor: one gesture, recorded for ⌘Z. Resolves `false` when the
+   * serve refused it, so the editor keeps what the person typed (#7436). */
   const questionEdit = useCallback(
-    (id: string, edit: QuestionEdit) => {
+    (id: string, edit: QuestionEdit): Promise<boolean> => {
       const block = treeRef.current.get(id);
-      if (block) gesture(editQuestion(block, edit));
+      const ops = block ? editQuestion(block, edit) : [];
+      if (!ops.length) return Promise.resolve(true);
+      history.current.record(treeRef.current, ops);
+      return out(undefined, ops);
     },
-    [gesture],
+    [out],
   );
 
   /** The row menu: a new row above or below `row` (its first cell focused), or `row` removed. */
@@ -2307,8 +2333,7 @@ export function useBlockEditing(
       }
       // Duplicate: a copy right after it, a card with copies of its blocks.
       const ops = duplicateBlock(tree, id, () => crypto.randomUUID());
-      gesture(ops);
-      const copy = ops[0]?.op === 'insert' ? ops[0].id : undefined;
+      const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
     [canCopyBlockLink, copyBlockLink, deleteIds, gesture],

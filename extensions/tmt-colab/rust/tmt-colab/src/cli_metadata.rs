@@ -609,12 +609,18 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
                     (
                         entry["id"].as_str().unwrap_or_default(),
                         format!(
-                            "{} · {} · {}",
+                            "{} · {} · {}{}",
                             entry["state"].as_str().unwrap_or_default(),
                             tmt_colab::question_registry::question_agent(entry, creator.as_ref())
                                 .and_then(|agent| agent["name"].as_str())
                                 .unwrap_or("On this page"),
-                            entry["title"].as_str().unwrap_or_default()
+                            entry["title"].as_str().unwrap_or_default(),
+                            // A question block made before descriptions were required (#7436).
+                            if entry["description"] == "missing" {
+                                " · no description"
+                            } else {
+                                ""
+                            }
                         ),
                     )
                 })

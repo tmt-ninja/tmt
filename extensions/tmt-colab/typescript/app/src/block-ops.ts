@@ -556,6 +556,10 @@ export type QuestionKind = (typeof QUESTION_KINDS)[number];
 /** The validator's bounds on a question's choices: how many, and UTF-8 bytes in each. */
 export const QUESTION_CHOICES = 20;
 export const QUESTION_CHOICE_BYTES = 256;
+/** The validator's bounds on a question's title, in code points, and on its description, in UTF-8
+ * bytes (#7436). A longer title made before the bound may stay and be shortened. */
+export const QUESTION_TITLE_POINTS = 200;
+export const QUESTION_DESCRIPTION_BYTES = 2000;
 
 /** A new question's props (#6194): a single choice, with "Other" always on, as the spec has every
  * choice question. Its title is the block's text. */
@@ -565,9 +569,10 @@ export const newQuestionProps = (): Record<string, unknown> => ({
   other: true,
 });
 
-/** What the question editor changes: its title, its kind or its choices. */
+/** What the question editor changes: its title, its description, its kind or its choices. */
 export type QuestionEdit =
   | { readonly title: string }
+  | { readonly description: string }
   | { readonly kind: QuestionKind }
   | { readonly choices: readonly string[] };
 
@@ -582,8 +587,52 @@ export function questionChoice(value: string): string {
   return choice;
 }
 
+/** A description as the validator keeps it: plain text with its line breaks, trimmed. */
+export function questionDescription(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ').trim();
+}
+
+/** What the batch validator refuses for a question (#7436). */
+export type QuestionRefusal = 'undescribed' | 'description-kept' | 'title-long';
+
+/** Why the serve would refuse `ops` for a question (#7436), or nothing: a titled question made
+ * without a description (a copy of one from before descriptions), a description removed or blanked
+ * (the undo of a first description), or a title made longer past its limit. The page then says so
+ * in a person's words and sends nothing, so nothing is drawn and taken back. */
+export function questionRefusal(
+  tree: BlockTree,
+  ops: readonly BlockOp[],
+): QuestionRefusal | undefined {
+  const points = (value: string) => Array.from(value).length;
+  const described = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+  for (const op of ops) {
+    if (op.op === 'insert') {
+      if (op.type !== 'question') continue;
+      const title = op.text ?? '';
+      if (points(title) > QUESTION_TITLE_POINTS) return 'title-long';
+      if (title.trim() && !described(op.props?.description)) return 'undescribed';
+      continue;
+    }
+    if (op.op !== 'props' && op.op !== 'text') continue;
+    const block = tree.get(op.id);
+    if (block?.type !== 'question' || block.deleted) continue;
+    if (op.op === 'props') {
+      const blanked = 'description' in op.set && !described(op.set.description);
+      const removed = op.unset.includes('description') && described(block.props.description);
+      if (blanked || removed) return 'description-kept';
+    } else if ('set' in op) {
+      const after = points(op.set);
+      if (after > QUESTION_TITLE_POINTS && after > points(block.text ?? '')) return 'title-long';
+    }
+  }
+  return undefined;
+}
+
 /** The ops one question edit sends. Empty choices are left out and at most `QUESTION_CHOICES` are
- * kept; a choice kind keeps "Other" on. No op when nothing changes. */
+ * kept; a choice kind keeps "Other" on. No op when nothing changes, and none for what the validator
+ * refuses: a title grown past its bound, a blank description or one past its bound (the editor
+ * says so and keeps the text). */
 export function editQuestion(block: BlockRecord, edit: QuestionEdit): BlockOp[] {
   if (block.type !== 'question') return [];
   const id = block.id;
@@ -591,7 +640,19 @@ export function editQuestion(block: BlockRecord, edit: QuestionEdit): BlockOp[] 
     const base = block.text ?? '';
     // A title is one line of plain text.
     const title = edit.title.replace(/\s*\n\s*/g, ' ');
+    const points = Array.from(title).length;
+    if (points > QUESTION_TITLE_POINTS && points > Array.from(base).length) return [];
     return title === base ? [] : [{ op: 'text', id, set: title, base, overlap: 'both' }];
+  }
+  if ('description' in edit) {
+    const description = questionDescription(edit.description);
+    if (
+      !description ||
+      description === block.props.description ||
+      new TextEncoder().encode(description).length > QUESTION_DESCRIPTION_BYTES
+    )
+      return [];
+    return [{ op: 'props', id, set: { description }, unset: [] }];
   }
   if ('kind' in edit) {
     const other = edit.kind !== 'short' && block.props.other !== true;
