@@ -3540,8 +3540,22 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     native then runs the usage follow-up (:623) and Go does not. Needs a
     storage entry that writes a `not_applicable` receipt without a capture
     (go-1's file); not taken with the direct follow-up above.
-  - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
-    (`runCodexLifecycle`); native queues the same usage-only event for it.
+  - [x] A launch-scoped Codex Stop with no turn id queues the same
+    usage-only event (go-1 storage, go-3 cli, 12-08). Native builds it for
+    any Stop with no activity, launched or not (`provider_hook_command.rs`
+    :510-518, :559-561). Go sent the independent one only; a launched one
+    ended in the lifecycle classifier and wrote nothing. Storage admits
+    the owner-present shape (`storage/hook_capture_prepare.go`,
+    `TestOwnedCodexUsageOnlyStopAdmitsNoCapture`); the cli proves the
+    launch's evidence as for its ordinary turn end and queues the event
+    (`cli/hook_codex_activity.go` `observeLaunchedCodexUsageStop`,
+    `queueLaunchedCodexUsageStop`; row
+    `TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent`, on the
+    preparation and the publication with a recording store). Limits: no
+    pair drives it on both arms: under `run` the sampler reads the same
+    transcript within its cadence, so the arms' stores agree with or
+    without this event; the route in `hook_callback.go` has no row of its
+    own. Queue only, as the independent one: the line above.
   - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
     capture, taken when the hook queue file is missing or its schema is not
     this binary's. Native runs the same `flush_capture_follow_up` there as
