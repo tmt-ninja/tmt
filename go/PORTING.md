@@ -3579,7 +3579,33 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [x] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), green on both arms since 47737122898.
-- [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-27`]: a child
+  Stopped before admission, for Agy and Pi (go-3, 12-08; shown by both
+  sides' lines, not ported by the lead's word: an existing guard with
+  rows is Ben's to decide). Native `run_command/admission.rs` :172-186
+  records a Stopped child for every driver (`record_stopped_launch`, the
+  key and the owner kept for duplicate refusal, no delivery; a staged
+  session is dropped, :168). Go's storage refuses it for Agy and Pi on
+  purpose (`adapters/storage/launch_intent.go` validLaunchChannel
+  :352-354, "Stopped holds no lease", held by `pi_launch_test.go` :192
+  and :253), and the cli offers it only for a Claude or Codex launch
+  without a lease or an npm launcher (`cli/run_foreground.go` :249-252).
+  So a stopped Agy or Pi child, and a stopped child of a channel or npm
+  launch, stays on Go's live loop.
+- [ ] Not compared: needs a read of native, for the final gap review
+  [`CLI-27`] (go-3, 12-08; under the freeze nothing is read now). Three
+  cases the entry below still called open: an exit before admission
+  behind an npm launcher; the same on a Claude channel lease; and an Agy
+  resume, which Go's resume branch may already cover. Native's lines:
+  `run_command/admission.rs` :61-62, :168-176, :279-290 and `run.rs`
+  :868-918.
+- [x] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
+  (Closed 12-08, go-3: what stays open of it stands on the two lines
+  above. In the tree: the owned child is observed once before Wait,
+  `cli/run_foreground.go` :229-237; a Stopped Claude or Codex child is
+  admitted, :249-252; an exit before admission is recorded for a fresh
+  plain Claude, Codex or Agy, a fresh Pi, a fresh Codex lease and a
+  resume, :262 on and :471-482. The text below is the record as it was.)
   Open (go-3, in progress 12-07): native admit_foreground observes the
   unreaped owned child once and admits Live (admit_launched),
   UnreapedZombie (client_exit, ended) or Stopped (record_stopped_launch)
