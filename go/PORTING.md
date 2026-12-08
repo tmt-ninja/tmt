@@ -3751,8 +3751,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     The reading's bound drops a late answer: a collector that returns
     after the bound leaves the prompt to commit without a reading. It does
     not make a collector return; one that blocks past the hook's deadline
-    still fails the hook, as on native, and that every collector returns
-    when its context ends is unverified (go-3's open line).
+    still fails the hook, as on native. Whether a collector returns when
+    its context ends (go-3, 12-08 review, by reading, no row): the Claude
+    collector and the shared usage reader (`runtime/usage` `source.go`,
+    `appended.go`, `drivers/claude/usage.go`, `account_limits.go`
+    `readAllowanceInput`) start no process, open no socket and take no
+    lock; every open is `O_NOFOLLOW|O_NONBLOCK` and refuses what is not a
+    regular file (`sys.OpenEntryNoFollow`, `sys.OpenReadOnlyNoFollow`), as
+    native `bounded_file.rs` `read_no_follow` :40-42, so a named pipe at
+    the path cannot hold them; reads are capped (the tail limit, the
+    allowance limit) and the line scan checks the context per line. What
+    is left is a regular-file read on a filesystem that does not answer,
+    which no context ends on either arm. Codex's collector reads through
+    the same shared reader; its own file and Pi's and Agy's collectors
+    are other seats' and were not read here.
   - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
     lead, 12-08): a launched Codex prompt delivered a second time for the
     SAME turn takes no reading. Go returns at the unchanged turn before the
