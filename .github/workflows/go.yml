@@ -202,6 +202,9 @@ jobs:
       - name: Run and record the race shard
         env:
           RACE_SHARD: ${{ matrix.shard }}
+          # The job stops at 30 minutes and leaves no log. This stops first
+          # and prints the processes a finished test left alive.
+          TMT_GO_TEST_WATCHDOG_SECONDS: '1440'
         run: |
           start=$(date +%s)
           trap 'echo "race shard: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
