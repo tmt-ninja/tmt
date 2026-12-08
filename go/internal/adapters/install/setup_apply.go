@@ -2,7 +2,6 @@ package install
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -144,14 +142,14 @@ func planFileSetupHooks(plan SetupPlan, provider guidanceProvider, hooks []usage
 	}
 	legacy, optedOut := false, false
 	for _, hook := range hooks {
-		if hook.Driver != provider.agent || hook.Settings != provider.settings {
+		if !hook.For(provider.agent, provider.settings) {
 			continue
 		}
 		optedOut = optedOut || hook.Usage != nil && !*hook.Usage
 	}
 	if !hasChoice {
 		if i := slices.IndexFunc(hooks, func(h usage.SetupHookConsent) bool {
-			return h.Driver == provider.agent && h.Settings == provider.settings
+			return h.For(provider.agent, provider.settings)
 		}); i >= 0 {
 			previous := hooks[i]
 			legacy = previous.Usage == nil
@@ -456,7 +454,7 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 
 func rememberSetupHook(record *usage.SetupRecord, entry usage.SetupHookConsent, removing bool) {
 	record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
-		return h.Driver == entry.Driver && h.Settings == entry.Settings
+		return h.For(entry.Driver, entry.Settings)
 	})
 	if !removing {
 		record.Hooks = append(record.Hooks, entry)
@@ -464,29 +462,11 @@ func rememberSetupHook(record *usage.SetupRecord, entry usage.SetupHookConsent, 
 }
 
 func sortSetupHooks(hooks []usage.SetupHookConsent) {
-	slices.SortFunc(hooks, func(a, b usage.SetupHookConsent) int {
-		// Native's derived order of RecordedHooks (setup/record.rs :17-26):
-		// settings and launcher are paths, ordered by components.
-		return cmp.Or(cmp.Compare(a.Driver, b.Driver), core.ComparePaths(a.Settings, b.Settings),
-			core.ComparePaths(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
-	})
-}
-
-func setupUsageOrder(use *bool) int {
-	if use == nil {
-		return -1
-	}
-	if *use {
-		return 1
-	}
-	return 0
+	slices.SortStableFunc(hooks, usage.CompareSetupHooks)
 }
 
 func sortSetupLaunchChoices(entries []usage.SetupLaunchConsent) {
-	slices.SortFunc(entries, func(a, b usage.SetupLaunchConsent) int {
-		return cmp.Or(cmp.Compare(a.Driver, b.Driver),
-			cmp.Compare(setupUsageOrder(&a.Usage), setupUsageOrder(&b.Usage)))
-	})
+	slices.SortStableFunc(entries, usage.CompareSetupLaunches)
 }
 
 func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
@@ -514,9 +494,10 @@ func changeSetupRecord(root home.Root, change func(*usage.SetupRecord) error) er
 	})
 }
 
+// sameSetupHook is native's equality of two recorded entries, its paths by
+// components (setup/record.rs refresh :292).
 func sameSetupHook(a, b usage.SetupHookConsent) bool {
-	return sameIntegration(a, b) && a.Launcher == b.Launcher &&
-		setupUsageOrder(a.Usage) == setupUsageOrder(b.Usage)
+	return usage.CompareSetupHooks(a, b) == 0
 }
 
 func withSetupRecordLock(root home.Root, work func(*os.Root, *os.File, usage.SetupRecord) error) error {

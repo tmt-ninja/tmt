@@ -6989,10 +6989,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   ("Provider settings is a link that does not resolve to a regular file
   you own; setup will not replace it.") has no holder on Go; native
   reaches it only if an Agy settings link stops resolving between the
-  caller's read and the plan. Open line: the setup record's entry for a
-  settings file is found by path equality, by components on native and by
-  text on Go; TMT writes that path itself, so no spelling is known that
-  makes them differ. Between the skills and the hooks native's plan reads
+  caller's read and the plan. The setup record's entry for a settings
+  file is found by components on both since the record ports (see
+  "Ported (go-4; the reader is in `adapters/runtime/usage`"); the upgrade
+  offer's own `saved` lookup is still text, its native side not read.
+  Between the skills and the hooks native's plan reads
   the owned-skill record (`guided.rs` `plan_for` :126, `plan_owned`): its
   result is no part of an upgrade offer, but when the record cannot be
   read, or a recorded skill's place in the provider's root cannot be
@@ -9304,8 +9305,22 @@ both runtimes after receiving sync was added.
   `TestUpgradeOfferRefusesADirectorySwappedAfterPlanning`,
   `TestGuidanceRefreshReplacesTheFormerNameThroughALinkedDirectoryAsNative`;
   each red before its port except the swapped-directory row, which holds
-  what was already refused. No hosted row drives the four commands
-  through a link: the units call the package's own functions.
+  what was already refused. Place 1 has a hosted pair since:
+  `TestUninstallThroughALinkedClaudeDirectoryMatchesNative` (cli) sets up
+  Claude with usage on behind a linked CLAUDE_CONFIG_DIR on each arm and
+  compares the uninstall preview, `--yes` and its repeat, status, output
+  and tree; the record entry and the lock are held by the compared tree
+  only. Places 2, 3 and 4 have no hosted row through a link.
+- [ ] Open line (go-4; the lead: not now): a DANGLING link at uninstall,
+  the configuration directory's link left in place and its target removed
+  after setup. Nothing is read of either side for that state. What each
+  arm would have to be asked, in one pair beside the one above: after the
+  seed, remove the link's target; then the uninstall preview (does it
+  list the hooks and the mod, keep them with a reason, or fail), `--yes`
+  (status, what it reports removed or kept, whether the record entry and
+  the lock go, whether the link stays), and `--yes` again. Native's lines
+  to read first: `setup/removal.rs` remove_hooks :108-125 and remove_mod
+  :135-140 for a settings file and a mod directory that cannot be opened.
 - [ ] Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
@@ -9745,10 +9760,30 @@ both runtimes after receiving sync was added.
     `setup/record.rs`): a record with a repeated member name is read by
     native (the last wins) and refused by Go; Go refuses to write a
     record over 64 KiB, native writes it and cannot read it back.
-  - [ ] Port still open (go-4), what it needs: a red row each. Native
-    sorts and deduplicates what it READS, Go only under the update lock
-    and in the refresh plan; native compares settings paths by
-    components when it replaces or forgets an entry, Go as text.
+  - [x] Ported (go-4; the reader is in `adapters/runtime/usage`, read by
+    go-3). Native sorts and deduplicates what it READS
+    (`setup/record.rs` read_document :175-176 the hooks, :206-207 the
+    per-launch choices; the derived order: driver, the settings and
+    launcher paths by components, usage with none before false before
+    true); Go returned the file's order and its repeats and sorted only
+    under the update lock and in the refresh plan. `decodeSetupRecord`
+    now sorts (stably) and compacts, and the order has one owner,
+    `usage.CompareSetupHooks` and `usage.CompareSetupLaunches`, which
+    install's sort and its whole-entry equality call. Native compares a
+    recorded settings path with the provider's as two paths, so by
+    components (usage_policy :56, usage_opted_out :68, remember :220,
+    forget :229, refresh :286 and its `entry != expected` :292); Go
+    compared text. `usage.SetupHookConsent.For(driver, settings)` is that
+    match, used by the opt-out read (`settingsAllowed`), the setup
+    plan's policy and opt-out, `rememberSetupHook`, `sameIntegration` and
+    the status row. Rows, each red first:
+    `TestSetupRecordIsReadSortedAndDeduplicatedAsNative`,
+    `TestSettingsOptOutIsFoundByPathComponentsAsNative` (usage),
+    `TestRecordedSettingsAreMatchedByPathComponentsAsNative` (install).
+    TMT writes these paths itself, so only a hand-edited or older record
+    spells them differently. Still text, their native side not read:
+    the uninstall plan's `recorded` test (`native_uninstall_hooks.go`)
+    and the upgrade offer's `saved` entry (`setup_upgrade_plan.go`).
 - [ ] Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory

@@ -115,7 +115,7 @@ func setupStatusRow(root home.Root, userHome string, provider guidanceProvider, 
 		return row, &SetupStatusError{Reason: err.Error()}
 	}
 	for _, entry := range record.Hooks {
-		if entry.Driver == provider.agent && entry.Settings == provider.settings && entry.Usage != nil && !*entry.Usage {
+		if entry.For(provider.agent, provider.settings) && entry.Usage != nil && !*entry.Usage {
 			enabled = false
 			break
 		}

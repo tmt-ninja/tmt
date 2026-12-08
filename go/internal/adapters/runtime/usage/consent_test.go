@@ -47,9 +47,11 @@ func TestReadSetupRecordKeepsLauncherAndExistingConsent(t *testing.T) {
 	if err != nil || len(got.Hooks) != 2 || len(got.PerLaunch) != 1 {
 		t.Fatalf("setup read: %+v (%v)", got, err)
 	}
-	first := got.Hooks[0]
-	if first.Driver != "codex" || first.Settings != settings || first.Launcher != launcher ||
-		first.Usage == nil || *first.Usage || got.Hooks[1].Usage != nil {
+	// The record is read sorted, as native reads it (setup/record.rs
+	// read_document :175): the claude entry comes before the codex one.
+	codex := got.Hooks[1]
+	if codex.Driver != "codex" || codex.Settings != settings || codex.Launcher != launcher ||
+		codex.Usage == nil || *codex.Usage || got.Hooks[0].Driver != "claude" || got.Hooks[0].Usage != nil {
 		t.Fatalf("hook evidence = %+v", got.Hooks)
 	}
 	if SettingsAllowed(root, "codex", settings) || !SettingsAllowed(root, "codex", settings+".other") || !PerLaunchAllowed(root, "pi") {
