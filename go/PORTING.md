@@ -7428,6 +7428,12 @@ both runtimes after receiving sync was added.
   `TestALinkedRecordedTreeIsAChangedInventoryAsNative` holds the sentence
   and the layout's answer for the three cases. Open until a run is green;
   no hosted row damages a release this way.
+  - STRUCTURE, not now (core-opus's review; lead): the verifier carries the
+    directory's path beside its handle only to look at an entry without
+    following it. A handle-relative look (fstatat with no-follow beside
+    `sys.OpenEntryNoFollow`) would drop the path; the answer is the same
+    either way, since admission is the no-follow open and the handle's own
+    type.
 - [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
   `file_lock.rs`). Open until a run is green.
   - A lock another process holds is refused in native's words with the
