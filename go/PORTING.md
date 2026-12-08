@@ -4703,11 +4703,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (native's input, `TMUX` set and no pane); `:321`
     `TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins`
     (an event capture that meets a capture in flight answers "not
-    published" with no error and no observation, on both arms: a run's
-    completion capture can lose to another capturer and leave the earlier
-    snapshot, the mechanism that fits the one red sighting of
-    `workspace-snapshot.e2e.test.ts` :994 on #7400; the other capturer is
-    not found). Still open: `:285`, `:388`, `:447`, `:784`.
+    published" with no error and no observation, on both arms). Not the
+    explanation of the one red sighting of
+    `workspace-snapshot.e2e.test.ts` :994 on #7400: in that case the
+    run's completion capture is the only writer of the pane's session
+    (`__hook --worker` does not capture), it runs under the 200 ms
+    `CaptureBudget` and its result is dropped, on both arms, so a spent
+    budget leaves the earlier snapshot; unproven, the report carries no
+    diff. Still open: `:285`, `:388`, `:447`, `:784`.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
