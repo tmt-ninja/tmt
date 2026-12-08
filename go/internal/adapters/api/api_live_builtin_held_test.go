@@ -186,21 +186,13 @@ func (w *liveAPIWorld) startBuiltInMember(name string, program ...string) string
 	}
 	var supervisor int
 	t.Cleanup(func() {
+		trackDescendants(t, w.outside, tracked)
 		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
 			if process, err := os.FindProcess(supervisor); err == nil {
 				_ = sys.TerminateProcess(process)
 			}
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for pid, start := range tracked {
-			for processLiveAt(pid, start) {
-				if time.Now().After(deadline) {
-					t.Errorf("%s leaked built-in member process %d", w.rt.name, pid)
-					break
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-		}
+		endOwnedProcesses(t, w.rt.name+" built-in member", tracked)
 	})
 	started := w.run(w.outside, nil, append([]string{"run", "--host", "pty", "--", name}, program...)...)
 	var id string
@@ -208,9 +200,7 @@ func (w *liveAPIWorld) startBuiltInMember(name string, program ...string) string
 		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)
 	}
 	track(supervisor)
-	for _, child := range childPIDs(supervisor) {
-		track(child)
-	}
+	trackDescendants(t, w.outside, tracked)
 	if started.ExitCode != 0 {
 		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)
 	}
