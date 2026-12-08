@@ -5164,21 +5164,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   whether the 12-04 difference there (native resumes over another
   identity's marker, Go refused) was ported or pinned as it stood was not
   re-read for this note.
-  cli48i stays deferred (Ben's root is already ~/.config/tmt).
-  Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
-  Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
-  never for poc/go until the mapping below is done). It runs native's root
-  cutover (home.PlanNativeRootCutover plus
-  install.PrepareManagedNativeRootCutover) once per process before ordinary
-  commands open state, with clitest.NewDefaultRootWorld and
-  TestDefaultRootCutoverMatchesNative. Run 47421595839: native refuses the
-  three former-root rows too and creates nothing, but each native command
-  renders a ConfigPaths::discover failure its own way, so Go's one
-  INTERNAL_ERROR differs (identity: IDENTITY_ERROR "Could not complete the
-  identity operation.", exit 1), and Go's hooks would fail loudly where
-  native's stay silent. Agreed design: keep the one sync.Once pre-check,
-  return its error as the root-resolution error, let each family render it
-  as native does, and add a hidden-hook row beside the identity row.
+  A root that cannot be resolved is rendered per command family as native
+  renders it (`CLI-48i`, landed, its own entry below, with
+  `TestDefaultRootCutoverMatchesNative`). The mapping it rests on is kept
+  here, its only copy.
   Native's 78 non-test discover() sites in tmt-cli/src, by mapping:
   - Failure::from, INTERNAL_ERROR with the raw text (22): attach, binding,
     channel, check, focus, resume x2, room dispatch, run, send_now, setup
@@ -5214,10 +5203,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     hook flush, request observer, reply notice x2, caller session
     ('storage'), provider hook caller probe (CallerProbeFailure::Config,
     fail open), Digest hook worker (DigestStop::WorkerConfig).
-  extension-context's two e2e rows: Go's Claude and Codex hooks lack native
-  context_command::render_prompt for a verified UserPromptSubmit (extension
-  lines and incoming attention), and Go's SessionStart never ran the fixture
-  extension (cause unsettled); routed to go-1's 11:00 list (CLI-29).
   The shared bounded prompt renderer and event envelope map to native
   context_command/presentation.rs::bounded_prompt and
   runtime/hook_protocol.rs::encode_event_context. Agy uses the shared
@@ -5267,32 +5252,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `hook_callback.go::dispatchHook`, `hook_codex_activity.go::observeIndependentCodexStop`,
   `hook_digest.go::publishIndependentStop`, `storage/hook_capture_prepare.go::readCapturePreparation`,
   and `storage/hook_capture.go::CommitIndependentDirectCapture`, `commitIndependentDirect` and `commitHookFinal`.
-  Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
-  2 API pairs; the Digest claim, flush and wake.step pairs, offline and
-  live; the orch pairs and why producers and the live 'orch job send' pair,
-  with a job run waking its owner through the API dispatch wake like native
-  dispatch::wake_direct (CLI-33); the install matrix (CLI-37); upgrade's
-  human refusals (CLI-38); native Digest paste closing; uninstall of hooks,
-  the Claude mod, the Pi extension, the Herdr key, skill links and official
-  extensions, the applied guided setup and extension lifecycle human pairs,
-  deterministic indented release receipts and native skill lines
-  (CLI-39/36/41); the install-area gaps (install --dir usage errors, hidden
-  subcommand suggestions, the refresh worker's operand refusal, the
-  former-name Core database #2292, the linked Claude settings refusal, the
-  extension exec failure line); and the TypeScript parity allowlist at 243
-  cases on both runtimes (132 the night before).
-  The "next Go items" of that handoff are done or selected (go-3, 12-08
-  re-read): extension-context's three e2e rows are selected and run on
-  both arms, and extension-install and setup-guided have selection rows
-  (22 and 8 lines naming them in `go.yml`). Not re-read here: setup's
-  32-backup case and the four known-blocked it.each templates. Not ported, with reasons: skill-refresh's
-  'over occupied entries' (native deletes a user-owned target without a
-  backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
-  raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
-  caller probe when TMUX is unset; in go-2's handoff).
-  On any red pair row, fix toward native; a Digest row goes to go-1.
-  CLI-34's case 891 landed in poc/go (98d328dd34); go-3/cli34-891-wip is
-  superseded and can be deleted.
+  Selected and running on both arms (go-3, 12-08 re-read of `go.yml`):
+  extension-context's three e2e rows, extension-install and setup-guided
+  (22 and 8 lines naming them). Not re-read here: setup's 32-backup case
+  and the four known-blocked it.each templates. skill-refresh's 'over
+  occupied entries' and setup's stalled probe have their own record under
+  the install-area sweep.
   For go-1 (Digest): the paste closing is native now
   (output.RequestWithReply, one SharedClosingGuidance after the last
   replyable item, the line counted in the fitting budget).
