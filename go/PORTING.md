@@ -3418,6 +3418,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       (host.rs :433), and "Host driver pty: the server UUID is invalid."
       (pty.rs :526). It needs native's storage error Display read and a
       recorder fixture that fails for the row.
+        pane (`snapshot_from` :599); Go refuses every reader.
+    - [x] An unbound built-in Talk pane reports server-record errors as
+      "Could not record the host server: <operation>" (`host.rs` :433,
+      `storage/host_servers.rs` :20-58, `storage/identities.rs` :222-254),
+      with the bounded StorageError display, or "Host driver pty: the
+      server UUID is invalid." (`host/pty.rs` :518-526).
+      `TestDirectTalkBuiltInServerRecordFailureMatchesNative` checks
+      both diagnostics and the distinction between read and insert errors.
     - [ ] Divergence for the final gap review (Ben decides): 6 sites
       where no error is in hand. Go answers its sentence for a probe
       that is not Live, or a pane that is not active, with no error;
