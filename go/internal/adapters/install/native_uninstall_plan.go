@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type NativeUninstallEntry struct {
@@ -158,15 +159,27 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	if flavor.NativeCompatible && !flavor.Trial {
 		formerRoot := filepath.Join(absolute, "lib", "tmux-team")
 		if _, err := os.Lstat(formerRoot); err == nil {
+			// Native's own refusals first, in its order and words: the layout
+			// (publication.rs existing_identity :96-121, directory :61-76),
+			// then the activation (remove.rs :26-27).
+			for _, path := range []string{filepath.Join(absolute, "lib"), filepath.Join(absolute, "bin"), formerRoot, filepath.Join(formerRoot, "releases")} {
+				info, err := os.Lstat(path)
+				if err != nil {
+					return plan, errors.New(sys.IOErrorText(err))
+				}
+				if !info.IsDir() {
+					return plan, errors.New("Native installation directory is occupied by another entry.")
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(formerRoot, "current")); errors.Is(err, fs.ErrNotExist) {
+				return plan, errors.New("Former product has no verified activation.")
+			}
 			former, err := readNativeInstallation(filepath.Join(formerRoot, "current", flavor.Binary), nativeRetainedInstallation)
 			if err != nil {
-				if _, missing := os.Lstat(filepath.Join(formerRoot, "current")); errors.Is(missing, fs.ErrNotExist) {
-					if _, releases := os.Lstat(filepath.Join(formerRoot, "releases")); releases == nil {
-						return plan, errors.New("Former product has no verified activation.")
-					}
-				}
 				return plan, err
 			}
+			// The reader resolves links: this comparison is what refuses a
+			// tree that belongs to another prefix.
 			if former.receipt.Prefix != absolute {
 				return plan, errors.New("The uninstall prefix does not own the selected managed release.")
 			}

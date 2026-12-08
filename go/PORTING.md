@@ -4748,13 +4748,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   refuse where native removes, never the other way. A `lib/tmux-team` that
   is not a verified installation REFUSES the whole uninstall on native
   (`Layout::existing_former`, "Former product has no verified
-  activation."); Go refuses too and lists nothing; the two refusal
-  sentences are not all native's (only the missing-activation one).
-  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (four,
-  three red first and the refusal row red too). Hosted pair
+  activation."); Go refuses too and lists nothing, with native's words for
+  the three states read: a missing layout directory is the lstat's own
+  text, an entry that is not a real directory is "Native installation
+  directory is occupied by another entry.", a layout with no activation is
+  the sentence above; any later failure is Go's reader's. This is a CHANGE
+  for the user: a leftover `lib/tmux-team` that does not verify now stops
+  `uninstall` where Go went on and left it; the user removes that
+  directory by hand and runs uninstall again. A `lib/tmux-team` that
+  links to another prefix's former installation is refused (the layout
+  check, and the receipt's prefix must be the uninstall prefix). Label,
+  older and the other way: for the CURRENT `lib/tmt` Go refuses when its
+  receipt does not verify, where native lists the directory on its being
+  a real directory (`remove.rs` :142-151); stricter, never wider.
+  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (six;
+  the first four were red first). Hosted pair
   `TestUninstallFormerCLILayoutMatchesNative`: plan, `--yes` and its repeat
-  over three worlds, human and JSON, status, streams and the world tree on
-  both arms. UNRUN here (an uninstall); open until a run is green, and
+  over four worlds, human and JSON, status, streams and the world tree on
+  both arms; it refuses to run outside GitHub Actions by its own check,
+  since clitest's guard reads a command's argv and the Go arm calls the
+  application in process. UNRUN here (an uninstall); open until a run is green, and
   whether native admits the fixture's hand-written receipt as verified is
   part of what that run shows. A moved installation with its former one
   retained is held by the plan rows only.

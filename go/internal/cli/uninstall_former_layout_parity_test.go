@@ -69,7 +69,8 @@ func stageFormerCLIRelease(t *testing.T, prefix, namespace, id string) {
 //     the directory;
 //   - command links on the managed and the former target with no
 //     installation behind them: native removes the links;
-//   - a lib/tmux-team that only has the name: native refuses the uninstall
+//   - a lib/tmux-team that only has the name, and one with releases and no
+//     activation: native refuses the uninstall, each with its own sentence,
 //     and removes nothing.
 //
 // The prefix is private to the world, holds no extension and is never
@@ -80,6 +81,12 @@ func stageFormerCLIRelease(t *testing.T, prefix, namespace, id string) {
 func TestUninstallFormerCLILayoutMatchesNative(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("shared installation targets require merged nativecompat")
+	}
+	// The Go arm calls the application in this process, so clitest's
+	// hosted-only guard, which reads a command's argv, never sees these
+	// uninstall rows. This is the same refusal, stated here.
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("hosted-only rows (uninstall): they remove installation state, so they run only in GitHub Actions")
 	}
 	realHome, err := os.UserHomeDir()
 	if err != nil {
@@ -102,6 +109,11 @@ func TestUninstallFormerCLILayoutMatchesNative(t *testing.T) {
 			map[string]string{"tmt": managedTarget, "tmux-team": formerTarget}},
 		{"a lib/tmux-team that only has the name", func(t *testing.T, prefix string) {
 			if err := os.MkdirAll(filepath.Join(prefix, "lib", "tmux-team"), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, map[string]string{}},
+		{"a lib/tmux-team with releases and no activation", func(t *testing.T, prefix string) {
+			if err := os.MkdirAll(filepath.Join(prefix, "lib", "tmux-team", "releases"), 0700); err != nil {
 				t.Fatal(err)
 			}
 		}, map[string]string{}},

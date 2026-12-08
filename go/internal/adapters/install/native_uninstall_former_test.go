@@ -74,11 +74,12 @@ func TestNativeUninstallPlanCoversTheFormerLayoutAsNative(t *testing.T) {
 	managedTarget, formerTarget := nativeManagedLinkTarget(), nativeFormerLinkTarget()
 	type entry = NativeUninstallEntry
 	for _, row := range []struct {
-		name    string
-		stage   func(t *testing.T, prefix string)
-		links   map[string]string
-		want    func(prefix string) []entry
-		refused bool
+		name     string
+		stage    func(t *testing.T, prefix string)
+		links    map[string]string
+		want     func(prefix string) []entry
+		refused  bool
+		sentence string
 	}{
 		{name: "only the former installation",
 			stage: func(t *testing.T, prefix string) { stageUninstallRelease(t, prefix, "tmux-team", former) },
@@ -109,7 +110,32 @@ func TestNativeUninstallPlanCoversTheFormerLayoutAsNative(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			links: map[string]string{}, refused: true},
+			links: map[string]string{}, refused: true, sentence: "No such file or directory (os error 2)"},
+		{name: "a lib/tmux-team with releases and no activation",
+			stage: func(t *testing.T, prefix string) {
+				if err := os.MkdirAll(filepath.Join(prefix, "lib", "tmux-team", "releases"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "Former product has no verified activation."},
+		{name: "a lib/tmux-team that links to another prefix's verified former installation",
+			stage: func(t *testing.T, prefix string) {
+				other, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(other, "bin"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				stageUninstallRelease(t, other, "tmux-team", former)
+				if err := os.MkdirAll(filepath.Join(prefix, "lib"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(other, "lib", "tmux-team"), filepath.Join(prefix, "lib", "tmux-team")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "Native installation directory is occupied by another entry."},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			prefix, err := filepath.EvalSymlinks(t.TempDir())
@@ -131,8 +157,8 @@ func TestNativeUninstallPlanCoversTheFormerLayoutAsNative(t *testing.T) {
 				t.Fatal("planning changed the prefix")
 			}
 			if row.refused {
-				if err == nil {
-					t.Fatalf("an unverified former directory was planned: %+v", plan)
+				if err == nil || err.Error() != row.sentence || len(plan.Entries) != 0 {
+					t.Fatalf("an unverified former directory: %v, want %q; entries %+v", err, row.sentence, plan.Entries)
 				}
 				return
 			}
