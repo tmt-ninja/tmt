@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -119,6 +121,42 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 				return err
 			}); err != nil || (stored != nil) != tc.bound {
 				t.Errorf("the binding after the refusal: %+v, %v; want bound %t", stored, err, tc.bound)
+			}
+		})
+	}
+}
+
+// A pane target is native target.rs resolve's pane branch (:95-113), for
+// channel as for check: a failed lookup of the pane is endpoint_failure,
+// the TmuxError's own Display with no suggestion, and a lookup tmux
+// answered without the pane is PANE_NOT_FOUND. The lookup's errors are
+// classified once, by the function check uses.
+func TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		reply   ports.Bounded
+		err     error
+		code    string
+		message string
+		status  int
+	}{
+		{name: "the lookup ran out of its deadline", err: context.DeadlineExceeded,
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ETIMEDOUT).", status: 1},
+		{name: "the lookup's output passed its bound", reply: ports.Bounded{Truncated: true}, err: process.ErrOutputLimit,
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ENOBUFS).", status: 1},
+		{name: "tmux is not there to run", err: errors.Join(process.ErrChildNotStarted, os.ErrNotExist),
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ENOENT).", status: 1},
+		{name: "tmux answered without the pane", reply: ports.Bounded{ExitCode: 1},
+			code: "PANE_NOT_FOUND", message: "Pane target '%4' was not found.", status: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := tmux.Client{Path: "/fixture/tmux", Process: checkPaneLookupRunner(
+				func(context.Context, ports.ProcessSpec) (ports.Bounded, error) { return tc.reply, tc.err })}
+			app := application{tmux: func() (tmux.Client, error) { return client, nil },
+				caller: callerSelector{lookup: func(string) (string, bool) { return "", false }}}
+			got, failure := app.channelPaneBinding(t.Context(), nil, "%4")
+			if failure == nil || failure.Code != tc.code || failure.Message != tc.message || failure.Status != tc.status || failure.Suggestion != "" {
+				t.Fatalf("channel = %q, %+v; want %s %q exit %d and no suggestion", got, failure, tc.code, tc.message, tc.status)
 			}
 		})
 	}

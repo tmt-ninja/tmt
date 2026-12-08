@@ -16,7 +16,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -173,11 +172,8 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 		socket = claim.pane.Server
 	}
 	pane, err := client.ResolvePane(ctx, socket, core.TargetText(target))
-	if errors.Is(err, tmux.ErrPaneNotFound) {
-		return "", bindingPaneMissing(target)
-	}
-	if err != nil {
-		return "", checkEndpointFailure()
+	if failure := paneLookupFailure(ctx, socket, target, err); failure != nil {
+		return "", failure
 	}
 	entry, direct, failure := focusSelection(ctx, store, pane.PaneID)
 	if failure != nil {
