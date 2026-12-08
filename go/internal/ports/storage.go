@@ -120,7 +120,7 @@ type BindingRepo interface {
 	AdoptInitialSession(InitialSessionAdoption) (bool, error)
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
-	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
+	ObserveAgyToolActivity(AgyToolActivityObservation) (waitingSince *uint64, observed bool, err error)
 	// ObserveClaudeActivity commits a main-session approval prompt or tool
 	// finish and returns the waiting period an approval prompt shows in.
 	// observed says the event was verified against the current session,
