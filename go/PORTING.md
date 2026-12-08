@@ -69,10 +69,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   for both. It now answers `ErrProcessRowUnreadable` when the child's own
   row cannot be read (ps found no such process, or its answer does not
   parse or is another process's); its two callers, both in `adapters/pty`,
-  map an error to the first reason and false to the second once
-  core-opus's pty host cause is on poc/go, and treat both alike before
-  it. Row `TestIsProcessParentTellsAnUnreadableChildFromAnotherParent`,
-  red first in its own commit. Not ported, with why: Go reads the one
+  map an error to the first reason and false to the second. Rows
+  `TestIsProcessParentTellsAnUnreadableChildFromAnotherParent`, red
+  first in its own commit, and at the adapter "the pane's row cannot be
+  read" in `TestMemberSnapshotSaysNativesReasonPerCondition` and
+  `TestDirectPaneEvidenceSaysNativesReasonPerCondition` (core-opus's
+  file, added with its word; both say "not the pane process owner"
+  without the port). Not ported, with why: Go reads the one
   link, so a zombie pane, a reused pid (a parent that started after its
   child) or an unreadable link further up, each of which makes native's
   whole chain unavailable, still read as a built chain here; that needs
