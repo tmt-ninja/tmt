@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace)
+		results[rt.name], _ = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace, false)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
@@ -99,7 +100,81 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 }
 
-func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string) []string {
+// TestClaudeActivityThroughALinkedTmuxSocketMatchesNative is the same
+// observation with the provider's TMUX naming the server by a symbolic link
+// to its socket. Both arms compare the path in TMUX with the path tmux
+// prints for the server, as text: native's display-message proof
+// (tmux/caller.rs resolve :82-131, fields[1] == context.socket) and Go's
+// scoped list (cli/caller.go, snapshot.Pane.Server == socket). So neither
+// arm is expected to observe any event: the stored activity stays as the
+// bind left it and no form is stored. The arms are compared line by line,
+// each hook's status and output included.
+func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 240*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	trace := tmuxtest.TraceWrapper(t, bin)
+	claudeFake := filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	// The events that need the caller proof: the start, the prompt and the
+	// four activity events. Native refuses each once and quietly: one
+	// display-message, no output (resolve returns unavailable, which
+	// observe_main_event ends as Stop::UnboundSession,
+	// provider_hook_command.rs :2543-2562). A finished tool while nothing
+	// waits and the two events that are not activity reach no tmux.
+	proved := map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true, 8: true}
+	check := func(arm string, lines []string, issued [][]string, command string) {
+		t.Helper()
+		for i, line := range lines {
+			n := i + 1
+			t.Logf("%s: %s", arm, line)
+			if !strings.Contains(line, " activity=none kinds=[] ") {
+				t.Errorf("%s observed an event through a linked socket path: %s", arm, line)
+			}
+			if n > 2 && !strings.Contains(line, ` status=0 output="" `) {
+				t.Errorf("%s step %d: a refused caller is quiet; got %s", arm, n, line)
+			}
+			want := []string{}
+			if proved[n] {
+				want = []string{command}
+			}
+			if got := issued[i]; len(got) != len(want) || (command != "" && !slices.Equal(got, want)) {
+				t.Errorf("%s step %d issued %d tmux commands %v, want %d %v", arm, n, len(got), got, len(want), want)
+			}
+		}
+	}
+	// Go's one command may be its scoped list-panes where native's is
+	// display-message (the recorded difference in kind at the same count):
+	// with no command named, check pins its count alone.
+	goLines, goIssued := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
+	check("go", goLines, goIssued, "")
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		return
+	}
+	nativeLines, nativeIssued := claudeFormStepOutcomes(t, ctx, bin, native, claudeFake, trace, true)
+	check("native", nativeLines, nativeIssued, "display-message")
+	for i := range max(len(nativeLines), len(goLines)) {
+		var g, n string
+		if i < len(goLines) {
+			g = goLines[i]
+		}
+		if i < len(nativeLines) {
+			n = nativeLines[i]
+		}
+		if g != n {
+			t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
+		}
+	}
+}
+
+// With linked set, the provider is started with a TMUX whose socket path is
+// a symbolic link to the server's own socket: the caller is bound under the
+// path tmux gave its pane, and every hook then names the server by the link.
+// The second result is each step's tmux commands, in order.
+func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string, linked bool) ([]string, [][]string) {
 	t.Helper()
 	// The shared fake's own session.
 	const session = "55555555-5555-4555-8555-555555555555"
@@ -146,6 +221,13 @@ func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, 
 		steps = append(steps, "payload "+name)
 	}
 	marks := filepath.Join(world, "step")
+	var link string
+	if linked {
+		link = filepath.Join(world, "socket-link")
+		if err := os.Symlink(server.Socket, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	host, err := newTmuxClient()
 	if err != nil {
 		t.Fatal(err)
@@ -156,9 +238,10 @@ PATH="$4"; export PATH
 [ "$(command -v claude)" = "$2" ] || { printf '97\n' > "$3.name"; exit 97; }
 /bin/stty -echo || exit
 "$1" name Form -s > "$3.name.out" 2>&1; printf '%s\n' "$?" > "$3.name.tmp" && /bin/mv "$3.name.tmp" "$3.name"
+[ -z "$5" ] || { TMUX="$5,${TMUX#*,}"; export TMUX; }
 claude 2> "$3.err"
 IFS= read -r keep
-`, "fixture", executable, claudeFake, marks, panePath},
+`, "fixture", executable, claudeFake, marks, panePath, link},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +271,7 @@ IFS= read -r keep
 	}
 	wait(filepath.Join(claudeDir, "ready"), "claude ready")
 	var outcomes []string
+	var issued [][]string
 	for i, step := range steps {
 		n := i + 1
 		if err := os.WriteFile(trace, nil, 0o600); err != nil {
@@ -225,9 +309,16 @@ IFS= read -r keep
 		// asks display-message and list-panes where Go asks list-panes
 		// (run 47897581687; an open PORTING line), so the list is logged.
 		commands := "none"
-		if list := tmuxtest.TraceCommands(traced); len(list) != 0 {
+		list := tmuxtest.TraceCommands(traced)
+		issued = append(issued, list)
+		if len(list) != 0 {
 			commands = "some"
 			t.Logf("%s: step %d tmux commands: %s", filepath.Base(executable), n, strings.Join(list, " "))
+		}
+		// Through a linked socket the arms are compared on how many
+		// commands a hook costs, not only on whether it reached tmux.
+		if linked {
+			commands = fmt.Sprint(len(list))
 		}
 		var activity string
 		var kinds, forms []string
@@ -259,7 +350,7 @@ IFS= read -r keep
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
-	return outcomes
+	return outcomes, issued
 }
 
 // TestLaunchedClaudeActivityEventsStoreFormsLikeNative is the same

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -36,6 +37,8 @@ type callerSelector struct {
 	// (server identity, then one scoped list-panes); probe stays the
 	// recorded-binding probe. A selector without one observes with probe.
 	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	// hookClaim remembers checkHookClaim's settled answer for this process.
+	hookClaim *hookClaimAnswer
 	// external observes an implicit caller in an approved external host's
 	// pane (observeImplicitCaller); handled is false when tmux owns it.
 	external callerObservation
@@ -57,8 +60,9 @@ func newTmuxClient() (tmux.Client, error) {
 
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
-		lookup:   invoke.LookupEnv,
-		ancestry: process.Runner{},
+		hookClaim: new(hookClaimAnswer),
+		lookup:    invoke.LookupEnv,
+		ancestry:  process.Runner{},
 		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {
 			tmuxClient, err := client()
 			if err != nil {
@@ -179,11 +183,73 @@ func (s callerSelector) observeCallerWith(ctx context.Context, retry, snapshot b
 			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true, err
 		}
 	}
+	if !snapshot && retry {
+		if failure, probed, err := s.checkHookClaim(ctx, claim); failure != nil {
+			return callerClaim{}, core.EndpointProbe{}, failure, probed, err
+		}
+	}
 	observed, failure, err := s.probeCallerPane(ctx, claim, retry, snapshot)
 	if failure != nil {
 		return callerClaim{}, core.EndpointProbe{}, failure, true, err
 	}
 	return claim, observed, nil, true, nil
+}
+
+// checkHookClaim checks a callback's supplied TMUX and TMUX_PANE once,
+// before any wait: native observed_hook_pane asks Host::caller_pane first
+// (provider_hook_command.rs :1153), whose one display-message compares the
+// pane, the socket path as text and the server (tmux/caller.rs resolve
+// :104-131). Every mismatch or failed command there is no pane at all
+// (tmux/mod.rs optional_observation :827-833) and the callback ends as one
+// with no caller, quietly (Caller::Unobserved); a failed cleanup, a denied
+// socket and a deadline already past stay the pane's failure
+// (CallerProbeFailure::Pane :1153-1161). The snapshot wait is for a claim
+// that passed. A claim that discovery already proved is not asked again.
+//
+// One callback is one process, and native asks once per event
+// (provider_hook_command.rs verified_caller :1636-1651, returning at once
+// for Caller::Unobserved). A start observes its caller on two routes here
+// (the callback's own and the start context's), which do not share an
+// observation, so the settled answer for the same complete claim is
+// remembered for the process; an error is not remembered.
+func (s callerSelector) checkHookClaim(ctx context.Context, claim callerClaim) (*output.Failure, bool, error) {
+	if claim.process.PID != 0 || s.discover == nil {
+		return nil, false, nil
+	}
+	if s.hookClaim != nil {
+		s.hookClaim.mu.Lock()
+		defer s.hookClaim.mu.Unlock()
+		if s.hookClaim.settled && s.hookClaim.pane == claim.pane && s.hookClaim.serverPID == claim.serverPID {
+			if s.hookClaim.holds {
+				return nil, true, nil
+			}
+			return identityRequired(), false, nil
+		}
+	}
+	seen, err := s.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) || tmux.PaneLookupSocketPermissionDenied(ctx, claim.pane.Server, err) {
+		return callerPaneMissing(), true, err
+	}
+	holds := err == nil && seen.Pane == claim.pane && seen.Server.PID == claim.serverPID
+	if !holds && ctx.Err() != nil {
+		return callerPaneMissing(), true, ctx.Err()
+	}
+	if s.hookClaim != nil {
+		s.hookClaim.settled, s.hookClaim.holds = true, holds
+		s.hookClaim.pane, s.hookClaim.serverPID = claim.pane, claim.serverPID
+	}
+	if holds {
+		return nil, true, nil
+	}
+	return identityRequired(), false, nil
+}
+
+type hookClaimAnswer struct {
+	mu        sync.Mutex
+	settled   bool
+	holds     bool
+	pane      ports.PaneRef
+	serverPID uint64
 }
 
 // hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.

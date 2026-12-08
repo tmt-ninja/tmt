@@ -146,6 +146,7 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 			}
 			ctx := &agyDigestProbeDeadline{Context: t.Context(), deadline: deadline}
 			probes, resolutions, discoveries := 0, 0, 0
+			claimChecks := 0
 			env := map[string]string{"TMUX": server.Socket + ",42,0", "TMUX_PANE": tc.envPane}
 			if tc.reported != "" {
 				env["CLAUDE_PID"] = tc.reported
@@ -163,6 +164,16 @@ func TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals(t *testing.T) {
 					return value, ok
 				},
 				discover: func(_ context.Context, socket string, pid uint64, pane string, _ int) (tmux.PaneSnapshot, error) {
+					// The callback's one check of its supplied claim (native
+					// observed_hook_pane :1153, one display-message) is answered
+					// with the claimed pane, once; every other discovery is still
+					// refused below.
+					if pane == ref.PaneID && socket == server.Socket && pid == server.PID {
+						if claimChecks++; claimChecks > 1 {
+							t.Fatalf("the supplied claim was checked %d times", claimChecks)
+						}
+						return tmux.PaneSnapshot{Pane: ref, Server: server}, nil
+					}
 					discoveries++
 					if !tc.pinned || discoveries != 1 || socket != server.Socket || pid != server.PID || pane != "" {
 						t.Fatalf("unexpected discovery for socket %q, PID %d, pane %q", socket, pid, pane)
@@ -1699,6 +1710,7 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				delete(env, "TMUX_PANE")
 			}
 			resolutions, discoveries, probes := 0, 0, 0
+			claimChecks := 0
 			store := &claudeRememberedFixture{t: t, rememberedErr: tc.rememberedErr}
 			var marker *core.BindingMarker
 			if tc.readErr != nil {
@@ -1768,6 +1780,16 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 					return value, ok
 				},
 				discover: func(_ context.Context, socket string, pid uint64, pane string, _ int) (tmux.PaneSnapshot, error) {
+					// The callback's one check of its supplied claim (native
+					// observed_hook_pane :1153, one display-message) is answered
+					// with the claimed pane, once; every other discovery is still
+					// refused below.
+					if pane == ref.PaneID && socket == ref.Server && pid == server.PID {
+						if claimChecks++; claimChecks > 1 {
+							t.Fatalf("the supplied claim was checked %d times", claimChecks)
+						}
+						return tmux.PaneSnapshot{Pane: ref, Server: server}, nil
+					}
 					discoveries++
 					if (!tc.pinned && !tc.unobserved) || socket != ref.Server || pid != server.PID || pane != "" {
 						t.Fatalf("unexpected caller discovery: %s/%d/%q", socket, pid, pane)

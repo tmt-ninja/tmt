@@ -3910,25 +3910,48 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     runs the shared fake Claude under `run` and compares the stored
     activity and forms after each hook (the fake's new `payload <name>`
     step sends a payload the test wrote).
-  - Recorded count difference in Go's favour, for the final gap review
-    (lead, 2026-12-08: nothing to port, no command added): per independent
-    Claude hook event (a start, a prompt, an approval, a finished tool
-    while Waiting) native issues 2 tmux commands and Go 1, for the same
-    facts. Native proves the caller pane with `display-message -p -t
-    <TMUX_PANE>` reading pane id, socket path and server pid against `TMUX`
-    (`tmux/caller.rs` resolve `:82-131`), then lists the binding. Go's one
-    scoped `list-panes` (`adapters/tmux/binding.go` bindingFormat `:42`)
-    carries those three with the binding row, and `cli/caller.go`
-    matchesProbe `:296-306` refuses in the same cases (run 47897581687,
-    the pair's logged lists; the pair compares whether a hook reached tmux).
-    - [ ] Stays open, untested (go-3, 12-08 review): native runs that
-      `display-message` on the inherited server and compares `socket_path`;
-      Go passes `-S` with the socket from `TMUX`. A `TMUX` whose socket
-      path is a symlink of the server's own path has not been compared.
-      Why open and not labelled: no difference is known, only an input
-      nobody ran. It needs a hosted row on a private server started
-      through a symlinked socket path, both arms; a pure row cannot
-      answer it, since the answer is what tmux prints for `socket_path`.
+  - [ ] A callback checks its supplied tmux claim once before it waits
+    (go-2; go-3's hosted row; lead, 2026-12-08, superseding the earlier
+    'count difference in Go's favour, nothing to port'). Native proves a
+    callback's caller pane with ONE `display-message -p -t <TMUX_PANE>`
+    reading pane id, socket path and server pid against `TMUX`
+    (`tmux/caller.rs` resolve `:104-131`, asked first by
+    `provider_hook_command.rs` observed_hook_pane `:1153`), and only then
+    lists the pane. Every mismatch or failed command there is no pane at
+    all (`tmux/mod.rs` optional_observation `:827-833`) and the callback
+    ends as one without a caller, silently; a failed cleanup, a denied
+    socket and a deadline already past stay the pane's failure. Go took
+    the claim from the two variables and polled its listing every 10 ms to
+    the hook deadline while the pane was missing or the command failed:
+    about 100 `list-panes` and the 'lifecycle context unavailable' line
+    for a `TMUX` whose socket path differs as text (a link, a moved
+    path), a stale server pid with the pane absent, a closed pane, a
+    server that is gone (run 48042252174). Now `cli/caller.go`
+    checkHookClaim makes the same one check on both callback routes
+    (observeCallerWith and Agy's), with `tmux.Client.DiscoverCaller`'s
+    existing display-message; the snapshot wait stays for a claim that
+    passed (native `:1355-1387`). A start observes its caller on two
+    routes in one process (the callback's own and the start context's),
+    where native asks once per event (verified_caller `:1636-1651`); the
+    two do not share an observation, so the selector remembers the settled
+    answer of its one check for the process and the same complete claim
+    (an error is not remembered). Three units whose fake discovery
+    refused every call on this route were restated to answer that one
+    check, once, and still refuse any other discovery
+    (TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals,
+    TestClaudeDigestNamesOnlyProvedCallerAndBindingRefusals,
+    TestAgyDigestPinnedCallerPaneRefusals); they rest on native's lines,
+    not on a pair. THE COST, plainly: one more tmux command
+    per independent hook event with a matching claim, 2 where Go had 1,
+    equal to native. Unit `TestHookCallerChecksItsClaimOnceBeforeWaiting`,
+    red first in its own commit; hosted pair
+    `TestClaudeActivityThroughALinkedTmuxSocketMatchesNative` (go-3).
+    'Not observed' is the no-caller answer (IDENTITY_REQUIRED inside the
+    hook, never printed): Claude and the activity hook return the empty
+    report, Codex and Pi print their unavailable line only for
+    PANE_NOT_FOUND, the Digest worker refuses nothing for an unprobed
+    caller without an error, the context reader treats it as no pane
+    claimed. Open until a run is green.
     - The first start differs in kind at the same count (6 and 6): after
       the caller proof it is the pane badge of a committed start. Native
       `pane_badge.rs` refresh `:12-55`, `tmux/binding.rs`
