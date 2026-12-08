@@ -224,6 +224,7 @@ export function finishMentionDirectory() {
 let holdAttachmentUploads = false;
 let releaseAttachmentUpload: (() => void) | undefined;
 let replacedFiles = false;
+let rekeyed = false;
 /** Reload-surviving stand-in for the encrypted device store (its crypto has unit tests). */
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
@@ -343,6 +344,8 @@ export async function mount(
     holdDraftRead?: boolean;
     /** In-memory storage; a file name steers the outcome: `refuse`, `unknown`, `stale`. */
     attachments?: boolean;
+    /** With `attachments`: the page's document shows one stored image, `#full`. */
+    pageImage?: boolean;
     /** An Export panel with one included attachment and one of each outcome that includes none. */
     exportAttachments?: boolean;
     /** A real exported attachment label for filename containment and download checks. */
@@ -863,6 +866,7 @@ export async function mount(
   scope = 'epoch-1';
   pageEpoch = '1';
   replacedFiles = false;
+  rekeyed = false;
   const attachments: AttachmentBinding | undefined = options.attachments
     ? {
         scope: () => scope,
@@ -914,6 +918,8 @@ export async function mount(
           actions.push(`attach:discard:${original.descriptor.filename}`);
         },
         async open(message, descriptor) {
+          // As the page's own service: nothing is read before the discussion is verified.
+          if (current.discussionPending) throw new Error('Unavailable');
           actions.push(
             `attach:open:${descriptor.filename}:${message.kind === 'message' ? message.revision : 'document'}`,
           );
@@ -965,6 +971,30 @@ export async function mount(
       emit();
     },
   };
+  if (options.pageImage && attachments) {
+    const descriptor = {
+      attachmentId: id(701),
+      epoch: pageEpoch,
+      filename: 'full.png',
+      mediaType: 'image/png',
+      plaintextBytes: '68',
+      source: { kind: 'document', sourceDigest: '0'.repeat(64) },
+    } as unknown as NonNullable<PageView['attachments']>[number];
+    stored.set(
+      descriptor.attachmentId,
+      Uint8Array.from(
+        atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
+        ),
+        (character) => character.charCodeAt(0),
+      ),
+    );
+    current = {
+      ...current,
+      source: `${current.source}<img id="full" src="colab-attachment:${descriptor.attachmentId}" alt="Full" width="240" height="120">`,
+      attachments: [descriptor],
+    };
+  }
   // A replacement owner of the same page's files: it records its own uploads and targets, then
   // delegates, so a test tells which owner an upload went through.
   const replacementFiles: DocumentFiles | undefined = files && {
@@ -1418,6 +1448,19 @@ export async function mount(
     ...Object.getOwnPropertyDescriptors(binding),
     files: { value: replacementFiles },
   });
+  // A page whose key changed reopens with a binding of its own, and so a file service of its own.
+  const rekeyedBinding = () =>
+    Object.defineProperties({} as PageBinding, {
+      ...Object.getOwnPropertyDescriptors(binding),
+      files: {
+        value:
+          files &&
+          Object.defineProperties({} as DocumentFiles, {
+            ...Object.getOwnPropertyDescriptors(files),
+            attachments: { value: { ...attachments! } },
+          }),
+      },
+    });
   const remoteGeneration = {};
   const projectState = options.projects && {
     names: new Set(options.projects.names),
@@ -1557,7 +1600,7 @@ export async function mount(
         sharing: options.shared ? 'link' : 'private',
         ...shown(),
         ...(options.ticketReferences === 'owner' ? { ticketRepository: 'tmt-ninja/tmt' } : {}),
-        binding: replacedFiles ? replacedBinding : binding,
+        binding: replacedFiles ? replacedBinding : rekeyed ? rekeyedBinding() : binding,
       };
     },
     ...(options.remoteOffline
@@ -1865,6 +1908,13 @@ export function retypeStructuredBlock(change: {
 export function change(source: string) {
   current = { ...current, source, title: 'Changed live title' };
   emit();
+}
+/** The page's key changed: the same page reopens with a new binding whose discussion is not
+ * verified yet. It shows the document and reads no file until `verifyDiscussion`. */
+export function reopenUnverified() {
+  rekeyed = true;
+  current = { ...current, discussionPending: true };
+  fail?.(new Error('STALE_EPOCH'));
 }
 /** The same page reopens with a binding whose files have a replacement owner. */
 export function replaceFilesOwner() {
