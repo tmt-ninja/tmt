@@ -4522,7 +4522,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Idle fence. `TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime`
   pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins drift and rollback.
-- [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
+- [ ] `CLI-29b`. UNDECIDED at the 12-08 count (go-3): no sentence here says what is missing, and one test it names, `TestAgyPTYStopCaptureRequiresExactOwnedScope`, is not in the tree. Agy built-in PTY and remaining host callbacks.
   Fresh managed plain Agy SessionStart now uses the verified PTY member
   and exact launch owner, following native `observed_hook_pane`,
   `host/pty.rs::caller` and `Learning::defer`. The callback requires a
@@ -9090,7 +9090,7 @@ both runtimes after receiving sync was added.
   (`install/setup_status.go` `setupStatusUsageOff`; unit
   `TestSetupStatusUsageOffSuggestsOnlyAnAcceptedCommand`). Go-only; the
   merged build's note is native's, unchanged.
-- [ ] Struct-built `--json` reports against native's written member order
+- [x] (closed 12-08, go-3: the workspace residue below, a full tmux restore that revives nothing writing no `revival`, and the file's `report` member, were ported in 28ce98683f, landed c6e9576bb8: `workspaceRestoreReport.settle`, row `TestWorkspaceRestoreDocumentsAreNativeBytes` (`cli/workspace_restore_report_test.go`) holding `"revival":[]`; the count's table called it an open port in error) Struct-built `--json` reports against native's written member order
   (go-4). A scripted comparison of the 131 Go JSON structs in the CLI with
   the native `json!` block sharing the most keys found two differences,
   both fixed: a retained final in `x` and `x show` (native status,
@@ -9608,7 +9608,7 @@ both runtimes after receiving sync was added.
   trial period; both read it as a set. Go also requires that file to be
   owned by the user, and refuses only "/" where native also refuses a
   target ending in "..".
-- [ ] Order of the hook ownership checks (go-4; sweep of
+- [ ] Divergence for the final gap review (Ben decides), for its one residue (the `upgrade_all::complete` sentence below; the rest is ported and landed): Order of the hook ownership checks (go-4; sweep of
   `setup/shipped_hooks.rs`). Native reads every handler of an entry
   before it counts the candidates (`setup/document.rs` owned :171-190) and
   every entry of an event before it counts the owned ones (:147-153), so
