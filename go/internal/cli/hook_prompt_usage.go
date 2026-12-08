@@ -21,8 +21,10 @@ type promptUsageCollector func(ctx context.Context, root home.Root, target core.
 // (provider_hook_command.rs commit_main_event_turn_with :2836-2884): taken
 // before the prompt's write and committed in it, so the sampler's next tick
 // records what the turn added. Native's condition has four terms: a payload,
-// a launch owner, no consumption remembered yet, and usage consent (the
-// collector's own check). The source is the payload's own path, and a source
+// a launch owner, no consumption remembered yet or a woken turn starting,
+// and usage consent (the collector's own check). Not ported: the stored
+// locator native falls back to for a woken turn whose payload has no path
+// (:2847-2859); such a prompt takes no reading here. The source is the payload's own path, and a source
 // the collector does not locate gives no reading, as native's sampling_turn
 // (drivers/claude.rs :643-655; codex.rs :835-847 for a given locator).
 //
@@ -32,7 +34,6 @@ type promptUsageCollector func(ctx context.Context, root home.Root, target core.
 func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, binding core.Binding, driver core.DriverName,
 	session string, source *string, prompted bool, collect promptUsageCollector,
 ) *core.PromptUsageSample {
-	_ = prompted
 	if source == nil || *source == "" || binding.Session.LaunchOwner == nil {
 		return nil
 	}
@@ -54,7 +55,9 @@ func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, b
 		!reflect.DeepEqual(target.Binding, binding) {
 		return nil
 	}
-	if usage.Previous(usage.Document(target.State)["consumption"]) != nil {
+	// first_sample || woken_turn_start (:2836-2839): woken_turn_start is a
+	// handover no turn has accompanied yet and a prompt that carries text.
+	if usage.Previous(usage.Document(target.State)["consumption"]) != nil && !(target.HandoverPending && prompted) {
 		return nil
 	}
 	observation, err := collect(work, root, *target, source, hookNowMs())
