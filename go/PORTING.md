@@ -4631,6 +4631,32 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [x] Decided (Ben, 2026-12-07, Colab question): per native, a failed restore always releases window-size. Native `window()` releases on every exit path once `manual` was attempted (`tmux/workspace_restore.rs:846-848`, `:862`) with one command asked at the created pane and fenced on the server alone (`release_window_size`, `:983-998`, `&[]`; `tests.rs:549` has it as the last of six calls after a refused detection). Go's release carried the created pane's fence (its live process, `pane_id`, `pane_pid`, `window_id`), so a window whose pane was replaced or moved during the restore stayed pinned at the saved size; it now goes through `serverGuarded`, native's guard, keeping the server-process check and the in-memory check that this restore created the target. The fence row above asserts the release for both triggers and that it is the one call after the refused read. Both arms through the CLI: `TestWorkspaceRestoreReleasesTheWindowSizeAfterItsLayoutReadIsRefused` moves the created pane just before the layout read (a `BreakLayout` trigger in the e2e tmux wrapper) and asserts a partial restore, no `select-layout` and the released window on native and on Go; a respawned pane cannot be a pair because of the divergence below.
   - [ ] Open, per-site mapping still to do (no code yet): Go's general restore refusal. `adapters/tmux/workspace_restore.go` returns the one sentence `ErrWorkspaceRestoreChanged` ("The tmux server or restore target changed while the workspace was being restored.") at 29 sites that are its own checks, not a refusal tmux gave (process and ownership checks, the server pin, created-row and number checks). Native has three sentences for those causes: `server_changed` (`tmux/workspace_restore.rs:1202`, the server restarted or exited), `pane_changed` (`:1223`, the restored pane changed or its shell is no longer idle) and `unexpected(what)` (`:1218`). The two sites where tmux itself refuses already say native's `state_changed` (`:1212-1217`), and the session list says `unexpected("the session list")`.
   - [ ] Divergence for the final gap review (Ben decides): one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
+  - [ ] Divergence for the final gap review (Ben decides): a live session whose
+    name holds a control character. Only the restore marker is affected:
+    both sides refuse a saved name with a control character before any host
+    read (native `prepare_layout`, core `workspace/layout.rs:293-295`; Go
+    `adapters/workspace/restore_geometry.go`), so no saved or generated
+    name can equal such a live name. Native drops the live row before it
+    records anything (`tmux/workspace_restore.rs:754-760`), so its marker
+    never reaches the plan (`layout.rs:164-166`); Go keeps the row and its
+    marker (`adapters/workspace/restore_plan.go`). A session made by an
+    earlier restore of the same snapshot and since renamed to such a name
+    is therefore restored a second time by native and skipped as already
+    restored by Go. Native's 1024 cap also counts only the kept sessions
+    (`:771`), Go's every session. Not ported; the Go case `a session name
+    with a line break` stays. Reachability is unverified: whether a current
+    tmux lets a session name hold a raw control character at all.
+  - [ ] Divergence for the final gap review (Ben decides), beside the `guardAt`
+    line above: Go takes a server's lone untouched session as the fresh
+    default only when its single pane's process is observed alive
+    (`tmux/workspace_restore.go` RestoreSessions); native asks nothing of
+    the process (`tmux/workspace_restore.rs:775-788`). Where that process
+    cannot be observed alive (a dead pane kept by remain-on-exit, or a
+    process the observer cannot read), native adds the saved windows to
+    that session and reports `merged`; Go leaves it alone, creates
+    `<name>-restored` beside it and reports `created` with `restoredAs`.
+    Nothing is lost on either side; Go leaves one extra, nearly empty
+    session.
   - [ ] Divergence for the final gap review (Ben decides): a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
   - [ ] Open: macOS `fork failed: Device not configured` (ENXIO) from tmux
