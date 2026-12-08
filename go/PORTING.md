@@ -2895,6 +2895,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   case. The dead server's row keeps its own lists (absent recorded
   server, open). Not changed: recipients on other hosts make the reads
   they made (one presence read for a plain program).
+- [x] A failed marker clear after a committed removal or unbind is the
+  command's error only in native's cleanup class (core-opus; #7400, the
+  built-in member's supervisor left alive by `rm`). Native clears the
+  marker after the transaction and keeps the clear's error only when
+  `endpoint.cleanup_failed` (binding/operations.rs end_captured_binding
+  :1252-1265; host.rs `HostError::cleanup_failed` :362-374: a tmux or
+  process error, or a driver's process error, whose child cleanup was not
+  confirmed). Go answered CLEANUP_ERROR for every clear error, and `rm`
+  then returned before `CloseOwnedAuxiliaries` and `CloseRemovedMember`:
+  the identity was gone, later `rm` said NAME_NOT_FOUND, and the kept
+  terminal's supervisor was never asked to close. One predicate,
+  `markerClearCleanupFailed`, at `retireIdentity` (rm, the API's remove,
+  the failed automatic launch) and at `unbindProbed` (unbind on tmux, on
+  an external host and on the built-in host).
+  `TestAFailedMarkerClearAfterTheCommitIsNativesCleanupClass`, five rows
+  red first (rm and unbind on tmux with a plain failure and with a spent
+  deadline; rm on the built-in host with no supervisor to reach); the
+  cleanup-unconfirmed rows hold CLEANUP_ERROR on both sides of the change.
+  In that one class native's `?` at verified_stop/identity.rs :200 skips
+  its kept-terminal close too, and so does Go.
 - [ ] check.go direct-pane tmux error text through
   `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
   commit of its own. Goes into the next core-opus commit that touches

@@ -1541,11 +1541,25 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 				return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
 			}
 		}
-		if _, err := clear(ctx, *binding, identity); err != nil {
+		if _, err := clear(ctx, *binding, identity); markerClearCleanupFailed(err) {
 			return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 		}
 	}
 	return nil
+}
+
+// markerClearCleanupFailed is native's test of a marker clear that failed
+// after the change committed (binding/operations.rs end_captured_binding
+// :1252-1265, endpoint.cleanup_failed): the error is the command's only
+// when a child's cleanup was not confirmed (host.rs HostError::cleanup_failed
+// :362-374: a tmux or process error, or a driver's process error, with a
+// failed cleanup). A built-in host's Pty or Evidence error, a driver's
+// refusal, a spent deadline whose child was reaped and every other failure
+// are not: the change stands, the command reports it, and rm goes on to
+// close the member's kept terminal. A marker left behind names a binding
+// that no longer exists, which every reader treats as stale.
+func markerClearCleanupFailed(err error) bool {
+	return errors.Is(err, process.ErrChildCleanupUnconfirmed)
 }
 
 // Native verified_stop::agent_ended guards only a recorded process key.
