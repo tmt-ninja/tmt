@@ -338,11 +338,52 @@ func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) boo
 		session.LaunchOwner != nil && *session.LaunchOwner == evidence.owner
 }
 
+// observeLaunchedCodexUsageStop is the launched half of the usage-only
+// Stop: the launch's evidence is proved as for its ordinary turn end, and
+// without consent nothing is prepared.
+func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root home.Root, launch *hookCoordinates,
+	session string, transcript *string,
+) {
+	if !codex.UsageConsented(root) {
+		return
+	}
+	_ = app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: session}, false, process.Runner{},
+		func(store ports.Store, evidence codexHookEvidence) error {
+			if capture, ok := store.(ports.CaptureStore); ok && hookCommitAllowed(ctx) {
+				queueLaunchedCodexUsageStop(ctx, capture, evidence, session, transcript,
+					func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+						return app.publishHookCapture(ctx, root, event)
+					})
+			}
+			return nil
+		})
+}
+
 // queueLaunchedCodexUsageStop is native observe_turn for a launched Codex
 // Stop that named no turn (provider_hook_command.rs :510-518, :537-541,
 // :559-561): with the launch's proved evidence it prepares the usage-only
-// event and queues it. (Red-row stage: it does nothing yet.)
+// event and queues it. Queue only: with no activity native skips the direct
+// capture of an unavailable queue (:586-592), and its usage sample on that
+// path (:619-623) is not ported (PORTING), so nothing is written there.
 func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
 	session string, transcript *string, publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
 ) {
+	if !exactCodexActivitySession(evidence, session) {
+		return
+	}
+	event, err := capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+		Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main, Driver: core.DriverCodex,
+		ProviderSession: session, ObservedAtMs: evidence.observedAt, UsageOnly: true,
+		FollowUp: turnEndFollowUp(true, transcript),
+	})
+	if err != nil {
+		noteHookFailure(ctx)
+		return
+	}
+	if event == nil {
+		return
+	}
+	if _, err := publish(ctx, *event); err != nil {
+		noteHookFailure(ctx)
+	}
 }
