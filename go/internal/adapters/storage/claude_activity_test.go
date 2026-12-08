@@ -132,19 +132,24 @@ func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
 // host's pane (independentHookHost; native's writers carry no host
 // condition, provider_hook_command.rs commit_main_event_turn_with
 // :2804-2960). On the external pane a question opens the waiting period its
-// form is kept for, and the finished tool ends it. The built-in PTY host
-// keeps its launched paths.
+// form is kept for, and the finished tool ends it. Native main-event proof
+// (provider_hook_command.rs:2629–2644, binding/observation.rs:61–85)
+// accepts a missing recorded start with matching PID and marker. A known
+// conflicting start fails endpoint proof or the exact binding comparison
+// if it changes before the write. The built-in PTY keeps its launched paths.
 func TestClaudeActivityOfAnIndependentCallerOnItsHost(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, row := range []struct {
-		name, host  string
-		incarnation any
-		admitted    bool
+		name, host       string
+		incarnation      any
+		conflictingStart bool
+		admitted         bool
 	}{
-		{"tmux pane", "tmux", nil, true},
-		{"approved external host's pane", "fixture", "pane-start", true},
-		{"external host without a pane incarnation", "fixture", nil, false},
-		{"built-in PTY host", "pty", "pane-start", false},
+		{"tmux pane", "tmux", nil, false, true},
+		{"approved external host's pane", "fixture", "pane-start", false, true},
+		{"external host without a pane incarnation", "fixture", nil, false, true},
+		{"external host with a conflicting pane incarnation", "fixture", "pane-start", true, false},
+		{"built-in PTY host", "pty", "pane-start", false, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -165,6 +170,13 @@ func TestClaudeActivityOfAnIndependentCallerOnItsHost(t *testing.T) {
 			current := currentDigestBinding(t, store)
 			if current.Session.LaunchOwner != nil || current.Server.Host != row.host {
 				t.Fatalf("fixture binding = host %q, owner %v", current.Server.Host, current.Session.LaunchOwner)
+			}
+			if row.conflictingStart {
+				// Simulate replacement after caller proof, retaining the old
+				// start in the expected binding and the same PID and marker.
+				if _, err := store.db.ExecContext(ctx, "UPDATE bindings SET pane_incarnation='new-pane-start' WHERE id=?", current.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			observe := func(kind ports.ClaudeActivityKind, now uint64) (period *uint64, state string) {
 				t.Helper()
