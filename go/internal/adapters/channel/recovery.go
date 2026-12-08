@@ -163,7 +163,7 @@ func inspectClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 }
 
 func inspectAt(ctx context.Context, runner ports.Process, root home.Root, place enrollmentPlace, bindingID string) (*EnrollmentReport, error) {
-	dir, record, err := readEnrollment(root, place, bindingID)
+	dir, record, err := readEnrollment(root, place, bindingID, place.read)
 	if dir != nil {
 		defer dir.close()
 	}
@@ -193,7 +193,7 @@ func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 
 func recoverAt(ctx context.Context, runner ports.Process, root home.Root, place enrollmentPlace, bindingID, generation string) (RecoveryResult, error) {
 	result := RecoveryResult{BindingID: bindingID, Generation: generation}
-	dir, record, err := readEnrollment(root, place, bindingID)
+	dir, record, err := readEnrollment(root, place, bindingID, place.open)
 	if dir != nil {
 		defer dir.close()
 	}
@@ -240,8 +240,10 @@ func recoverAt(ctx context.Context, runner ports.Process, root home.Root, place 
 	return result, nil
 }
 
-func readEnrollment(root home.Root, place enrollmentPlace, bindingID string) (*channelDir, *claudeRecord, error) {
-	dir, err := place.open(root)
+func readEnrollment(root home.Root, place enrollmentPlace, bindingID string,
+	open func(home.Root) (*channelDir, error),
+) (*channelDir, *claudeRecord, error) {
+	dir, err := open(root)
 	if errors.Is(err, errNoChannelDirectory) || errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
@@ -275,12 +277,27 @@ func piPlace(root home.Root) enrollmentPlace {
 	return enrollmentPlace{driver: "pi", base: piChannelDirectory(root)}
 }
 
-// open opens the place's existing record directory.
+// open opens the place's existing record directory, owner-only all the way,
+// for a caller that changes it.
 func (p enrollmentPlace) open(root home.Root) (*channelDir, error) {
 	if p.driver == "pi" {
 		return openPiDir(root, false)
 	}
 	return openChannelDir(root, false)
+}
+
+// read opens the place's existing record directory for a reader: native's
+// inspect (claude/channel/recovery.rs :23-30, read :95-112; Pi's is the
+// same call on channels/pi, pi/channel.rs :114-120) reads the record by
+// path and asks nothing of the channels directory's mode. Pi's own
+// directory stays owner-only, as native makes it.
+func (p enrollmentPlace) read(root home.Root) (*channelDir, error) {
+	base, err := openChannelDirForRead(root)
+	if err != nil || p.driver != "pi" {
+		return base, err
+	}
+	defer base.close()
+	return openPrivateChannelChild(base.root, piDirectory, false)
 }
 
 func (p enrollmentPlace) record(binding string) string { return filepath.Join(p.base, binding+".json") }

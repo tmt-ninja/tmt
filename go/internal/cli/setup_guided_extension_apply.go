@@ -33,7 +33,7 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 		installed, err = install.InstallPublishedExtensionObserved(ctx, product, prefix, "", release.NativeAlpha, Version,
 			app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
 		if err != nil {
-			return guidedSetupProductOutcome{failure: extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err)}
+			return guidedSetupProductOutcome{failure: extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err, false)}
 		}
 	}
 	return finishGuidedExtensionProduct(root, userHome, prefix, product, installed, state.skillsCurrent)

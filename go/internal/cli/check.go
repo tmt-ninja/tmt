@@ -604,7 +604,10 @@ func (app application) captureCheck(ctx context.Context, target string, pane por
 func (app application) checkExternalMember(ctx context.Context, root home.Root, target string, identity core.Identity,
 	binding core.Binding, lines uint64, flush *time.Duration, pin *string,
 ) output.Report {
-	probe, err := host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
+	// Native's snapshot keeps a returned pane whose process start could not
+	// be sampled; dropped, the reconcile below would detach a binding that
+	// is there.
+	probe, err := host.SnapshotExternalBinding(ctx, root, process.Runner{}, binding)
 	if errors.Is(err, host.ErrDriverUnavailable) {
 		return externalRecipientUnavailable(binding.Server.Host)
 	}

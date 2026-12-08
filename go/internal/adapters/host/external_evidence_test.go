@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 
@@ -138,6 +139,14 @@ func TestExternalRecipientReadsKeepAPaneWithNoSampledStart(t *testing.T) {
 			}},
 			{"resolution", func(root home.Root, runner ports.Process) (core.EndpointProbe, error) {
 				return SnapshotExternalBinding(t.Context(), root, runner, binding)
+			}},
+			// The listing's form also keeps the pane's display row.
+			{"listing", func(root home.Root, runner ports.Process) (core.EndpointProbe, error) {
+				probe, rows, err := ProbeExternalServerPanes(t.Context(), root, runner, binding.Server, []string{binding.PaneID})
+				if err == nil && len(rows) != len(probe.Panes) {
+					err = fmt.Errorf("%d display rows for %d panes", len(rows), len(probe.Panes))
+				}
+				return probe, err
 			}},
 		} {
 			t.Run(tc.name+"/"+read.name, func(t *testing.T) {
