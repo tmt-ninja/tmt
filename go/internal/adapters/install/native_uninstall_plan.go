@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type NativeUninstallEntry struct {
@@ -34,6 +36,7 @@ type NativeUninstallPlan struct {
 
 	prefix       string
 	installation *NativeInstallation
+	former       *NativeInstallation
 	dataInfo     fs.FileInfo
 	dataTarget   string
 	launchers    []nativeUninstallLauncher
@@ -47,8 +50,9 @@ type NativeUninstallPlan struct {
 }
 
 type nativeUninstallLauncher struct {
-	name string
-	info fs.FileInfo
+	name   string
+	info   fs.FileInfo
+	target string
 }
 
 func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home.Root, purge bool) (NativeUninstallPlan, error) {
@@ -132,8 +136,15 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 			return plan, err
 		}
 		target, _ := os.Readlink(path)
-		if plan.installation != nil && target == nativeManagedLinkTarget() {
-			plan.launchers = append(plan.launchers, nativeUninstallLauncher{name: name, info: info})
+		// Native remove.rs plan_current_product_removal (:131-137, :169-171):
+		// a link is TMT's when it is the managed target or the former one,
+		// whether or not the installation behind it is still there.
+		owned := plan.installation != nil && target == nativeManagedLinkTarget()
+		if flavor.NativeCompatible && !flavor.Trial {
+			owned = info.Mode()&fs.ModeSymlink != 0 && (target == nativeManagedLinkTarget() || target == nativeFormerLinkTarget())
+		}
+		if owned {
+			plan.launchers = append(plan.launchers, nativeUninstallLauncher{name: name, info: info, target: target})
 			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: path, Kind: "command"})
 		} else {
 			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: path, Reason: "it is not TMT's command"})
@@ -141,6 +152,64 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 	if plan.installation != nil {
 		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: managed.root, Kind: "files"})
+	}
+	// Then a verified former installation (remove.rs former_product_removal
+	// :9-58). One that cannot be verified refuses the uninstall, as native's
+	// Layout::existing_former and "Former product has no verified
+	// activation."; nothing of it is listed.
+	if flavor.NativeCompatible && !flavor.Trial {
+		formerRoot := filepath.Join(absolute, "lib", "tmux-team")
+		if _, err := os.Lstat(formerRoot); err == nil {
+			// Native's own refusals first, in its order and words: the layout
+			// (publication.rs existing_identity :96-121, directory :61-76),
+			// then the activation (remove.rs :26-27).
+			for _, path := range []string{filepath.Join(absolute, "lib"), filepath.Join(absolute, "bin"), formerRoot, filepath.Join(formerRoot, "releases")} {
+				info, err := os.Lstat(path)
+				if err != nil {
+					return plan, errors.New(sys.IOErrorText(err))
+				}
+				if !info.IsDir() {
+					return plan, errors.New("Native installation directory is occupied by another entry.")
+				}
+			}
+			// Native takes the former namespace's install lock in the plan
+			// too (remove.rs :24), which creates install.lock when absent.
+			directory, lock, err := lockNativeNamespace(formerRoot)
+			if err != nil {
+				return plan, err
+			}
+			defer directory.Close()
+			defer lock.Close()
+			// publication.rs current_directory :190-204.
+			pointer, err := os.Readlink(filepath.Join(formerRoot, "current"))
+			if errors.Is(err, fs.ErrNotExist) {
+				return plan, errors.New("Former product has no verified activation.")
+			} else if err != nil {
+				return plan, errors.New(sys.IOErrorText(err))
+			}
+			id, owned := strings.CutPrefix(pointer, "releases/")
+			if !owned || !core.ValidUUID(id) {
+				return plan, errors.New("Native current pointer is not an owned release.")
+			}
+			if info, err := os.Lstat(filepath.Join(formerRoot, pointer)); err != nil {
+				return plan, errors.New(sys.IOErrorText(err))
+			} else if !info.IsDir() {
+				return plan, errors.New("Native current release is not a real directory.")
+			}
+			former, err := readNativeInstallation(filepath.Join(formerRoot, "current", flavor.Binary), nativeRetainedInstallation)
+			if err != nil {
+				return plan, err
+			}
+			// The reader resolves links: this comparison is what refuses a
+			// tree that belongs to another prefix.
+			if former.receipt.Prefix != absolute {
+				return plan, errors.New("The uninstall prefix does not own the selected managed release.")
+			}
+			plan.former = &former
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: former.root, Kind: "files"})
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return plan, err
+		}
 	}
 	plan.Kept = append(plan.Kept, plan.backupKeeps()...)
 

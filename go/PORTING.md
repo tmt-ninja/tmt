@@ -4744,6 +4744,57 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   pairs ran in native-pairs (nativecompat, `TMT_GO_PARITY_NATIVE` set, so
   neither skip guard holds) and passed, and all 7 `uninstall.test.ts`
   cases pass on both executables.
+  The CLI's FORMER layout in `uninstall` follows `native_install/remove.rs`
+  (merged build only). A command link is TMT's when its text is the managed
+  target or the former one, "../lib/tmux-team/current/tmt"
+  (`plan_current_product_removal` :131-137), whether or not an installation
+  stands behind it (:169-171); a VERIFIED former installation under
+  `lib/tmux-team` is listed after the current one and removed after it,
+  under its own install lock and verified again there
+  (`former_product_removal` :9-58, `remove_product` :156-180). Go listed
+  such links as kept ("it is not TMT's command") and had no reader of
+  `lib/tmux-team`, so an upgraded machine kept it after uninstall. The
+  verification is `readNativeInstallation(..., nativeRetainedInstallation)`,
+  the reader the layout move already uses; it also verifies the payload,
+  where native's `read_former` verifies the receipt's identity: Go can
+  refuse where native removes, never the other way. A `lib/tmux-team` that
+  is not a verified installation REFUSES the whole uninstall on native
+  (`Layout::existing_former`, "Former product has no verified
+  activation."); Go refuses too and lists nothing, with native's words for
+  the three states read: a missing layout directory is the lstat's own
+  text, an entry that is not a real directory is "Native installation
+  directory is occupied by another entry.", a layout with no activation is
+  the sentence above; then the pointer's own refusals
+  (`publication.rs` current_directory :190-204): a `current` that is not
+  a link is the readlink's text, one that is not exactly
+  `releases/<uuid>` is "Native current pointer is not an owned release.",
+  a missing release is the lstat's text, a release that is not a real
+  directory is "Native current release is not a real directory."; any
+  later failure is Go's reader's. Between the layout and the pointer the
+  plan takes the former namespace's install lock, as native does in its
+  plan too (`remove.rs` :24): this CREATES `lib/tmux-team/install.lock`
+  when absent, so the plan is not read-only there on either runtime. A
+  linked prefix is refused before all of this by the plan's own
+  "Installation prefix must be a real directory." (native: the occupied
+  sentence from `existing_identity` :97; words differ, unproven by a run). This is a CHANGE
+  for the user: a leftover `lib/tmux-team` that does not verify now stops
+  `uninstall` where Go went on and left it; the user removes that
+  directory by hand and runs uninstall again. A `lib/tmux-team` that
+  links to another prefix's former installation is refused (the layout
+  check, and the receipt's prefix must be the uninstall prefix). Label,
+  older and the other way: for the CURRENT `lib/tmt` Go refuses when its
+  receipt does not verify, where native lists the directory on its being
+  a real directory (`remove.rs` :142-151); stricter, never wider.
+  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (ten;
+  the first four were red first). Hosted pair
+  `TestUninstallFormerCLILayoutMatchesNative`: plan, `--yes` and its repeat
+  over four worlds, human and JSON, status, streams and the world tree on
+  both arms; it refuses to run outside GitHub Actions by its own check,
+  since clitest's guard reads a command's argv and the Go arm calls the
+  application in process. UNRUN here (an uninstall); open until a run is green, and
+  whether native admits the fixture's hand-written receipt as verified is
+  part of what that run shows. A moved installation with its former one
+  retained is held by the plan rows only.
 - [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
