@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
@@ -63,6 +64,11 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
 	}
+	// Native installs its interrupt for every extension install
+	// (extension_install_command.rs :248-250): Ctrl-C is noticed at the
+	// next checkpoint and reported, not left to end the process.
+	ctx, stop := interrupt.NotifyTermination(ctx)
+	defer stop()
 	repair := inv.has("repair")
 	local := inv.has("archive") || inv.has("manifest")
 	// An empty --to is native's to refuse after the question, in the
@@ -142,7 +148,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
-		return publish(stdout, stderr, extensionInstallFailure(code, result, err), inv.json)
+		return publish(stdout, stderr, extensionInstallFailure(code, result, err, repair), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained, restartHint: result.RestartHint}
@@ -206,7 +212,7 @@ func extensionRepairRequired(err error) *output.Failure {
 		required.Product, required.Version, required.Detail, command), 1)
 }
 
-func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error) *output.Failure {
+func extensionInstallFailure(code string, result install.LocalExtensionInstallation, err error, repair bool) *output.Failure {
 	var required *install.LocalExtensionCLIRequired
 	if errors.As(err, &required) {
 		failure := bindingFailure(code, err.Error(), 1)
@@ -216,15 +222,20 @@ func extensionInstallFailure(code string, result install.LocalExtensionInstallat
 	if failure := extensionRepairRequired(err); failure != nil {
 		return failure
 	}
-	status := 1
+	status, message := 1, err.Error()
 	if errors.Is(err, context.Canceled) {
-		status = 130
+		// Native's checkpoint sentence (extension_install_command.rs
+		// :248-256; install.rs :50, repair.rs :17), not the context's.
+		status, message = 130, "Extension installation interrupted before activation."
+		if repair {
+			message = "Extension repair interrupted before activation."
+		}
 	}
 	var occupied *install.LocalExtensionSlotConflict
 	if result.Executable == "" && errors.As(err, &occupied) {
 		code = "EXTENSION_INSTALLATION_INVALID"
 	}
-	failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+	failure := bindingFailure(code, message+" Inspect with: "+flavor.Binary+" extension ls", status)
 	return retainRemoteRestartHint(failure, result.RestartHint)
 }
 

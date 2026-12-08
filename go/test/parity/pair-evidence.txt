@@ -31,3 +31,4 @@
 ./internal/cli TestExtensionListJSONBytesMatchNative
 ./internal/adapters/install TestNativePRLockedTransferMatchesNative
 ./internal/cli TestLaunchedPromptSampleFactsMatchNative
+./internal/cli TestExternalPaneWithNoSampledStartIsNotLostMatchesNative

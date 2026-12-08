@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -740,6 +741,13 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 		claim, probe, failure := app.caller.observe(ctx)
 		if failure != nil {
 			if failure.Code == "IDENTITY_REQUIRED" {
+				// Native identity_context.rs:137–143 calls the Claude
+				// lifecycle hint only when no caller pane was resolved.
+				if claim.pane.PaneID == "" && app.requestDiagnostics != nil {
+					if hint, ok := claude.MissingCallerPaneHint(app.caller.lookup); ok {
+						_ = clistyle.WriteHint(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), hint)
+					}
+				}
 				return nil, unknown, nil
 			}
 			// A raw pane can be verified before the tmux server has binding

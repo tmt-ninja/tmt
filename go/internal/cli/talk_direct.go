@@ -33,14 +33,20 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	}
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	socket, pid, _, valid := parseTmuxClaim(tmuxEnv)
-	if !valid {
+	if tmuxEnv != "" && !valid {
 		return result, bindingPaneMissing(selector)
 	}
 	client, err := app.tmux()
 	if err != nil {
 		return result, directTalkEvidenceFailure()
 	}
-	pane, err := client.ResolvePane(ctx, socket, selector)
+	var pane ports.PaneRef
+	if tmuxEnv == "" {
+		pane, pid, err = client.ResolveDefaultPaneWithPID(ctx, selector)
+		socket = pane.Server
+	} else {
+		pane, err = client.ResolvePane(ctx, socket, selector)
+	}
 	if errors.Is(err, tmux.ErrPaneNotFound) {
 		return result, bindingPaneMissing(selector)
 	}

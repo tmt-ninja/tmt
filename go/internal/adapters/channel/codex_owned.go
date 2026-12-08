@@ -19,7 +19,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -198,13 +197,8 @@ type codexGenerationFiles struct {
 }
 
 func openCodexDir(root home.Root, create bool) (*channelDir, error) {
-	forbiddenMode := fs.FileMode(0077)
-	if flavor.NativeCompatible {
-		// Native record.rs creates channels with the caller's umask. Only
-		// this parent may be readable or searchable by other users.
-		forbiddenMode = 0022
-	}
-	channels, err := openChannelDirWithMode(root, create, forbiddenMode)
+	// Only this parent may be readable or searchable by other users.
+	channels, err := openChannelDirWithMode(root, create, nativeParentMode())
 	if err != nil {
 		return nil, err
 	}

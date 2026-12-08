@@ -184,11 +184,14 @@ printf '%s\n' "$@" "$TMT_HOME" "${TMT_GO_HOME-}" "$TMT_EXECUTABLE"
 		t.Fatal(err)
 	}
 	got := Complete(t.Context(), process.Runner{}, path, []string{"space ; literal"}, root)
-	goVariable := root.Dir
+	// home.ChildEnv: the isolated build pins its root in both variables; the
+	// native-compatible build hands the caller's environment on, as native's
+	// extension_command.rs :69-78, so both keep the inherited values.
+	homeVariable, goVariable := root.Dir, root.Dir
 	if flavor.NativeCompatible {
-		goVariable = "/inherited/go/home"
+		homeVariable, goVariable = "/inherited/native/home", "/inherited/go/home"
 	}
-	want := []string{"__complete", "--", "space ; literal", root.Dir, goVariable, core}
+	want := []string{"__complete", "--", "space ; literal", homeVariable, goVariable, core}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completion = %q; want %q", got, want)
 	}

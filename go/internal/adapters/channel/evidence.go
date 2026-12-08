@@ -69,7 +69,7 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 	if ctx.Err() != nil {
 		return unknown()
 	}
-	dir, err := openChannelDir(root, false)
+	dir, err := openChannelDirForRead(root)
 	if errors.Is(err, errNoChannelDirectory) {
 		return found, nil
 	}
@@ -130,7 +130,7 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
-			if ctx.Err() != nil || checkChannelPath(dir, root) != nil {
+			if ctx.Err() != nil || checkChannelPathForRead(dir, root) != nil {
 				return unknown()
 			}
 			return found, nil
