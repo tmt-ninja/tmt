@@ -9303,25 +9303,43 @@ paired row or a port closes it.
   the hook budget and unavailable-context lines, `observer_pid=`), each
   with the same sentence in Go; one is a descriptor duplicate and one a
   test.
-- [ ] Codex cleanup lines (open; go-2 ports, go-1 reads; found by go-4).
-  Native tells a failed cleanup on stderr in seven places and Go has none
-  of the sentences. In the launcher (`drivers/codex/supervisor.rs`):
-  "Codex supervisor startup cleanup: <error>" (:187, enrollment failed
-  and retiring failed), "Codex supervisor: <error>" (:272 withdraw, :279
-  Drop), where <error> is "Codex supervisor failed; enrollment evidence
-  is retained unless cleanup was confirmed", "Codex supervisor cleanup
-  unconfirmed; enrollment retained" (:224-231) or an I/O error. In the
-  hidden supervisor process: "Codex enrollment cleanup failed: <error>"
-  (`lease.rs` :171), "Codex channel cleanup failed: <error>"
-  (`server.rs` :197), "Codex process cleanup failed: <error>" (:234),
-  "Codex file cleanup failed: <error>" (:305). Go's two sites: the
-  launcher's deferred cleanup warns "could not clean up the Codex message
-  channel; inspect before retrying" (`cli/run_foreground.go` :128-136),
-  and the hidden supervisor returns a joined error
-  (`channel/codex_supervisor.go` :341-345). Untraced: what Go's hidden
-  supervisor entry prints for that returned error, and whether an
-  enrollment failure reaches the launcher's deferred warning. All seven
-  fire only when a cleanup fails; no pair reaches one.
+- [ ] Codex cleanup lines (go-2; go-1 reads; found by go-4). Native tells
+  a failed cleanup on stderr in seven places.
+  - Launcher, ported (`drivers/codex/supervisor.rs`): "Codex supervisor:
+    <error>" on withdraw (:272) and Drop (:279), and "Codex supervisor
+    startup cleanup: <error>" (:187) when an enrollment failed and its
+    retirement failed too, where <error> is `stop`'s (:208-232): "Codex
+    supervisor failed; enrollment evidence is retained unless cleanup was
+    confirmed" (the supervisor ended unsuccessfully), "Codex supervisor
+    cleanup unconfirmed; enrollment retained" (it did not end in the wait,
+    or the wait failed), or the withdrawal request's own I/O error. Go had
+    the same three outcomes in `CodexLaunchLease.stop` and told them as
+    one sentence of its own, "could not clean up the Codex message
+    channel; inspect before retrying", through `warn`; an enrollment
+    failure returned before that warning was registered and told nothing.
+    Now `channel.CodexSupervisorError` carries native's text and
+    `channel.CodexSupervisorLine` the line, printed bare as native's
+    eprintln (`cli/run_foreground.go`, both sites). Unit
+    `TestCodexSupervisorTeardownSaysNativeLines` on the mapping. Limits: a
+    withdrawal request that timed out is "timed out" where native's is the
+    OS's would-block text; no row forces a failing supervisor, so the two
+    cli sites are held by the unit on the function they call, not by a
+    run.
+  - Hidden supervisor process, NOT ported, labelled for the final gap
+    review: native prints "Codex enrollment cleanup failed: <error>"
+    (`lease.rs` :171), "Codex channel cleanup failed: <error>"
+    (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
+    "Codex file cleanup failed: <error>" (:305), each from the Drop of its
+    own owner. Go's hidden entry answers a failed teardown with status 1
+    and no text (`cli/run_codex_channel.go` runChannelServer), and its
+    teardown is not owner by owner: one `ownedCodexServer.stop` covers the
+    process and its files, and `codexLease.withdraw` runs it and then the
+    record's retirement and stops at the first error. A native prefix
+    with a Go cause would be a line native never prints. The launcher's
+    line above is what tells the user. Not read: where native connects
+    the hidden process's stderr.
+  All seven fire only when a cleanup fails; no pair reaches one. Open
+  until a run is green.
 - [ ] Modes of what the install, skills and setup code creates (go-4; 30
   native sites that create or set a mode, against Go's). Equal under umask
   022: every publication lock 0600; published files, provider mod files and

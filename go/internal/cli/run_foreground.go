@@ -123,6 +123,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.codexChannel != nil {
 		lease, err = enrollCodexLaunch(ctx, runner, root, entry, probe, intent, *plan.codexChannel)
 		if err != nil {
+			// Native supervisor.rs :183-188: an enrollment that failed is
+			// retired at once, and a retirement that fails is told.
+			if line := channel.CodexSupervisorLine(err, true); line != "" {
+				_, _ = fmt.Fprintln(stderr, line)
+			}
 			return refuse(channelLaunchFailure(err))
 		}
 		defer func() {
@@ -131,8 +136,10 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			} else {
 				err = lease.Close()
 			}
-			if err != nil {
-				_ = warn(stderr, "could not clean up the Codex message channel; inspect before retrying")
+			// Native supervisor.rs withdraw :272 and Drop :279: one bare
+			// stderr line with the teardown's own text.
+			if line := channel.CodexSupervisorLine(err, false); line != "" {
+				_, _ = fmt.Fprintln(stderr, line)
 			}
 		}()
 		command = lease.Command()
