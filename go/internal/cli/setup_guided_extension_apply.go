@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -30,8 +31,13 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 		var err error
 		// Guided setup supplies no exact version. It uses the ordinary
 		// installer, including its policy when a release appears meanwhile.
-		installed, err = install.InstallPublishedExtensionObserved(ctx, product, prefix, "", release.NativeAlpha, Version,
+		// Native subscribes its interrupt for each installation alone
+		// (extension_install_command.rs install_offered_at :374): the
+		// interrupted row is told and later products are skipped.
+		installing, stop := interrupt.NotifyTermination(ctx)
+		installed, err = install.InstallPublishedExtensionObserved(installing, product, prefix, "", release.NativeAlpha, Version,
 			app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
+		stop()
 		if err != nil {
 			return guidedSetupProductOutcome{failure: extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err, false)}
 		}

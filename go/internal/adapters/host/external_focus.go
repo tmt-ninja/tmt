@@ -438,6 +438,14 @@ func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.Ser
 	}
 	starts, err := (runtime.Observer{Process: d.runner}).ObserveStarts(ctx, pids)
 	if err != nil {
+		// Native observe maps a failed process read to the driver's own
+		// process failure (host/external/session.rs :524-525,
+		// driver_process :298-306). An error that is not the runner's (a
+		// cancelled caller, a pid Go refuses to ask about) has no native
+		// form and stays as it is.
+		if process.RunFailure(err) != nil {
+			return result, driverRunFailure(d.record.Name, driverprotocol.OpSnapshot, err)
+		}
 		return result, err
 	}
 	observed := starts[int(server.PID)]

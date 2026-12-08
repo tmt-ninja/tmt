@@ -149,7 +149,9 @@ func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root,
 	if _, err := os.Lstat(socket); errors.Is(err, fs.ErrNotExist) {
 		return result, bindingPaneMissing(selector)
 	} else if err != nil {
-		return result, directPTYEvidenceFailure()
+		// Native host/pty.rs socket_path_exists (:468-474): any other
+		// failure of the look is HostError::Pty, worded by endpoint_failure.
+		return result, bindingFailure("RECONCILIATION_FAILED", pty.HostErrorText(err), 1)
 	}
 	var entry bindingEntry
 	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {

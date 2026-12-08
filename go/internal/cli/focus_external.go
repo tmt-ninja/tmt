@@ -28,7 +28,7 @@ func (app application) selectExternalFocus(ctx context.Context, approvals host.E
 	defer cancel()
 	selection, err := approvals.SelectFocus(ctx, process.Runner{}, os.Getpid(), lookup, nil)
 	if err != nil {
-		return selection, externalFocusFailure(err)
+		return selection, hostSelectionFailure(err)
 	}
 	if selection.Caller == nil || app.caller.discover == nil {
 		return selection, nil
@@ -44,7 +44,7 @@ func (app application) selectExternalFocus(ctx context.Context, approvals host.E
 	}
 	snapshot, err := app.caller.discover(ctx, socket, pid, pane, os.Getpid())
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return selection, externalFocusFailure(err)
+		return selection, hostSelectionFailure(err)
 	}
 	if ctx.Err() != nil || err == nil && selection.TmuxOwnsCaller(snapshot.Process) {
 		selection.Caller = nil
@@ -157,6 +157,17 @@ func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 		return externalFocusFailure(err)
 	}
 	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)
+}
+
+// hostSelectionFailure is the failure of choosing the caller's host: native
+// caller_context.rs selection_failed (:66-73) for a read that could not
+// clean up, whose sentence every command that selects the caller's host
+// shares. Any other failure of the selection keeps its own document.
+func hostSelectionFailure(err error) *output.Failure {
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return bindingFailure("CLEANUP_ERROR", "Could not tell which host this command runs in: a process started to look for the caller's pane could not be stopped. Nothing was changed; run the command again.", 1)
+	}
+	return externalFocusFailure(err)
 }
 
 func externalFocusFailure(err error) *output.Failure {
