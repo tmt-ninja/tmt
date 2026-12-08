@@ -38,6 +38,9 @@ func TestCounterModelsReadNativeOneHourRow(t *testing.T) {
 		"seven members": `[["claude-opus-5",10,1,0,5,3,0]]`,
 		"object with more than its writes": `[{"modelId":"claude-opus-5","inputTokens":10,"outputTokens":1,` +
 			`"cachedInputTokens":0,"cacheWriteTokens":5,"cacheWrite1hTokens":6}]`,
+		// Native's serde default covers an omitted member only: null is no u64.
+		"object with a null one-hour count": `[{"modelId":"claude-opus-5","inputTokens":10,"outputTokens":1,` +
+			`"cachedInputTokens":0,"cacheWriteTokens":5,"cacheWrite1hTokens":null}]`,
 	} {
 		if rows, ok := ReadCounterModels([]byte(raw)); ok {
 			t.Errorf("%s: %s read as %+v", name, raw, rows)

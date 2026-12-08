@@ -83,3 +83,35 @@ func TestSubtractWakeModelsTakesOutOneHourWrites(t *testing.T) {
 		}
 	}
 }
+
+// Native ModelUsage.cache_write_1h_tokens is a u64 with a serde default
+// (consumption/attribution.rs:6-19): it may be omitted, zero or positive in
+// a stored named row, and an explicit null is no row. Go-1's read.
+func TestStoredNamedModelRowRefusesANullOneHourCount(t *testing.T) {
+	const row = `{"modelId":"model-a","inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"cacheWriteTokens":5`
+	for name, test := range map[string]struct {
+		tail string
+		ok   bool
+		long uint64
+	}{
+		"omitted":  {`}`, true, 0},
+		"zero":     {`,"cacheWrite1hTokens":0}`, true, 0},
+		"positive": {`,"cacheWrite1hTokens":3}`, true, 3},
+		"null":     {`,"cacheWrite1hTokens":null}`, false, 0},
+	} {
+		// A bucket's details, the latest reading and a baseline go through
+		// decodeUsageJSON.
+		var details usageDetails
+		err := decodeUsageJSON([]byte(`{"byModel":[`+row+test.tail+`]}`), &details)
+		if (err == nil) != test.ok || test.ok && uint64(details.ByModel[0].CacheWrite1hTokens) != test.long {
+			t.Errorf("%s in bucket details: %+v, %v", name, details.ByModel, err)
+		}
+		// The resume document's consumption with named rows.
+		const head = `{"epoch":"11111111-1111-4111-8111-111111111111","sequence":2,"observedAtMs":5,` +
+			`"inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"complete":true,"gap":false,"deltaByModel":[`
+		reading, ok := resumeConsumptionReading(jsontext.Value(head + row + test.tail + `]}`))
+		if ok != test.ok || ok && uint64(reading.DeltaByModel[0].CacheWrite1hTokens) != test.long {
+			t.Errorf("%s in the resume document: %+v, %t", name, reading.DeltaByModel, ok)
+		}
+	}
+}
