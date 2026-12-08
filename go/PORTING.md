@@ -5280,7 +5280,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     admission refusal for another. `TestIndependentCodexRunningKeyTransitionsMatchNative`
     pins caller proof, remembered model, batch ownership and End on the
     successor; `TestCommitIndependentSessionKeepsRunningCodexTransitionModel`
-    pins model carry and the preference CAS.
+    pins model carry and the preference CAS. The exact remembered Codex
+    embedded key qualifies even if the preferred driver is unset or differs:
+    native checks the remembered harness first and uses the preferred one
+    only when there is no remembered harness
+    (`provider_hook_command.rs:2115–2130`).
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
