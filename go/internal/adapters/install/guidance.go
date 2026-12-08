@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -47,18 +46,16 @@ type guideIntent struct {
 
 // publicationLockHeld is native file_lock.rs exclusive (:25-29) refusing a
 // lock another process holds; every lock it takes says this sentence, with
-// the platform's errno text as native prints it.
+// the errno text as native prints it.
 func publicationLockHeld() string {
 	return "Cannot acquire publication lock; another installer may be running: " + lockContention()
 }
 
-// lockContention is nix Errno's Display for a held flock, as native prints it.
-func lockContention() string {
-	if runtime.GOOS == "darwin" {
-		return "EAGAIN: Resource temporarily unavailable"
-	}
-	return "EAGAIN: Try again"
-}
+// lockContention is nix Errno's Display for a held flock: "{:?}: {}" with
+// desc(), whose one EAGAIN arm is "Try again" on every platform (nix 0.31.3
+// errno.rs :178-182, :212). libc's strerror wording is not what native
+// prints.
+func lockContention() string { return "EAGAIN: Try again" }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
 

@@ -5,21 +5,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // Native tmt-adapters file_lock.rs exclusive (:25-29): a lock another
-// process holds is refused with the errno text, which differs by platform as
-// nix prints it. Native setup/publication.rs remove_lock (:213-224) takes the
+// process holds is refused with the errno text as nix prints it: Display is
+// "{:?}: {}" with desc() (nix 0.31.3 errno.rs :178-182), and desc() has one
+// arm for EAGAIN on every platform, "Try again" (:212). Native setup/publication.rs remove_lock (:213-224) takes the
 // setup lock before it unlinks it.
 func TestHeldLocksSayTheCauseAndTheSetupLockIsRemovedHeldAsNative(t *testing.T) {
-	want := "Cannot acquire publication lock; another installer may be running: EAGAIN: Try again"
-	if runtime.GOOS == "darwin" {
-		want = "Cannot acquire publication lock; another installer may be running: EAGAIN: Resource temporarily unavailable"
-	}
+	const want = "Cannot acquire publication lock; another installer may be running: EAGAIN: Try again"
 	hold := func(path string) *os.File {
 		t.Helper()
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
