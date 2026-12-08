@@ -79,12 +79,15 @@ type application struct {
 	requests  ports.RequestService
 	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
-	hookStarted           time.Time
-	caller                callerSelector
-	live                  liveTalkHost
-	tmux                  func() (tmux.Client, error)
-	launch                foregroundLaunch
-	requestDiagnostics    io.Writer
+	hookStarted        time.Time
+	caller             callerSelector
+	live               liveTalkHost
+	tmux               func() (tmux.Client, error)
+	launch             foregroundLaunch
+	requestDiagnostics io.Writer
+	// cutoverNotice receives native's line about a moved default data
+	// directory; nil for the commands that own their output.
+	cutoverNotice         io.Writer
 	hookFlusherExecutable string
 	timerManager          tick.TimerManager
 	extensionLatest       extensionLatestVersion
@@ -105,6 +108,7 @@ type application struct {
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	app.cutoverNotice = stderr
 	_, driverCall := invoke.LookupEnv(driverprotocol.CallEnv)
 	if !driverCall || adapterHelpOnly(args) {
 		if status, handled := app.runAdapterCommand(ctx, args, stdout, stderr); handled {
@@ -283,7 +287,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if invocation.path[0] == "__native-rename-database" && flavor.NativeCompatible {
-		root, failure := app.activatedWorkerRoot(true, "DATABASE_RENAME_FAILED")
+		root, failure := app.quietCutover().activatedWorkerRoot(true, "DATABASE_RENAME_FAILED")
 		if failure != nil {
 			return publish(stdout, stderr, failure, invocation.json)
 		}
@@ -291,7 +295,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if invocation.path[0] == "__native-compact-database" && nativeWorkerCutover {
-		root, failure := app.activatedWorkerRoot(true, "DATABASE_COMPACTION_FAILED")
+		root, failure := app.quietCutover().activatedWorkerRoot(true, "DATABASE_COMPACTION_FAILED")
 		if failure != nil {
 			return publish(stdout, stderr, failure, invocation.json)
 		}

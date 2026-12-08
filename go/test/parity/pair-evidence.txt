@@ -16,6 +16,7 @@
 ./internal/cli TestJSONDocumentsKeepNativeMemberOrder
 ./internal/cli TestAbsentExtensionCommandsBeforeTheDefaultRootCutover
 ./internal/cli TestExtensionInstallPathsBeforeTheDefaultRootCutover
+./internal/cli TestManagedExtensionInstallMovesTheDefaultRootFirst
 ./internal/cli TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe
 ./internal/cli TestUninstallRemovesProviderHooksMatchesNative
 ./internal/cli TestExchangeShowRetainedFinalBytesMatchNative
@@ -28,6 +29,5 @@
 ./internal/cli TestGeneratedCompletionMatchesNativeShellCandidates
 ./internal/adapters/api TestAPIExtensionUsesStatesMatchNative
 ./internal/cli TestExtensionListJSONBytesMatchNative
-./internal/cli TestManagedExtensionInstallMovesTheDefaultRootFirst
 ./internal/adapters/install TestNativePRLockedTransferMatchesNative
 ./internal/cli TestLaunchedPromptSampleFactsMatchNative

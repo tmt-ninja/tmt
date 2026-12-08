@@ -56,7 +56,9 @@ func materializeOwnedSkill(state *os.Root, owner, digest string, skill OwnedSkil
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(version), ".stage-"+rand.Text())
-	if err := state.Mkdir(stage, 0700); err != nil {
+	// Native's owner directories take the process default mode (assets.rs
+	// :244-249, fs::create_dir), and the stage becomes the skill's directory.
+	if err := state.Mkdir(stage, 0755); err != nil {
 		return err
 	}
 	defer state.RemoveAll(stage)
