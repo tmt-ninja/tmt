@@ -120,11 +120,12 @@ test('the rail opens the thread in Comments: caption, title passage, turns, repl
   await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
   const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
   await expect(reply).toBeVisible();
-  // The reply field is one box flush with the content column's edges: the text, then its
-  // toolbar with the round Send at the end, and the helper line under the box.
+  // The reply field is the shared chat composer's box, flush with the content column's edges: who is
+  // asked over it, the text, then its actions row with Send at the end.
   const column = (await quote.boundingBox())!;
-  const box = (await thread.locator('.annotation-compose .rich-input-surface').boundingBox())!;
-  const field = (await thread.locator('.annotation-compose .rich-input-field').boundingBox())!;
+  const frame = thread.locator('.tmt-chat-composer-field');
+  const box = (await frame.boundingBox())!;
+  const field = (await frame.locator('.rich-input-field').boundingBox())!;
   // At rest it is 44px high: a line and a half of text under 10px of padding above and 4px below.
   expect(Math.abs(field.height - 44)).toBeLessThanOrEqual(1);
   expect(Math.abs(box.x - column.x)).toBeLessThanOrEqual(1);
@@ -133,9 +134,10 @@ test('the rail opens the thread in Comments: caption, title passage, turns, repl
   const sendBox = (await send.boundingBox())!;
   expect(sendBox.y).toBeGreaterThanOrEqual(field.y + field.height - 1);
   expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(box.y + box.height + 1);
-  expect(Math.abs(sendBox.x + sendBox.width - (box.x + box.width))).toBeLessThanOrEqual(8);
-  const helper = (await thread.locator('.annotation-helper').boundingBox())!;
-  expect(helper.y).toBeGreaterThanOrEqual(box.y + box.height);
+  // Send ends the actions row on the box's 1px edge and 8px padding.
+  expect(Math.abs(box.x + box.width - (sendBox.x + sendBox.width) - 9)).toBeLessThanOrEqual(1);
+  const hint = (await thread.locator('.tmt-chat-composer-hint').boundingBox())!;
+  expect(hint.y + hint.height).toBeLessThanOrEqual(box.y);
   // There is no footer: Resolve stands in the caption row, flips the status line and offers Reopen.
   await expect(thread.locator('.discussion-footer')).toHaveCount(0);
   const actions = drawer.locator('.discussion-caption-actions');

@@ -8,7 +8,7 @@ import {
 import { mkdir } from 'node:fs/promises';
 import {
   homeList,
-  homeOverview,
+  workLanding,
   LIST_ADDRESS,
   backToPageList,
   openMountedList,
@@ -373,8 +373,8 @@ test('mounted owner discovers a pinned space; registration failure stays blocked
 }) => {
   await fixture(page);
   await page.goto(mount);
-  // A bare owner mount opens Home (#7113); the list has its own address.
-  await expect(homeOverview(page)).toBeVisible();
+  // A bare owner mount opens Work; the list has its own address.
+  await expect(workLanding(page)).toBeVisible();
   await expect(page).toHaveURL(/\/colab\/$/);
   await page.goto(new URL('/colab/?work=list', page.url()).href);
   await expect(homeList(page)).toBeVisible();
@@ -395,9 +395,9 @@ test('discovery cannot silently replace an existing mount pin or conflicting fra
   await fixture(page);
   await page.goto(mount);
   await expect(page).toHaveURL(/\/colab\/$/);
-  // Home (#7113); the list opens in the same document, and Back returns to Home, so the fragment
+  // Work; the list opens in the same document, and Back returns to Work, so the fragment
   // below lands on the running app as it did on the list.
-  await expect(homeOverview(page)).toBeVisible();
+  await expect(workLanding(page)).toBeVisible();
   await backToPageList(page);
   await expect(page).toHaveURL(LIST_ADDRESS);
   await showAllPages(page);
@@ -514,14 +514,14 @@ test('another tab opens while the first registration is still pending', async ({
     await page.goto(mount);
     await registered;
     await other.goto(mount);
-    // A bare owner mount opens Home (#7113).
-    await expect(homeOverview(other)).toBeVisible();
+    // A bare owner mount opens Work.
+    await expect(workLanding(other)).toBeVisible();
     await expect(page.getByText('Opening space')).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     release();
-    await expect(homeOverview(page)).toBeVisible();
-    await expect(homeOverview(other)).toBeVisible();
+    await expect(workLanding(page)).toBeVisible();
+    await expect(workLanding(other)).toBeVisible();
     expect(await reopens(page)).toBe(1);
     expect(await reopens(other)).toBe(1);
     expect(requests).toBe(2);
@@ -665,7 +665,10 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await expect(audience).toBeVisible();
   // The design system's dialog body scrolls under its fixed header.
   const managementBody = dialog.locator('.tmt-ui-dialog-body');
-  const closeManagement = dialog.getByRole('button', { name: /^Close / });
+  const closeManagement = dialog.getByRole('button', {
+    name: `Close ${text.unknownPageTitle}`,
+    exact: true,
+  });
   const originalViewport = page.viewportSize()!;
   const scrollCaptures = process.env.COLAB_MANAGE_SCROLL_CAPTURE_DIR;
   if (scrollCaptures) await mkdir(scrollCaptures, { recursive: true });
@@ -810,7 +813,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath('share-mobile.png') });
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await dialog.getByRole('button', { name: /^Close / }).click();
+  await dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true }).click();
   await expect(page.getByRole('button', { name: /^More for/ })).toBeFocused();
 });
 
@@ -944,14 +947,29 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog).toContainText('local only');
   // Focus opens on the dialog's first control, its Close, named for the page; the keyboard ring
   // shows once the keyboard moves focus.
-  const close = dialog.getByRole('button', { name: /^Close / });
+  const close = dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true });
   await expect(close).toBeFocused();
   await expect(dialog).toHaveAccessibleName(/\S/);
   await page.keyboard.press('Tab');
   await expect(close).not.toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(close).toBeFocused();
-  await expect(close).toHaveCSS('outline-style', 'solid');
+  // The design system's ring on its Close: one solid frame of the focus colour at the focus width,
+  // drawn inside the control. The numbers are the design system's tokens, read where it draws.
+  const ring = await close.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--tmt-ui-color-focus)';
+    node.parentElement!.append(probe);
+    const focus = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      width: style.getPropertyValue('--tmt-ui-focus-width').trim(),
+      focus,
+      drawn: [style.outlineStyle, style.outlineWidth, style.outlineOffset, style.outlineColor],
+    };
+  });
+  expect(ring.drawn).toEqual(['solid', ring.width, `-${ring.width}`, ring.focus]);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(row(pageId).getByRole('button', { name: /^More for/ })).toBeFocused();
@@ -997,7 +1015,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   expect(management.find((request) => request.operation === 'page.archive')?.pageId).toBe(pageId);
-  await dialog.getByRole('button', { name: /^Close / }).click();
+  await dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true }).click();
   await expect(row(pageId)).toHaveCount(0);
   await expect(row(other)).toBeVisible();
   await page.getByRole('tab', { name: /^Archived/ }).click();
@@ -1047,7 +1065,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   expect(requests).toBe(4);
   await expect(dialog.getByRole('button', { name: 'Manage another change' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: /^Close / }).click();
+  await dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true }).click();
   await expect(page.getByText('No archived pages.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /^All, \d+\+?$/ }).click();
   await row(other)
@@ -1078,7 +1096,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   expect(requests).toBe(5);
   expect(contexts).toHaveLength(sockets);
   await expect(page.locator('iframe')).toHaveCount(0);
-  await dialog.getByRole('button', { name: /^Close / }).click();
+  await dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('.page-list-table [data-page-id]')).toHaveCount(0);
   await expect(
@@ -1167,7 +1185,9 @@ test.describe('relative retention evidence', () => {
           fullPage: true,
         });
         await dialog.getByRole('button', { name: /^Who can open this page/ }).press('Escape');
-        await dialog.getByRole('button', { name: /^Close / }).click();
+        await dialog
+          .getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true })
+          .click();
       }
     }
     warning = 'not-in-cloud';
@@ -1183,7 +1203,9 @@ test.describe('relative retention evidence', () => {
     await expect(
       dialog.getByRole('button', { name: 'Set access expiry', exact: true }),
     ).toBeEnabled();
-    await dialog.getByRole('button', { name: /^Close / }).click();
+    await dialog
+      .getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true })
+      .click();
     warning = '';
     now = expires - 10 * 86400000;
     await page.clock.setFixedTime(now);

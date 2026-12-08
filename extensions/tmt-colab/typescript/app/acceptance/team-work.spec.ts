@@ -126,7 +126,7 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
     await expect(page.locator('[data-my-team] .team-work-name > a')).toHaveText(['gui-4']);
     // The team tree follows the shared Work header: 24 px below the pill on desktop
     // and flush with the bottom of the bar on a phone.
-    await page.goto(new URL('/colab/work', page.url()).href);
+    await page.goto(new URL('/colab/?view=team', page.url()).href);
     const tree = page.locator('[data-team-tree]');
     await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui']);
     for (const width of [1440, 390])

@@ -46,6 +46,7 @@ export const covered = {
   BrandMark: 'brand',
   BrandLockup: 'brand',
   BrowserShell: 'shell',
+  BrowserShellNotice: 'shell',
   BrowserTopBar: 'shell',
   HostedShell: 'shell',
   useShellBar: 'shell',

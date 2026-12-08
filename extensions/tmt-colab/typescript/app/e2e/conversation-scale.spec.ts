@@ -29,8 +29,6 @@ for (const width of [1440, 390])
         await page.evaluate(() => document.fonts.ready);
         const metrics = await window.evaluate((window) => {
           const selectors = {
-            header: '.conversation-window-bar',
-            title: '.conversation-title',
             human: '[data-turn-role="user"]',
             message: '[data-turn-role="user"] .conversation-body',
             agent: '[data-turn-role="agent"]',
@@ -115,7 +113,6 @@ for (const width of [1440, 390])
           }
           if (!chat) {
             await expect(window).toHaveAttribute('data-layout', 'discussion');
-            await expect(window.locator('.conversation-window-bar')).toHaveCount(0);
           }
           await page.evaluate(async () => {
             const fixture = '/test/conversation-scale-browser.tsx';

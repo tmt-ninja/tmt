@@ -5,7 +5,7 @@ import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
 import type { CreatorTarget } from './creator-default.js';
-import { Check, MessagesSquare, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Check, MessagesSquare, RotateCcw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import {
   BrowserAction,
@@ -540,6 +540,11 @@ export type ThreadWindowProps = {
   onShowInPage?(): void;
   /** The discussion layout's Resolve or Reopen stands in the panel's header, in this slot. */
   headerSlot?: HTMLElement | null;
+  /**
+   * A new thread's window, once sent, puts itself away from the panel's header, in this slot: the
+   * same Back a thread's view has. Its send keeps running.
+   */
+  backSlot?: HTMLElement | null;
 };
 
 export function ThreadWindow({
@@ -570,6 +575,7 @@ export function ThreadWindow({
   onPendingResolved,
   onShowInPage,
   headerSlot,
+  backSlot,
 }: ThreadWindowProps) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false),
@@ -583,7 +589,9 @@ export function ThreadWindow({
   useEffect(() => {
     if (pendingResolved === thread?.resolved) setPendingResolved(undefined);
   }, [pendingResolved, thread?.resolved, setPendingResolved]);
-  const discussion = !!thread;
+  // From its first send (its echo, then its thread) a new thread's window is a discussion: one look
+  // for a thread wherever it is shown. Until then it is the new thread's card.
+  const sent = !!thread || echoes.length > 0;
   const owned = !!thread && isOwnDiscussionWriter(thread.ref.writer, binding?.deviceId);
   const anchor = thread ? thread.anchor : initialAnchor;
   const quote = anchorQuote(anchor);
@@ -650,7 +658,7 @@ export function ThreadWindow({
   // The Discussion view's Resolve, or Reopen, stands in the panel's header; the window keeps its
   // state, its busy fence and its failure line, and only draws the control there.
   const resolveAction =
-    discussion && headerSlot && thread && !archived && status && !thread.deleted
+    headerSlot && thread && !archived && status && !thread.deleted
       ? createPortal(
           <BrowserAction
             type="button"
@@ -680,118 +688,125 @@ export function ThreadWindow({
           headerSlot,
         )
       : null;
+  const putAway =
+    sent && !thread && backSlot
+      ? createPortal(
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.discussionBack}
+            icon={<ArrowLeft />}
+            onActivate={(event) => {
+              if (event.isTrusted) close();
+            }}
+          />,
+          backSlot,
+        )
+      : null;
   // A new thread's window names what it is about; in Comments that name labels its history, as the
   // card has no title row (m3, #7089).
-  // Unsent, a new thread's window in Comments is m3's card; from its first send (its echo) it is a
-  // thread with its title row, so the echo and its record sit in one place (#7089).
-  const card = !thread && !echoes.length;
   const newThreadTitle =
     anchor && 'block' in anchor && (wholeBlock || !anchor.quote)
       ? text.annotateBlock
       : text.annotateSelection;
   return (
-    <AttachmentDropPanel target="thread">
-      <ConversationWindow
-        hideHeader={discussion || card}
-        historyLabel={discussion ? text.discussion : card ? newThreadTitle : undefined}
-        notificationDestination={
-          thread ? threadNotificationDestination(thread.ref.writer, thread.ref.id) : undefined
-        }
-        className="comment-thread"
-        data-layout={discussion ? 'discussion' : 'panel'}
-        data-testid={thread ? 'comment-thread' : 'annotation-window'}
-        data-card={card || undefined}
-        data-thread-id={thread?.threadId}
-        data-writer={thread?.ref.writer}
-        data-anchor={
-          thread?.deleted || !anchor
-            ? 'page'
-            : shownResolved
-              ? 'resolved'
-              : attached
-                ? 'attached'
-                : 'detached'
-        }
-        title={newThreadTitle}
-        actions={
-          <BrowserIconAction
-            type="button"
-            variant="text"
-            label={text.annotationClose}
-            icon={<X />}
-            onActivate={(event) => {
-              if (event.isTrusted) close();
-            }}
-          />
-        }
-        notice={
-          <>
-            {discussion && thread && (
-              <>
-                {anchor &&
-                  (onShowInPage ? (
-                    // The thread's title: its number and the passage it is about; activating it shows
-                    // the passage in the page.
-                    <button
-                      type="button"
-                      className="discussion-quote thread-state"
-                      title={anchorText}
-                      aria-label={`${text.threadShowInPage}: ${anchorText}`}
-                      onClick={(event) => {
-                        if (event.isTrusted) onShowInPage();
-                      }}
+    // One owner of a thread's look: every window is a discussion, whoever mounts it.
+    <ConversationPresentation value="discussion">
+      <AttachmentDropPanel target="thread">
+        <ConversationWindow
+          historyLabel={sent ? text.discussion : newThreadTitle}
+          notificationDestination={
+            thread ? threadNotificationDestination(thread.ref.writer, thread.ref.id) : undefined
+          }
+          className="comment-thread"
+          data-layout={sent ? 'discussion' : undefined}
+          data-testid={thread ? 'comment-thread' : 'annotation-window'}
+          data-card={!sent || undefined}
+          data-thread-id={thread?.threadId}
+          data-writer={thread?.ref.writer}
+          data-anchor={
+            thread?.deleted || !anchor
+              ? 'page'
+              : shownResolved
+                ? 'resolved'
+                : attached
+                  ? 'attached'
+                  : 'detached'
+          }
+          notice={
+            <>
+              {/* A thread's view keeps a state line above its quote; a window still sending keeps
+                the same line, so the hand-over to that view moves nothing. */}
+              {sent && !thread && <div className="discussion-status" />}
+              {sent && (
+                <>
+                  {anchor &&
+                    (onShowInPage ? (
+                      // The thread's title: its number and the passage it is about; activating it shows
+                      // the passage in the page.
+                      <button
+                        type="button"
+                        className="discussion-quote thread-state"
+                        title={anchorText}
+                        aria-label={`${text.threadShowInPage}: ${anchorText}`}
+                        onClick={(event) => {
+                          if (event.isTrusted) onShowInPage();
+                        }}
+                      >
+                        {number !== undefined && (
+                          <span className="annotation-number">{number}</span>
+                        )}
+                        {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
+                      </button>
+                    ) : (
+                      <div className="discussion-quote thread-state" title={anchorText}>
+                        {number !== undefined && (
+                          <span className="annotation-number">{number}</span>
+                        )}
+                        {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
+                      </div>
+                    ))}
+                  {anchor && (
+                    <span
+                      className="comment-status"
+                      style={{ visibility: tracked && !attached ? 'visible' : 'hidden' }}
+                      aria-hidden={!tracked || attached}
                     >
-                      {number !== undefined && <span className="annotation-number">{number}</span>}
-                      {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
-                    </button>
-                  ) : (
-                    <div className="discussion-quote thread-state" title={anchorText}>
-                      {number !== undefined && <span className="annotation-number">{number}</span>}
-                      {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
-                    </div>
-                  ))}
-                {anchor && (
-                  <span
-                    className="comment-status"
-                    style={{ visibility: tracked && !attached ? 'visible' : 'hidden' }}
-                    aria-hidden={!tracked || attached}
-                  >
-                    {text.commentDetached}
-                  </span>
-                )}
-              </>
-            )}
-            {/* A selection's window in Comments quotes what it is about (#7026, m3). */}
-            {!discussion && anchor && quote && (
-              <blockquote className="annotation-quote" title={anchorText}>
-                <q>{anchorText}</q>
-              </blockquote>
-            )}
-            {observationUnavailable && (
-              <p role="status" className="annotation-hint">
-                {text.askObservationUnavailable}
-              </p>
-            )}
-            {notNotified.length > 0 && (
-              <p role="status" className="annotation-hint">
-                {text.threadNotNotified} <AgentList names={notNotified} />
-              </p>
-            )}
-            {error && <p role="alert">{text.commentFailed}</p>}
-          </>
-        }
-        messageIds={messageIds}
-        ownWriter={binding?.deviceId}
-        historyClassName="thread-messages"
-        composer={
-          // One echo seam for the built-in composer and a parent's (the anchored dialog).
-          <MessageEchoContext value={echoHost}>
-            {composer !== undefined
-              ? composer
-              : thread &&
-                !thread.deleted &&
-                binding && (
-                  <ConversationPresentation value="discussion">
+                      {text.commentDetached}
+                    </span>
+                  )}
+                </>
+              )}
+              {/* A selection's window in Comments quotes what it is about (#7026, m3). */}
+              {!sent && anchor && quote && (
+                <blockquote className="annotation-quote" title={anchorText}>
+                  <q>{anchorText}</q>
+                </blockquote>
+              )}
+              {observationUnavailable && (
+                <p role="status" className="annotation-hint">
+                  {text.askObservationUnavailable}
+                </p>
+              )}
+              {notNotified.length > 0 && (
+                <p role="status" className="annotation-hint">
+                  {text.threadNotNotified} <AgentList names={notNotified} />
+                </p>
+              )}
+              {error && <p role="alert">{text.commentFailed}</p>}
+            </>
+          }
+          messageIds={messageIds}
+          ownWriter={binding?.deviceId}
+          historyClassName="thread-messages"
+          composer={
+            // One echo seam for the built-in composer and a parent's (the anchored dialog).
+            <MessageEchoContext value={echoHost}>
+              {composer !== undefined
+                ? composer
+                : thread &&
+                  !thread.deleted &&
+                  binding && (
                     <AnnotationInput
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
@@ -810,93 +825,94 @@ export function ThreadWindow({
                       cancel={close}
                       committed={() => {}}
                     />
-                  </ConversationPresentation>
-                )}
-          </MessageEchoContext>
-        }
-      >
-        {resolveAction}
-        {tracked && anchorsChecked && !attached && (
-          <p className="annotation-hint">
-            {gone ? text.commentBlockDeleted : text.commentQuoteChanged}
-          </p>
-        )}
-        {thread?.comments
-          .filter((comment) => !held(comment))
-          .map((comment) => (
-            <CommentExchange
-              key={`${comment.ref.writer}:${comment.messageId}`}
-              readOnly={archived}
-              allowEdit={!archived}
-              comment={comment}
-              thread={thread}
-              binding={binding}
-              ask={ask}
-              asks={asks}
-              blocked={blocked || busy}
-              title={title}
-            />
+                  )}
+            </MessageEchoContext>
+          }
+        >
+          {resolveAction}
+          {putAway}
+          {tracked && anchorsChecked && !attached && (
+            <p className="annotation-hint">
+              {gone ? text.commentBlockDeleted : text.commentQuoteChanged}
+            </p>
+          )}
+          {thread?.comments
+            .filter((comment) => !held(comment))
+            .map((comment) => (
+              <CommentExchange
+                key={`${comment.ref.writer}:${comment.messageId}`}
+                readOnly={archived}
+                allowEdit={!archived}
+                comment={comment}
+                thread={thread}
+                binding={binding}
+                ask={ask}
+                asks={asks}
+                blocked={blocked || busy}
+                title={title}
+              />
+            ))}
+          {echoes.map((echo) => (
+            <MessageEchoTurn key={echo.local} echo={echo} writer={binding?.deviceId} />
           ))}
-        {echoes.map((echo) => (
-          <MessageEchoTurn key={echo.local} echo={echo} writer={binding?.deviceId} />
-        ))}
-        {thread && <AskTodoLine thread={thread.threadId} />}
-        {/* A thread just created here is not attached until the page has checked its anchors: the
+          {thread && <AskTodoLine thread={thread.threadId} />}
+          {/* A thread just created here is not attached until the page has checked its anchors: the
             row waits for that, rather than flashing in for a frame and moving the window. */}
-        {!archived &&
-          binding &&
-          thread &&
-          !thread.deleted &&
-          owned &&
-          tracked &&
-          anchorsChecked &&
-          !attached && (
-            <div className="comment-actions">
-              {/* Without a selection there is nothing to reattach to: say how, not a dimmed action. */}
-              {selection ? (
+          {!archived &&
+            binding &&
+            thread &&
+            !thread.deleted &&
+            owned &&
+            tracked &&
+            anchorsChecked &&
+            !attached && (
+              <div className="comment-actions">
+                {/* Without a selection there is nothing to reattach to: say how, not a dimmed action. */}
+                {selection ? (
+                  <BrowserAction
+                    type="button"
+                    variant="text"
+                    label={text.commentReattach}
+                    busy={busy}
+                    disabled={blocked}
+                    onActivate={(event) => {
+                      if (event.isTrusted) setReattach(structuredClone(selection));
+                    }}
+                  />
+                ) : (
+                  <p className="annotation-hint">{text.commentReattachHint}</p>
+                )}
+              </div>
+            )}
+          {!archived && reattach && thread && !thread.deleted && (
+            <section className="comment-compose">
+              <blockquote>{reattach.exact}</blockquote>
+              <div className="comment-actions">
                 <BrowserAction
                   type="button"
                   variant="text"
-                  label={text.commentReattach}
-                  busy={busy}
+                  label={text.commentConfirmReattach}
                   disabled={blocked}
+                  busy={busy}
                   onActivate={(event) => {
-                    if (event.isTrusted) setReattach(structuredClone(selection));
+                    if (event.isTrusted) action({ anchor: reattach });
                   }}
                 />
-              ) : (
-                <p className="annotation-hint">{text.commentReattachHint}</p>
-              )}
-            </div>
+                <BrowserAction
+                  type="button"
+                  variant="text"
+                  label={text.commentCancel}
+                  busy={busy}
+                  onActivate={(event) => {
+                    if (event.isTrusted) setReattach(null);
+                  }}
+                />
+              </div>
+            </section>
           )}
-        {!archived && reattach && thread && !thread.deleted && (
-          <section className="comment-compose">
-            <blockquote>{reattach.exact}</blockquote>
-            <div className="comment-actions">
-              <BrowserAction
-                type="button"
-                variant="text"
-                label={text.commentConfirmReattach}
-                disabled={blocked}
-                busy={busy}
-                onActivate={(event) => {
-                  if (event.isTrusted) action({ anchor: reattach });
-                }}
-              />
-              <BrowserAction
-                type="button"
-                variant="text"
-                label={text.commentCancel}
-                busy={busy}
-                onActivate={(event) => {
-                  if (event.isTrusted) setReattach(null);
-                }}
-              />
-            </div>
-          </section>
-        )}
-      </ConversationWindow>
-    </AttachmentDropPanel>
+        </ConversationWindow>
+      </AttachmentDropPanel>
+    </ConversationPresentation>
   );
 }
 
@@ -1054,40 +1070,38 @@ export function ThreadPanel({
             </span>
           )}
         </div>
-        <ConversationPresentation value="discussion">
-          <ThreadWindow
-            key={id}
-            connectionPresentation={connectionPresentation}
-            archived={archived}
-            creationRecipient={creationRecipient}
-            thread={thread}
-            number={numbers.get(id)}
-            attached={resolved.includes(id)}
-            anchorsChecked={anchorsChecked}
-            selection={selection}
-            binding={binding}
-            ask={ask}
-            asks={asks}
-            observationUnavailable={observationUnavailable}
-            title={title}
-            close={close}
-            blocked={blocked}
-            initialEdit={draft?.(thread.ref)}
-            onDraft={(edit) => onDraft?.(thread.ref, edit)}
-            onBusy={onBusy}
-            status={status}
-            onStatusChange={onStatusChange && ((resolved) => onStatusChange(thread, resolved))}
-            pendingResolved={pending[id]}
-            onPendingResolved={(value) =>
-              setPending((previous) => {
-                const { [id]: _, ...rest } = previous;
-                return value === undefined ? rest : { ...rest, [id]: value };
-              })
-            }
-            onShowInPage={showInPage && thread.anchor ? () => showInPage(thread.ref) : undefined}
-            headerSlot={headerSlot}
-          />
-        </ConversationPresentation>
+        <ThreadWindow
+          key={id}
+          connectionPresentation={connectionPresentation}
+          archived={archived}
+          creationRecipient={creationRecipient}
+          thread={thread}
+          number={numbers.get(id)}
+          attached={resolved.includes(id)}
+          anchorsChecked={anchorsChecked}
+          selection={selection}
+          binding={binding}
+          ask={ask}
+          asks={asks}
+          observationUnavailable={observationUnavailable}
+          title={title}
+          close={close}
+          blocked={blocked}
+          initialEdit={draft?.(thread.ref)}
+          onDraft={(edit) => onDraft?.(thread.ref, edit)}
+          onBusy={onBusy}
+          status={status}
+          onStatusChange={onStatusChange && ((resolved) => onStatusChange(thread, resolved))}
+          pendingResolved={pending[id]}
+          onPendingResolved={(value) =>
+            setPending((previous) => {
+              const { [id]: _, ...rest } = previous;
+              return value === undefined ? rest : { ...rest, [id]: value };
+            })
+          }
+          onShowInPage={showInPage && thread.anchor ? () => showInPage(thread.ref) : undefined}
+          headerSlot={headerSlot}
+        />
       </aside>
     );
     // Under a new thread's window, or while the cards show, the list shows and the selected thread

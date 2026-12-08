@@ -1,5 +1,5 @@
 import { expect, it } from 'vite-plus/test';
-import { createStartQueue } from '../src/mockup-start-queue.js';
+import { createStartQueue, watchPerScroller } from '../src/mockup-start-queue.js';
 
 /** A queue over a hand-driven observer: `near` moves a node into or out of the start margin. */
 function queue(limit = 2) {
@@ -88,4 +88,45 @@ it('starts no stage while the page scrolls, and the near ones once it settles', 
   expect(q.started.map((entry) => entry.node)).toEqual([a, b]);
   q.settle();
   expect(q.started.map((entry) => entry.node)).toEqual([a, b, c]);
+});
+
+it('keeps one observer per scroller and drops it with its last node, so a removed scroller is not held', () => {
+  const alive = new Map<Element | null, Set<Element>>();
+  let made = 0;
+  let reportTo!: IntersectionObserverCallback;
+  const near: [Element, boolean][] = [];
+  const page = node('page');
+  const box = node('box');
+  const rootOf = new Map<Element, Element | null>();
+  const watch = watchPerScroller(
+    (stage, value) => near.push([stage, value]),
+    (root, report) => {
+      made += 1;
+      reportTo = report;
+      const nodes = new Set<Element>();
+      alive.set(root, nodes);
+      return {
+        observe: (stage) => nodes.add(stage),
+        unobserve: (stage) => nodes.delete(stage),
+        disconnect: () => alive.delete(root),
+      };
+    },
+    (stage) => rootOf.get(stage) ?? null,
+  );
+  const [a, b, c] = ['a', 'b', 'c'].map(node);
+  rootOf.set(a!, page).set(b!, page).set(c!, box);
+  for (const stage of [a!, b!, c!]) watch.watch(stage);
+  expect(made).toBe(2);
+  expect([...alive.keys()]).toEqual([page, box]);
+  reportTo([{ target: c!, isIntersecting: true } as IntersectionObserverEntry], {} as never);
+  expect(near).toEqual([[c, true]]);
+  watch.unwatch(a!);
+  expect([...alive.keys()]).toEqual([page, box]);
+  watch.unwatch(b!);
+  expect([...alive.keys()]).toEqual([box]);
+  // The scroller's next stage gets a fresh observer; giving a stage up twice changes nothing.
+  watch.unwatch(b!);
+  watch.watch(a!);
+  expect(made).toBe(3);
+  expect([...alive.get(page)!]).toEqual([a]);
 });
