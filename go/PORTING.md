@@ -1804,10 +1804,29 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     itself (binding list, Herdr and Codex settings, workspace restore, the
     API's terminal directory) are native's direct readers too and refuse a
     path that is not absolute.
-  - [ ] A static Go build has no user database on macOS, so with an empty
-    or unset `HOME` there the account's home cannot be found and the
-    command fails with native's sentence instead of using it. Under the
-    private test guard the account's home is never read.
+  - [x] macOS, a static build (core-opus; measured, not read): with
+    `HOME` unset or empty `invoke.HomeDir` returns the account's home, as
+    native's `home_dir` (getpwuid_r). A probe of the same call,
+    `user.LookupId(uid)`, built with the repository's toolchain (go1.27.4
+    darwin/arm64) and `CGO_ENABLED=0` and run under `env -i` and with
+    `HOME=` found a non-empty absolute home both times: on darwin
+    `os/user` asks libSystem without cgo. An earlier line here said a
+    static build has no user database on macOS; that is true only of a
+    build with the pure-Go user lookup tag, which reads `/etc/passwd`
+    alone ("unknown userid" in the same probe). No build sets it, and
+    `TestNoBuildSetsThePureGoUserLookup` (archtest) keeps it so. A darwin
+    binary cross-built on Linux takes the same path by how Go links
+    darwin; that half is not measured. Under the private test guard the
+    account's home is never read.
+  - [ ] Divergence for the final gap review (Ben decides): Linux static
+    build, `HOME` unset or empty, an account that exists only through
+    NSS (LDAP, sssd, systemd-homed). Go's `os/user` without cgo reads
+    `/etc/passwd` alone and refuses with native's sentence; native's
+    `home_dir` asks libc (getpwuid_r), which asks the name service, and
+    resolves. A local account is found on both. Not measured on Linux:
+    from `os/user`'s documented behaviour without cgo. A port without
+    cgo would cost a bounded `getent passwd <uid>` child at the one
+    place `accountHomeDir` reads the account; not ported.
   Rerun `native_forms_wire.py` with those binaries and the same main-derived
   `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
   and Orchestration and exited 0, and all 13 form outcomes matched.
@@ -8712,8 +8731,8 @@ both runtimes after receiving sync was added.
   verifier. The paired probes compare resolved paths on both sides so macOS
   /var and /private/var aliases denote the same directory. The separate
   multi-directory layout fixture checks cwd selection.
-- [ ] JSON written from Go maps outside the CLI that a person or a script
-  can read (go-4). Read against native; three differed in member order and
+- [x] JSON written from Go maps outside the CLI that a person or a script
+  can read (go-4). Ported; its units are green on poc/go 8265dd5cfd (run 48005704592, Linux and macOS). Read against native; three differed in member order and
   are now structs in native's field order, each in its own package:
   `tmt api` forms.answer (formId, delivered; `api/forms.rs` :177), `tmt
   api` skills.remove (owner, removed, kept; `api/skills.rs` :128-132), and
@@ -8730,10 +8749,17 @@ both runtimes after receiving sync was added.
   reply removal, the kept replies page and its cursor
   (`storage/requests/kept.rs` :126-147), the digest flush answer
   (`api/digest.rs` :372-394).
-  Open: the stored job schedule text is written by
-  `storage/orchestration_job_write.go` `encodeJobWriteSchedule` from a map,
-  so a job Go stores has its schedule members sorted where native stores
-  kind, zone, …; both sides parse either. Storage is go-1's: not changed.
+  - [ ] Port still open (go-1, storage), what it needs: the stored job
+    schedule text is written by `storage/orchestration_job_write.go`
+    `encodeJobWriteSchedule` from a map, so a job Go stores has its
+    schedule members sorted where native stores kind, zone, … (native
+    `orchestration/jobs.rs` `JobScheduleDocument` :14-30). Both sides
+    parse either; the bytes in the database differ. It needs the struct
+    in native's field order, as `jobcalendar.Schedule` already has.
+  - [ ] Port still open, what it needs: no pair holds a delivered
+    forms.answer or a skills.remove result as text
+    (`TestAPIValidInputAnswersMatchNativeBytes` reaches the first only as
+    a refusal); a both-arm row for each.
   Unread, wires and stored state only a program reads: the api request
   wire, exthooks collector, runtime usage state, resume state, the Codex
   hook and model cache, skills inventory, the tmux publication option, the
@@ -8980,10 +9006,10 @@ both runtimes after receiving sync was added.
   the link and pins what it opened; `followsLinkedSetupAncestors`
   (`setup_publication.go`) is the one predicate that names the provider.
   Rows: `TestClaudeSetupPublishesOnlyOwnedAllowance` (cli; foreign
-  directory and linked mod path, each for setup and `--remove`, held
-  against native too; a linked configuration directory on the Go arm
-  only, because clitest refuses to start native with a CLAUDE_CONFIG_DIR
-  that crosses a link, so native's side of that state is by reading),
+  directory, linked mod path and linked configuration directory, each
+  for setup and `--remove`, held against native too; clitest admits
+  CLAUDE_CONFIG_DIR, and no other variable, through a link that stays
+  inside the test's own world at every hop, `linkedInsideWorld`),
   `TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative`,
   `TestRecordedClaudeIntegrationIsPlannedThroughALinkedDirectoryAsNative`,
   `TestRecordedIntegrationPublication` "standing link",
@@ -9252,9 +9278,9 @@ both runtimes after receiving sync was added.
     native before; Go validates both trees after both "declared but empty"
     checks; Go refuses a duplicated asset path while reading where native
     collects every path first, so a later path that is not text wins there.
-- [ ] `extension rm` failure and question shapes (go-4; sweep of tmt-cli
+- [x] `extension rm` failure and question shapes (go-4; sweep of tmt-cli
   `extension_install_command.rs`). Three differences, each visible to a
-  user, ported. (1) Native passes a failed command removal and a failed
+  user, ported; the unit is green on poc/go 8265dd5cfd (run 48005704592, Linux and macOS). (1) Native passes a failed command removal and a failed
   read of the owned skills through `failure()` (:199-221), which appends
   " Inspect with: tmt extension ls" and exits 130 for an interrupt; Go
   printed the bare error with exit 1. A damaged current release names its
@@ -9274,7 +9300,12 @@ both runtimes after receiving sync was added.
   pure helpers; the command itself is not run on a seat's host. The
   existing `TestExtensionRemoveConsentAndOwnedSkills` stays hosted (it
   runs `extension rm`); that its one-root question is the same under both
-  orders is a read of its assertion, not a run. Open until a run is green.
+  orders is a read of its assertion, not a run.
+  - [ ] Port still open, what it needs: the damaged-release row
+    (EXTENSION_REPAIR_REQUIRED from `extension rm`) is written in the
+    hosted `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition`
+    and has not been SHOWN to run: a passing hosted row prints nothing.
+    It needs the row's own log line in a hosted run.
 - [ ] A skill owner registry the system refuses to read (go-4; sweep of
   `skill_installation/owned.rs`). Native `read_owners` (:338-392) keeps the
   system error in "Could not read skill owner registry <path>: <error>",
@@ -9304,8 +9335,9 @@ both runtimes after receiving sync was added.
   `extension upgrade` row is hosted and none passes an empty `--to`. Not
   read: `extension install --to ""`, which Go refuses as USAGE_ERROR
   "Select a valid exact published version with --to.".
-- [ ] Paths are ordered by components where native sorts a PathBuf (go-4;
-  sweep of tmt-adapters `setup/record.rs`), ported. Native sorts
+- [x] Paths are ordered by components where native sorts a PathBuf (go-4;
+  sweep of tmt-adapters `setup/record.rs`), ported; its units are green
+  on poc/go 8265dd5cfd (run 48005704592, Linux and macOS). What is still open is in the sub-lines marked so. Native sorts
   `RecordedHooks` by its derived order (:17-26; :186, :268), whose settings
   and launcher are paths, and `owned_by` sorts each skill's targets
   (`skill_installation/owned.rs` :956-959); Rust orders paths by their
@@ -9319,12 +9351,13 @@ both runtimes after receiving sync was added.
   `TestComparePathsOrdersByComponents`,
   `TestSetupRecordOrdersPathsByComponentsAsNative`, and a row in
   `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes`.
-  - PROOF, stated as it is: Go's old order by a failing row; native's by
+  - [ ] Port still open, what it needs: a pair row. PROOF, stated as it
+    is: Go's old order by a failing row; native's by
     its lines and the standard library's documented path ordering, NOT by a
     run. OPEN proof: one hosted pair row with two settings directories of
     one driver (".claude" and ".claude-work") in one guided setup would
     settle it.
-  - The skill registry and uninstall's path sets, read against native on
+  - [x] The skill registry and uninstall's path sets, read against native on
     the lead's order and ported with the same helper: native keeps them as
     `BTreeSet<PathBuf>` (`skill_installation/registry.rs` read :27-54,
     remember :57-85; `uninstall.rs` candidates :23-42, retained_targets
@@ -9341,7 +9374,9 @@ both runtimes after receiving sync was added.
     bytes can differ from what native would have written. Uninstall's
     roots are a set in native too (`candidates` :24-33); where it walks
     them as a list (`retained_targets` :54-58) the result is a set again.
-  - An INTERRUPT during an extension upgrade says native's sentence with
+  - [ ] Ported, proof still open (see its last sentences: two places
+    have no pure row; `parse_results` is not compared). An INTERRUPT
+    during an extension upgrade says native's sentence with
     its suffix, "Extension update interrupted before activation. Inspect
     with: tmt extension ls" (`list_upgrade.rs` :148 through `failure()`
     :211-219), at three places through `extensionUpdateInterrupted`: the
@@ -9354,7 +9389,10 @@ both runtimes after receiving sync was added.
     `upgrade_all/protocol.rs` plan validation is equal to
     `decodeExtensionUpgradePlan` member by member (read whole); open:
     `parse_results` against the parent's reading of the worker's report.
-  - `extension install <name> --to ""` is refused where native refuses it:
+  - [ ] Ported, proof still open (see its last sentences: the
+    command's own row is a hosted install, unrun; the `--to` conflict's
+    native text is not compared). `extension install <name> --to ""` is
+    refused where native refuses it:
     after the question, in the selection, "Select a valid exact version or
     unpin, not both." as EXTENSION_INSTALL_FAILED with the Inspect suffix
     (`extension_install_command/install.rs` passes `Some("")` on;
@@ -9383,7 +9421,9 @@ both runtimes after receiving sync was added.
     Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
     grammar conflict on native (`grammar/installation.rs` :71) and that
     USAGE_ERROR sentence on Go; the conflict's native text is not compared.
-  - Skill failures carry native's Inspect suffix. Native builds them with
+  - [ ] Ported, proof still open (see its last sentences: five of six
+    places have no row; two open lines by lines only). Skill failures
+    carry native's Inspect suffix. Native builds them with
     `failure()`, which appends " Inspect with: tmt extension ls" to the
     cause; Go published the adapter's text alone. Six places through
     `extensionInspectSuffix`: the owner registry cannot be read
@@ -9401,7 +9441,7 @@ both runtimes after receiving sync was added.
     sentence on Go; an OS error other than not-found while looking at the
     command link or the activation is std's text on native and Go's own
     text (or "unmanaged") on Go.
-  - Command names inside sentences, two families. The entry names
+  - [x] Command names inside sentences, two families. The entry names
     `flavor.Binary`; the upgrade workers' documents name the literal "tmt"
     throughout, so `extensionUpdateInterrupted` takes the caller's name.
     The two families never meet in one document: the worker
@@ -9418,13 +9458,15 @@ both runtimes after receiving sync was added.
     cases of `failure()` first (:200-210): CLI-required with no suffix,
     repair-required with its repair
     (`TestReleaseSkillsFailureKeepsNativeEarlierCases`).
-  - OPEN, tampered or hand-edited records only, not claimed: a record with
-    a repeated member name is read by native (the last wins) and refused by
-    Go; native sorts and deduplicates what it reads, Go only under the
-    update lock and in the refresh plan; Go refuses to write a record over
-    64 KiB, native writes it and cannot read it back; native compares
-    settings paths by components when it replaces or forgets an entry, Go
-    as text.
+  - [ ] Divergence for the final gap review (Ben decides), stricter than
+    native, tampered or hand-edited records only (native
+    `setup/record.rs`): a record with a repeated member name is read by
+    native (the last wins) and refused by Go; Go refuses to write a
+    record over 64 KiB, native writes it and cannot read it back.
+  - [ ] Port still open (go-4), what it needs: a red row each. Native
+    sorts and deduplicates what it READS, Go only under the update lock
+    and in the refresh plan; native compares settings paths by
+    components when it replaces or forgets an entry, Go as text.
 - [ ] Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
@@ -9520,9 +9562,9 @@ both runtimes after receiving sync was added.
     owns.
   - OPEN, not compared: `tmt_extension_state::Document` (the lock and
     publication of the consent file) against `exthooks/update.go`.
-- [ ] A recorded directory that is no longer a real directory is a changed
+- [x] A recorded directory that is no longer a real directory is a changed
   inventory (go-4; sweep of tmt-adapters `native_install/receipt.rs`),
-  ported. Native looks at a recorded tree's root (`verify_identity`
+  ported; the unit is green on poc/go 8265dd5cfd (run 48005704592, Linux and macOS). Native looks at a recorded tree's root (`verify_identity`
   :506-510, :518-521) and at what is below it (`verify_tree` :47-63)
   without following: a link or a file there is "Installed release
   inventory has changed.". Go opened it without following and returned the
@@ -9535,9 +9577,11 @@ both runtimes after receiving sync was added.
   plain file where the tree was is repairable damage; Go's
   `extensionRepairLayoutSafe` gates the offer the same way. Unit
   `TestALinkedRecordedTreeIsAChangedInventoryAsNative` holds the sentence
-  and the layout's answer for the three cases. Open until a run is green;
-  no hosted row damages a release this way.
-  - STRUCTURE, not now (core-opus's review; lead): the verifier carries the
+  and the layout's answer for the three cases.
+  - [ ] Port still open, what it needs: no hosted row damages a release
+    this way (a link or a file where a recorded tree was); one row in a
+    hosted install test.
+  - [ ] Structure, not now (core-opus's review; lead), no behaviour: the verifier carries the
     directory's path beside its handle only to look at an entry without
     following it. A handle-relative look (fstatat with no-follow beside
     `sys.OpenEntryNoFollow`) would drop the path; the answer is the same
