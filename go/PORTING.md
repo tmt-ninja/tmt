@@ -9412,9 +9412,15 @@ paired row or a port closes it.
   `Capabilities`, `tmt-driver-protocol/src/wire.rs` :16–20), and Go's
   `driverDeclaration` answers one of the two or `ErrDriverRegistryInvalid`
   (`adapters/host/external_driver.go`), which every inventory reader
-  returns before a row is built. The third arm of `driverDocument`
-  (`cli/host_list.go`) is therefore not reached from a stored record; it
-  is left in place, unread by any row.
+  returns before a row is built. The install approval path, traced to its
+  end: `describeDriver` (`adapters/host/driver_approval.go`) decodes the
+  driver's own answer as runtime capabilities when it says
+  `kind: runtime` and as host capabilities otherwise, and refuses
+  (`ErrDriverRefused`) when that decode fails, so a `DriverApproval`
+  carries exactly one of the two; the first-party renewal reads the
+  stored record through `driverDeclaration`. The third arm of
+  `driverDocument` (`cli/host_list.go`) is therefore not reached on any
+  path; it is left in place, unread by any row.
 - [ ] The default-root move's notice and the owner skill directory's mode
   (go-4), both shown by `TestManagedExtensionInstallMovesTheDefaultRootFirst`
   in run 47970902515. (1) Native tells the user on stderr when a command
