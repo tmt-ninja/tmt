@@ -110,7 +110,13 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		// is pinned and compared with the planned one below.
 		root, err = os.OpenRoot(parent)
 	case p.newScope:
-		root, err = openOrCreateUnlinkedSetupRoot(parent)
+		// The upgrade's new scope follows a link above the settings as
+		// native's apply does (create_dir_all); the directory opened is
+		// compared with the planned one below.
+		if err := os.MkdirAll(parent, 0755); err != nil {
+			return "", err
+		}
+		root, err = os.OpenRoot(parent)
 	default:
 		if err := os.MkdirAll(parent, 0755); err != nil {
 			return "", err
@@ -152,12 +158,7 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	}
 	confirm := p.confirm
 	if p.newScope {
-		confirm = func() error {
-			if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
-				return err
-			}
-			return p.confirm()
-		}
+		confirm = p.confirm
 	}
 	if p.recorded {
 		confirm = func() error {

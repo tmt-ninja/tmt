@@ -3,9 +3,11 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -90,5 +92,111 @@ func TestRecordedIntegrationIsPlannedThroughALinkedDirectoryForEveryProviderAsNa
 			assertIntegrationFixture(t, real, before)
 			assertIntegrationFixture(t, filepath.Join(root.Dir, setupRecordName), record)
 		})
+	}
+}
+
+// The upgrade's offer of new scope plans, and then publishes, hooks and
+// skills under a provider directory reached through a link, as native
+// plans_with and apply do (setup_command/guided/upgrade.rs :23-124,
+// :129-243, through plan_for and read_provider_settings, which ask nothing
+// of what is above). Go reported such a provider needsApproval with the
+// open's error ("too many levels of symbolic links").
+func TestUpgradeOfferPlansAndPublishesThroughALinkedDirectoryAsNative(t *testing.T) {
+	world := integrationPlanFixture(t)
+	root := home.Root{Dir: filepath.Join(world, "state")}
+	dotfiles, link := filepath.Join(world, "dotfiles-codex"), filepath.Join(world, ".codex")
+	if err := os.MkdirAll(filepath.Join(dotfiles, "skills"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotfiles, link); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(world, "launcher", "tmt")
+	provider := guidanceProvider{guidanceTarget: guidanceTarget{agent: "codex", directory: filepath.Join(link, "skills")},
+		settings: filepath.Join(link, "hooks.json")}
+
+	source, err := skills.BundledSourceRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guides, err := readUpgradeSkillScope(provider.directory, source, nil)
+	if err != nil || len(guides) != len(skills.Names()) {
+		t.Fatalf("skill scope through the link = %+v, %v", guides, err)
+	}
+	for _, guide := range guides {
+		if guide.Path != filepath.Join(provider.directory, guide.Name) {
+			t.Fatalf("skill path %q is not spelled through the link", guide.Path)
+		}
+	}
+	hooks, plan, err := readUpgradeHookScope(root, provider, launcher, nil)
+	if err != nil || len(hooks) != 1 || plan == nil || hooks[0].Path != provider.settings {
+		t.Fatalf("hook scope through the link = %+v, %v", hooks, err)
+	}
+
+	if err := publishMissingSetupGuidance(root, guides); err != nil {
+		t.Fatalf("publishing the new skills through the link: %v", err)
+	}
+	for _, guide := range guides {
+		if info, err := os.Lstat(filepath.Join(dotfiles, "skills", guide.Name)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("skill %s was not linked behind the link: %v", guide.Name, err)
+		}
+	}
+	if _, err := plan.Apply(); err != nil {
+		t.Fatalf("publishing the new hooks through the link: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(dotfiles, "hooks.json")); err != nil || !strings.Contains(string(body), "__hook codex") {
+		t.Fatalf("hooks behind the link = %q, %v", body, err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the linked provider directory was replaced: %v", err)
+	}
+}
+
+// A provider directory that BECOMES a link between the offer and its
+// publication stays refused, on the upgrade's new scope as on the other
+// routes: the plan pins the directory it resolved. Go only; native
+// publishes into whatever the path names then.
+func TestUpgradeOfferRefusesADirectorySwappedAfterPlanning(t *testing.T) {
+	world := integrationPlanFixture(t)
+	root := home.Root{Dir: filepath.Join(world, "state")}
+	config := filepath.Join(world, ".codex")
+	if err := os.MkdirAll(filepath.Join(config, "skills"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	provider := guidanceProvider{guidanceTarget: guidanceTarget{agent: "codex", directory: filepath.Join(config, "skills")},
+		settings: filepath.Join(config, "hooks.json")}
+	source, err := skills.BundledSourceRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guides, err := readUpgradeSkillScope(provider.directory, source, nil)
+	if err != nil || len(guides) == 0 {
+		t.Fatalf("skill scope = %+v, %v", guides, err)
+	}
+	_, plan, err := readUpgradeHookScope(root, provider, filepath.Join(world, "launcher", "tmt"), nil)
+	if err != nil || plan == nil {
+		t.Fatalf("hook scope = %v", err)
+	}
+	outside := filepath.Join(world, "outside")
+	if err := os.MkdirAll(filepath.Join(outside, "skills"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(config, filepath.Join(world, "retained")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishMissingSetupGuidance(root, guides); err == nil {
+		t.Fatal("skills were published into a directory swapped after planning")
+	}
+	if _, err := plan.Apply(); err == nil {
+		t.Fatal("hooks were published into a directory swapped after planning")
+	}
+	if entries, err := os.ReadDir(filepath.Join(outside, "skills")); err != nil || len(entries) != 0 {
+		t.Fatalf("the swapped-in skills directory was written: %v, %v", entries, err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 {
+		t.Fatalf("the swapped-in directory was written: %v, %v", entries, err)
 	}
 }
