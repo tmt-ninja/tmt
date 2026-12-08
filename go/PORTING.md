@@ -1661,6 +1661,35 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the main-derived Rust and nativecompat Go binaries. It compares strict
   input faults, undeclared uses, missing links, prerelease version ordering,
   available and damaged installations, and verifies unchanged private roots.
+  `TestAPIExtensionUsesStatesMatchNative` is that comparison as a hosted
+  pair: on a hand-laid managed release under the fixture home's `.local`
+  (nothing is installed) it asks for a use whose extension is absent,
+  current, older than the minimum, edited after its receipt, without its
+  command link, linked with nothing behind it, without a current release
+  and with a release that has no receipt, for an undeclared feature, for a
+  caller without an installation and for a caller whose own payload was
+  edited; each answer is an exact document with its hint, equal on both
+  arms, and the prefix is unchanged after every answer.
+  The default prefix has one owner, `install.DefaultInstallPrefix`, used by
+  every extension command (`extension ls` and its non-default test
+  included) and by `extensions.uses`, and its home is `invoke.HomeDir`: Rust's
+  `std::env::home_dir` on Unix, which takes an EMPTY `HOME` as unset and
+  reads the account's home (`library/std/src/sys/paths/unix.rs` at 1.97.0).
+  Go took a present but empty `HOME` as the home, so an extension command
+  without `--prefix` used `<working directory>/.local`, install included.
+  `TestHomeDirTreatsAnEmptyHomeAsUnset` holds present, empty and absent.
+  - [ ] Label for the final gap review: every other default below the home
+    goes through `invoke.UserHomeDir`, Go's `os.UserHomeDir`, which FAILS
+    for an empty or unset `HOME` where native's `home_dir` reads the
+    account's home. Go refuses there and writes nothing; the callers that
+    ignore the error only shorten paths for display. The readers of `HOME`
+    itself (binding list, Herdr and Codex settings, workspace restore, the
+    API's terminal directory) are native's direct readers too and refuse a
+    path that is not absolute.
+  - [ ] A static Go build has no user database on macOS, so with an empty
+    or unset `HOME` there the account's home cannot be found and the
+    command fails with native's sentence instead of using it. Under the
+    private test guard the account's home is never read.
   Rerun `native_forms_wire.py` with those binaries and the same main-derived
   `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
   and Orchestration and exited 0, and all 13 form outcomes matched.
@@ -2124,21 +2153,46 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native (`Client.ObserveBindings`, the commands and count of
   `ProbeBindings`): a failed command is the error whatever became of the
   socket or the recorded server process, so the no-socket rows with the
-  process alive and gone both print native's text. Open, owner go-2
-  (core-codex reads the row parser): rows that cannot be read still answer
-  Unknown (server process alive) or Dead (gone) without an error and keep
-  Go's fixed sentence with no suggestion, where native `evidence.rs`
-  parse_snapshot returns a sentence of its own, printed with the same
-  suggestion: "tmux endpoint snapshot contains inconsistent server
-  evidence." (a row under 13 fields :114-117, server fields that disagree
-  :77), "tmux endpoint snapshot contains incomplete pane evidence." (pane
-  pid, pane id or window index :119-127), "tmux server evidence is empty."
-  (:75); `:153-198` are not mapped. Open too: `talk <name>` resolves its
-  recipient through `ProbeBindings` (`talk_recovery.go` resolveTalkRecipient),
-  so a failed listing with no socket and a gone server process, and rows
-  that cannot be read, are not an error there and talk goes on with the
-  recorded binding, where native's resolve_identity refuses with the same
-  recipient failure; and the both-arm hidden-socket pair has had no run.
+  process alive and gone both print native's text. Rows that cannot be
+  read are an `*tmux.EvidenceError` from that observation, with native's
+  sentence (`evidence.rs` server :71-97, parse_snapshot :105-160) and the
+  same suggestion, whatever became of the server process: "tmux server
+  evidence is empty." (a first row under four fields), "tmux endpoint
+  snapshot contains inconsistent server evidence." (server id, PID or start
+  not valid, rows that disagree on the server, a row short of its fields),
+  "… incomplete pane evidence." (pane id or pane PID), "… conflicting pane
+  evidence." (one pane listed twice with different fields); checked in
+  native's order, server first. `talk <name>` takes the same observation
+  for its resolution (`talk_recovery.go` talkRecipientObservation; the
+  status reads keep the probe, as native `delivery::status`), so a
+  recipient whose rows cannot be read while its server lives is refused
+  before anything is stored, as `resolve_identity` :147-153; Go used to go
+  on, store the request, claim its wake and then, by the recipient's
+  session, fail at the send with its own sentence, hand the paste to the
+  binding's own re-proof, or (a reading, not proven) deliver through a
+  Codex or Claude channel that does not observe the pane. Units:
+  `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`,
+  `TestTalkResolutionRefusesWhatItCannotObserve`. Open, owner go-2: (a)
+  refusals of Go's parser that native's does not make keep Go's fixed
+  sentence in `check` and are no error in talk's resolution: a row of
+  another socket or outside the scope (native compares after parsing),
+  a server start that is not a number (native asks only that it is not
+  empty, :79-83), more fields than the format has, bytes that are not
+  UTF-8, and Go's own row escapes; the sentence is chosen from the decoded
+  fields by what native accepts, never by Go's own admission (core-codex's
+  read); (b) Go only: with no
+  tmux client talk's resolution proves nothing and goes on
+  (`TestTalkResolutionWithoutATmuxClientProvesNothing`); native has no such
+  state; (c) native's window-index refusal (:125-127) has no counterpart
+  on this path, whose listing does not read the window; (d) native routes
+  a marked unbound raw pane as unbound up to the stored request
+  (`target.rs` resolve :94-112, pane_presence `observation.rs` :217-257,
+  `preparation.rs` :265); Go refuses first with its own sentence
+  (`talk_direct.go` resolveDirectTalkPane, five places, two of them a
+  marker without a binding row and a binding that is not active after the
+  reconcile); the paste for the Pane route is unread; a native-arm pair
+  decides;
+  (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
@@ -3280,16 +3334,38 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
     it is fenced out of the direct capture, as native skips that capture
     when there is no activity (`provider_hook_command.rs:586-592`), but
-    native then samples usage directly (:619-623) and Go does not.
+    native then runs the usage follow-up (:623) and Go does not. Needs a
+    storage entry that writes a `not_applicable` receipt without a capture
+    (go-1's file); not taken with the direct follow-up above.
   - [ ] A launch-scoped Codex Stop with no turn id keeps its old path
     (`runCodexLifecycle`); native queues the same usage-only event for it.
-  - [ ] The independent Stop's queue-unavailable branch closes its direct
-    writer and returns (`cli/hook_digest.go` `publishIndependentStop`); native
-    follows a successful direct capture with the usage follow-up
-    (`provider_hook_command.rs:603-624`). The owned turn ends have the same
-    gap (go-2): `publishPreparedProviderCaptureWithFailure` runs a follow-up
-    after a direct commit only for Agy (`cli/hook_capture_publish.go:27-33`),
-    so a Claude or Codex turn end settled directly drops its usage silently.
+  - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
+    capture, taken when the hook queue file is missing or its schema is not
+    this binary's. Native runs the same `flush_capture_follow_up` there as
+    the queue's flusher (`provider_hook_command.rs:619-623`, `:648-725`).
+    Go now does for every provider with a collector after
+    `commitDirectProviderCapture` (it was Agy only, so Pi and the launched
+    Claude and Codex turn ends dropped it) and after the independent Stop's
+    `CommitIndependentDirectCapture` (`finishDirectHookUsage`). The
+    independent direct writer no longer closes the wake turn before a usage
+    follow-up that can measure it. Pair: the `missing queue` cases of
+    `TestHandRunStopRecordsUsageMatchesNative`, first run declared.
+    As in native, that follow-up shares the hook's own work deadline: a
+    slow collector can spend it and turn the hook's answer into its failure
+    output although the capture and its receipt are committed
+    (`cli/hook_callback.go`, the spent check after dispatch); the queued
+    path does this work in the flusher, outside the hook. No guard added
+    that native lacks (go-2's read).
+  - [ ] An independent direct capture that has to CREATE its batch (a
+    provisional or absent batch at preparation) still gets no usage: its
+    receipt records no batch while the capture now has one, so the usage
+    read finds no target. Native adopts the new batch from a fresh snapshot
+    (`adopt_direct_batch`, `hook_queue/capture.rs:250-289`). go-1's design:
+    a direct-specific branch of the usage reader that proves the original
+    event, identity and receipt, adopts under native's fresh-snapshot fence,
+    and carries the receipt batch and the adopted batch as separate
+    coordinates rechecked in `CommitHookUsage`. That capture closes its wake
+    turn unmeasured meanwhile.
   - [ ] Route of a turn end with no follow-up, older than the usage port
     (seen in seat run 47906141008): native commits it directly and queues
     nothing (`provider_hook_command.rs:586-600`); Go publishes it through
@@ -6747,19 +6823,46 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestResumeProbeSeesTheProviderFileTrees`). Claude's session-only Digest
     hooks already read the child environment (`AddDigestLaunchHooks` uses
     `command.Env`), so they see the file's variables.
-  - [ ] Open, text only (corrected 12-08; this line used to say Go refuses
-    with RUN_LAUNCH_FAILED, which is no longer true): when session-only
-    Digest hook preparation fails, Go now does what native `run.rs`
-    :643-655 does (`run_foreground.go` :94-101): it prints "session-only
-    Digest hooks unavailable for this launch: <reason>; continuing with the
-    original command." (reason masked as "provider launch preparation
-    failed" when providers.toml supplied the command or environment) and
-    launches the original command without the hooks. What still differs is
-    the <reason>: native prints the sentence of the failed rule (about
-    fourteen for Claude in `drivers/claude/digest.rs` and the setup
-    PlanErrors, two PlanError sentences for Codex), Go prints one sentence
-    per provider. Port in progress (go-2). No TypeScript row compares the
-    reason.
+  - [x] The reason in "session-only Digest hooks unavailable for this
+    launch: <reason>; continuing with the original command." is native's
+    sentence at each refusal (go-2, 12-08; no behaviour change: the launch
+    goes on with the original command as before). Claude
+    (`drivers/claude/digest.rs` prepare :18-136, `setup/mod.rs` PlanError
+    :112-121, `setup/publication.rs` :117-119): "Invalid hook launcher.",
+    "Invalid hook launch coordinates.", "The provider launch explicitly
+    disables hooks.", "--setting-sources requires a UTF-8 value.",
+    "Ambiguous or unknown --setting-sources selection.", "--settings
+    requires UTF-8 settings.", "Multiple --settings values cannot be
+    composed safely.", "The explicit settings file does not exist.",
+    "Provider settings must be UTF-8 JSON.", "Launch settings exceed 1
+    MiB.", and composition's "Provider settings must be valid JSON with
+    unambiguous hook objects and arrays.", "A TMT hook was edited or
+    duplicated; …", "Provider settings exceed the 1 MiB setup limit.",
+    "This provider does not support lifecycle setup." (a switch that is on;
+    one that is not a boolean is invalid settings). Go said "Claude launch
+    settings cannot be composed safely" for nearly all. The order of the
+    checks is native's too: an option's value is the next argument whatever
+    it is, the user's settings are read before anything is validated, both
+    documents' switches before the hooks, every handler and entry read
+    before owned ones are counted (`TestDigestLaunchRefusalsSayNativesReason`).
+    Codex (`drivers/codex/digest.rs` :52, :56): an owned-hook check that
+    fails says setup's invalid-settings or edited-hook sentence; every other
+    Codex refusal already was native's one sentence. Open: (a) a settings
+    file that cannot be opened or read, is a symlink ("Provider settings
+    <path> is a symlink to <target>; TMT will not follow or replace i…",
+    `publication.rs` :104-110) or is over the limit still says Go's
+    sentence; native prints the OS error or its bounded reader's text,
+    not read; (b) Go only, own words: a callback that is not this build's
+    executable, a credential file name as the settings path, a HOME that is
+    not absolute; (c) a Codex source whose root is not an object says the Codex
+    sentence (native's `sources` not read).
+  - [x] Corrected 12-08 (this line used to be a divergence saying Go
+    refuses with RUN_LAUNCH_FAILED): when session-only Digest hook
+    preparation fails, Go does what native `run.rs` :643-655 does
+    (`run_foreground.go` :94-101): it prints the one diagnostic (reason
+    masked as "provider launch preparation failed" when providers.toml
+    supplied the command or environment) and launches the original command
+    without the hooks. The reason text is the line above.
 - [x] `CLI-55` #7185 `tmt terminal ls|read` and the API's `terminal.read`
   (go-2, Phase 2; native afc79fafb1).
   - Done: `pty.ReadTerminalScreen` follows native pty/terminal.rs read: an

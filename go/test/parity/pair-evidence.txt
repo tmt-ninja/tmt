@@ -26,6 +26,7 @@
 ./internal/cli TestLaunchedClaudeStopRecordsUsageMatchesNative
 ./internal/cli TestLaunchedCodexStopRecordsUsageMatchesNative
 ./internal/cli TestGeneratedCompletionMatchesNativeShellCandidates
+./internal/adapters/api TestAPIExtensionUsesStatesMatchNative
 ./internal/cli TestExtensionListJSONBytesMatchNative
 ./internal/cli TestManagedExtensionInstallMovesTheDefaultRootFirst
 ./internal/adapters/install TestNativePRLockedTransferMatchesNative

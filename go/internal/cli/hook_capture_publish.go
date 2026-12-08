@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -23,11 +22,16 @@ func (app application) publishPreparedProviderCaptureWithFailure(ctx context.Con
 	store ports.CaptureStore, event core.HookCaptureEvent, openDirect directCaptureOpener,
 	recordFailure func(core.HookPublication, error),
 ) (bool, error) {
+	// Native follows a direct capture with the same follow-up the queue's
+	// flusher runs, for every provider (provider_hook_command.rs:619-623,
+	// flush_capture_follow_up :648-725).
 	var followUp func(context.Context, core.HookCaptureEvent)
 	if reader, ok := store.(ports.HookUsageStore); ok && event.FollowUp.Usage &&
-		event.Capture != nil && event.Capture.Provider == "agy" && !event.Capture.Interrupted {
-		followUp = func(ctx context.Context, event core.HookCaptureEvent) {
-			_ = finishQueuedHookUsage(ctx, root, reader, event, agy.CollectQueuedUsage)
+		event.Capture != nil && !event.Capture.Interrupted {
+		if collect := hookUsageCollector(core.DriverName(event.Capture.Provider)); collect != nil {
+			followUp = func(ctx context.Context, event core.HookCaptureEvent) {
+				_ = finishQueuedHookUsage(ctx, root, reader, event, collect)
+			}
 		}
 	}
 	return settlePreparedProviderCapture(ctx, event, func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {

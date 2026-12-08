@@ -155,14 +155,14 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 			latest = release.NewNativeSource().LatestExtensionVersion
 		}
 	}
-	userHome, err := invoke.UserHomeDir()
-	if err != nil && !inv.has("prefix") {
-		return bindingFailure("EXTENSION_INSTALL_FAILED", "Cannot determine the native installation home directory.", 1)
-	}
-	defaultPrefix := filepath.Join(userHome, ".local")
-	prefix := defaultPrefix
-	if inv.has("prefix") {
-		prefix = inv.options["prefix"]
+	// Native prefix() (extension_install_command.rs :155-162), the one every
+	// extension command shares.
+	prefix := inv.options["prefix"]
+	if !inv.has("prefix") {
+		var err error
+		if prefix, err = defaultInstallPrefix(); err != nil {
+			return bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+		}
 	}
 	return readExtensionListing(ctx, prefix, nonDefaultExtensionPrefix(prefix), searchPath, install.DetectedGuidanceAgent(searchPath), latest, nil)
 }
@@ -170,8 +170,8 @@ func (app application) listExtensions(ctx context.Context, inv invocation, searc
 // nonDefaultExtensionPrefix is native non_default: the prefix a suggested
 // command has to name, empty for the default installation prefix.
 func nonDefaultExtensionPrefix(prefix string) string {
-	userHome, err := invoke.UserHomeDir()
-	if err != nil || userHome == "" || canonicalExtensionPath(prefix) == canonicalExtensionPath(filepath.Join(userHome, ".local")) {
+	fallback, err := defaultInstallPrefix()
+	if err != nil || canonicalExtensionPath(prefix) == canonicalExtensionPath(fallback) {
 		return ""
 	}
 	return prefix

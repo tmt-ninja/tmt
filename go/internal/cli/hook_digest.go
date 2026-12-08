@@ -309,6 +309,9 @@ func (app application) publishIndependentStop(ctx context.Context, root home.Roo
 		if err == nil {
 			err = closeErr
 		}
+		if err == nil {
+			app.finishDirectHookUsage(ctx, root, event)
+		}
 		return receipt, err
 	},
 		func(publication core.HookPublication, cause error) {

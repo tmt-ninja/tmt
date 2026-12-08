@@ -95,3 +95,77 @@ func TestIndependentClaudeStopOnAnExternalPaneKeepsThePIDReuseFence(t *testing.T
 		})
 	}
 }
+
+// A direct capture of an independent Stop leaves its wake turn open when a
+// usage follow-up will measure it on the recorded batch, and closes it
+// unmeasured otherwise, as native does only without usage
+// (provider_hook_command.rs:593-602).
+func TestIndependentDirectCaptureLeavesTheWakeTurnToItsUsageFollowUp(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, usage := range []bool{true, false} {
+		t.Run(map[bool]string{true: "usage follow-up", false: "no follow-up"}[usage], func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().AdoptInitialSession(adoption)
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+			now := uint64(time.Now().UnixMilli())
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{Expected: binding,
+					Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession, ObservedAtMs: now})
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			if _, err := store.db.ExecContext(ctx, `INSERT INTO wake_turns(identity_id,started_ms) VALUES(?,?)
+				ON CONFLICT DO NOTHING`, binding.IdentityID, now); err != nil {
+				t.Fatal(err)
+			}
+			var fingerprint string
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				var err error
+				fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			source := "/private/claude/projects/p/session.jsonl"
+			p := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverClaude,
+				ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint, ObservedAtMs: now + 2,
+				Final: &core.HookFinalText{Text: "answer", OriginalBytes: 6}}
+			if usage {
+				p.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: &source}
+			}
+			event, err := store.PrepareHookCapture(ctx, p)
+			if err != nil || event == nil || event.Capture.Batch == nil || event.Capture.Provisional {
+				t.Fatalf("prepared event = %+v (%v), want one on the recorded batch", event, err)
+			}
+			receipt, err := store.CommitIndependentDirectCapture(ctx, *event, p)
+			if err != nil || receipt.Outcome != core.HookCaptureCommitted {
+				t.Fatalf("direct capture = %+v (%v)", receipt, err)
+			}
+			var open int
+			if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM wake_turns WHERE identity_id=? AND ended_ms IS NULL",
+				binding.IdentityID).Scan(&open); err != nil {
+				t.Fatal(err)
+			}
+			if (open == 1) != usage {
+				t.Fatalf("open wake turns after the direct capture = %d, usage follow-up %t", open, usage)
+			}
+			if usage {
+				// The follow-up's coordinates carry neither the final nor the path.
+				coordinates, capture := *event, *event.Capture
+				capture.Response = nil
+				coordinates.Capture, coordinates.FollowUp.Transcript = &capture, nil
+				target, err := store.ReadHookUsageTarget(ctx, coordinates)
+				if err != nil || target == nil || target.WakeEndedAtMs == nil {
+					t.Fatalf("usage target after the direct capture = %+v (%v), want one that closes the wake", target, err)
+				}
+			}
+		})
+	}
+}
