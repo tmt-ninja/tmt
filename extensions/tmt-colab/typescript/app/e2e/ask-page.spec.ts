@@ -1850,6 +1850,82 @@ for (const width of [1440, 390])
     expect(await colour(decisionsRow)).toBe('rgba(0, 0, 0, 0)');
   });
 
+for (const theme of ['light', 'dark'] as const)
+  for (const topics of [true, false])
+    test(`outline hover column centers its bars ${topics ? 'with topics' : 'without topics'} in ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.goto('/');
+      await page.mouse.move(720, 450);
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await run(page, 'mount', { structuredOutline: true, outlineTopic: topics });
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      const strip = outline.getByRole('button', { name: 'Outline', exact: true });
+      const ticks = strip.locator('.page-outline-bar');
+      await expect(ticks).toHaveCount(3);
+      await expect(strip.locator('.page-outline-topic')).toHaveCount(topics ? 1 : 0);
+      await expect(strip.locator('.page-outline-bar[data-level="3"]')).toHaveCount(1);
+      await expect(strip.locator('.page-outline-bar[data-current]')).toHaveCount(1);
+      await expect(strip.locator('.page-outline-ask')).toHaveCount(1);
+      const rest = await ticks.evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().toJSON()),
+      );
+      const band = () =>
+        outline.evaluate((node) => {
+          const nav = node.getBoundingClientRect();
+          const strip = node.querySelector('.page-outline-strip')!;
+          const paint = getComputedStyle(node, '::after');
+          const button = strip.getBoundingClientRect();
+          const hasBand = paint.content !== 'none';
+          const start = hasBand ? nav.left + parseFloat(paint.left) : button.left;
+          const width = hasBand ? parseFloat(paint.width) : button.width;
+          return {
+            colour: hasBand ? paint.backgroundColor : getComputedStyle(strip).backgroundColor,
+            left: start,
+            right: start + width,
+            gaps: Array.from(
+              strip.querySelectorAll('.page-outline-bar, .page-outline-topic'),
+              (part) => {
+                const box = part.getBoundingClientRect();
+                return { left: box.left - start, right: start + width - box.right };
+              },
+            ),
+          };
+        });
+      await expect(strip).toHaveAttribute('aria-expanded', 'false');
+      expect((await band()).colour).toBe('rgba(0, 0, 0, 0)');
+      await strip.hover();
+      const float = outline.locator('.page-outline-float');
+      await expect(float).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      if (topics && process.env.COLAB_OUTLINE_HOVER_CAPTURES)
+        await page.screenshot({ path: capturePath(`7437-hover-1440-${theme}.png`) });
+
+      const painted = await band();
+      expect(painted.colour).not.toBe('rgba(0, 0, 0, 0)');
+      for (const { left, right } of painted.gaps) {
+        expect(left).toBeGreaterThan(0);
+        expect(right).toBeGreaterThan(0);
+        expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+      }
+      expect((await float.boundingBox())!.x).toBeGreaterThan(painted.right);
+      await float.hover();
+      await expect(float).toBeVisible();
+      expect(await band()).toEqual(painted);
+      await page.mouse.move(720, 450);
+      await expect(strip).toHaveAttribute('aria-expanded', 'false');
+      expect((await band()).colour).toBe('rgba(0, 0, 0, 0)');
+      expect(
+        await ticks.evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().toJSON()),
+        ),
+      ).toEqual(rest);
+    });
+
 // Visual review evidence for #7243: the topic surface, its chip and the outline, at both widths and
 // themes, beside the contrast of the tint with the paper under it. Captures only run with
 // COLAB_TOPIC_CAPTURES set.
