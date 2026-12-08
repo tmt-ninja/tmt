@@ -103,7 +103,12 @@ func (r discoveryReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r discoveryReport) Human(w io.Writer) error {
 	for _, source := range r.Sources {
-		socket, _ := output.Marshal(source.Socket)
+		// Native prints the socket with a serde_json Value's Debug, which
+		// names the variant (discovery_command.rs :331-338).
+		socket := "Null"
+		if source.Socket != nil {
+			socket = fmt.Sprintf("String(%q)", *source.Socket)
+		}
 		if _, err := fmt.Fprintf(w, "%q on %s: %s\n", source.Host, socket, source.Status); err != nil {
 			return err
 		}
