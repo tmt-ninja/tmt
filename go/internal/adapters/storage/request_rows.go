@@ -97,7 +97,7 @@ func routeValues(route core.RequestRoute) ([]any, error) {
 const attemptColumns = `attempt_id, request_id, request_kind, COALESCE(origin, 'unknown'),
 	originator_kind, originator_identity_id, recipient_identity_id, room_id, wait_active, status, cadence_reserved,
 	prepared_at_ms, sending_at_ms, settled_at_ms, wait_released_at_ms, response_submitted_at_ms,
-	expires_at_ms, retention_days, retention_expires_at_ms, withdrawn_at_ms, withdrawal_reason, ` + routeColumns + ", " + attemptRemoteColumns
+	expires_at_ms, retention_days, retention_expires_at_ms, withdrawn_at_ms, withdrawal_reason, thread_root_request_id, ` + routeColumns + ", " + attemptRemoteColumns
 
 func readAttempt(row scanner) (*core.RequestAttempt, error) {
 	var a core.RequestAttempt
@@ -107,7 +107,7 @@ func readAttempt(row scanner) (*core.RequestAttempt, error) {
 	targets := []any{&a.AttemptID, &a.RequestID, &a.Kind, &a.Origin,
 		&a.Originator.Kind, &a.Originator.IdentityID, &a.Recipient, &a.RoomID, &a.WaitActive, &a.Status, &a.CadenceReserved,
 		&a.PreparedAtMs, &a.SendingAtMs, &a.SettledAtMs, &a.WaitReleasedAtMs, &a.ResponseSubmittedAtMs,
-		&a.ExpiresAtMs, &a.RetentionDays, &a.RetentionExpiresAtMs, &withdrawnAt, &reason}
+		&a.ExpiresAtMs, &a.RetentionDays, &a.RetentionExpiresAtMs, &withdrawnAt, &reason, &a.ThreadRootRequestID}
 	if err := row.Scan(append(targets, route.targets()...)...); err != nil {
 		return nil, err
 	}

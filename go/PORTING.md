@@ -5587,7 +5587,25 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   atomic registry replacement. Missing names and contention write no registry
   bytes. The paired fixture pins native host/runtime removal, shipped-name
   decline, and no driver execution; `TestRemoveDriverApprovalUsesNativeLock`
-  pins immediate contention.
+  pins immediate contention and its text.
+  A failed publication lock says native's sentence with nix's Display of
+  the errno for EVERY flock failure (`file_lock.rs` exclusive :24-29):
+  `sys.FlockErrorText` is the one source, used by the driver registry lock
+  (both branches; a failure other than contention used to return Go's raw
+  error) and by the skill lock in `adapters/install` (both branches; its
+  other failures had Rust's io::Error text). nix's
+  descriptions are its own table, not libc's, and for the errnos flock(2)
+  documents they are the same on macOS and Linux (nix 0.31.3 `errno.rs`
+  desc :198-240): a held lock is `EAGAIN: Try again` on both, where Go had
+  printed libc's macOS text there; read from nix's source, with no native
+  run on macOS behind it. An errno outside that list is its name with Go's
+  description: nix's table is not copied whole. `adapters/install`'s
+  `publicationLockHeld` (the Lock shapes item) takes its errno text from
+  the same source. Open, go-4's: the sites there that print
+  `sys.IOErrorText` after a failed flock other than contention. The driver's
+  `External command failed: Exit { … }` copy in
+  `adapters/host/external_driver.go` moves onto the shared process helper
+  once that helper is on the base.
   Fixed-path host `driver install` mirrors native `registry::inspect`,
   `process::probe` and `registry::commit`. The capability request advertises
   1000 ms with a 10 s approval wait and a 4 KiB output cap, inheriting cwd and
@@ -7330,6 +7348,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - `rust/crates/tmt-adapters/src/runtime/launch_preset.rs` model, explicit environment and same-basename fallback assertions, plus the exec-wrapper assertions in `typescript/test/e2e/run-harness.e2e.test.ts` → `TestResumePreparationReplaysSavedSettingsWithoutChangingParent` and `TestResumeForegroundUsesSavedCodexSession/saved_exec_wrapper`. The private fixture verifies replayed argv, the exact admitted provider session, receipt-bound delivery and ended runtime state.
 - `rust/crates/tmt-adapters/src/request_frame.rs` frame guidance, byte stability and sender escaping → `go/internal/output/output_test.go` coverage in `TestRequestFrameOneClosingGuidance` and `TestRequestFrameNativeSenderEscaping`.
 - `rust/crates/tmt-cli/src/exchange_command/presentation.rs` incoming reply command in JSON and human presentation → `TestExchangeListAndShowProtectContentBoundaries` in `go/internal/cli/exchange_test.go`.
+- `exchange_command/presentation.rs:89-94,128-137` and
+  `answer_command.rs:232-248` → `TestStoredThreadAndInboxRoomJSONMatchesNative`.
+  Exchange JSON reads the stored root ID as `parentRequestId`; `x show`
+  formats the same bounded thread line used for delivery and keeps the ID
+  when the preview expires. Inbox JSON projects the request's stored
+  `roomId`. Unthreaded and roomless requests omit the optional members.
 - `typescript/test/e2e/talk-completion.e2e.test.ts` receipt line and request correlation → `TestLiveTalkGetsDurableReplyFromPrivateFakeProvider` in `go/internal/cli/talk_private_test.go`, with the exact line pinned by the output frame tests.
 
 ## go-4 (install, extensions, api, mcp, digest, tick)
@@ -8392,9 +8416,14 @@ both runtimes after receiving sync was added.
   `TestReadExtensionUpgradeChildPlanUsesPrivateExecutable`, which runs a
   worker and so only in CI. Limits: a failure that is only an unconfirmed
   cleanup is worded "Io (cleanup failed)" because Go's runner does not
-  keep the kind beside it; `adapters/host/external_driver.go` still holds
-  its own copy of this wording (its owner may switch to the helper). Open
-  until a run is green.
+  keep the kind beside it. `adapters/host/external_driver.go` takes its
+  kinds from the same helper (go-2; `driverRunFailure`,
+  `driverExitFailure`), with no text changed: unit
+  `TestDriverCommandFailureTextIsNativeDisplay` holds each one. Kept in
+  host: `OutputLimit` for an answer past the bound, `Io` for an error that
+  is not the runner's own (a cancelled caller, which native's call cannot
+  be), and no text for a status that is neither a signal nor a positive
+  code. Open until a run is green.
   Labelled Go-only for the final gap review: on this path Go's planning
   calls stop with the caller's context and the outcome reports
   interrupted, where native's are not cancellable and say false; Go
@@ -9236,6 +9265,53 @@ paired row or a port closes it.
   (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
   file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
   `lib.rs` :151-158, :214 the same modes).
+- [ ] The environment native reads in install, release, config, skills and
+  tick (go-4; 21 names read at 32 native sites against Go's). Equal: TMT_HOME
+  and XDG_CONFIG_HOME for the root (an empty value is no value on both
+  sides), HOME (Rust 1.98.1 home_dir takes the account's home for an empty
+  HOME, by a probe; `invoke.HomeDir` the same), SHELL, ZDOTDIR and
+  XDG_CONFIG_HOME for the completion startup file, HERDR_CONFIG_PATH,
+  GH_TOKEN and GITHUB_TOKEN (not UTF-8 or empty is no token; both removed
+  from the handoff child), the providers' own directories (empty is unset),
+  TMT_HOOK_DELIVERY (set, even empty, is nested), PATH for the setup
+  launcher and the Digest command (unset is one empty entry).
+  - [x] TMUX_PANE for the tick lease: native records the pane only when it
+    is UTF-8, not empty, at most 128 bytes and without a control character,
+    and otherwise acquires without one (`tick/lease.rs` :137-139); Go passed
+    any non-empty value on and `Acquire` refused it as TICK_INPUT_INVALID.
+    Unit `TestLeasePaneDropsAnUnusableValueAsNative`.
+  - [ ] Divergence for the final gap review (Ben decides): PATH set and
+    empty in provider detection. Native has one entry, the working
+    directory: `env::var_os("PATH").map(split_paths)`
+    (`skill_installation/providers.rs` :39-41; Rust's `split_paths("")`
+    is `[""]`, captured from a rustc 1.98.1 probe), which `find_command`
+    (:188-193) resolves against the working directory, so a regular file
+    named like a provider command there detects that provider. Go's
+    `filepath.SplitList("")` has no entry in `detectedOwnedSkillRoots`
+    (`owned_skills.go`) and the setup upgrade plan
+    (`setup_upgrade_plan.go`): Go is the stricter, and does not find a
+    provider binary in whatever directory the user stands in. An unset
+    PATH (no entry) and an empty entry inside a list are equal.
+    The package is split on it (core-opus's read): the other readers of
+    PATH already take the empty value as the working directory, as native
+    does: the skill installation's own detection (`providers.go` :79, the
+    same `provider.detected`), the launcher for Herdr and Pi
+    (`herdr_keys.go` :64, :134, `pi_extension.go` :44), the Claude picker
+    (`picker.go` :22) and the setup launcher (`setup_apply.go` :89). Only
+    these two sites refuse it, so the review decides one rule for all.
+  - [ ] OPEN, the lead's package: `home.CompanionEnv` gives every child
+    `TMT_HOME=<root>` also in the native-compatible build (extension
+    dispatch `extcmd/dispatch.go` :145, the hook probe `exthooks/probe.go`
+    :99, tick's jobs and Digest `tick/run.go` :63). Native gives an
+    extension only TMT_EXECUTABLE (`extension_command.rs` :69-78,
+    `extension_hooks.rs` :299-303) and tick's `api` child the caller's
+    environment unchanged (`tick/port.rs` :86-97, `clock.rs` :25-32). The
+    child resolves the same root; it differs where an explicit TMT_HOME
+    means something (the managed move of the default root, as
+    `extension_remote_status.go` :194-200 already says for the release
+    child) and for a child that reads TMT_HOME itself.
+  Not compared: a PATH that is not UTF-8 at timer installation (native
+  refuses with its PATH sentence, `tick/timer.rs` :103).
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.

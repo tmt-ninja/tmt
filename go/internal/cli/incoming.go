@@ -61,6 +61,7 @@ type inboxItemDocument struct {
 	Delivery     core.AttemptStatus `json:"delivery"`
 	MessageState deliveryDocument   `json:"messageState"`
 	Preview      *string            `json:"preview"`
+	RoomID       *core.RoomID       `json:"roomId,omitempty"`
 }
 
 type inboxReport struct {
@@ -259,6 +260,7 @@ func (app application) inbox(ctx context.Context, me, from *core.Identity, limit
 			items = append(items, inboxItemDocument{
 				RequestID: item.RequestID, From: sender, PreparedAtMs: item.PreparedAtMs,
 				Delivery: item.Delivery, MessageState: deliveryJSON(item.MessageState), Preview: item.Preview,
+				RoomID: item.RoomID,
 			})
 		}
 		return nil

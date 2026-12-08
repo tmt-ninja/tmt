@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -111,6 +112,147 @@ func TestExchangeListAndShowProtectContentBoundaries(t *testing.T) {
 type exchangeFixtureClock int64
 
 func (c exchangeFixtureClock) NowMs() int64 { return int64(c) }
+
+func TestStoredThreadAndInboxRoomJSONMatchesNative(t *testing.T) {
+	t.Run("Go", func(t *testing.T) { checkStoredThreadAndInboxRoomJSON(t, "") })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native", func(t *testing.T) { checkStoredThreadAndInboxRoomJSON(t, native) })
+	}
+}
+
+func checkStoredThreadAndInboxRoomJSON(t *testing.T, executable string) {
+	t.Helper()
+	// Each arm expires the root near the end. Native exchange and inbox
+	// reads clear expired prompt bytes, so extending its timestamp would
+	// not restore the preview if the next arm reused that database.
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	root := storagetest.Seed(t, env["TMT_HOME"])
+	setPairedInstallFixtureRoot(env, root.Dir, executable != "")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	_, recipient, sender := requestIdentitiesFixture()
+	sender.Lifetime = core.LifetimeSaved
+	now := time.Now().UnixMilli()
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(*sender, uint64(now-1000)); err != nil {
+			return err
+		}
+		return tx.Identities().Insert(*recipient, uint64(now-1000))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const parent = "req_11111111-1111-4111-8111-111111111111"
+	const child = "req_11111111-1111-4111-8111-111111111112"
+	const room = "33333333-3333-4333-8333-333333333333"
+	service := storage.NewRequestService(store, exchangeFixtureClock(now-1000))
+	for _, item := range []struct{ id, body string }{
+		{parent, "Root preview\nDo not show this line"},
+		{child, "Reply body"},
+	} {
+		_, err := service.Enqueue(t.Context(), core.PrepareRequest{
+			RequestID: core.RequestID(item.id), AttemptID: core.AttemptID("a_" + item.id), Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+			Recipient: &recipient.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
+			Message: item.body, ExpiresAtMs: uint64(now + 60_000), RetentionDays: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(t.Context(), "UPDATE request_attempts SET thread_root_request_id=?,room_id=? WHERE request_id=?", parent, room, child); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(identity string, args ...string) (doc struct {
+		Items    []map[string]json.RawMessage
+		Exchange map[string]json.RawMessage
+	}) {
+		t.Helper()
+		args = append(args, "--identity", identity, "--json")
+		var out []byte
+		if executable == "" {
+			var stdout, stderr bytes.Buffer
+			app := application{store: store, requests: service}
+			if status := app.run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+				t.Fatalf("%v returned %d: %s %s", args, status, &stdout, &stderr)
+			}
+			out = stdout.Bytes()
+		} else {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, executable, args...)
+			cmd.Dir = world
+			for key, value := range env {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			var err error
+			out, err = clitest.Output(cmd)
+			if err != nil || stderr.Len() != 0 {
+				t.Fatalf("%v: %v, stderr %s", args, err, &stderr)
+			}
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("%v: %v, stdout %q", args, err, out)
+		}
+		return doc
+	}
+	assertMember := func(row map[string]json.RawMessage, name, want string) {
+		t.Helper()
+		if got := string(row[name]); got != want {
+			t.Errorf("%s on request %s = %s, want %s", name, row["requestId"], got, want)
+		}
+	}
+	find := func(items []map[string]json.RawMessage, id string) map[string]json.RawMessage {
+		t.Helper()
+		for _, row := range items {
+			if string(row["requestId"]) == strconv.Quote(id) {
+				return row
+			}
+		}
+		t.Fatalf("missing request %s in %v", id, items)
+		return nil
+	}
+	list := call("lead", "x", "ls").Items
+	assertMember(find(list, child), "parentRequestId", strconv.Quote(parent))
+	assertMember(find(list, child), "thread", "")
+	assertMember(find(list, parent), "parentRequestId", "")
+	inbox := call("worker", "inbox").Items
+	assertMember(find(inbox, child), "roomId", strconv.Quote(room))
+	assertMember(find(inbox, parent), "roomId", "")
+
+	for _, row := range []struct {
+		expiry int64
+		line   string
+	}{
+		{now + 60_000, "Thread: " + parent + " · \"Root preview\""},
+		{now - 1000, "Thread: " + parent},
+	} {
+		if _, err := db.ExecContext(t.Context(), "UPDATE request_attempts SET message_expires_at_ms=? WHERE request_id=?", row.expiry, parent); err != nil {
+			t.Fatal(err)
+		}
+		got := call("worker", "x", "show", child, "--incoming").Exchange
+		assertMember(got, "parentRequestId", strconv.Quote(parent))
+		assertMember(got, "thread", `{"line":`+strconv.Quote(row.line)+`}`)
+	}
+	assertMember(call("worker", "x", "show", parent, "--incoming").Exchange, "thread", "")
+}
 
 // Matches exchange.test.ts's native housekeeping tripwire, on a private
 // migrated root with no verified caller. Query the old window to distinguish
