@@ -83,9 +83,11 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 				t.Errorf("native %s: output tokens after the tick = %d, want %d (the appended transcript's total)",
 					provider.name, nativeFacts.finalOutput, provider.updatedOutput)
 			}
-			t.Logf("%s: output tokens after the tick: native %d, Go %d (want %d); stored at the prompt: native %t, Go %t",
+			// A reading is a stored consumption (latest), not a sample time or
+			// a locator alone: Go's startup seed stores a locator without one.
+			t.Logf("%s: output tokens after the tick: native %d, Go %d (want %d); a READING stored at the prompt (latest holds a consumption): native %t, Go %t",
 				provider.name, nativeFacts.finalOutput, facts.finalOutput, provider.updatedOutput,
-				nativeFacts.sampledAtPrompt, facts.sampledAtPrompt)
+				nativeFacts.readingAtPrompt, facts.readingAtPrompt)
 		})
 	}
 }
@@ -97,7 +99,7 @@ type promptSampleProvider struct {
 
 type promptSampleFacts struct {
 	lines           []string
-	sampledAtPrompt bool
+	readingAtPrompt bool
 	finalOutput     int64
 }
 
@@ -282,7 +284,7 @@ IFS= read -r keep
 	out, took = callback("prompt")
 	facts.lines = append(facts.lines, fmt.Sprintf("UserPromptSubmit reported %q within %s", out, took.Round(time.Millisecond)))
 	requireCallbackSucceeded(t, arm, provider.name, "UserPromptSubmit", out)
-	facts.sampledAtPrompt = stored("after UserPromptSubmit").sampled
+	facts.readingAtPrompt = stored("after UserPromptSubmit").output >= 0
 	file, err := os.OpenFile(source, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -329,8 +331,7 @@ func requireCallbackSucceeded(t *testing.T, arm, provider, event, report string)
 }
 
 type promptSampleStored struct {
-	text    string
-	sampled bool
+	text string
 	// output is latest.consumption.outputTokens, or -1 without a reading.
 	output int64
 }
@@ -357,7 +358,6 @@ JOIN identities i ON i.id = s.identity_id WHERE i.name = 'Worker'`).Scan(&locato
 	case err != nil:
 		t.Fatal(err)
 	default:
-		stored.sampled = sampledAt.Valid
 		var reading struct {
 			Consumption *struct {
 				OutputTokens int64 `json:"outputTokens"`
