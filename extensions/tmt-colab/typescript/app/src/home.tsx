@@ -884,13 +884,6 @@ export function Home() {
   );
   const listActions = (
     <div className="page-list-actions">
-      {currentShortcut && (
-        <BrowserChip
-          label={currentShortcut.name}
-          removeLabel={text.shortcuts.removeShortcut(currentShortcut.name)}
-          onRemove={() => setSearch({ shortcut: undefined })}
-        />
-      )}
       {port && (
         <Button
           type="button"
@@ -912,6 +905,7 @@ export function Home() {
   const content = (
     <>
       {controls}
+      {port && <UiTheme theme={theme}>{listActions}</UiTheme>}
 
       {showNeeds && !port ? (
         <button
@@ -1243,9 +1237,17 @@ export function Home() {
   );
   return (
     <>
-      {port && <UiTheme theme={theme}>{listActions}</UiTheme>}
       {port && !archived && (
         <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
+      )}
+      {currentShortcut && (
+        <div className="page-list-shortcut-chip">
+          <BrowserChip
+            label={currentShortcut.name}
+            removeLabel={text.shortcuts.removeShortcut(currentShortcut.name)}
+            onRemove={() => setSearch({ shortcut: undefined })}
+          />
+        </div>
       )}
       {shortcutDialog && shortcuts.store && (
         <ShortcutDialog

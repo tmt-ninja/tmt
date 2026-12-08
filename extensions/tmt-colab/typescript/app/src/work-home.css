@@ -273,7 +273,7 @@
     display: none;
   }
 }
-.work-home-body .tmt-page-list-pins {
+.work-frame > .tmt-page-list-pins {
   margin-block-start: var(--tmt-ui-space-m);
 }
 .work-home-projects {

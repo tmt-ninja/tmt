@@ -551,13 +551,17 @@ for (const width of [1440, 390])
       const home = views.getByRole('link', { name: 'Work', exact: true });
       const list = views.getByRole('link', { name: /^All pages · [1-9]\d* total(?:, .+)?$/ });
       await expect(page).toHaveURL(/\/colab\/work\/list\?/);
-      await expect(branch.getByRole('tablist', { name: 'Work' })).toHaveCount(0);
+      await expect(
+        branch
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .getByRole('link', { name: /^All pages/ }),
+      ).toHaveAttribute('aria-current', 'page');
       await expect(branch.locator('[data-page-list]')).toBeVisible();
       const rail = branch.locator('nav.tmt-ui-rail');
       // The drawer, or a wide screen's menu floated from the pill (#6997).
       await openModuleNavigation(page, branch);
       await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
-      await expect(views).toHaveAttribute('aria-label', 'Colab');
+      await expect(views).toHaveAttribute('aria-label', 'Work');
       await expect(views.locator('.tmt-ui-module-menu-label')).toHaveText([
         'Work',
         'Team',
@@ -618,7 +622,9 @@ for (const width of [1440, 390])
       else {
         expect(head.y - pillBox.y - pillBox.height).toBe(24);
         expect(head.y).toBe(71);
-        const heading = (await catalog.getByRole('heading', { name: 'All pages' }).boundingBox())!;
+        const heading = (await catalog
+          .getByRole('heading', { name: 'Work', exact: true })
+          .boundingBox())!;
         expect(heading.x).toBe(head.x);
       }
       const title = branch.getByText('Mockup toolbar has no spacing', { exact: true });
@@ -719,7 +725,7 @@ for (const width of [1440, 390])
       const card = pins.locator('.tmt-page-list-pin').filter({
         has: page.getByRole('link', { name: 'Review 2', exact: true }),
       });
-      const measure = async (head: string) => {
+      const measure = async () => {
         await expect(pins).toBeVisible();
         await expect(card).toBeVisible();
         const style = await card.evaluate((node) => {
@@ -735,7 +741,9 @@ for (const width of [1440, 390])
             projectBorder: project.borderTop,
           };
         });
-        const header = await fixture.locator(head).boundingBox();
+        const header = await fixture
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .boundingBox();
         const stack = await pins.boundingBox();
         expect(header).not.toBeNull();
         expect(stack).not.toBeNull();
@@ -749,7 +757,7 @@ for (const width of [1440, 390])
         .locator('.tmt-page-list-project');
       await expect(projectChip).toHaveText('blog');
       const projectFont = await projectChip.evaluate((node) => getComputedStyle(node).fontFamily);
-      const list = await measure('.colab-catalog-head');
+      const list = await measure();
       expect(list).toMatchObject({
         borderStyle: 'solid',
         borderWidth: '1px',
@@ -762,7 +770,7 @@ for (const width of [1440, 390])
 
       await showWorkView(page, 'pages');
       await expect(fixture.locator('[data-work-home]')).toBeVisible();
-      expect(await measure('.work-home-head')).toEqual(list);
+      expect(await measure()).toEqual(list);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
     });

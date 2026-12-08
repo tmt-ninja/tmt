@@ -143,7 +143,7 @@ for (const width of [390, 1440])
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
-        'Colab',
+        'Work',
         'Shortcuts',
         'Dashboards',
       ]);
@@ -970,7 +970,9 @@ for (const width of [390, 1440])
       await expect(
         hero.getByRole('button', { name: 'Save as shortcut', exact: true }),
       ).toBeVisible();
-      await expect(hero.getByRole('button', { name: /New page/i })).toBeVisible();
+      await expect(
+        page.locator('.colab-catalog-head').getByRole('button', { name: 'New page', exact: true }),
+      ).toBeVisible();
       const filter = page.getByRole('button', { name: 'Filter', exact: true });
       if (width === 390) {
         await expect(page.locator('#list-fixture [data-slot="tabs-list"]')).toHaveCSS(

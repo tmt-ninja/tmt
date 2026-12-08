@@ -875,7 +875,14 @@
 .page-stage-tabs > .tmt-ui-tabs > .tmt-ui-tabs-header > .tmt-ui-tab-list {
   flex: 1 1 0;
 }
+.page-list-shortcut-chip {
+  margin-block: var(--tmt-ui-space-s);
+}
+.page-list-shortcut-chip .tmt-ui-chip {
+  border-radius: var(--tmt-ui-radius-pill);
+}
 .page-list-actions {
+  grid-column: 1 / -1;
   display: flex;
   flex: none;
   align-items: center;

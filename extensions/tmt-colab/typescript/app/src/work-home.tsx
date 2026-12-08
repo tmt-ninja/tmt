@@ -637,6 +637,13 @@ export function WorkHome() {
 
   return (
     <>
+      {view && !editingOrder && transport.management && (
+        <HomePinnedPages
+          pages={pages}
+          projects={scope === undefined ? [] : [scope]}
+          hints={titleHints}
+        />
+      )}
       {hasProjectFilter && (
         <div className="work-home-head">
           {/* The team tree spans every project (#7314): its view has no project filter. */}
@@ -710,13 +717,6 @@ export function WorkHome() {
         />
       ) : (
         <>
-          {transport.management && (
-            <HomePinnedPages
-              pages={pages}
-              projects={scope === undefined ? [] : [scope]}
-              hints={titleHints}
-            />
-          )}
           {view === 'pages' && all.length > 0 && (
             <ul className="work-home-overview" aria-label={t.now}>
               {(['working', 'needs-you', 'blocked'] as const).map((status) => (

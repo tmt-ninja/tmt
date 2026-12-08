@@ -1101,7 +1101,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   const all = menu.locator('a[data-id="all"]');
   await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
   await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Colab', 'ShortcutsManage']);
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Work', 'ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
@@ -2261,11 +2261,19 @@ for (const width of [390, 1440])
       expect(stageBox.y).toBeGreaterThan(geometry.bottom);
       expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
       expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
-      const saveBox = await actions.getByRole('button', { name: 'Save as shortcut' }).boundingBox();
+      const saveBox = await catalogActions
+        .getByRole('button', { name: 'Save as shortcut', exact: true })
+        .boundingBox();
       const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
       expect(saveBox).not.toBeNull();
       expect(createBox).not.toBeNull();
-      expect(createBox!.x - (saveBox!.x + saveBox!.width)).toBe(8);
+      const searchBox = (await actions
+        .getByRole('button', { name: 'Search pages', exact: true })
+        .boundingBox())!;
+      expect(createBox!.x - (searchBox.x + searchBox.width)).toBe(8);
+      expect(saveBox!.x).toBeGreaterThanOrEqual(geometry.left);
+      expect(saveBox!.x + saveBox!.width).toBeLessThanOrEqual(geometry.right);
+      expect(saveBox!.y).toBeGreaterThan(geometry.bottom);
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
       await insideViewport(page);
