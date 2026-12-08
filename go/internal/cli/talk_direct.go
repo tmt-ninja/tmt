@@ -51,15 +51,8 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	} else {
 		pane, err = client.ResolvePane(ctx, socket, selector)
 	}
-	if err != nil {
-		switch {
-		case tmux.PaneLookupSocketPermissionDenied(ctx, socket, err):
-			return result, tmuxSocketPermissionFailure()
-		case errors.Is(err, tmux.ErrPaneNotFound), tmux.PaneLookupExited(err):
-			return result, bindingPaneMissing(selector)
-		default:
-			return result, directTalkTmuxFailure(ctx, socket, err)
-		}
+	if failure := paneLookupFailure(ctx, socket, selector, err); failure != nil {
+		return result, failure
 	}
 	current, err := client.Discover(ctx, socket, pane.PaneID)
 	if err != nil {
