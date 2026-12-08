@@ -25,7 +25,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   native-compatible build. Native `drivers/codex/record.rs:239–254` can
   create it at 0755. Go requires an owned real parent without group or
   other write access and keeps the exact private Codex child. The
-  isolated build still requires 0700 for the parent.
+  isolated build still requires 0700 for the parent. Go creates a missing
+  Codex parent at 0700 in every flavor. This applies to direct Codex readers
+  and writers.
+- [ ] Channel inspect and pane evidence can refuse a native-created 0755
+  parent before reaching the Codex reader. Go checks the Claude directory
+  first in `InspectEnrollments` and `CheckPaneEvidence`. Native's Claude
+  inspect and pane scan can report absence under that parent
+  (`drivers/claude/channel/recovery.rs:23–30,95–112`,
+  `drivers/claude/channel.rs:734–760,1094–1116`). Keep the separate
+  exact private-directory requirements for Claude and Pi enrollments.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
@@ -33,10 +42,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
-- [ ] Review Codex record reuse after an owner-write-masking umask. Native
-  `private_file.rs:25–54` can publish an owner-readable 0400 record in
-  an already private directory, and `drivers/codex/record.rs:275–307`
-  reads it. Go requires 0600. Keep this separate from the parent fix.
+- [ ] Divergence for the final gap review (Ben decides): Go requires 0600
+  on existing Codex records. Native can publish and read 0400 after a
+  later invocation changes to umask 0200 under a previously private
+  directory and lock (`private_file.rs:25–54` and
+  `drivers/codex/record.rs:275–307`).
 - [ ] Divergence for the final gap review (Ben decides): Go refuses linked
   main SQLite entries before open, while native's post-open chmod follows
   links. Native normal storage creates regular files. Go continues to

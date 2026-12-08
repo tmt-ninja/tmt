@@ -233,6 +233,7 @@ func TestCodexEnrollmentReadsNativeChannelParent(t *testing.T) {
 		{"native default umask", 0755, 0700, false, flavor.NativeCompatible},
 		{"native umask 027", 0750, 0700, false, flavor.NativeCompatible},
 		{"group writable parent", 0775, 0700, false, false},
+		{"other writable parent", 0757, 0700, false, false},
 		{"nonprivate child", 0755, 0755, false, false},
 		{"linked parent", 0755, 0700, true, false},
 	} {
