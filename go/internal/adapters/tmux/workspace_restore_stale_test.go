@@ -75,10 +75,10 @@ func TestWorkspaceRestoreStaleSocketNeedsAKernelRefusalInsideTheDeadline(t *test
 		t.Error("a regular file is stale")
 	}
 	// The kernel's answer alone, without the kind check in front of it: a
-	// path that cannot be connected to for another reason is not refused.
-	for name, other := range map[string]string{"a missing path": filepath.Join(dir, "missing"), "a regular file": file} {
-		if staleSocket(ctx, other) {
-			t.Errorf("%s counts as a kernel refusal", name)
-		}
+	// path that is not there is not refused. A regular file has no such
+	// row: Linux answers a connect to it with ECONNREFUSED (macOS with
+	// ENOTSOCK), so there the kind check above is its only guard.
+	if staleSocket(ctx, filepath.Join(dir, "missing")) {
+		t.Error("a missing path counts as a kernel refusal")
 	}
 }
