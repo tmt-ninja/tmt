@@ -815,7 +815,7 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 				verifies++
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}
-			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, version, release.NativeAlpha, "1000.0.0", source, nil); err != nil {
+			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, new(string(version)), release.NativeAlpha, "1000.0.0", source, nil); err != nil {
 				t.Fatal(err)
 			}
 			calls, verifies = 0, 0

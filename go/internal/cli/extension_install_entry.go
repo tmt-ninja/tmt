@@ -65,7 +65,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	repair := inv.has("repair")
 	local := inv.has("archive") || inv.has("manifest")
-	if inv.has("to") && (repair || local || inv.options["to"] == "") {
+	// An empty --to is native's to refuse after the question, in the
+	// selection (install.rs passes it on), as extension upgrade's.
+	if inv.has("to") && (repair || local) {
 		return fail("USAGE_ERROR", "Select a valid exact published version with --to.", 1)
 	}
 	var channel release.NativeChannel
@@ -132,7 +134,12 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	} else if local {
 		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version, app.remoteUpgradeHooks())
 	} else {
-		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+		var selected *string
+		if inv.has("to") {
+			exact := inv.options["to"]
+			selected = &exact
+		}
+		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
 		return publish(stdout, stderr, extensionInstallFailure(code, result, err), inv.json)

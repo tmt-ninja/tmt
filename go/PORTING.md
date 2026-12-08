@@ -7426,6 +7426,21 @@ both runtimes after receiving sync was added.
     interrupt needs a signal mid-command); native's half is its lines.
     Open line: `upgrade_all/protocol.rs` plan validation against
     `decodeExtensionUpgradePlan` is not compared.
+  - `extension install <name> --to ""` is refused where native refuses it:
+    after the question, in the selection, "Select a valid exact version or
+    unpin, not both." as EXTENSION_INSTALL_FAILED with the Inspect suffix
+    (`extension_install_command/install.rs` passes `Some("")` on;
+    `native_install/online.rs` :514-519 for a fresh install,
+    `select_upgrade` for an installed one). Go refused it before the
+    question as USAGE_ERROR "Select a valid exact published version with
+    --to.", a sentence native does not have. `InstallPublishedExtension`
+    takes the optional version; a version that is not SemVer is refused by
+    the same parse before any fetch. Unit
+    `TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion` holds
+    the fresh selection; the command's own row is a hosted install, unrun.
+    Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
+    grammar conflict on native (`grammar/installation.rs` :71) and that
+    USAGE_ERROR sentence on Go; the conflict's native text is not compared.
   - Skill failures carry native's Inspect suffix. Native builds them with
     `failure()`, which appends " Inspect with: tmt extension ls" to the
     cause; Go published the adapter's text alone. Six places through

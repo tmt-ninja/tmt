@@ -138,9 +138,12 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 // InstallPublishedExtension installs a published archive into an absent
 // slot or updates an existing installation through the published upgrade
 // policy. The caller owns consent.
-func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+// exact is nil without --to; an empty one is refused where native's
+// selection parses it (install.rs passes Some("") on; online.rs :514-519
+// for a fresh install, select_upgrade for an installed one).
+func InstallPublishedExtension(ctx context.Context, product, prefix string, exact *string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
-	return InstallPublishedExtensionObserved(ctx, product, prefix, exact, channel, running, acquire, remote, nil)
+	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, nil)
 }
 
 // InstallPublishedExtensionObserved uses ordinary publication admission and
@@ -149,7 +152,7 @@ func InstallPublishedExtensionObserved(ctx context.Context, product, prefix, exa
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
 	observe func(release.NativeProgress),
 ) (LocalExtensionInstallation, error) {
-	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, observe)
+	return installPublishedExtension(ctx, product, prefix, optionalExact(exact), channel, running, acquire, remote, false, observe)
 }
 
 // InstallApprovedMissingExtension installs the exact alpha release from a
@@ -165,10 +168,17 @@ func InstallApprovedMissingExtension(ctx context.Context, product, prefix, exact
 	if err := admitExtensionChannel(exact, release.NativeAlpha); err != nil {
 		return LocalExtensionInstallation{}, err
 	}
-	return installPublishedExtension(ctx, product, prefix, exact, release.NativeAlpha, running, acquire, nil, true, observe)
+	return installPublishedExtension(ctx, product, prefix, &exact, release.NativeAlpha, running, acquire, nil, true, observe)
 }
 
-func installPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+func optionalExact(exact string) *string {
+	if exact == "" {
+		return nil
+	}
+	return &exact
+}
+
+func installPublishedExtension(ctx context.Context, product, prefix string, selected *string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, approvedMissing bool,
 	observe func(release.NativeProgress)) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
@@ -187,17 +197,19 @@ func installPublishedExtension(ctx context.Context, product, prefix, exact strin
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) && !approvedMissing {
-		// An install over an installed release has no empty --to: its entry
-		// refuses one before this (extension_install_entry.go).
-		var selected *string
-		if exact != "" {
-			selected = &exact
-		}
 		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, selected, channel, false, running, acquire, remote)
 		return upgrade.LocalExtensionInstallation, err
 	}
 	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {
 		return result, err
+	}
+	exact := ""
+	if selected != nil {
+		// Native parses the version first (online.rs :514-519).
+		if _, valid := parseExtensionVersion(*selected); !valid {
+			return result, errors.New("Select a valid exact version or unpin, not both.")
+		}
+		exact = *selected
 	}
 	if channel == "" {
 		channel = release.NativeAlpha
