@@ -57,17 +57,25 @@ func TestInstallHerdrRechecksOriginalAndRemovesOnlyOwnedCandidate(t *testing.T) 
 	}
 }
 
-func TestInstallHerdrCannotReplaceExecutableOrNativeName(t *testing.T) {
+// A target named like a TMT executable is refused whatever its mode (Go's
+// own guard, labelled). A file with an execute bit under another name is a
+// configuration like any other, as native: that half of this test was the
+// refusal Ben's decision of 12-08 removed; its row is in
+// TestHerdrConfigWithAnExecuteBitIsHandledAsNative.
+func TestInstallHerdrCannotReplaceNativeName(t *testing.T) {
 	world := t.TempDir()
 	body := []byte("retained\n")
-	for name, mode := range map[string]os.FileMode{"launcher": 0700, "tmt": 0600} {
-		path := filepath.Join(world, name)
+	for _, mode := range []os.FileMode{0700, 0600} {
+		path := filepath.Join(world, "tmt")
 		if err := os.WriteFile(path, body, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
 		_, err := publishHerdrKeys(path, body, []byte("replacement\n"), func(string) string { return "" })
 		if err == nil {
-			t.Fatalf("executable was admitted: %s", path)
+			t.Fatalf("a TMT executable's name was admitted with mode %v", mode)
 		}
 		if content, err := os.ReadFile(path); err != nil || string(content) != string(body) {
 			t.Fatalf("executable overwritten: %q (%v)", content, err)

@@ -197,7 +197,15 @@ func verifyCallerSessionProof(ctx context.Context, candidate callerSessionCandid
 	if candidate.harness == core.DriverClaude {
 		return ""
 	}
-	userHome, err := invoke.UserHomeDir()
+	var userHome string
+	var err error
+	if candidate.harness == core.DriverCodex {
+		if explicit, _ := lookup("CODEX_HOME"); explicit == "" {
+			userHome, err = invoke.HomeDir()
+		}
+	} else {
+		userHome, err = invoke.UserHomeDir()
+	}
 	if err != nil {
 		return "provider-configuration"
 	}
