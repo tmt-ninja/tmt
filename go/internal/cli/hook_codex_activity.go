@@ -186,12 +186,12 @@ func (app application) observeIndependentCodexUsageStop(ctx context.Context, roo
 		if err != nil {
 			noteHookFailure(ctx)
 		} else if event != nil {
-			// Queue only. With no activity native skips the direct capture
-			// of an unavailable queue (:586-592); its usage sample on that
-			// path (:619-623) is not ported (PORTING), so nothing is written.
-			if _, err := app.publishHookCapture(ctx, root, *event); err != nil {
-				noteHookFailure(ctx)
-			}
+			// With no activity native skips the direct capture of an
+			// unavailable queue (:586-592) and still samples usage (:619-623).
+			settleUsageOnlyPublication(ctx, *event,
+				func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
+					return app.publishHookCapture(ctx, root, event)
+				}, func(ctx context.Context, event core.HookCaptureEvent) { directUsageOnlyHook(ctx, root, event) })
 		}
 		return hookReport{}
 	})
@@ -355,7 +355,7 @@ func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root h
 				queueLaunchedCodexUsageStop(ctx, capture, evidence, session, transcript,
 					func(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 						return app.publishHookCapture(ctx, root, event)
-					}, func(context.Context, core.HookCaptureEvent) {})
+					}, func(ctx context.Context, event core.HookCaptureEvent) { directUsageOnlyHook(ctx, root, event) })
 			}
 			return nil
 		})
@@ -364,9 +364,7 @@ func (app application) observeLaunchedCodexUsageStop(ctx context.Context, root h
 // queueLaunchedCodexUsageStop is native observe_turn for a launched Codex
 // Stop that named no turn (provider_hook_command.rs :510-518, :537-541,
 // :559-561): with the launch's proved evidence it prepares the usage-only
-// event and queues it. Queue only: with no activity native skips the direct
-// capture of an unavailable queue (:586-592), and its usage sample on that
-// path (:619-623) is not ported (PORTING), so nothing is written there.
+// event and queues it; nothing is captured directly.
 func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
 	session string, transcript *string, publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
 	direct func(context.Context, core.HookCaptureEvent),
@@ -386,10 +384,23 @@ func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore
 	if event == nil {
 		return
 	}
-	// Native's unavailable arm is no failure (:583-623): nothing is
-	// captured for no activity and the callback succeeds. Every other
-	// unpublished answer fails the hook (:625-628).
-	if _, err := publish(ctx, *event); err != nil && !errors.Is(err, storage.ErrHookQueueUnavailable) {
+	settleUsageOnlyPublication(ctx, *event, publish, direct)
+}
+
+// settleUsageOnlyPublication queues a usage-only event. Native's unavailable
+// arm is no failure (:583-623): nothing is captured for no activity, the
+// usage follow-up runs without a receipt and the callback succeeds. Every
+// other unpublished answer fails the hook (:625-628) and reads nothing.
+func settleUsageOnlyPublication(ctx context.Context, event core.HookCaptureEvent,
+	publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
+	direct func(context.Context, core.HookCaptureEvent),
+) {
+	_, err := publish(ctx, event)
+	switch {
+	case err == nil:
+	case errors.Is(err, storage.ErrHookQueueUnavailable):
+		direct(ctx, event)
+	default:
 		noteHookFailure(ctx)
 	}
 }

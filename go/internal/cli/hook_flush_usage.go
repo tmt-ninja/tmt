@@ -103,8 +103,41 @@ type directUsageOnlyStore interface {
 
 // finishDirectUsageOnlyHook is native's usage follow-up of a Stop with no
 // activity on an unavailable queue (provider_hook_command.rs :586-592,
-// :619-623, :648-683). (Red-row stage: it does nothing yet.)
+// :619-623, :648-683): no capture and no receipt; the current target is
+// read for the event's coordinates, sampled, and committed against the
+// same coordinates. Best effort, as every usage follow-up.
 func finishDirectUsageOnlyHook(ctx context.Context, root home.Root, store directUsageOnlyStore, event core.HookCaptureEvent,
 	collect queuedUsageCollector,
 ) {
+	if !event.FollowUp.Usage || event.Capture == nil || event.Capture.Interrupted {
+		return
+	}
+	coordinates := hookFollowUpCoordinates(event)
+	target, err := store.ReadDirectUsageOnlyHookTarget(ctx, coordinates)
+	if err != nil || target == nil {
+		return
+	}
+	sample, err := collect(ctx, root, *target, event.FollowUp.Transcript, hookNowMs())
+	if err != nil || sample == nil {
+		return
+	}
+	_, _ = store.CommitDirectUsageOnlyHookSample(ctx, coordinates, *sample)
+}
+
+// directUsageOnlyHook opens the store for finishDirectUsageOnlyHook. Only a
+// definitely unavailable queue leads here; an uncertain append never does.
+func directUsageOnlyHook(ctx context.Context, root home.Root, event core.HookCaptureEvent) {
+	if event.Capture == nil {
+		return
+	}
+	collect := hookUsageCollector(core.DriverName(event.Capture.Provider))
+	if collect == nil {
+		return
+	}
+	store, err := openExistingHookStore(ctx, root)
+	if err != nil || store == nil {
+		return
+	}
+	defer store.Close()
+	finishDirectUsageOnlyHook(ctx, root, store, event, collect)
 }

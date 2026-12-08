@@ -3534,12 +3534,28 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     record, no invented turn id). Without consent nothing is prepared.
     First runs declared: the pair's `codex without a turn id` cases and
     usage-hooks `records codex usage only for the remembered conversation`.
-  - [ ] With the hook queue unavailable the usage-only Stop writes nothing:
-    it is fenced out of the direct capture, as native skips that capture
-    when there is no activity (`provider_hook_command.rs:586-592`), but
-    native then runs the usage follow-up (:623) and Go does not. Needs a
-    storage entry that writes a `not_applicable` receipt without a capture
-    (go-1's file); not taken with the direct follow-up above.
+  - [x] With the hook queue unavailable the usage-only Stop still gets
+    its usage follow-up (go-1 storage, go-3 cli, 12-08). Native skips the
+    capture when there is no activity, writes no receipt
+    (`provider_hook_command.rs:586-592`) and runs the usage follow-up
+    (:619-623, :648-683). Go wrote nothing. Storage has a receipt-free
+    seam for exactly this shape (`ReadDirectUsageOnlyHookTarget`,
+    `CommitDirectUsageOnlyHookSample`, `storage/hook_usage.go`; the queued
+    pair and its receipt rule are unchanged); the cli takes it only on
+    `storage.ErrHookQueueUnavailable` from the publication, for the
+    independent and the launched Stop alike
+    (`cli/hook_codex_activity.go` `settleUsageOnlyPublication`,
+    `cli/hook_flush_usage.go` `finishDirectUsageOnlyHook`), is silent
+    there as native's arm, and notes a hook failure for every other
+    unpublished answer, which reads nothing. Rows:
+    `TestDirectUsageOnlyHookReadsCollectsAndCommitsWithoutAReceipt`, the
+    unavailable case of
+    `TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent`, and the
+    hosted pair's new case `codex without a turn id/missing queue` of
+    `TestHandRunStopRecordsUsageMatchesNative` (both arms; first run
+    declared). Native's third arm, a publication whose outcome is
+    unknown, fails without recording the failure; Go notes it (go-2's
+    read; a diagnostic only).
   - [x] A launch-scoped Codex Stop with no turn id queues the same
     usage-only event (go-1 storage, go-3 cli, 12-08). Native builds it for
     any Stop with no activity, launched or not (`provider_hook_command.rs`
@@ -3555,13 +3571,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pair drives it on both arms: under `run` the sampler reads the same
     transcript within its cadence, so the arms' stores agree with or
     without this event; the route in `hook_callback.go` has no row of its
-    own. Queue only, as the independent one: the line above. An
-    unavailable queue is silent here, as native's arm (:583-623: no
-    capture for no activity, no failure recorded, the callback succeeds;
-    go-2's finding). The INDEPENDENT usage-only Stop still notes a hook
-    failure for an unavailable queue
-    (`observeIndependentCodexUsageStop`), where native is silent: open,
-    go-2's package, to change with the receipt-free seam.
+    own. An unavailable queue: the line above.
   - Written, proof owed (go-3, 12-08): the usage follow-up after a DIRECT
     capture, taken when the hook queue file is missing or its schema is not
     this binary's. Native runs the same `flush_capture_follow_up` there as
