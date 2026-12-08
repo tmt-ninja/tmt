@@ -147,7 +147,12 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 			recorded.Batch, recorded.Provisional = nil, false
 		}
 		now := uint64(time.Now().UnixMilli())
-		outcome, err := commitIndependentDirect(r, recorded, p, now)
+		// The usage follow-up measures the wake turn only when it can find
+		// this capture again: on the batch recorded at preparation. A batch
+		// this writer has to create is not adopted yet (native
+		// adopt_direct_batch, PORTING), so that capture closes its wake here.
+		usage := event.FollowUp.Usage && recorded.Batch != nil
+		outcome, err := commitIndependentDirect(r, recorded, p, usage, now)
 		if err != nil {
 			return err
 		}
@@ -159,7 +164,7 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 }
 
 func commitIndependentDirect(r records, recorded core.HookPendingCapture, p ports.HookCapturePreparation,
-	now uint64,
+	usage bool, now uint64,
 ) (core.HookCaptureOutcome, error) {
 	fresh, err := readCapturePreparation(r, p, true)
 	if err != nil {
@@ -197,7 +202,7 @@ func commitIndependentDirect(r records, recorded core.HookPendingCapture, p port
 		}
 		recorded.Batch = &id
 	}
-	return appendAdmittedHookFinal(r, &recorded, false, true, now)
+	return appendAdmittedHookFinal(r, &recorded, usage, true, now)
 }
 
 // CommitCaptureWithin uses the Digest worker's remaining budget for Core
