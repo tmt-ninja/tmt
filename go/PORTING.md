@@ -9219,6 +9219,15 @@ paired row or a port closes it.
     missing-extension offer and guided setup, which use the same
     installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
     holds the text; the subscription itself is not run on a seat's host.
+    "Before activation" is true wherever Go can say it: the installer
+    reads its context for the last time just before the rename that
+    activates (`install/native_activation.go` :449, :458), as native's
+    last checkpoint precedes its rename (`native_install/publication.rs`
+    :447, :450); after it only a finalization error is returned
+    (`nativeActivatedError`, never a cancel), and the Remote step returns a
+    hint, not an error. Read for the local, the published, the upgrade of
+    an installed one and the repair paths. Not traced: guided setup's and
+    the missing-extension offer's own signal subscription.
   - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
     second SIGINT in an installer. Native's install, handoff worker,
     upgrade, extension install and whole extension upgrade call
