@@ -118,11 +118,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] With both Codex channel locators set and an empty binding, decoded
   starts and prompts warn, and decoded Stop and Interrupt take the silent
   parent failure path (`channel_hooks.rs:98–134`, `drivers/codex.rs:101–130`).
-- [ ] Nonempty malformed Codex channel binding locators still take Go's
-  quiet missing-lease path. Native `record.rs:263–276` rejects binding
-  strings that its UUID parser cannot decode. That parser accepts formats
-  beyond Go's canonical lease validation; preserve that distinction when
-  porting the parent refusal.
+- [x] The Codex channel parent refuses malformed nonempty binding UUIDs
+  before lookup, as native `record.rs:263–276` and
+  `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
+  warnings, silent terminal failures, and valid uppercase, simple, braced
+  and URN forms.
+- [ ] Divergence for the final gap review (Ben decides): Codex lease lookup
+  requires canonical binding locators in Go. Native reads the literal valid
+  UUID spelling as the record filename (`codex/record.rs:263–276,300–304`).
+  Normal native operation creates canonical binding IDs
+  (`storage/bindings.rs:373`) and writes records under those IDs
+  (`codex/supervisor.rs:78`, `codex/record.rs:543–550`), so both find no record
+  when a differently spelled locator points at an otherwise normal install.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
@@ -3553,10 +3560,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   installed-observer arbitration. The paired child and exec-pane fixture
   pins NoAdmittedStart with an unbatched failure only for a supplied final,
   activity-only disposition, empty interrupt refusal and exact pane
-  interruption. **Parity divergence — Agy independent Stop adoption: native
-  accepts stored pane-start drift with an intact marker; Go refuses.**
-  `TestPrivateAgyInitialPromptAdoptionMatchesNative` pins both stored outcomes
-  with the same private child fixture and unchanged marker.
+  interruption. **Divergence for the final gap review (Ben decides): Agy
+  independent Stop with a conflicting stored tmux pane start.** Native's
+  scoped hook snapshot omits the observed pane start
+  (`provider_hook_command.rs:1180-1186`, `tmux/mod.rs:550-571`,
+  `tmux/evidence.rs:131-141`), so PID and marker can still prove the binding
+  (`binding/observation.rs:61-87`). Go's `ProbeBinding` observes the current
+  start and refuses a known conflict, preserving the guard against PID reuse.
+  The paired fixture creates that conflict by editing the stored token
+  while keeping the pane and marker intact, and pins both outcomes.
   First PreInvocation on an exact default unowned tmux binding with a
   current matching remembered Agy session follows native
   `observe_bound_main_event_with` into the Resumed lifecycle writer.

@@ -215,6 +215,14 @@ func TestCodexStartWarnsForEmptyScopedBinding(t *testing.T) {
 		{"generation without binding", start, map[string]string{codexChannelGenerationEnv: generation}, false},
 		{"known binding with empty generation", start, map[string]string{codexChannelBindingEnv: generation, codexChannelGenerationEnv: ""}, false},
 		{"end with empty binding", end, map[string]string{codexChannelBindingEnv: "", codexChannelGenerationEnv: generation}, false},
+		{"start with malformed binding", start, map[string]string{codexChannelBindingEnv: "not-a-uuid", codexChannelGenerationEnv: generation}, true},
+		{"start with malformed binding without generation", start, map[string]string{codexChannelBindingEnv: "not-a-uuid"}, false},
+		{"end with malformed binding", end, map[string]string{codexChannelBindingEnv: "not-a-uuid", codexChannelGenerationEnv: generation}, false},
+		{"start with uppercase UUID digits", start, map[string]string{codexChannelBindingEnv: "40000000-0000-4000-8000-00000000000A", codexChannelGenerationEnv: generation}, false},
+		{"start with simple UUID", start, map[string]string{codexChannelBindingEnv: "4000000000004000800000000000000a", codexChannelGenerationEnv: generation}, false},
+		{"start with braced UUID", start, map[string]string{codexChannelBindingEnv: "{40000000-0000-4000-8000-00000000000a}", codexChannelGenerationEnv: generation}, false},
+		{"start with UUID URN", start, map[string]string{codexChannelBindingEnv: "urn:uuid:40000000-0000-4000-8000-00000000000a", codexChannelGenerationEnv: generation}, false},
+		{"start with non-native UUID URN prefix", start, map[string]string{codexChannelBindingEnv: "URN:UUID:40000000-0000-4000-8000-00000000000a", codexChannelGenerationEnv: generation}, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			reader, writer, err := os.Pipe()
@@ -254,13 +262,16 @@ func TestCodexStartWarnsForEmptyScopedBinding(t *testing.T) {
 
 func TestCodexPromptAndTurnEndRejectEmptyScopedBinding(t *testing.T) {
 	for _, row := range []struct {
-		name, payload          string
+		name, payload, binding string
 		failed, turnEnd, warns bool
 	}{
-		{"prompt without turn", `{"hook_event_name":"UserPromptSubmit","session_id":"thread"}`, true, false, true},
-		{"stop without turn", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":null}`, true, true, false},
-		{"interrupt with turn", `{"hook_event_name":"Interrupt","session_id":"thread","turn_id":"turn"}`, true, true, false},
-		{"malformed stop envelope", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":42}`, false, true, false},
+		{"prompt without turn", `{"hook_event_name":"UserPromptSubmit","session_id":"thread"}`, "", true, false, true},
+		{"stop without turn", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":null}`, "", true, true, false},
+		{"interrupt with turn", `{"hook_event_name":"Interrupt","session_id":"thread","turn_id":"turn"}`, "", true, true, false},
+		{"malformed stop envelope", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":42}`, "", false, true, false},
+		{"prompt with malformed binding", `{"hook_event_name":"UserPromptSubmit","session_id":"thread"}`, "not-a-uuid", true, false, true},
+		{"stop with malformed binding", `{"hook_event_name":"Stop","session_id":"thread","transcript_path":null}`, "not-a-uuid", true, true, false},
+		{"interrupt with malformed binding", `{"hook_event_name":"Interrupt","session_id":"thread","turn_id":"turn"}`, "not-a-uuid", true, true, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "absent")
@@ -276,13 +287,13 @@ func TestCodexPromptAndTurnEndRejectEmptyScopedBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			env := map[string]string{
-				codexChannelBindingEnv:    "",
+				codexChannelBindingEnv:    row.binding,
 				codexChannelGenerationEnv: "40000000-0000-4000-8000-000000000001",
 			}
 			app := application{stdin: reader, caller: callerSelector{
 				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
 				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
-					t.Fatal("empty channel binding reached a host probe")
+					t.Fatal("invalid channel binding reached a host probe")
 					return core.EndpointProbe{}, nil
 				},
 			}}
