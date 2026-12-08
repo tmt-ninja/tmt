@@ -3984,7 +3984,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestLaunchedClaudeActivityEventsStoreFormsLikeNative` sends its
     finished-tool payload with `cwd` twice, so both arms must still take
     it (first run of that input declared).
-- [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
+- [x] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
   (`provider_hook_command.rs` `observe_turn`: `usage_on` :504-507,
@@ -4243,7 +4243,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     six-member row are the same bytes on both arms (run 47976944894). One
     transcript shape. Open: Digest's pricing of the count
     (`extensions/tmt-digest`) was not read.
-  - [ ] The first consumption sample inside the prompt hook
+  - [x] The first consumption sample inside the prompt hook
     (`commit_main_event_turn_with` :2836-2884, source remembered
     :2936-2960; go-2's reading), which the two `samples <provider> before
     Stop` rows and the two claude-channel `resumed channel` rows need.
@@ -4269,14 +4269,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pins both arms after the prompt (sequence 1, a gap, one bucket) and
     after one tick (sequence 2, the bucket sum of output tokens: 5609 for
     Claude, 10 for Codex). The two TypeScript rows are selected by the lead
-    once seen green on Go. Differences kept, each open:
-    Codex stores no locator at a launched SessionStart (native does; the
-    prompt's write stores it); a Codex prompt without a path takes no
-    reading (native discovers the rollout by session, `sampling::codex_turn`,
-    `drivers/codex.rs` :846); "no consumption remembered" is the
-    collector's own parse of the stored counter, so a counter it cannot
-    continue counts as none; and Go reads the usage target once more
-    before the prompt's write, where native has it in the stored entry.
+    once seen green on Go (both are selected and green, 12-08). The
+    differences kept are lines of their own after this entry: Codex's
+    locator and its prompt without a path, and the two of Go's own
+    reading.
     The reading's bound drops a late answer: a collector that returns
     after the bound leaves the prompt to commit without a reading. It does
     not make a collector return; one that blocks past the hook's deadline
@@ -4294,27 +4290,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     which no context ends on either arm. Codex's collector reads through
     the same shared reader; its own file and Pi's and Agy's collectors
     are other seats' and were not read here.
-  - [ ] Divergence for the final gap review (Ben decides): on a replayed
-    launched Codex prompt (the same turn delivered a second time) whose
-    first delivery found no readable source, native takes the reading at
-    the replay and Go leaves it to the sampler's next tick (go-1's
-    reading; the lead's decision, 12-08). Native drops the duplicate
-    activity transition (`binding/session/activity.rs` :92-113), takes the
-    reading's own state as the next state (`provider_hook_command.rs`
-    :2898-2906) and commits it with no turn boundary (:2936-2960). Go's
-    hook stages the same reading, and `storage/codex_activity.go` returns
-    at the unchanged turn before the sample is written, by intent: the
-    context half is ported (c78d798f84, pair
-    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`) and its
-    storage rows assert that the staged sample stays unwritten. What
-    differs: which writer takes that first reading and when, at most one
-    sampler cadence (five seconds) later on Go, and the wake-turn
-    measurement if that replay opened one. No row: a hosted pair would
-    race the sampler, whose first reading has the same shape (sequence 1,
-    a gap) and which the store does not tell from the prompt's; native has
-    no test of the case (searched 12-08: `provider_hook_command/` tests,
-    `activity.rs` tests, `consumption_history/tests.rs`). No such replay
-    has been observed from Codex.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
@@ -4375,30 +4350,66 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     stored one, the pending handover asked once
     (`TestPromptUsageSampleReadsTheStoredLocatorWhenThePayloadsPathIsRefused`,
     six cases).
-  - [ ] Divergence for the final gap review (Ben decides): the rule that
-    turns a payload's path into a locator differs in two corners, both
-    needing a path a provider does not write. Native `sampling::locator`
-    (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
-    root by `strip_prefix`, every component normal, at most 4096 bytes, no
-    control character. Go `usage.RelativeLocator` and `ValidLocator`
-    (`runtime/usage/source.go` :65-83) add `filepath.Clean(path) == path`
-    and test the extension with `filepath.Ext`. (a) A path that is not
-    clean (`<root>/a//b.jsonl`, `<root>/a/./b.jsonl`): native has the
-    locator `a//b.jsonl` and samples that path; Go has none, so a woken
-    turn with a stored locator reads the stored one instead and every
-    other prompt or Stop takes no reading where native takes one. (b) A
-    file named exactly `.jsonl`: Rust's `extension()` is none and native
-    refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
-    payload's path where native falls back or reads nothing. Found on
-    go-2's read of the stored-locator fall-back; no row.
-  - [ ] Stays open, Codex (another seat's collector): a launched Codex
-    prompt without a path takes no reading on Go, woken or not. Native
-    discovers the rollout by session for ANY locator-less sample
-    (`sampling::codex_turn`, `runtime/sampling.rs` :59-, `drivers/codex.rs`
-    :846) and reads the stored locator for a woken one. What it needs:
-    a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
-    (as Claude's `CollectStoredUsage`), passed as the stored collector at
-    `cli/hook_codex_activity.go`, and the discovery by session.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: on a replayed
+  launched Codex prompt (the same turn delivered a second time) whose
+  first delivery found no readable source, native takes the reading at
+  the replay and Go leaves it to the sampler's next tick (go-1's
+  reading; the lead's decision, 12-08). Native drops the duplicate
+  activity transition (`binding/session/activity.rs` :92-113), takes the
+  reading's own state as the next state (`provider_hook_command.rs`
+  :2898-2906) and commits it with no turn boundary (:2936-2960). Go's
+  hook stages the same reading, and `storage/codex_activity.go` returns
+  at the unchanged turn before the sample is written, by intent: the
+  context half is ported (c78d798f84, pair
+  `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`) and its
+  storage rows assert that the staged sample stays unwritten. What
+  differs: which writer takes that first reading and when, at most one
+  sampler cadence (five seconds) later on Go, and the wake-turn
+  measurement if that replay opened one. No row: a hosted pair would
+  race the sampler, whose first reading has the same shape (sequence 1,
+  a gap) and which the store does not tell from the prompt's; native has
+  no test of the case (searched 12-08: `provider_hook_command/` tests,
+  `activity.rs` tests, `consumption_history/tests.rs`). No such replay
+  has been observed from Codex.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: the rule that
+  turns a payload's path into a locator differs in two corners, both
+  needing a path a provider does not write. Native `sampling::locator`
+  (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
+  root by `strip_prefix`, every component normal, at most 4096 bytes, no
+  control character. Go `usage.RelativeLocator` and `ValidLocator`
+  (`runtime/usage/source.go` :65-83) add `filepath.Clean(path) == path`
+  and test the extension with `filepath.Ext`. (a) A path that is not
+  clean (`<root>/a//b.jsonl`, `<root>/a/./b.jsonl`): native has the
+  locator `a//b.jsonl` and samples that path; Go has none, so a woken
+  turn with a stored locator reads the stored one instead and every
+  other prompt or Stop takes no reading where native takes one. (b) A
+  file named exactly `.jsonl`: Rust's `extension()` is none and native
+  refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
+  payload's path where native falls back or reads nothing. Found on
+  go-2's read of the stored-locator fall-back; no row.
+- [ ] [`CLI-29` usage] Stays open, Codex (another seat's collector): Codex
+  stores no locator at a launched SessionStart (native does; on Go the
+  prompt's write stores it), and a launched Codex
+  prompt without a path takes no reading on Go, woken or not. Native
+  discovers the rollout by session for ANY locator-less sample
+  (`sampling::codex_turn`, `runtime/sampling.rs` :59-, `drivers/codex.rs`
+  :846) and reads the stored locator for a woken one. What it needs:
+  a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
+  (as Claude's `CollectStoredUsage`), passed as the stored collector at
+  `cli/hook_codex_activity.go`, and the discovery by session.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: two
+  things Go's prompt reading does its own way (go-3, 12-08; from the
+  prompt-sample entry, where they were kept without a line). "No
+  consumption remembered" is on native
+  `lifecycle.state_consumption(state).is_none()`, the driver's decode of
+  the stored state (`provider_hook_command.rs` :2836-2838), and on Go the
+  collector's own parse of the stored counter (`usage.Previous`); a stored
+  counter one decode takes and the other refuses would make one arm take
+  a reading and the other not, and the two decodes were not compared
+  case by case. And Go reads
+  the usage target once more before the prompt's write, where native has
+  it in the stored entry it already holds: one more store read per
+  prompt, no tmux command. No row for either.
 - [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
   independent prompt whose binding another writer changes between its
   adoption and its observation (go-3, read to the end 12-08; no code, no
@@ -5011,7 +5022,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestIndependentAgyExternalPromptAndToolsMatchNative` (tmux and external
   routes) and `TestIndependentAgyExternalStopMatchesNative` pass on both
   arms (run 47673362563 at b06fac1488).
-- [ ] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
+- [x] `CLI-30` Compose `api` over its stdio server and typed operations (go-3 from 12-03).
   All 80 operations of native `api.rs` are registered in Go (12-08 count; 60
   when this row was written). Coverage on 12-08, by a mechanical read of
   which cases name an operation: admission is paired for every advertised
@@ -5054,10 +5065,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the created identity and user.* generated ids. Fixed to native order:
   the capabilities operation list and fields, `consumption.limits`,
   `responses.timeline` top-level fields and the skills inventory.
-  - [ ] Divergence for the final gap review (#7163): native serde admits an
-    empty JSON array as the input of `forms.list`, `references.resolve` and
-    `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
-    says positional arrays are intended. The admission test pins both answers.
   `responses.timeline` entries follow native capture_batches/read.rs
   insertion order through an ordered object; `TestAPITimelineEntriesMatchNativeBytes`
   pages a retained final, an unavailable final and a failure entry byte for byte.
@@ -5315,46 +5322,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and the four known-blocked it.each templates. skill-refresh's 'over
   occupied entries' and setup's stalled probe have their own record under
   the install-area sweep.
-  - [ ] Direct ownerless embedded Codex hook replacement of a different
-    recorded process remains open. Native can admit after proven loss or
-    a permitted end (`drivers/codex.rs:227–242`); Go's existing-key
-    lifecycle path requires the same incarnation
-    (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
-    turnover scenario sends both starts from the same provider process
-    and does not exercise process replacement.
-  - [ ] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` on
-    an already-running key remain open in the independent callback route.
-    Go routes independent startup, end, exact-key compaction, and first-key
-    or post-End resume (`hook_codex.go:148–174`,
-    `hook_context.go::independentResumedFirstKey`); the native running-key
-    switch continues through `drivers/codex.rs:199–242`.
-  Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
-  2 API pairs; the Digest claim, flush and wake.step pairs, offline and
-  live; the orch pairs and why producers and the live 'orch job send' pair,
-  with a job run waking its owner through the API dispatch wake like native
-  dispatch::wake_direct (CLI-33); the install matrix (CLI-37); upgrade's
-  human refusals (CLI-38); native Digest paste closing; uninstall of hooks,
-  the Claude mod, the Pi extension, the Herdr key, skill links and official
-  extensions, the applied guided setup and extension lifecycle human pairs,
-  deterministic indented release receipts and native skill lines
-  (CLI-39/36/41); the install-area gaps (install --dir usage errors, hidden
-  subcommand suggestions, the refresh worker's operand refusal, the
-  former-name Core database #2292, the linked Claude settings refusal, the
-  extension exec failure line); and the TypeScript parity allowlist at 243
-  cases on both runtimes (132 the night before).
-  Next Go items: extension-context's two e2e rows (the ctxfix-calls fixture
-  file is never written on Go), then the remaining TS audit groups. Held
-  with reasons in PORTING: extension-install.test.ts, setup-guided.test.ts
-  and setup's 32-backup case until the parity image builds tmt-colab and
-  tmt-digest (e2e issue draft, ~/dev/enotempty-issue-draft.md); four
-  known-blocked it.each templates. Not ported, with reasons: skill-refresh's
-  'over occupied entries' (native deletes a user-owned target without a
-  backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
-  raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
-  caller probe when TMUX is unset; in go-2's handoff).
-  On any red pair row, fix toward native; a Digest row goes to go-1.
-  CLI-34's case 891 landed in poc/go (98d328dd34); go-3/cli34-891-wip is
-  superseded and can be deleted.
   For go-1 (Digest): the paste closing is native now
   (output.RequestWithReply, one SharedClosingGuidance after the last
   replyable item, the line counted in the fitting budget).
@@ -5369,6 +5336,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   typescript/test/support (it hit the native arm too); the issue draft for
   the e2e squad is with tmt-go-lead. Core issue #7245 (/clear defer) is
   mirrored as native.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-30`] (#7163): native serde admits an
+  empty JSON array as the input of `forms.list`, `references.resolve` and
+  `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
+  says positional arrays are intended. The admission test pins both answers.
+- [ ] [`CLI-30`] Direct ownerless embedded Codex hook replacement of a different
+  recorded process remains open. Native can admit after proven loss or
+  a permitted end (`drivers/codex.rs:227–242`); Go's existing-key
+  lifecycle path requires the same incarnation
+  (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
+  turnover scenario sends both starts from the same provider process
+  and does not exercise process replacement.
+- [ ] [`CLI-30`] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` on
+  an already-running key remain open in the independent callback route.
+  Go routes independent startup, end, exact-key compaction, and first-key
+  or post-End resume (`hook_codex.go:148–174`,
+  `hook_context.go::independentResumedFirstKey`); the native running-key
+  switch continues through `drivers/codex.rs:199–242`.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Every native orch command is dispatched in Go. Native pairs:
@@ -5406,7 +5390,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (`orchestration/jobs/read.rs:75-92,163-175`), plus exclusive continuation
   for retained talks and directional routes (`orchestration/talks.rs:53-66,111,210-212`).
   Each read and refusal leaves the change cursor intact.
-- [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
+- [x] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal (go-3 from 12-03).
   Method: each TS case is ported 1:1 as a paired native/Go test named after it
   (`internal/cli/workspace_show_parity_test.go`). The fake tmux tripwire comes
   first on the private PATH and logs into the test's temp dir, and the data
@@ -5528,8 +5512,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Codex hook paths name their committed observation's server (2a530ac828,
-  paired by 4227fa1a23). Agy tool activity is the open sub-line
-  below. `__hook --caller-session` is native
+  paired by 4227fa1a23). Agy tool activity has its own
+  entry (go-2). `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
@@ -5672,7 +5656,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     whole struct). `cli/workspace_builtin_restore.go` `settle`; unit
     `TestBuiltinWorkspaceRestoreDocumentsAreNativeBytes` (file and print,
     three cases), units only for the same reason.
-  - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [x] Decided (Ben, 2026-12-07, Colab question): per native. Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) no longer requires the window's `window-size` to still be `manual`; the condition was removed because the decided behaviour is impossible with it (lead reading, reported to Ben): it is evaluated at the created pane, and once that pane sits in another window the release would still be refused. The release is native `release_window_size` (`tmux/workspace_restore.rs:983-998`): one unset with no condition of its own, so a release of an override that is gone unsets again and changes nothing. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the exact words, the unset, the repeat and the untouched global option.
   - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.
   - [x] A recorded directory with no existing parent follows native nearest_directory (go-5, 12-07; `tmux/workspace_restore.rs:802-813`, `:1245-1257`): `adapters/workspace/restore.go` `restoreDirectory` gives HOME when it is a directory, else `/`, for an empty or relative record (Go returned `.`, the server's own directory), and `parentPath` is Rust's `Path::parent`, so `..` is never resolved. `TestRestoreDirectoryWithoutAnExistingParentUsesHomeThenRoot` covers empty, relative, missing, empty, file and unset HOME.
@@ -5853,80 +5836,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     own: `runWorkspaceRestore` adds no deadline and `cli.go` starts from
     `context.Background()`. So a layout that used its whole budget leaves a
     revival its three seconds on Go as on native. By reading; no row.
-  - [ ] Stays open, no owner named (lifted from this entry's hook
-    paragraph, 12-08): an Agy tool-activity hook names no server for its
-    committed observation (its storage reports only `waitingSince`), where
-    the Codex hook paths name theirs (2a530ac828, paired by 4227fa1a23).
-  - [ ] Divergence for the final gap review (Ben decides): one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
-  - [ ] Divergence for the final gap review (Ben decides): a live session whose
-    name holds a control character. Only the restore marker is affected:
-    both sides refuse a saved name with a control character before any host
-    read (native `prepare_layout`, core `workspace/layout.rs:293-295`; Go
-    `adapters/workspace/restore_geometry.go`), so no saved or generated
-    name can equal such a live name. Native drops the live row before it
-    records anything (`tmux/workspace_restore.rs:754-760`), so its marker
-    never reaches the plan (`layout.rs:164-166`); Go keeps the row and its
-    marker (`adapters/workspace/restore_plan.go`). A session made by an
-    earlier restore of the same snapshot and since renamed to such a name
-    is therefore restored a second time by native and skipped as already
-    restored by Go. Native's 1024 cap also counts only the kept sessions
-    (`:771`), Go's every session. Not ported; the Go case `a session name
-    with a line break` stays. Reachability is unverified: whether a current
-    tmux lets a session name hold a raw control character at all.
-  - [ ] Divergence for the final gap review (Ben decides), beside the `guardAt`
-    line above: Go takes a server's lone untouched session as the fresh
-    default only when its single pane's process is observed alive
-    (`tmux/workspace_restore.go` RestoreSessions); native asks nothing of
-    the process (`tmux/workspace_restore.rs:775-788`). Where that process
-    cannot be observed alive (a dead pane kept by remain-on-exit, or a
-    process the observer cannot read), native adds the saved windows to
-    that session and reports `merged`; Go leaves it alone, creates
-    `<name>-restored` beside it and reports `created` with `restoredAs`.
-    Nothing is lost on either side; Go leaves one extra, nearly empty
-    session.
-  - [ ] Divergence for the final gap review (Ben decides): a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
   - [x] Restore's cwd check is native settle_cwd (3f2e157862, #7162; cherry-picked into poc/go's rust tree as 4b924c4a8b): `adapters/workspace/restore.go` `settleDirectory` re-reads every 10 ms until the pane reports the saved directory (or the same one through links) and refuses with the last path only after the 2 s settle bound, every read under the restore deadline. The earlier Go-only rule re-read only the server's own cwd, so an empty early read refused at once (CI dispatch 47218810625). Unit-tested with a scripted reader and paired with native through a faulted `pane_current_path` read (`TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles`: a late directory completes, a never-settling one refuses after 2 s with the same text).
-  - [ ] Stays open as a record, not a port item (go-3, 12-08 review): it
-    is tmux and the macOS kernel under load on a hosted runner, the same
-    on both arms, so it ends neither as a port nor as a label for Ben; a
-    new sighting is reported to the lead with its leg and lines and not
-    rerun by a seat. Whether it has been seen since the runs named here
-    was not checked for this review.
-    macOS `fork failed: Device not configured` (ENXIO) from tmux
-    on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
-    replaced by a rerun), 47198759353 job 144584179438
-    (`TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go,
-    restore_e2e_parity_test.go:1798, a revival's `respawn-pane -k`, 16
-    panes on that server) and 47335905630 job 145051096121
-    (`TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredInterval...`/go,
-    restore_e2e_parity_test.go:2552, a plain `new-window` for
-    `refresh-bulk-27`). Both fail inside tmux's forkpty after
-    internal/adapters/workspace had run for 120-140 s while other packages
-    (internal/cli, ~450 s of private tmux servers) ran beside it.
-    Mechanism, ranked from Apple's public xnu (bsd/kern/tty_ptmx.c,
-    tty_dev.c): (1) most likely, reuse of a just-freed minor. ptmx_clone
-    hands out the lowest free minor, and ptmx_free_ioctl marks the slot
-    free under DEVFS_LOCK but removes the old /dev/ttysN (devfs_remove)
-    only after unlocking. A pty that is closed and at once reopened gets
-    the same minor while the old node is still being torn down: that is
-    respawn-pane -k (tmux closes the old master and calls forkpty at once)
-    and window churn in a bulk test. The new node's devfs_make_node then
-    fails, and the kernel logs "devfs_make_node() call failed for
-    ptmx_get_ioctl()". openpty's open of /dev/ttysN can then land on the
-    dying node: ENXIO, or ENOENT once it is gone. This is not Go-specific,
-    but Go's extra replica open before respawn (TerminalForeground) could
-    widen the window. A fix candidate (reading the foreground without
-    opening the replica) waits for evidence. (2) Weakened: the clone cap.
-    ENXIO comes once pis_total - pis_free >= ptmx_max (511), with the log
-    line "ptmx_get_ioctl failed due to ptmx_max limit". devfs keeps exactly
-    one /dev/ttysN per allocated minor, so `ls /dev/ttys*` measures the
-    count. Three probe runs of go-3/enxio-probe (47399071338 and two on
-    75526f4b47) were green on macOS, and the count peaked at 27, 26 and 48.
-    (3) Unlikely: the replica open itself exhausting minors.
-    The probe branch go-3/enxio-probe (75526f4b47; never for poc/go)
-    samples /dev/ttys* every 10 s. On failure it prints both kernel log
-    lines and the holders of /dev/ttys*. Dispatch it again at the next real
-    hit: the devfs line confirms (1), and a count near 511 confirms (2).
   - [x] Private SQLite oracle reads wait for transient WAL contention.
     `f19602a6fd` routes `piSnapshotDSN` and the exchange fixture's
     `readOnlyDB` through `storagetest.ReadOnlyOracleDSN`
@@ -5934,6 +5844,76 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     workspace and schema parity fixture reads. Pi retains its bounded
     retry for busy recovery that bypasses the SQLite busy handler.
     Production workspace reads keep native's zero wait.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: a live session whose
+  name holds a control character. Only the restore marker is affected:
+  both sides refuse a saved name with a control character before any host
+  read (native `prepare_layout`, core `workspace/layout.rs:293-295`; Go
+  `adapters/workspace/restore_geometry.go`), so no saved or generated
+  name can equal such a live name. Native drops the live row before it
+  records anything (`tmux/workspace_restore.rs:754-760`), so its marker
+  never reaches the plan (`layout.rs:164-166`); Go keeps the row and its
+  marker (`adapters/workspace/restore_plan.go`). A session made by an
+  earlier restore of the same snapshot and since renamed to such a name
+  is therefore restored a second time by native and skipped as already
+  restored by Go. Native's 1024 cap also counts only the kept sessions
+  (`:771`), Go's every session. Not ported; the Go case `a session name
+  with a line break` stays. Reachability is unverified: whether a current
+  tmux lets a session name hold a raw control character at all.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`], beside the `guardAt`
+  line above: Go takes a server's lone untouched session as the fresh
+  default only when its single pane's process is observed alive
+  (`tmux/workspace_restore.go` RestoreSessions); native asks nothing of
+  the process (`tmux/workspace_restore.rs:775-788`). Where that process
+  cannot be observed alive (a dead pane kept by remain-on-exit, or a
+  process the observer cannot read), native adds the saved windows to
+  that session and reports `merged`; Go leaves it alone, creates
+  `<name>-restored` beside it and reports `created` with `restoredAs`.
+  Nothing is lost on either side; Go leaves one extra, nearly empty
+  session.
+- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
+- [ ] [`CLI-34`] Stays open as a record, not a port item (go-3, 12-08 review): it
+  is tmux and the macOS kernel under load on a hosted runner, the same
+  on both arms, so it ends neither as a port nor as a label for Ben; a
+  new sighting is reported to the lead with its leg and lines and not
+  rerun by a seat. Whether it has been seen since the runs named here
+  was not checked for this review.
+  macOS `fork failed: Device not configured` (ENXIO) from tmux
+  on the macos-latest `go test ./...` job. Hits: 47177252108 (its log was
+  replaced by a rerun), 47198759353 job 144584179438
+  (`TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgv...`/go,
+  restore_e2e_parity_test.go:1798, a revival's `respawn-pane -k`, 16
+  panes on that server) and 47335905630 job 145051096121
+  (`TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredInterval...`/go,
+  restore_e2e_parity_test.go:2552, a plain `new-window` for
+  `refresh-bulk-27`). Both fail inside tmux's forkpty after
+  internal/adapters/workspace had run for 120-140 s while other packages
+  (internal/cli, ~450 s of private tmux servers) ran beside it.
+  Mechanism, ranked from Apple's public xnu (bsd/kern/tty_ptmx.c,
+  tty_dev.c): (1) most likely, reuse of a just-freed minor. ptmx_clone
+  hands out the lowest free minor, and ptmx_free_ioctl marks the slot
+  free under DEVFS_LOCK but removes the old /dev/ttysN (devfs_remove)
+  only after unlocking. A pty that is closed and at once reopened gets
+  the same minor while the old node is still being torn down: that is
+  respawn-pane -k (tmux closes the old master and calls forkpty at once)
+  and window churn in a bulk test. The new node's devfs_make_node then
+  fails, and the kernel logs "devfs_make_node() call failed for
+  ptmx_get_ioctl()". openpty's open of /dev/ttysN can then land on the
+  dying node: ENXIO, or ENOENT once it is gone. This is not Go-specific,
+  but Go's extra replica open before respawn (TerminalForeground) could
+  widen the window. A fix candidate (reading the foreground without
+  opening the replica) waits for evidence. (2) Weakened: the clone cap.
+  ENXIO comes once pis_total - pis_free >= ptmx_max (511), with the log
+  line "ptmx_get_ioctl failed due to ptmx_max limit". devfs keeps exactly
+  one /dev/ttysN per allocated minor, so `ls /dev/ttys*` measures the
+  count. Three probe runs of go-3/enxio-probe (47399071338 and two on
+  75526f4b47) were green on macOS, and the count peaked at 27, 26 and 48.
+  (3) Unlikely: the replica open itself exhausting minors.
+  The probe branch go-3/enxio-probe (75526f4b47; never for poc/go)
+  samples /dev/ttys* every 10 s. On failure it prints both kernel log
+  lines and the holders of /dev/ttys*. Dispatch it again at the next real
+  hit: the devfs line confirms (1), and a count near 511 confirms (2).
 - [x] `CLI-35` Compose `tick` runs, status and timer controls.
   Bare timer matches native preview, help remains read-only and preview
   refuses consent flags. Human holder JSON follows native declaration order.
