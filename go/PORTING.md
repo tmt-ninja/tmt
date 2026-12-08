@@ -7035,8 +7035,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   reaches it only if an Agy settings link stops resolving between the
   caller's read and the plan. The setup record's entry for a settings
   file is found by components on both since the record ports (see
-  "Ported (go-4; the reader is in `adapters/runtime/usage`"); the upgrade
-  offer's own `saved` lookup is still text, its native side not read.
+  "Ported (go-4; the reader is in `adapters/runtime/usage`"), the upgrade
+  offer's own `saved` lookup included.
   Between the skills and the hooks native's plan reads
   the owned-skill record (`guided.rs` `plan_for` :126, `plan_owned`): its
   result is no part of an upgrade offer, but when the record cannot be
@@ -9834,9 +9834,17 @@ both runtimes after receiving sync was added.
     `TestSettingsOptOutIsFoundByPathComponentsAsNative` (usage),
     `TestRecordedSettingsAreMatchedByPathComponentsAsNative` (install).
     TMT writes these paths itself, so only a hand-edited or older record
-    spells them differently. Still text, their native side not read:
-    the uninstall plan's `recorded` test (`native_uninstall_hooks.go`)
-    and the upgrade offer's `saved` entry (`setup_upgrade_plan.go`).
+    spells them differently. The last two text comparisons followed
+    (port (3) of the four kept under the freeze): the uninstall plan's
+    candidates are (driver, settings PATH), sorted, deduplicated and
+    matched to the record by components (`setup/removal.rs`
+    plan_hook_removal :44-57; `hookRemovalCandidates`, the first of
+    equals staying, so a recorded spelling wins over the provider's own),
+    and the upgrade offer skips a provider whose settings file is
+    recorded, by components (tmt-cli `setup_command/guided/upgrade.rs`
+    :84-88; `readUpgradeHookScope`). Rows, each red first, on handed
+    values: `TestHookRemovalCandidatesAreOrderedAndMatchedByPathComponentsAsNative`,
+    `TestUpgradeOfferSkipsARecordedProviderByPathComponentsAsNative`.
 - [ ] Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
