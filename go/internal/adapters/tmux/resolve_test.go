@@ -106,7 +106,14 @@ func TestPaneLookupSocketPermissionRequiresExactConnectDiagnostic(t *testing.T) 
 		{name: "default lookup refuses relative diagnostic", err: denied("display-message", "private.sock", 1), defaultLookup: true},
 		{name: "kernel denial absent", err: denied("display-message", socket, 1), called: true},
 		{name: "different socket", err: denied("display-message", "/fixture/foreign.sock", 1)},
-		{name: "different operation", err: denied("list-panes", socket, 1)},
+		// Native asks socket_permission_denied of whatever command failed
+		// (target.rs recipient_failure :171-197): the listing of a recorded
+		// server counts, on its recorded socket only.
+		{name: "listing of the recorded server", err: denied("list-panes", socket, 1), confirm: true, called: true},
+		{name: "listing needs kernel denial", err: denied("list-panes", socket, 1), called: true},
+		{name: "listing of another socket", err: denied("list-panes", "/fixture/foreign.sock", 1)},
+		{name: "listing with no recorded socket", err: denied("list-panes", socket, 1), defaultLookup: true},
+		{name: "different operation", err: denied("capture-pane", socket, 1)},
 		{name: "runner deadline", err: &commandFailure{context.DeadlineExceeded}},
 		{name: "runtime signal", err: denied("display-message", socket, -1)},
 		{name: "bare permission text", err: &commandExit{op: "display-message", status: 1, diagnostic: "Permission denied"}},

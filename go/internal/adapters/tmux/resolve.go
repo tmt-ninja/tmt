@@ -116,7 +116,13 @@ func confirmSocketPermissionDeniedWithDial(ctx context.Context, path string,
 
 func paneLookupSocketDenied(socket string, err error, confirm func(string) bool) bool {
 	var exit *commandExit
-	if !errors.As(err, &exit) || exit.op != "display-message" || exit.status <= 0 {
+	if !errors.As(err, &exit) || exit.status <= 0 {
+		return false
+	}
+	// Native asks socket_permission_denied of whatever command failed
+	// (tmt-cli target.rs recipient_failure :171-197). Here: the pane
+	// lookup, and the listing of a recorded server on its recorded socket.
+	if exit.op != "display-message" && (exit.op != "list-panes" || socket == "") {
 		return false
 	}
 	path, ok := socketConnectDiagnosticPath(exit.diagnostic)

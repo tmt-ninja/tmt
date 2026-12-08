@@ -261,7 +261,7 @@ func (b bindingCLI) unbindProbed(ctx context.Context, pane ports.PaneRef, probe 
 	}
 	// Compare and clear only the exact Go marker. A newer marker may have
 	// appeared after the commit and belongs to the newer binding.
-	if _, err := clear(ctx, *entry.binding, *entry.identity); err != nil {
+	if _, err := clear(ctx, *entry.binding, *entry.identity); markerClearCleanupFailed(err) {
 		return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 	}
 	member := entry.identity
