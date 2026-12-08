@@ -54,8 +54,11 @@ func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 		prepareErr error
 		publishErr error
 		prepares   int
-		publishes  int
-		failed     bool
+		// status is the publication's own answer beside publishErr;
+		// zero means unpublished.
+		status    core.HookPublicationStatus
+		publishes int
+		failed    bool
 		// direct is whether the receipt-free usage follow-up is run.
 		direct bool
 	}{
@@ -65,7 +68,11 @@ func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 		"another session":          {session: "66666666-6666-4666-8666-666666666666"},
 		// Native's unavailable arm records no failure and the callback
 		// succeeds (:583-623); its other unpublished arm fails (:625-628).
-		"the queue is unavailable":          {session: session, event: prepared, publishErr: fmt.Errorf("open: %w", storage.ErrHookQueueUnavailable), prepares: 1, publishes: 1, direct: true},
+		"the queue is unavailable": {session: session, event: prepared, publishErr: fmt.Errorf("open: %w", storage.ErrHookQueueUnavailable), prepares: 1, publishes: 1, direct: true},
+		// The fence is the publication's status, not the error alone: an
+		// append whose outcome is unknown never authorizes a direct read.
+		"an unknown publication naming the queue unavailable": {session: session, event: prepared, status: core.HookPublicationUnknown,
+			publishErr: fmt.Errorf("append: %w", storage.ErrHookQueueUnavailable), prepares: 1, publishes: 1, failed: true},
 		"the publication fails another way": {session: session, event: prepared, publishErr: errors.New("busy"), prepares: 1, publishes: 1, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -77,7 +84,11 @@ func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 				func(_ context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
 					published = append(published, event)
 					if tc.publishErr != nil {
-						return core.HookPublication{Status: core.HookPublicationUnpublished}, tc.publishErr
+						status := tc.status
+						if status == "" {
+							status = core.HookPublicationUnpublished
+						}
+						return core.HookPublication{Status: status}, tc.publishErr
 					}
 					return core.HookPublication{Status: core.HookPublicationQueued}, nil
 				}, func(_ context.Context, event core.HookCaptureEvent) { direct = append(direct, event) })
@@ -104,6 +115,8 @@ func TestLaunchedCodexStopWithoutATurnQueuesTheUsageOnlyEvent(t *testing.T) {
 }
 
 type directUsageStore struct {
+	// The queued methods are not reached by the direct follow-up.
+	ports.HookUsageStore
 	target    *core.RuntimeUsageTarget
 	readErr   error
 	read      []core.HookCaptureEvent
