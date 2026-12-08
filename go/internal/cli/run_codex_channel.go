@@ -58,13 +58,29 @@ func channelLaunchFailure(err error) *output.Failure {
 	return bindingFailure("CHANNEL_UNAVAILABLE", "Could not prepare the Codex message channel. No agent was launched.", 1)
 }
 
-// runChannelServerCommand is the hidden channel server's entry. This stub
-// keeps the old silence so the row can be seen red.
+// runChannelServerCommand is the hidden channel server's entry, native
+// channel_server_command.rs execute: a harness with no registered channel
+// is CHANNEL_UNSUPPORTED, and a registered channel whose server stops with
+// an error is CHANNEL_SERVER_FAILED, each published with status 1. The
+// error itself is the failure's cause, which the human text does not show
+// (command-output lib.rs write_human). Pi registers a channel that has no
+// stdio server (runtime/channel.rs :585-595), so it is the second.
 func (app application) runChannelServerCommand(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	if inv.operands[0] == "claude" {
-		return app.serveClaudeChannel(ctx, root, inv.operands, stdout)
+	status := 1
+	switch inv.operands[0] {
+	case "claude":
+		status = app.serveClaudeChannel(ctx, root, inv.operands, stdout)
+	case "codex":
+		status = app.runChannelServer(ctx, root, inv, stdout)
+	case "pi":
+	default:
+		return publish(stdout, stderr, bindingFailure("CHANNEL_UNSUPPORTED",
+			"No message channel is registered for that agent driver.", 1), inv.json)
 	}
-	return app.runChannelServer(ctx, root, inv, stdout)
+	if status != 0 {
+		return publish(stdout, stderr, bindingFailure("CHANNEL_SERVER_FAILED", "The message channel server stopped.", 1), inv.json)
+	}
+	return 0
 }
 
 func (app application) runChannelServer(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
