@@ -137,7 +137,11 @@ func (app application) observeCallerSessionWith(ctx context.Context, runner port
 		return refused
 	}
 	deadline := time.Now().Add(callerSessionBudget)
-	userHome, err := invoke.UserHomeDir()
+	homeDir := invoke.UserHomeDir
+	if candidate.harness == core.DriverCodex {
+		homeDir = invoke.HomeDir
+	}
+	userHome, err := homeDir()
 	if err != nil {
 		return "storage"
 	}

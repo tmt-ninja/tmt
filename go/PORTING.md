@@ -73,6 +73,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
+- [ ] Codex channel admission warns on a start with both locators set and an
+  empty binding, as native `drivers/codex/channel_hooks.rs:108–137` does.
+- [x] Codex settings, launch permissions and caller-session proof use
+  `invoke.HomeDir` for the default home
+  (`skill_installation/providers.rs:29–40`, `config/paths.rs:153–175`).
+  Explicit `CODEX_HOME` and nonempty child HOME retain precedence; the
+  private test guard prevents account-home lookup in guarded fixtures.
+- [ ] Audit the remaining `invoke.UserHomeDir` callers against native
+  before switching each eligible path to `invoke.HomeDir`.
 - [ ] Divergence for the final gap review (Ben decides): Go requires 0600
   on existing Codex records. Native can publish and read 0400 after a
   later invocation changes to umask 0200 under a previously private
