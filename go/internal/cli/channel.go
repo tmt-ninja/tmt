@@ -113,15 +113,20 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 	}
 	switch entry.binding.Server.Host {
 	case "tmux":
+		// Native target.rs resolve_identity, the call check makes: the
+		// server's current_snapshot (checkListing), which has no death
+		// probe, so a command that fails is the error whatever became of
+		// the socket or the recorded server; recipient_failure (:171-197)
+		// words it with the server to restore. Only a snapshot that
+		// answered is reconciled.
 		if app.tmux == nil {
 			return "", checkEndpointFailure()
 		}
-		client, err := app.tmux()
+		probe, err := app.checkListing(ctx, *entry.binding, ports.PaneRef{Server: entry.binding.Server.Socket, PaneID: entry.binding.PaneID})
 		if err != nil {
-			return "", checkEndpointFailure()
+			return "", recipientEndpointFailure(ctx, entry.binding.Server, err)
 		}
-		probe, err := client.ProbeBindings(ctx, entry.binding.Server, []string{entry.binding.PaneID})
-		if err != nil || probe.State == core.EndpointProbeUnknown {
+		if probe.State != core.EndpointProbeLive {
 			return "", checkEndpointFailure()
 		}
 		return channelReconciledName(ctx, store, entry, probe, target)
