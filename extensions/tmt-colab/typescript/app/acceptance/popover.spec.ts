@@ -37,7 +37,7 @@ const clearSelection = (page: Page) =>
     .evaluate((node) => node.ownerDocument.getSelection()?.removeAllRanges());
 
 test.afterEach(disposeActiveWorlds);
-test('the annotation window closes by its × , Escape anywhere in it, an outside press or a cleared selection, and keeps a typed draft', async () => {
+test('the annotation window closes by Cancel, Escape anywhere in it, an outside press or a cleared selection, and keeps a typed draft', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('popover-agent');
@@ -87,7 +87,7 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
       await page.setViewportSize({ width, height: 900 });
       for (const theme of ['light', 'dark']) {
         await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
-        // The × closes, returns focus to the page frame and the selection (and its Annotate
+        // Cancel closes, returns focus to the page frame and the selection (and its Annotate
         // control) is still there; clearing the selection then removes the control.
         await open(touch);
         await page.screenshot({
@@ -184,12 +184,11 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     await expect(
       popover.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
-    // From its echo the window shows its title row (#7089); until the send is recorded its Close is
-    // the annotation's, and it puts the window away with the send still running. Comments stays
-    // open beside the page at 1440, and the next selection still offers Annotate.
-    const putAway = popover.getByRole('button', { name: 'Close annotation', exact: true });
+    // From its echo the window is drawn as its thread's view (#7415): the Comments caption's Back
+    // puts it away with the send still running. Comments stays open beside the page at 1440, and
+    // the next selection still offers Annotate.
+    const putAway = backToComments(page);
     await expect(putAway).toBeVisible();
-    await expect(popover.getByRole('button', { name: 'Close thread', exact: true })).toHaveCount(0);
     await putAway.click({ timeout: 2_000 });
     await expect(popover).toHaveCount(0);
     await expect(commentsRegion(page)).toBeVisible();

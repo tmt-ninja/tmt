@@ -52,6 +52,30 @@ for (const scenario of ['nativeReadiness', 'hostedReadiness', 'reactReadiness'] 
     expect(await page.locator('.tmt-ui-shell').count()).toBe(0);
   });
 
+test("a module's notices row stays under a top bar drawn late, leaves with its suspended module and has no box while empty", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${fixturePath}.html`);
+  const result = await page.evaluate(async (path) => {
+    const fixture = await import(/* @vite-ignore */ path);
+    return fixture.noticeRow();
+  }, `${fixturePath}.tsx`);
+  const shown = { parts: ['top bar', 'notices'], underHeader: true, insideBar: true };
+  const elsewhere = { parts: ['top bar'], said: false };
+  expect(result).toEqual({
+    before: ['placeholder', 'notices'],
+    late: shown,
+    mountedElsewhere: elsewhere,
+    back: shown,
+    resumedElsewhere: elsewhere,
+    empty: { parts: ['top bar', 'notices'], rowHeight: 0, barAsWithoutARow: true },
+  });
+  expect(errors).toEqual([]);
+});
+
 test('the open leading menu keeps focus when a refresh changes its shape', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${fixturePath}.html`);

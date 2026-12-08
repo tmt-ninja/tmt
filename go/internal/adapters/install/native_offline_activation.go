@@ -419,7 +419,7 @@ func planOfflineNativeVersion(current *release.NativeInstalledVersion, candidate
 	if current != nil {
 		version, _ := parseExtensionVersion(candidate)
 		installed, _ := parseExtensionVersion(current.Version)
-		order := version.compareMinimum(installed)
+		order := version.Precedence(installed)
 		switch {
 		case order < 0:
 			return next, errors.New("Native installation does not permit a version downgrade.")

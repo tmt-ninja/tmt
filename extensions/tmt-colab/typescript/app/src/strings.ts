@@ -521,7 +521,6 @@ export const text = {
   annotationTitle: 'Annotate',
   annotateSelection: 'Annotate the selection',
   annotateBlock: 'Annotate the block',
-  annotationClose: 'Close annotation',
   /** A new thread window's send (m3, #7089). */
   annotationComment: 'Comment',
   messagePlaceholder: 'Write a message…',
@@ -1388,23 +1387,6 @@ export const text = {
       open: 'Open',
     },
   },
-  /** Home (n3, #7113): a greeting, what needs the reader and what changed lately. */
-  homeOverview: {
-    title: 'Home',
-    greeting: { morning: 'Good morning', afternoon: 'Good afternoon', evening: 'Good evening' },
-    summary: (needs: number, waiting: number) =>
-      needs === 0
-        ? 'Nothing needs you right now.'
-        : `${needs} ${needs === 1 ? 'page needs' : 'pages need'} you` +
-          (waiting ? `, ${waiting} waiting on your answer.` : '.'),
-    needsYou: 'Needs you',
-    waiting: 'Waiting',
-    open: 'Open',
-    openPage: (title: string) => `Open ${title}`,
-    nothingNeedsYou: 'Nothing is waiting on you.',
-    recent: 'Recent updates',
-    noRecent: 'No pages yet.',
-  },
   /** A page under a team's Work page joins that page's one Chat (#7314). */
   teamChat: {
     joined: (team: string, page: string) =>
@@ -1437,10 +1419,10 @@ export const text = {
     up: 'Up:',
     workPageOf: (team: string) => `${team}'s Work page`,
     otherPages: 'Other pages',
-    noTeams: 'No team Work pages yet. A lead marks one with tmt colab page set PAGE --team NAME.',
+    noTeams: 'No team Work pages yet.',
   },
   workHome: {
-    homeTab: 'Home',
+    homeTab: 'Work',
     listTab: 'List',
     highPriorityBadge: 'High',
     /** An open to-do whose Ask was answered and handled: its next step reads this. */
@@ -1448,7 +1430,12 @@ export const text = {
     statusDetails: (item: string) => `${item}, show status details`,
     statusReading: 'Reading the latest status…',
     title: 'Work',
-    view: 'Work Home view',
+    emptySpace: 'No pages yet.',
+    view: 'Work view',
+    needsHeading: 'Needs you',
+    progressHeading: 'In progress',
+    pinnedHeading: 'Pinned',
+    updatedHeading: 'Recently updated',
     pagesOnly: 'Pages only',
     todosOnly: 'To-dos only',
     inProgressPages: 'Pages in progress',
@@ -1460,7 +1447,7 @@ export const text = {
     byAttention: 'Sorted by attention',
     todoCounts: (open: number, waiting: number) => `${open} open · ${waiting} waiting on you`,
     todoEligibility: 'Shows open numbered to-dos that are assigned or waiting on you.',
-    todosOmitted: 'Some pages have more to-dos than Home can show. Open the page to see them.',
+    todosOmitted: 'Some pages have more to-dos than Work can show. Open the page to see them.',
     noTodos: 'No to-dos to show for this project selection.',
     noPages: 'No pages match this selection.',
     waitingOnYou: (count: number) =>
@@ -1468,7 +1455,7 @@ export const text = {
     progressUnavailable: 'Progress unavailable',
     subpageProgress: (done: number, total: number) => `${done} of ${total} sub-pages done`,
     projectOrder: 'Project order',
-    backToHome: 'Back to Home',
+    backToHome: 'Back to Work',
     projectFilter: 'Project',
     all: 'All',
     now: 'Now',

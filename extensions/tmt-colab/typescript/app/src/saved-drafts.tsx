@@ -35,14 +35,13 @@ export function unconfirmedDrafts(
 export function savedDrafts(
   drafts: ReadonlyMap<string, ComposerEdit>,
   threads: readonly ThreadView[] | undefined,
-  activeDraft?: string,
 ): SavedDraft[] {
   const live = new Set(
     (threads ?? []).filter((t) => !t.deleted).map((t) => `${t.ref.writer}:${t.ref.id}`),
   );
   const result: SavedDraft[] = [];
   for (const [key, edit] of drafts) {
-    if (key === activeDraft || key.startsWith('unconfirmed:')) continue;
+    if (key.startsWith('unconfirmed:')) continue;
     if (key === CHAT_DRAFT || !persistable(edit)) continue;
     if (key.startsWith('{')) {
       try {
@@ -55,6 +54,22 @@ export function savedDrafts(
     } else if (!live.has(key)) result.push({ key, text: edit.value });
   }
   return result;
+}
+
+/**
+ * What Comments lists under its region. Kept drafts belong to the list: while a composer is in
+ * view (a new thread's window or a thread's view) none is listed under it, and each returns once
+ * that composer is closed. An interrupted send's recovery shows wherever the panel is.
+ */
+export function listedDrafts(
+  drafts: ReadonlyMap<string, ComposerEdit>,
+  threads: readonly ThreadView[] | undefined,
+  composing: boolean,
+): SavedDraft[] {
+  return [
+    ...(composing ? [] : savedDrafts(drafts, threads)),
+    ...unconfirmedDrafts(drafts, 'comment'),
+  ];
 }
 
 export function SavedDrafts({

@@ -1,5 +1,5 @@
 import { projectTone } from './projects.js';
-import { BrowserIconAction, BrowserMenu } from '@tmt/browser-ui/react';
+import { BrowserIconAction, BrowserMenu, BrowserShellNotice } from '@tmt/browser-ui/react';
 import { Alert, AlertDescription, UiTheme } from '@tmt/browser-ui/ui';
 import '@tmt/browser-ui/ui.css';
 import { Plus, X } from 'lucide-react';
@@ -16,7 +16,6 @@ import {
 import { rememberPages, rememberedPages } from './quick-switcher-source.js';
 import { NewProjectDialog, projectFailureText, type ProjectWriting } from './project-dialogs.js';
 import { pageTitle } from './page-index.js';
-import { ShellNotice } from './shell-notices.js';
 import { pinFailureText, type PagePinRequest, type PagePinState } from './pins.js';
 import { applyProjectChanges, projectCounts, withProject } from './projects.js';
 import { text } from './strings.js';
@@ -54,9 +53,9 @@ export function PagePinNotice({ failure, close }: { failure?: string; close(): v
       </UiTheme>
     </div>
   );
-  // Colab's notices row is above the shell's phone sub-bar, so its growth moves both navigation and
+  // The shell's notices row is above its phone sub-bar, so its growth moves both navigation and
   // page; outside a shell the notice draws in place.
-  return <ShellNotice>{notice}</ShellNotice>;
+  return <BrowserShellNotice>{notice}</BrowserShellNotice>;
 }
 
 /** One page's project picker: the list row's and the page header's are this one menu. */
