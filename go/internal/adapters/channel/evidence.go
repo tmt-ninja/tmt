@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -171,10 +172,19 @@ func recoverCommand(binding, generation string) string {
 
 func invalidRecord(root home.Root, binding string) *EvidenceError {
 	// Native claude/channel.rs :768-772 with recovery (:703-713).
-	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" }
 	return &EvidenceError{Fault: ChannelInvalidRecord, Path: recordPath(root, binding), Detail: fmt.Sprintf(
-		"The enrollment record of this pane's own binding is unreadable. After confirming that the session it belonged to is gone, remove it with: rm -- %s %s.",
-		quote(recordPath(root, binding)), quote(socketPath(root, binding)))}
+		"The enrollment record of this pane's own binding is unreadable. After confirming that the session it belonged to is gone, remove it with: %s.",
+		removalAction(recordPath(root, binding), socketPath(root, binding)))}
+}
+
+// removalAction is native claude/channel.rs recovery (:703-713): the command
+// that removes a record and its socket, or, for a path that is not exact
+// UTF-8, guidance with no command, whose lossy text would name another file.
+func removalAction(record, socket string) string {
+	if !utf8.ValidString(record) || !utf8.ValidString(socket) {
+		return "a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)"
+	}
+	return "rm -- " + quotedRecoveryPath(record) + " " + quotedRecoveryPath(socket)
 }
 
 type recordedProcess struct {

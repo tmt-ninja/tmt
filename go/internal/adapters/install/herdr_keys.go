@@ -273,8 +273,12 @@ func readHerdrConfig(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 != 0 {
-		return nil, fmt.Errorf("The Herdr configuration is not a regular non-executable file: %s", path)
+	// Native reads with fs::read alone (setup/herdr_keys.rs read :161-167)
+	// and asks nothing of the mode: an execute bit, ordinary on a mounted
+	// exFAT or Windows volume, is no refusal (Ben's decision, 12-08). The
+	// regular-file check is Go's own and stays: native has no such line.
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("The Herdr configuration is not a regular file: %s", path)
 	}
 	return os.ReadFile(path)
 }
