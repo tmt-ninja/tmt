@@ -4539,10 +4539,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `commitCapture`, for a changed snapshot only, as native `publish_with`
   does (generations.rs :203-211) (go-3, 12-08, from core-codex's read: Go
   did both before the observation on every capture, inside the same
-  200 ms). One behaviour moved with it, native's by construction: a
-  missing, foreign or damaged retained or protected generation refuses a
-  changed capture, and no longer an unchanged one, which now observes the
-  host and publishes nothing. It holds for the event, refresh, hook and
+  200 ms). One behaviour moved with it, native's by construction, and it
+  is exactly these two checks (core-codex's read): a retained generation
+  whose file is missing or is not a private regular file, and a protected
+  generation, not the latest, whose bytes, digest or index entry do not
+  read back, refuse a changed capture and no longer an unchanged one,
+  which now observes the host and publishes nothing. Unchanged by the
+  move: a damaged latest generation still refuses every capture
+  (`previous` always reads it), and an older generation that is not
+  protected, private but with corrupt bytes, passes on both paths as
+  before and as on native, since only its file is stat-checked. It holds for the event, refresh, hook and
   recorded captures, which share `previous` and `commitCapture`. Go's own
   guards are where they were. Row:
   `TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`
