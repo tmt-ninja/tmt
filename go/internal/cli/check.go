@@ -724,7 +724,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 	// stays present after its program ends (its pane has no incarnation).
 	probe, err := pty.SnapshotMember(ctx, root, binding)
 	if err != nil {
-		return directPTYEvidenceFailure()
+		return builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
 	}
 	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
