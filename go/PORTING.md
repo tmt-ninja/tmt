@@ -3781,20 +3781,31 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pending takes a reading too (`woken_turn_start` :2839), and falls back
     to the stored locator when the payload carries none (:2847-2859,
     #6582). Go has neither.
-- [ ] `CLI-29` Open, no code (go-3 reading of integration run 47930377158,
-  12-08): an independent Claude prompt can admit the session and then answer
-  nothing, silently, in three shapes native does not have. Native admits and
-  observes the prompt in one writer (`provider_hook_command.rs`
-  `commit_main_event_turn_with` :2804-2960); Go admits in one commit
-  (`admitIndependentHookKey`, `cli/hook_context.go`) and renders and commits
-  the prompt after it, so these return an empty answer with exit 0 and an
-  empty stderr although the session is already recorded: the re-read after
-  `AdoptInitialSession` gives no snapshot or another binding; the first read
-  of `commitManagedPrompt` gives no snapshot (binding not equal, selection,
-  mode, binding not active on the probe); `ObserveDigestPrompt` returns
-  false. All three are deterministic on the pair's fixture and none is known
-  to have fired; the pair's failure message now tells them from a dropped
-  extension line.
+- [ ] `CLI-29` Stays open, narrowed, no code (go-3; first reading of
+  integration run 47930377158, corrected 12-08): an independent Claude
+  prompt can admit the session and then answer nothing, exit 0, empty
+  stderr, with the session already recorded. The first reading said native
+  has no such shape because it admits and observes in one writer. That was
+  wrong. Native adopts in a write of its own before the prompt's writer
+  (`provider_hook_command.rs` `adopt_initial_session` :287-355, called at
+  :2595; `commit_initial_session` :357), then checks the binding, the
+  remembered session and the live probe again (:2630-2646) and stops with
+  `run.stopped(Stop::NotCurrent)` and an empty observation (:2685-2686;
+  also :2607-2611 when the activity process is not the caller's).
+  `stopped` writes only into a launch's learning (:1586-1592), which an
+  independent caller has not, so native is silent there too. Go's three
+  returns are the same class: after `AdoptInitialSession`
+  (`admitIndependentHookKey`, `cli/hook_context.go`), the first read of
+  `commitManagedPrompt`, and `ObserveDigestPrompt` returning false.
+  What is left, and why it is open and not a label: Go re-reads the
+  snapshot from the store after the adoption, native goes on with the
+  snapshot it holds in memory, updated by hand (:351-353). So a writer
+  that changes the binding between the two steps stops Go at the re-read
+  and lets native reach its prompt writer; what that writer does on its
+  lost fence (`commit_main_event_turn_with` :2804-2960) was not read to
+  the end. No difference is known on any input a test can make without a
+  second writer; none of the three is known to have fired; the pair's
+  failure message tells them from a dropped extension line.
 - [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
