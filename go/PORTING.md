@@ -100,7 +100,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   before lookup, as native `record.rs:263–276` and
   `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
   warnings, silent terminal failures, and valid uppercase, simple, braced
-  and URN forms. Lease lookup still requires canonical locators.
+  and URN forms.
+- [ ] Divergence for the final gap review (Ben decides): Codex lease lookup
+  requires canonical binding locators in Go. Native reads the literal valid
+  UUID spelling as the record filename (`codex/record.rs:263–276,300–304`).
+  Normal native operation creates canonical binding IDs
+  (`storage/bindings.rs:373`) and writes records under those IDs
+  (`codex/supervisor.rs:78`, `codex/record.rs:543–550`), so both find no record
+  when a differently spelled locator points at an otherwise normal install.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
