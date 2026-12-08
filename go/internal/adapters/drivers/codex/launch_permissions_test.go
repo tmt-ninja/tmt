@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -151,4 +152,39 @@ func writePermissionFixture(t *testing.T, path, text string) {
 	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCodexHomeFallsBackToInvocationHome(t *testing.T) {
+	invocationHome := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("HOME", invocationHome)
+	for _, row := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"unset HOME", nil, filepath.Join(invocationHome, ".codex")},
+		{"empty HOME", []string{"HOME="}, filepath.Join(invocationHome, ".codex")},
+		{"child HOME", []string{"HOME=" + cwd}, filepath.Join(cwd, ".codex")},
+		{"explicit Codex home", []string{"HOME=", "CODEX_HOME=selected"}, filepath.Join(cwd, "selected")},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			lookup := func(key string) (string, bool) { return invoke.EnvValue(row.env, key) }
+			paths, err := providerPathsFromEnv(cwd, lookup)
+			if err != nil || paths.home != row.want {
+				t.Errorf("settings home = %q, %v, want %q", paths.home, err, row.want)
+			}
+			if got := codexLaunchHome(ports.ProcessSpec{Dir: cwd, Env: row.env}); got != row.want {
+				t.Errorf("launch home = %q, want %q", got, row.want)
+			}
+		})
+	}
+	t.Run("guarded account fallback", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		t.Setenv("CODEX_HOME", "")
+		t.Setenv(invoke.TmuxGuardEnv, "1")
+		if _, err := currentProviderPaths(); err == nil {
+			t.Fatal("guarded settings discovered an account home")
+		}
+	})
 }

@@ -1256,6 +1256,8 @@ jobs:
                   ("test/e2e/claude-channel.e2e.test.ts", "Digest channel=false nativeParent=true dueNow=true flush=true fences checklist delivery at a verified idle check"),
                   ("test/e2e/claude-channel.e2e.test.ts", "the cap flush offers a held backlog to a live Claude that is still busy, and a plain flush does not"),
                   ("test/e2e/claude-channel.e2e.test.ts", "admits a resumed channel session while whoami is observing its pane"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a resumed channel=true Claude records activity and consumption after an identity rename"),
+                  ("test/e2e/claude-channel.e2e.test.ts", "a resumed channel=false Claude records activity and consumption after an identity rename"),
                   ("test/e2e/claude-channel.e2e.test.ts", "waits for a mock-owned lifecycle hook before the foreground returns"),
                   ("test/e2e/claude-channel.e2e.test.ts", "names an automatic identity without changing the live channel enrollment"),
                   ("test/e2e/claude-channel.e2e.test.ts", "a send racing the handshake waits for readiness and uses the channel, never paste"),

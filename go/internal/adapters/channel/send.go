@@ -60,7 +60,7 @@ func EnrolledDriver(root home.Root, binding core.BindingID) (core.DriverName, er
 	recorded := func(place enrollmentPlace) (bool, error) {
 		// Native enrolled (claude/channel.rs :299-301) is read_record by
 		// path: nothing is asked of the channels directory's mode.
-		dir, record, err := readEnrollment(root, place, id, place.read)
+		dir, record, err := readEnrollment(root, place, id)
 		if dir != nil {
 			defer dir.close()
 		}
