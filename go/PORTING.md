@@ -3237,12 +3237,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   adopts an ended session and records its next turn` rows green on both
   arms, with the twelve `completes its own session before any hook` external
   rows and the nested-host rows unchanged.
-  - [ ] Legacy external bindings with a NULL pane incarnation: native's
-    optional-start check allows a matching PID and marker
-    (`binding/observation.rs:61-76`), and its Compact commit has no host gate
-    (`provider_hook_command.rs:2384-2416`). Go previously left this Compact
-    unhandled. It now reports lifecycle context unavailable without writing
-    state. The interim output for these rows is a lead decision.
+  - [x] Legacy external bindings with a NULL pane incarnation use the
+    verified caller's matching PID and marker
+    (`binding/observation.rs:61-76`). Compact commits the exact running key
+    under the binding and preference fence (`provider_hook_command.rs:2384-2416`)
+    and leaves the saved pane incarnation NULL. The storage regression
+    covers Claude and Codex, and refuses a different runtime and built-in PTY.
+    The same optional-start proof reaches independent lifecycle, prompt,
+    Claude activity and Stop preparation/direct writers (native
+    `provider_hook_command.rs:424-474`, `:551-589`, `:1636-1673`,
+    `:1728-1735`, `:2473-2573`, `:2629-2644`).
+    `TestIndependentWritersAcceptLegacyExternalBinding` pins admission in all
+    seven writers and refuses a known conflicting pane start on both Stop
+    paths, including when the provider runs at the recorded pane PID.
 - [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
   session's approval prompt (a `Notification` of a permission prompt, a
   `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`
@@ -6467,7 +6474,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   continuation. BeforeDigest also uses the approved external caller and
   recorded pane, reusing the unscoped Stop capture with the exact runtime,
   session and retained owner fenced in the binding. External legacy parent
-  launch admission remains open.
+  launch admission remains open, including the legacy external binding
+  with a NULL pane start. Native uses the optional-start endpoint proof
+  before the continuation write and after rereading the binding
+  (`provider_hook_command.rs:2277-2325`, `:1313-1347`). In Go the Claude
+  Digest continuation route, embedded Codex Digest admission, managed
+  prompt continuation and Claude/Codex continuation writer are tmux-only,
+  so a legacy external row never reaches the shared Digest reread's
+  recorded-start check.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.
