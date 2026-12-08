@@ -2566,9 +2566,17 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - [ ] An upgrade's skill refresh while the default root waits for its
     move has no both-arm row: an upgrade needs a published release. Go's
     discovery there is by reading native (`skills.rs` :166) only.
-  - [ ] Native reads the release's skills before it discovers the root in
-    `settle_publication`; Go discovers first. With an invalid release and
-    a refused discovery at once the two warnings differ. Unobserved.
+  - [x] Native reads the release's skills before it discovers the root in
+    `settle_publication` (`skills.rs` :151-152, then :166); Go discovered
+    first, so with an unreadable release and a refused discovery at once
+    it gave the other warning, and with only the release unreadable it
+    had already taken the root. Ported (go-4; port (4) of the four kept
+    under the freeze; cli read by go-2): `refreshSkillsInOrder` reads the
+    release first (`WithActiveSkills`), answers
+    `EXTENSION_INSTALLATION_INVALID` through `releaseSkillsFailure` and
+    discovers nothing. `TestSkillRefreshReadsTheReleaseBeforeItDiscoversTheRootAsNative`
+    holds the order with stand-ins for the three steps, red first; no
+    both-arm row reaches an upgrade's refresh.
   - [ ] The managed-executable side of these rows (go-4):
     `TestManagedExtensionInstallMovesTheDefaultRootFirst`, hosted-only,
     listed in `test/parity/pair-evidence.txt`. Each arm installs its own
@@ -10855,3 +10863,12 @@ each holds a commit that is not on `poc/go` by patch id.
 - `go-3/enxio-probe` (75526f4b47, 2026-12-05): two CI-only probe commits
   for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
   `poc/go`; kept for the next real hit.
+
+## Found after the freeze (final gap review, not ported)
+
+- (go-4) `skills.available` when the release's skills cannot be read at
+  a refresh. Native: tmt-cli `extension_install_command/skills.rs`
+  :149-150, `json!({"status": "current", "available": [], "published":
+  [], "removed": []})` set before the failing read. Go:
+  `extension_install_entry.go` `newExtensionSkillPublication(installed.Skills)`,
+  the names of the receipt.
