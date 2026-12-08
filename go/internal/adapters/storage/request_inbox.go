@@ -44,6 +44,7 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 			if attempt == nil {
 				return errDeliveryEvidence
 			}
+			page.Items[i].RoomID = attempt.RoomID
 			page.Items[i].MessageState, err = delivery.project(*attempt)
 			if err != nil {
 				return err

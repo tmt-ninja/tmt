@@ -127,6 +127,7 @@ type PreparedRequest struct {
 
 type RequestAttempt struct {
 	RoomID                *RoomID
+	ThreadRootRequestID   *RequestID
 	RequestID             RequestID
 	AttemptID             AttemptID
 	Kind                  RequestKind
