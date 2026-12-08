@@ -5158,9 +5158,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   preset') are selected in `.github/workflows/go.yml` now and run on both
   arms (go-3, 12-08 re-read of the selection: 16 hand-resume lines, the
   run-harness case at its own line, 18 direct-session lines of which 10
-  are the 'preserves ... exact main sessions' rows; the resume-address
-  and output-first rows were not matched by name; the landing runs' e2e
-  legs are green). `TestResumeDriverSwitchMatchesNative` runs
+  are the 'preserves ... exact main sessions' rows, 3 name a resume
+  and 1 the flush; the landing runs' e2e legs are green). `TestResumeDriverSwitchMatchesNative` runs
   its `foreign` mode with the others (`resume_switch_private_test.go`);
   whether the 12-04 difference there (native resumes over another
   identity's marker, Go refused) was ported or pinned as it stood was not
