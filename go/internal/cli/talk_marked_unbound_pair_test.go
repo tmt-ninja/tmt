@@ -86,16 +86,25 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			paneEnv := clitest.PaneEnvironment(t, append(append(tmuxtest.GuardEnv(), base...), "PATH="+bin+":/usr/bin:/bin"))
 			// The fake answers through the Go CLI on both arms: the arms share
 			// the store's format, and the fake accepts only that binary's name.
-			var words []string
-			for _, word := range []string{"/usr/bin/env", "TMT_EXECUTABLE=" + launcher, "SHELL=/bin/sh", "/bin/sh", "-c",
-				`/bin/stty -echo; exec "$1"`, "fixture", codex} {
-				words = append(words, core.CommandWord(word))
+			// provider is a pane command that names its generation and then
+			// runs the fake, so a pane given a new process is known to show
+			// the new one's prompt.
+			provider := func(generation string) string {
+				var words []string
+				for _, word := range []string{"/usr/bin/env", "TMT_EXECUTABLE=" + launcher, "SHELL=/bin/sh", "/bin/sh", "-c",
+					`printf 'pane-generation-%s\n' "$2"; /bin/stty -echo; exec "$1"`, "fixture", codex, generation} {
+					words = append(words, core.CommandWord(word))
+				}
+				return strings.Join(words, " ")
 			}
-			provider := strings.Join(words, " ")
-			ready := func(pane string) {
+			// Every helper below takes the row's own *testing.T, so a row
+			// whose setup fails stops alone.
+			ready := func(t *testing.T, pane, generation string) {
 				t.Helper()
 				waitForPrivateFake(t, t.Context(), func() (bool, error) {
-					return strings.Contains(server.Run("capture-pane", "-p", "-t", pane), "Ask Codex to do anything"), nil
+					screen := server.Run("capture-pane", "-p", "-t", pane)
+					started := strings.LastIndex(screen, "pane-generation-"+generation)
+					return started >= 0 && strings.Contains(screen[started:], "Ask Codex to do anything"), nil
 				})
 			}
 			newPane := func(command string) string {
@@ -104,7 +113,7 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			}
 			caller := newPane(`/bin/sh -c 'printf "caller-fixture\n"; read -r ignored'`)
 			pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", caller, "#{pid}"))
-			run := func(path string, args ...string) ports.Bounded {
+			run := func(t *testing.T, path string, args ...string) ports.Bounded {
 				t.Helper()
 				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 					Path: path, Args: args, Dir: world, Timeout: 20 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
@@ -118,15 +127,15 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			}
 			// The first command to name this server as its caller's writes
 			// the server's identity; no row carries that write.
-			run(launcher, "whoami", "--json")
+			run(t, launcher, "whoami", "--json")
 			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(5000)")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			count := func(query string, args ...any) (n int) {
+			count := func(t *testing.T, query string) (n int) {
 				t.Helper()
-				if err := db.QueryRowContext(t.Context(), query, args...).Scan(&n); err != nil {
+				if err := db.QueryRowContext(t.Context(), query).Scan(&n); err != nil {
 					t.Fatal(err)
 				}
 				return n
@@ -134,17 +143,17 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 			mask := strings.NewReplacer(server.Socket, "<socket>", world, "<world>")
 			// talk runs one row and returns its line: the document, what was
 			// stored, and whether the pane answered a frame.
-			talk := func(row, pane, text string) string {
+			talk := func(t *testing.T, row, pane, text string) string {
 				t.Helper()
-				before, replies := count("SELECT COUNT(*) FROM request_attempts"), count("SELECT COUNT(*) FROM request_responses")
-				result := run(executable, "talk", pane, text, "--detach", "--no-preamble", "--json")
-				stored := count("SELECT COUNT(*) FROM request_attempts") - before
+				before, replies := count(t, "SELECT COUNT(*) FROM request_attempts"), count(t, "SELECT COUNT(*) FROM request_responses")
+				result := run(t, executable, "talk", pane, text, "--detach", "--no-preamble", "--json")
+				stored := count(t, "SELECT COUNT(*) FROM request_attempts") - before
 				answered := false
 				if stored > 0 {
 					// The fake's reply is a separate process: wait for it, bounded.
 					deadline := time.Now().Add(10 * time.Second)
 					for !answered && time.Now().Before(deadline) {
-						if answered = count("SELECT COUNT(*) FROM request_responses") > replies; !answered {
+						if answered = count(t, "SELECT COUNT(*) FROM request_responses") > replies; !answered {
 							select {
 							case <-t.Context().Done():
 								t.Fatal(t.Context().Err())
@@ -156,59 +165,97 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				line := fmt.Sprintf("status=%d stdout=%s stderr=%s stored=%d answered=%t", result.ExitCode,
 					identifier.ReplaceAllString(mask.Replace(string(result.Stdout)), "<id>"),
 					identifier.ReplaceAllString(mask.Replace(string(result.Stderr)), "<id>"), stored, answered)
-				t.Logf("%s %s: %s; bindings stored: %d", implementation.name, row, line, count("SELECT COUNT(*) FROM bindings"))
+				t.Logf("%s %s: %s; bindings stored: %d", implementation.name, row, line, count(t, "SELECT COUNT(*) FROM bindings"))
 				return line
 			}
 			lines := map[string]string{}
 			rows[implementation.name] = lines
 
-			unmarked := newPane(provider)
-			ready(unmarked)
-			lines["unmarked"] = talk("unmarked", unmarked, "unmarked row")
+			// Both arms accept and deliver to a pane that was never bound.
+			t.Run("unmarked", func(t *testing.T) {
+				unmarked := newPane(provider("unmarked"))
+				ready(t, unmarked, "unmarked")
+				line := talk(t, "unmarked", unmarked, "unmarked row")
+				lines["unmarked"] = line
+				if !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
+					t.Errorf("%s unmarked: %s", implementation.name, line)
+				}
+			})
 
 			// Bound while it runs a plain shell, then given another process:
 			// the pane keeps its marker and the binding names a process that
-			// is gone.
+			// is gone. The window keeps a pane whose command has exited, so
+			// the pane, with its marker, is still there to be given a new
+			// process after the fake has answered a frame and exited. This
+			// is a window option on the server this test started.
 			marked := newPane(`/bin/sh -c 'printf "member-fixture\n"; read -r ignored'`)
-			if added := run(launcher, "add", marked, "Quill", "--save", "--json"); added.ExitCode != 0 {
+			server.Run("set-option", "-w", "-t", marked, "remain-on-exit", "on")
+			if added := run(t, launcher, "add", marked, "Quill", "--save", "--json"); added.ExitCode != 0 {
 				t.Fatalf("add: %q %q", added.Stdout, added.Stderr)
 			}
-			if bound := count("SELECT COUNT(*) FROM bindings"); bound != 1 {
+			if bound := count(t, "SELECT COUNT(*) FROM bindings"); bound != 1 {
 				t.Fatalf("the fixture's bind stored %d bindings", bound)
+			}
+			// respawn gives the marked pane a new provider. Before it, the
+			// pane must be there, and dead exactly when a frame reached it:
+			// otherwise the row fails with the server's own listing.
+			respawn := func(t *testing.T, generation string, wantDead bool) {
+				t.Helper()
+				want := marked + " dead=0 "
+				if wantDead {
+					want = marked + " dead=1 "
+				}
+				// The fake exits just after its answer is stored, so the
+				// state is waited for, bounded.
+				var listing string
+				found := false
+				for deadline := time.Now().Add(5 * time.Second); !found; {
+					listing = server.Run("list-panes", "-a", "-F", "#{pane_id} dead=#{pane_dead} pid=#{pane_pid}")
+					for _, pane := range strings.Split(listing, "\n") {
+						found = found || strings.HasPrefix(pane, want)
+					}
+					if found || time.Now().After(deadline) {
+						break
+					}
+					select {
+					case <-t.Context().Done():
+						t.Fatal(t.Context().Err())
+					case <-time.After(50 * time.Millisecond):
+					}
+				}
+				if !found {
+					t.Fatalf("%s: before the respawn the marked pane should be listed as %q; the server lists:\n%s",
+						implementation.name, strings.TrimSpace(want), listing)
+				}
+				server.Run(append(append([]string{"respawn-pane", "-k", "-t", marked}, paneEnv...), provider(generation))...)
+				ready(t, marked, generation)
 			}
 			const stale, markerOnly = "stale marker (divergence: native delivers, Go refuses)",
 				"marker without a binding (divergence: native delivers, Go refuses)"
-			respawn := func() {
-				t.Helper()
-				server.Run(append(append([]string{"respawn-pane", "-k", "-t", marked}, paneEnv...), provider)...)
-				ready(marked)
-			}
-			respawn()
-			lines[stale] = talk(stale, marked, "stale marker row")
-			// The pane's own state for the third row on both arms: native's
-			// provider has answered and exited, Go's has not been reached.
-			respawn()
-			lines[markerOnly] = talk(markerOnly, marked, "marker only row")
-
-			// Both arms accept and deliver to a pane that was never bound.
-			if line := lines["unmarked"]; !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
-				t.Errorf("%s unmarked: %s", implementation.name, line)
-			}
-			for _, row := range []string{stale, markerOnly} {
-				line := lines[row]
+			// marked pins one marked row to its arm's own outcome.
+			markedRow := func(t *testing.T, row, text, generation string, wantDead bool) {
+				respawn(t, generation, wantDead)
+				line := talk(t, row, marked, text)
+				lines[row] = line
 				if native {
 					// Native routes the pane as unbound: accepted, stored,
-					// and the frame answered by the pane.
+					// and the frame answered by the pane (binding/observation.rs
+					// pane_presence :217-256 never consults the marker).
 					if !strings.HasPrefix(line, "status=0 ") || !strings.HasSuffix(line, " stored=1 answered=true") {
 						t.Errorf("Rust %s: %s\nwant the request accepted, stored and answered (PORTING, endpoint text (d))", row, line)
 					}
-					continue
+					return
 				}
 				// Go refuses the marked pane before anything is stored.
 				if !strings.HasPrefix(line, "status=1 ") || !strings.Contains(line, refusal) || !strings.HasSuffix(line, " stored=0 answered=false") {
 					t.Errorf("Go %s: %s\nwant Go's refusal %q with nothing stored", row, line, refusal)
 				}
 			}
+			// The plain shell is still running when the first marked row starts.
+			t.Run(stale, func(t *testing.T) { markedRow(t, stale, "stale marker row", "stale", false) })
+			// After it native's provider has answered and exited; Go's was
+			// never reached and still runs.
+			t.Run(markerOnly, func(t *testing.T) { markedRow(t, markerOnly, "marker only row", "marker-only", native) })
 		})
 	}
 	if rows["Rust"] == nil {
