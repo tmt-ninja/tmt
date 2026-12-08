@@ -20,6 +20,7 @@ import {
 } from './shell.js';
 import { createPortal } from 'react-dom';
 import type { ShellSlot } from './shell-host.js';
+import { shellNoticeRow } from './topbar.js';
 import { useDsScope } from './ui/scope.js';
 
 export interface BrowserShellProps {
@@ -110,6 +111,35 @@ const ShellBar = createContext<HTMLElement | null>(null);
  * there is no shell. */
 export const useShellBar = () => useContext(ShellBar);
 
+const ShellNotices = createContext<HTMLElement | null>(null);
+/** The shell's notices row for this React shell (topbar.ts): made with it and removed with it. */
+function useNoticeRow(bar: HTMLElement | null): HTMLElement | null {
+  const [row, setRow] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!bar) return;
+    const node = shellNoticeRow(bar);
+    setRow(node);
+    return () => {
+      node.remove();
+      setRow(null);
+    };
+  }, [bar]);
+  return row;
+}
+
+/**
+ * A notice above the page: an updated build, a refused action. It draws in the shell's notices
+ * row, the bar's last line under its header; the bar grows with it and moves the page down. The
+ * row leaves with a suspended module, so a notice never shows on another route. Outside a shell
+ * the notice draws in place.
+ */
+export function BrowserShellNotice({ children }: { children: ReactNode }) {
+  const bar = useShellBar();
+  const row = useContext(ShellNotices);
+  if (row) return createPortal(children, row);
+  return bar ? null : children;
+}
+
 /** React hosts inside the one TMT web shell; the rail and menu use the shared static renderer. */
 export function BrowserShell({ view, select, children, commonControls }: BrowserShellProps) {
   const root = useRef<HTMLDivElement>(null);
@@ -149,6 +179,7 @@ export function BrowserShell({ view, select, children, commonControls }: Browser
   }, [commonControls]);
   const adopt = useMemo(() => () => controls.current!.setTopBar(), []);
   const ready = useMemo(() => () => controls.current?.topBarReady() ?? false, []);
+  const notices = useNoticeRow(bar);
   return (
     <div ref={root} className="tmt-ui-shell">
       <div className="tmt-ui-shell-content">
@@ -157,9 +188,11 @@ export function BrowserShell({ view, select, children, commonControls }: Browser
           {/* Children mount once the header slot exists (the same commit, before paint), so a host
               header portals into it from its first mount and is never remounted. */}
           <ShellBar value={bar}>
-            <TopBarReady.Provider value={ready}>
-              <TopBar.Provider value={adopt}>{bar && mounted ? children : null}</TopBar.Provider>
-            </TopBarReady.Provider>
+            <ShellNotices value={notices}>
+              <TopBarReady.Provider value={ready}>
+                <TopBar.Provider value={adopt}>{bar && mounted ? children : null}</TopBar.Provider>
+              </TopBarReady.Provider>
+            </ShellNotices>
           </ShellBar>
         </div>
       </div>
@@ -182,11 +215,14 @@ export function HostedShell({ slot, menu, select, children }: HostedShellProps) 
   useLayoutEffect(() => {
     slot.setMenu(menu, (id, href) => Boolean(latest.current?.(id, href)));
   }, [slot, menu]);
+  const notices = useNoticeRow(slot.bar);
   return (
     <ShellBar value={slot.bar}>
-      <TopBarReady.Provider value={slot.topBarReady}>
-        <TopBar.Provider value={slot.setTopBar}>{children}</TopBar.Provider>
-      </TopBarReady.Provider>
+      <ShellNotices value={notices}>
+        <TopBarReady.Provider value={slot.topBarReady}>
+          <TopBar.Provider value={slot.setTopBar}>{children}</TopBar.Provider>
+        </TopBarReady.Provider>
+      </ShellNotices>
     </ShellBar>
   );
 }

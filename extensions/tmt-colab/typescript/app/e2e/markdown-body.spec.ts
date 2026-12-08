@@ -118,7 +118,7 @@ for (const width of [1440, 390])
         ).toBeGreaterThanOrEqual(8);
         // A focused Comments field shows one edge in the focus colour, as Chat's does: no ring.
         if (surface === 'thread') {
-          const field = window.locator('.rich-input-surface[data-accessory]');
+          const field = window.locator('.tmt-chat-composer-field');
           const input = window.getByRole('combobox', { name: 'Message', exact: true });
           await input.focus();
           await expect(input).toBeFocused();

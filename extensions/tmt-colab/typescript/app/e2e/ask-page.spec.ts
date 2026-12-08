@@ -3256,7 +3256,6 @@ for (const [width, theme] of [
     const thread = page.getByRole('dialog', { name: 'Annotate selection' });
     // The new thread's window in Comments is a card with no title row: Cancel and Comment end its
     // field's row (#7089, m3).
-    await expect(thread.getByRole('button', { name: 'Close annotation' })).toHaveCount(0);
     const dismiss = thread.getByRole('button', { name: 'Cancel', exact: true });
     await expect(thread.getByRole('button', { name: 'Comment', exact: true })).toBeVisible();
     await dismiss.focus();

@@ -583,10 +583,11 @@ export function startShellHost(
     window.clearTimeout(held.timer);
     ++generation;
     current = { route, mounted: held.mounted, generation: held.generation };
-    // Adopting the top bar replaces the bar's children, so it comes first and the module's own
-    // header nodes follow it, as when the module adopted it while mounting.
+    // What the bar holds now belongs to the module being left, and adopting the top bar keeps a
+    // notices row it finds there: the bar is emptied first. The top bar then comes first and the
+    // module's own header nodes follow it, as when the module adopted it while mounting.
+    bar.replaceChildren();
     if (held.topBar && controls.topBarReady()) controls.setTopBar().setSurface?.(held.topBar);
-    else bar.replaceChildren();
     for (const [place, nodes] of held.nodes)
       if (place === bar) bar.append(...nodes);
       else place.replaceChildren(...nodes);

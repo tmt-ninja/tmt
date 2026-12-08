@@ -3,6 +3,7 @@ export type { BrandMarkProps } from './brand-mark.js';
 export { BrowserHeader } from './header';
 export {
   BrowserShell,
+  BrowserShellNotice,
   BrowserTopBar,
   HostedShell,
   useShellBar,

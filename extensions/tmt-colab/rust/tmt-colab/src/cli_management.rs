@@ -1240,7 +1240,8 @@ fn run_once(
                 ));
             }
         }
-        // The browser handoff uses verified catalog/link facts; it never starts
+        // With no page, the root address opens Work. The browser handoff uses verified catalog
+        // and link facts; it never starts
         // a service, pairs a browser or mutates a page.
         let path = match &id {
             Some(id) => crate::reach::Reach::path(&key.space_id, id),

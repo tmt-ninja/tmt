@@ -167,7 +167,7 @@ export async function mount(screen: Screen, failure: RecoveryFailure = 'uncertai
             : screen === 'pages'
               ? // The list opens on In progress, and these pages have not reported their tasks.
                 '/work/list?stage=all'
-              : // The archived and empty lists are the list too; a bare address opens Home (#7113).
+              : // The archived and empty lists are the list too; a bare address opens Work.
                 screen === 'archived' || screen === 'empty'
                 ? '/work/list'
                 : '/';

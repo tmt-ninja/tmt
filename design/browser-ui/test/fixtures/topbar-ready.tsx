@@ -1,6 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { BrowserShell, BrowserTopBar, HostedShell, useTopBarReady } from '../../src/react.js';
+import {
+  BrowserShell,
+  BrowserShellNotice,
+  BrowserTopBar,
+  HostedShell,
+  useTopBarReady,
+} from '../../src/react.js';
 import { mountShell, type ShellCommonControls, type ShellView } from '../../src/shell.js';
 import { startShellHost, type ShellSlot, type ShellRoute } from '../../src/shell-host.js';
 import '../../generated/static.css';
@@ -258,5 +264,141 @@ export function leadingMenuFocusDuringRefresh() {
   } finally {
     shell.dispose();
     root.remove();
+  }
+}
+
+/**
+ * A module's notices row in the real host: kept under a top bar the host draws late, held aside
+ * with the suspended module on a first and on a later visit elsewhere, back on return, and
+ * without a box while it is empty.
+ */
+export async function noticeRow() {
+  const root = scaffold();
+  const original = location.href;
+  let noticeShown = true;
+  let draw!: () => void;
+  function Route({ slot, shown }: { slot: ShellSlot; shown: boolean }) {
+    return (
+      <HostedShell slot={slot} menu={undefined}>
+        {shown && (
+          <BrowserShellNotice>
+            <p role="alert">Pinning failed</p>
+          </BrowserShellNotice>
+        )}
+      </HostedShell>
+    );
+  }
+  let mounted!: () => void;
+  const ready = new Promise<void>((resolve) => (mounted = resolve));
+  const routes: ShellRoute[] = [
+    {
+      id: 'notices',
+      paths: ['/ready-notices/'],
+      rail: 'home',
+      quiet: true,
+      keep: true,
+      load: async () => ({
+        mount(slot) {
+          const react = createRoot(slot.main);
+          let current = slot;
+          const render = () =>
+            flushSync(() => react.render(<Route slot={current} shown={noticeShown} />));
+          draw = render;
+          render();
+          mounted();
+          return {
+            release: () => react.unmount(),
+            suspend() {},
+            resume(next) {
+              current = next;
+              render();
+            },
+          };
+        },
+      }),
+    },
+    {
+      // A kept module that draws no notice, as a framework-free page does.
+      id: 'other',
+      paths: ['/ready-other/'],
+      rail: 'home',
+      quiet: true,
+      keep: true,
+      load: async () => ({
+        mount(slot) {
+          slot.main.textContent = 'Other route';
+          return { release() {}, suspend() {}, resume() {} };
+        },
+      }),
+    },
+  ];
+  history.replaceState(null, '', '/ready-notices/');
+  const host = startShellHost(root, routes);
+  const bar = root.querySelector<HTMLElement>('.tmt-ui-shell-bar')!;
+  const go = async (id: string) => {
+    host.navigate(`/ready-${id}/`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const parts = () =>
+    [...bar.children].map((node) =>
+      node.matches('.tmt-ui-shell-notices')
+        ? 'notices'
+        : node.matches('[data-shell-placeholder]')
+          ? 'placeholder'
+          : node.matches('.tmt-ui-topbar')
+            ? 'top bar'
+            : node.className,
+    );
+  /** With the notice showing: it is under the header and inside the bar, which grew for it. */
+  const shown = () => {
+    const header = bar.querySelector(':scope > .tmt-ui-topbar')!.getBoundingClientRect();
+    const notice = bar
+      .querySelector(':scope > .tmt-ui-shell-notices > [role="alert"]')!
+      .getBoundingClientRect();
+    const box = bar.getBoundingClientRect();
+    return {
+      parts: parts(),
+      underHeader: notice.height > 0 && notice.top >= header.bottom - 1,
+      insideBar: notice.bottom <= box.bottom + 1,
+    };
+  };
+  const elsewhere = () => ({
+    parts: parts(),
+    said: document.body.textContent!.includes('Pinning failed'),
+  });
+  try {
+    await ready;
+    const before = parts();
+    // Installing the root's controls makes the host draw the top bar: a redraw of the bar.
+    host.setCommonControls(common);
+    const late = shown();
+    await go('other');
+    const mountedElsewhere = elsewhere();
+    const plain = bar.getBoundingClientRect().height;
+    await go('notices');
+    const back = shown();
+    await go('other');
+    const resumedElsewhere = elsewhere();
+    await go('notices');
+    noticeShown = false;
+    draw();
+    const row = bar.querySelector(':scope > .tmt-ui-shell-notices')!;
+    return {
+      before,
+      late,
+      mountedElsewhere,
+      back,
+      resumedElsewhere,
+      empty: {
+        parts: parts(),
+        rowHeight: row.getBoundingClientRect().height,
+        barAsWithoutARow: bar.getBoundingClientRect().height === plain,
+      },
+    };
+  } finally {
+    host.dispose();
+    root.remove();
+    history.replaceState(null, '', original);
   }
 }

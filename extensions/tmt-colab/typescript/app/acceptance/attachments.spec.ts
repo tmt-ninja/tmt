@@ -1128,11 +1128,11 @@ for (const surface of ['chat', 'thread'] as const)
             panel.querySelector('.conversation-turn .comment-body')!,
           ].map((node) => Math.abs(node.getBoundingClientRect().left - text));
         });
-        // The pending item shares the input text's edge. A thread's field is a box on the message
-        // column, so its text sits 13px in; Chat's own message is a bubble at the panel's end, not on
-        // that column (#7026).
+        // The pending item shares the input text's edge. A thread's field is the shared composer's
+        // box on the message column, so its text sits 9px in (a 1px edge and 8px padding); Chat's own
+        // message is a bubble at the panel's end, not on that column (#7026).
         expect(edges[0]).toBeLessThanOrEqual(1);
-        if (surface !== 'chat') expect(Math.abs(edges[1] - 13)).toBeLessThanOrEqual(1);
+        if (surface !== 'chat') expect(Math.abs(edges[1] - 9)).toBeLessThanOrEqual(1);
         await page.mouse.move(0, 0);
         await capture('pending', width, theme);
       }
