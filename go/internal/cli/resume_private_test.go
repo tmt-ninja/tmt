@@ -227,6 +227,22 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		return active.Session.RuntimeState == "running" && active.Session.Runtime != nil && active.PaneID == pane.PaneID, err
 	})
 	if replay {
+		// Readiness, not a longer wait for an answer: the launcher admits
+		// the runtime from the owned child's PID as soon as the process
+		// exists (run_foreground.go :203-232, child.Start then
+		// ObserveOwnedChild; :588 AdmitLaunch), which nothing orders after
+		// the wrapper's first line, the one that writes this record. The
+		// row above can therefore be seen before the record is there (run
+		// 48052524700, macOS). A record that never appears fails below as
+		// it did, with the same message; its bytes are compared as before.
+		// The shell creates the record and then writes it, so readiness
+		// is a record with bytes in it; the bound is waitForPrivateFake's.
+		for ready := time.Now().Add(5 * time.Second); time.Now().Before(ready) && ctx.Err() == nil; {
+			if info, err := os.Stat(wrapperRecord); err == nil && info.Size() > 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		args, err := os.ReadFile(wrapperRecord)
 		want := "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
 		if err != nil || string(args) != want {
