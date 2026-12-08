@@ -1,14 +1,13 @@
 package api
 
 import (
-	"reflect"
-
 	"encoding/json"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // Native's limits operation captures ProviderEnvironment (api/consumption.rs

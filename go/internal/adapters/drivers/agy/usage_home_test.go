@@ -1,14 +1,13 @@
 package agy
 
 import (
-	"reflect"
-
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // Native finds Agy's settings below ProviderEnvironment's home (drivers/

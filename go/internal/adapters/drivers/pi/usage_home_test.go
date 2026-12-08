@@ -1,12 +1,12 @@
 package pi
 
 import (
-	"reflect"
-
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // Native finds Pi's sessions below ProviderEnvironment's home (drivers/pi.rs
