@@ -9902,6 +9902,71 @@ paired row or a port closes it.
     child) and for a child that reads TMT_HOME itself.
   Not compared: a PATH that is not UTF-8 at timer installation (native
   refuses with its PATH sentence, `tick/timer.rs` :103).
+- [ ] Exit status and signals of install, upgrade, extension install and
+  tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
+  exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
+  lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
+  the same sentence for the archive install, the refresh after an upgrade,
+  the extension upgrade and its whole plan, guided setup's interrupted row.
+  - [x] An upgrade interrupted before activation said the context's text
+    ("context canceled") as message and cause; native's checkpoint says
+    "Native update interrupted." for both (`native_upgrade_command.rs`
+    :86-95, :149-156, :694-703). Unit
+    `TestUpgradeInterruptedSaysNativeSentence`.
+  - [x] `extension install` subscribed no signal, so Ctrl-C ended the
+    process without a report; native installs its interrupt
+    (`extension_install_command.rs` :248-256) and says "Extension
+    installation interrupted before activation." (repair: "Extension
+    repair interrupted before activation.") with the inspection advice
+    and 130. Go now subscribes and says the sentence, also for the
+    missing-extension offer and guided setup, which use the same
+    installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
+    holds the text; the subscription itself is not run on a seat's host.
+    "Before activation" is true wherever Go can say it: the installer
+    reads its context for the last time just before the rename that
+    activates (`install/native_activation.go` :449, :458), as native's
+    last checkpoint precedes its rename (`native_install/publication.rs`
+    :447, :450); after it only a finalization error is returned
+    (`nativeActivatedError`, never a cancel), and the Remote step returns a
+    hint, not an error. Read for the local, the published, the upgrade of
+    an installed one and the repair paths. Not traced: guided setup's and
+    the missing-extension offer's own signal subscription.
+  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
+    second SIGINT in an installer. Native's install, handoff worker,
+    upgrade, extension install and whole extension upgrade call
+    `Interrupt::install()` (`native_install_command.rs` :39, :133,
+    `native_upgrade_command.rs` :53, `extension_install_command.rs` :249,
+    `upgrade_all/complete.rs` :899), which subscribes SIGINT only and
+    keeps a second SIGINT as the default action (`interrupt.rs` :53-58;
+    signal-hook 0.4.4 `flag::register_conditional_default`); the upgrade
+    removes that for its activation part alone (`complete.rs` :20-22). So
+    a `kill` or a second Ctrl-C ends native at once with the signal's
+    status and no report. Go's `interrupt.NotifyTermination`
+    (`native_offline_install_merged.go` :35, `native_handoff_entry.go`
+    :103, `upgrade_entry.go` :96, `extension_install_entry.go`,
+    `extension_upgrade_complete.go` :786, `extension_upgrade_plan.go` :90)
+    cancels on SIGINT and SIGTERM and swallows later ones: it finishes
+    its checkpoint, cleans up, reports and exits 130. Go the more
+    careful side.
+- [x] A direct config update no longer reports "configuration changed
+  since preview" from its read BEFORE the lock (go-4; #7400, seen once in
+  the hosted race run 48000793117, `TestDirectConfigUpdatesKeepBothKeysAndRefuseAnOlderPreview`).
+  `adapters/config` `readAt` looked at the name twice (Lstat, open, then
+  `os.SameFile`) and called a concurrent update's rename between the two
+  looks a change, so a direct edit, which is meant to apply to the latest
+  document under the lock, could be refused. Native's preflight is one
+  no-follow open and the handle's metadata (`config/document.rs` update
+  :349-354; tmt-extension-state `document.rs` read :61-63;
+  `bounded_file.rs` read_no_follow :40-66) and cannot say "changed".
+  `readAt` is now one `sys.OpenEntryNoFollow` and the handle's Stat: the
+  kept handle is the thing judged and read, which is stronger than
+  judging the name and then comparing (core-opus's read); a
+  link or another non-regular entry is refused with the same sentence as
+  before; the conflict of a previewed write is still found by comparing
+  bytes under the lock. Unit
+  `TestDirectConfigUpdateReadBeforeTheLockNeverReportsAChange` (one writer
+  renaming 300 times while three readers take that read): red three times
+  of three before, green after.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
