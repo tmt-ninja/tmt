@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -252,7 +254,15 @@ func TestUnboundCallerFailureOutputMatchesNative(t *testing.T) {
 			if tc.inTmux {
 				env["TMUX"], env["TMUX_PANE"] = "/tmp/private-test,42,0", "%9"
 			}
+			ancestryReads := 0
 			app := application{stdin: reader, hookStarted: time.Now(), caller: callerSelector{
+				ancestry: digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					ancestryReads++
+					if tc.provider != "codex" || spec.Path != "/bin/ps" || !slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) {
+						t.Fatalf("unexpected ancestry read for %s: %s %v", tc.provider, spec.Path, spec.Args)
+					}
+					return ports.Bounded{Stdout: fmt.Appendf(nil, "%d 1 tmt\n", os.Getpid())}, nil
+				}),
 				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
 				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
 					return core.EndpointProbe{}, errors.New("tmux refused the selection")
@@ -263,6 +273,9 @@ func TestUnboundCallerFailureOutputMatchesNative(t *testing.T) {
 			status := output.Publish(&stdout, &stderr, report, false)
 			if diagnostic, ok := report.(interface{ HumanDiagnostic(io.Writer) error }); ok {
 				_ = diagnostic.HumanDiagnostic(&stderr)
+			}
+			if tc.provider == "codex" && ancestryReads != 1 {
+				t.Fatalf("ancestry reads = %d, want 1", ancestryReads)
 			}
 			if status != 0 || stdout.String() != tc.stdout || stderr.String() != tc.stderr {
 				t.Fatalf("status %d stdout %q stderr %q", status, stdout.String(), stderr.String())

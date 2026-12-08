@@ -444,6 +444,31 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 		return checkEndpointFailure()
 	}
 	pane, err := client.ResolvePane(ctx, socket, target)
+	if failure := paneLookupFailure(ctx, socket, target, err); failure != nil {
+		return failure
+	}
+	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
+	if failure != nil {
+		return failure
+	}
+	if observed.identity != nil {
+		if failure := app.flushBeforeCheck(ctx, root, *observed.identity, *observed.binding, pane, flush); failure != nil {
+			return failure
+		}
+	}
+	return app.captureCheck(ctx, target, pane, lines, observed.identity)
+}
+
+// paneLookupFailure is native target.rs resolve's pane branch (:95-113) for a
+// failed lookup of a tmux pane target, for every command that resolves one
+// (check, channel): a denied socket, the command's own Display for a spent
+// deadline, output past its bound or a tmux that could not be started
+// (endpoint_failure, no suggestion), and otherwise no such pane. It answers
+// nil for a lookup that found the pane.
+func paneLookupFailure(ctx context.Context, socket, target string, err error) *output.Failure {
+	if err == nil {
+		return nil
+	}
 	if tmux.PaneLookupSocketPermissionDenied(ctx, socket, err) {
 		return tmuxSocketPermissionFailure()
 	}
@@ -459,19 +484,27 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 			return directCheckTmuxExecFailure(errno)
 		}
 	}
-	if err != nil {
-		return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
+	return &output.Failure{Code: "PANE_NOT_FOUND", Message: fmt.Sprintf("Pane target '%s' was not found.", target), Status: 3}
+}
+
+// paneSnapshotFailure is native binding_failure for the snapshot of a pane
+// target (target.rs :112 pane_presence, binding_error.rs :42-68,
+// BindingError::Endpoint): the TmuxError's own Display, with no suggestion.
+// A failed tmux command prints the operation sentence with its cause and a
+// failed cleanup; rows that cannot be read print native's evidence
+// sentence.
+//
+// Go only: the snapshot also proves the pane's process, which native's does
+// not for a pane target (no discovery fence, tmux/binding.rs :279-299). A
+// failure of that read has no native sentence and keeps Go's.
+func paneSnapshotFailure(err error) *output.Failure {
+	if text, ok := tmux.EvidenceDiagnostic(err); ok {
+		return bindingFailure("RECONCILIATION_FAILED", text, 1)
 	}
-	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
-	if failure != nil {
-		return failure
+	if text, ok := tmux.CommandDiagnostic(err); ok {
+		return bindingFailure("RECONCILIATION_FAILED", text, 1)
 	}
-	if observed.identity != nil {
-		if failure := app.flushBeforeCheck(ctx, root, *observed.identity, *observed.binding, pane, flush); failure != nil {
-			return failure
-		}
-	}
-	return app.captureCheck(ctx, target, pane, lines, observed.identity)
+	return checkEndpointFailure()
 }
 
 // readDirectCheckBinding freezes the pane's candidates before host observation.
@@ -503,10 +536,7 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 	// record names the pane.
 	probe, err := client.SnapshotPane(ctx, pane)
 	if err != nil {
-		if failure := directCheckTmuxBudgetFailure(err); failure != nil {
-			return bindingEntry{}, failure
-		}
-		return bindingEntry{}, checkEndpointFailure()
+		return bindingEntry{}, paneSnapshotFailure(err)
 	}
 	if len(candidates) == 0 || probe.State != core.EndpointProbeLive {
 		return bindingEntry{}, nil
