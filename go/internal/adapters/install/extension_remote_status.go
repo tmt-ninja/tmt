@@ -9,7 +9,6 @@ import (
 	json "encoding/json/v2"
 	"os"
 
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -191,16 +190,14 @@ func remoteUpgradeEnvironment(root home.Root) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Native post_upgrade.rs invoke runs the release through
-	// "/usr/bin/env TMT_EXECUTABLE=<core>" with the caller's own environment
-	// and discovers no root. A caller without TMT_HOME must not hand the
-	// child one: while the default root waits for its managed move, an
-	// explicit TMT_HOME naming the destination would let the child create it.
-	// An empty TMT_HOME is no explicit root (home/native_cutover.go).
-	explicit := os.Getenv("TMT_HOME") != ""
+	// Native post_upgrade.rs invoke (:193-220) runs the release through
+	// "/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN TMT_EXECUTABLE=<core>" on the
+	// caller's own environment. extcmd.Environment already hands the
+	// caller's TMT_HOME on unchanged in the merged build (home.ChildEnv), so
+	// a caller without one gives the child none; only the tokens go.
 	return slices.DeleteFunc(environment, func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return key == "GH_TOKEN" || key == "GITHUB_TOKEN" || flavor.NativeCompatible && !explicit && key == "TMT_HOME"
+		return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
 	}), nil
 }
 
