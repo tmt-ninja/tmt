@@ -6343,7 +6343,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   continuation. BeforeDigest also uses the approved external caller and
   recorded pane, reusing the unscoped Stop capture with the exact runtime,
   session and retained owner fenced in the binding. External legacy parent
-  launch admission remains open.
+  launch admission remains open, including the legacy external binding
+  with a NULL pane start. Native uses the optional-start endpoint proof
+  before the continuation write and after rereading the binding
+  (`provider_hook_command.rs:2277-2325`, `:1313-1347`). In Go the Claude
+  Digest continuation route, embedded Codex Digest admission, managed
+  prompt continuation and Claude/Codex continuation writer are tmux-only,
+  so a legacy external row never reaches the shared Digest reread's
+  recorded-start check.
 - [x] `CLI-49g`. Exact Digest launch refusal diagnostics. The Claude,
   Codex and Agy worker and parent probes report proved failures through
   the existing typed report and launch row, keeping claim authority.
