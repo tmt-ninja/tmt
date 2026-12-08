@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -42,14 +41,6 @@ type GuidanceReport struct {
 type guideIntent struct {
 	Version uint8    `json:"version"`
 	Targets []string `json:"targets"`
-}
-
-// lockContention is nix Errno's Display for a held flock, as native prints it.
-func lockContention() string {
-	if runtime.GOOS == "darwin" {
-		return "EAGAIN: Resource temporarily unavailable"
-	}
-	return "EAGAIN: Try again"
 }
 
 var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
@@ -252,7 +243,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.IOErrorText(err))
 	}
 	if !locked {
-		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + lockContention())
+		return errors.New(refusal + "Cannot acquire publication lock; another installer may be running: " + sys.FlockContentionText())
 	}
 	return work(state, stateDir)
 }

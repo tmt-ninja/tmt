@@ -203,12 +203,15 @@ func updateDriverRegistry(ctx context.Context, root home.Root, change func(*driv
 	if !info.Mode().IsRegular() {
 		return errors.New("Publication lock is not a regular file.")
 	}
+	// Native file_lock.rs exclusive (:24-29) answers every failed flock with
+	// this sentence and nix's Display of the errno.
+	const refused = "Cannot acquire publication lock; another installer may be running: "
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return err
+		return errors.New(refused + sys.FlockErrorText(err))
 	}
 	if !locked {
-		return errors.New("Cannot acquire publication lock; another installer may be running: EAGAIN: Resource temporarily unavailable")
+		return errors.New(refused + sys.FlockContentionText())
 	}
 	registry, err := readDriverRegistryAt(parent)
 	if err != nil {
