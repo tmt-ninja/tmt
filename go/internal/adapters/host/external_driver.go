@@ -28,6 +28,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -792,7 +793,7 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 	if remaining <= 0 {
 		return nil, errors.Join(errDriverCallNotStarted, context.DeadlineExceeded)
 	}
-	request, err := json.Marshal(driverprotocol.Request[any]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
+	request, err := output.Marshal(driverprotocol.Request[any]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
 	if err != nil || len(request) > driverprotocol.MaxRequestBytes {
 		return nil, fmt.Errorf("%w: invalid external host request", errDriverCallNotStarted)
 	}

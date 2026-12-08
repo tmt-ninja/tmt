@@ -210,7 +210,8 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 									directory.Close()
 									t.Fatal("schema observation ran without the publication lock")
 								}
-								if err.Error() != "Cannot acquire publication lock; another installer may be running." {
+								// Native file_lock.rs :25-29 ends with the errno text.
+								if err.Error() != publicationLockHeld() {
 									t.Fatalf("could not verify contention on %q: %v", path, err)
 								}
 							}
@@ -225,6 +226,7 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 					if !maps.Equal(before, snapshotNativeInspection(t, prefix)) {
 						t.Fatal("stale, replay or schema refusal changed the private installation")
 					}
+					t.Logf("NATIVE_PR_LOCKED_TRANSFER arm=%s mode=%q protocol=%d passed", implementation, mode.name, mode.protocol)
 				})
 			}
 		})

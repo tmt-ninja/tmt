@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"io"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 type clockReport struct {
@@ -20,9 +20,7 @@ type clockReport struct {
 func (r clockReport) write(w io.Writer, asJSON bool) error {
 	var err error
 	if asJSON {
-		encoder := json.NewEncoder(w)
-		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(r.value)
+		err = output.EncodeJSON(w, r.value, "")
 	} else {
 		err = clistyle.WriteDetail(w, outputTerminal(w), "Clock", r.fields)
 	}

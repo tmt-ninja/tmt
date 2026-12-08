@@ -196,8 +196,7 @@ esac
 				t.Fatal(err)
 			}
 			out := run("add", "fx2", "Fresh", "--json")
-			if !strings.HasPrefix(out, "status=0 ") || !strings.Contains(out, `"agentName":{"status":"set","name":"Fresh"}`) &&
-				!strings.Contains(out, `"agentName":{"name":"Fresh","status":"set"}`) {
+			if !strings.HasPrefix(out, "status=0 ") || !strings.Contains(out, `"agentName":{"status":"set","name":"Fresh"}`) {
 				t.Fatalf("%s external add with naming: %s", tc.flavor, out)
 			}
 			data, err := os.ReadFile(filepath.Join(state, "calls"))

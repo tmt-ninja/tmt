@@ -311,7 +311,7 @@ func applyConfigSetting(ctx context.Context, files config.Files, scope config.Sc
 		if container == "defaults" && doc.Get(container) == nil {
 			for _, field := range settingFields {
 				if name, item := splitSettingPath(field.path); name == container {
-					raw, err := json.Marshal(field.fallback)
+					raw, err := output.Marshal(field.fallback)
 					if err != nil {
 						return err
 					}
@@ -319,13 +319,13 @@ func applyConfigSetting(ctx context.Context, files config.Files, scope config.Sc
 				}
 			}
 		}
-		raw, err := json.Marshal(value)
+		raw, err := output.Marshal(value)
 		if err != nil {
 			return err
 		}
 		target.Set(key, raw)
 		if container != "" {
-			raw, err := json.Marshal(target)
+			raw, err := output.Marshal(target)
 			if err != nil {
 				return err
 			}
@@ -373,7 +373,7 @@ func clearConfig(ctx context.Context, files config.Files, args []string) output.
 		if target.Len() == 0 {
 			doc.Delete(container)
 		} else {
-			raw, err := json.Marshal(target)
+			raw, err := output.Marshal(target)
 			if err != nil {
 				return err
 			}

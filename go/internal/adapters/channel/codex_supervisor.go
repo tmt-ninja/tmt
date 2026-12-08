@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	serde "github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -75,7 +76,7 @@ func EnrollCodex(ctx context.Context, runner ports.Process, req CodexEnrollment)
 	defer cancel()
 	plan := req.Plan.plan
 	start := codexControlStart{Path: plan.selected.Path, Args: plan.selected.Args, CWD: plan.baseCWD, Resume: plan.resume}
-	payload, err := json.Marshal(start)
+	payload, err := serde.Marshal(start)
 	if err != nil || len(payload)+1 > codexControlLimit {
 		return nil, ErrEnrollment
 	}
@@ -336,7 +337,7 @@ func prepareCodexSupervisor(ctx, lifetime context.Context, req codexSupervisorRe
 	if err != nil {
 		return nil, nil, err
 	}
-	payload, _ := json.Marshal(codexControlReady{Generation: req.generation})
+	payload, _ := serde.Marshal(codexControlReady{Generation: req.generation})
 	deadline, _ := ctx.Deadline()
 	if err := framedstdio.PublishProgress(ctx, output, payload, codexControlLimit-1, deadline); err != nil {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), lockWait+codexCleanupBudget)

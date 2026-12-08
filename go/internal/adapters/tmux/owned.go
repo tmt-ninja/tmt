@@ -4,7 +4,6 @@ package tmux
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -58,7 +58,7 @@ func (c Client) LaunchOwned(ctx context.Context, spec ports.LaunchSpec, identity
 	if observation.State != runtime.Alive && observation.State != runtime.Suspended {
 		return pane, errors.New("tmux launch pane process could not be verified")
 	}
-	origin, err := json.Marshal(launchOrigin(identity.ID, row, observation.Incarnation.Start))
+	origin, err := output.Marshal(launchOrigin(identity.ID, row, observation.Incarnation.Start))
 	if err != nil {
 		return pane, err
 	}
@@ -112,7 +112,7 @@ func (c Client) CloseOwnedPane(ctx context.Context, binding core.Binding, identi
 		return PaneKept, nil
 	}
 	pane := binding.PaneID
-	origin, err := json.Marshal(launchOrigin(identity.ID, []string{
+	origin, err := output.Marshal(launchOrigin(identity.ID, []string{
 		binding.Server.Socket, strconv.FormatUint(binding.Server.PID, 10), binding.Server.StartTime,
 		pane, strconv.FormatUint(binding.PanePID, 10),
 	}, *binding.PaneIncarnation))

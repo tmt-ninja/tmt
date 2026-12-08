@@ -3,6 +3,8 @@ package tuicomponents
 import (
 	"encoding/json"
 	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // TrackKind distinguishes fixed-cell tracks from weighted fill tracks.
@@ -32,11 +34,11 @@ func FillTrack(weight uint16) Track {
 func (t Track) MarshalJSON() ([]byte, error) {
 	switch t.Kind {
 	case TrackKindFixed:
-		return json.Marshal(struct {
+		return output.Marshal(struct {
 			Fixed uint16 `json:"fixed"`
 		}{Fixed: t.Value})
 	case TrackKindFill:
-		return json.Marshal(struct {
+		return output.Marshal(struct {
 			Fill uint16 `json:"fill"`
 		}{Fill: t.Value})
 	default:

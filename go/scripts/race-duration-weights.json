@@ -768,7 +768,7 @@
     "TestUpgradeIntegrationsValidatesTheBoundedWorker": 0.01,
     "TestUpgradePreviewTextMatchesNative": 0.0,
     "TestUpgradeProgressJoinsLiveRendererAndRestoresCursor": 0.0,
-    "TestUpgradeProgressMatchesNativePlainFrames": 0.0,
+    "TestUpgradeProgressPlainFramesKeepNativeTestBounds": 0.0,
     "TestUpgradeProgressSuppressesJSONAndReportsFailureOnItsStep": 0.0,
     "TestUpgradeReportIncludesRetainedFormerPrefixHint": 0.0,
     "TestUpgradeRunsRenameCompactionAndIntegrationsInOrder": 0.0,

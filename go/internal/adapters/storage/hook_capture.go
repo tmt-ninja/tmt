@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -629,7 +630,7 @@ func recordHookModel(document map[string]json.RawMessage, model string, now uint
 	if !validHookModel(model) {
 		return nil
 	}
-	value, err := json.Marshal(struct {
+	value, err := output.Marshal(struct {
 		Model        string `json:"model"`
 		ObservedAtMs uint64 `json:"observedAtMs"`
 	}{model, now})

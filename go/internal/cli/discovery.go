@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -42,7 +42,7 @@ type discoveryRow struct {
 	Pane      string           `json:"pane"`
 	Target    *string          `json:"target"`
 	Native    any              `json:"native"`
-	Runtime   map[string]any   `json:"runtime"`
+	Runtime   discoveryRuntime `json:"runtime"`
 	Identity  any              `json:"identity"`
 	State     string           `json:"state"`
 	Reason    *string          `json:"reason"`
@@ -50,6 +50,32 @@ type discoveryRow struct {
 	Display   discoveryDisplay `json:"display"`
 	Adoptable bool             `json:"adoptable"`
 	Expect    *string          `json:"expect"`
+}
+
+// The nested objects of a row in native row_document's literal order
+// (discovery_command.rs :32).
+type discoveryRuntime struct {
+	Driver        *string `json:"driver"`
+	State         string  `json:"state"`
+	Reason        string  `json:"reason"`
+	RecordedState any     `json:"recordedState"`
+}
+
+type discoveryServerDocument struct {
+	PID      any `json:"pid"`
+	Start    any `json:"start"`
+	Identity any `json:"identity"`
+}
+
+type discoveryProcessDocument struct {
+	PID   any `json:"pid"`
+	Start any `json:"start"`
+}
+
+type discoveryIdentityDocument struct {
+	ID      any `json:"id"`
+	Name    any `json:"name"`
+	Binding any `json:"binding"`
 }
 
 type discoveryDisplay struct {
@@ -90,7 +116,7 @@ type discoveryReport struct {
 }
 
 func (s discoverySource) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	return output.Marshal(struct {
 		Host   *string `json:"host"`
 		Socket *string `json:"socket"`
 		Status string  `json:"status"`
@@ -104,8 +130,13 @@ func (r discoveryReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r discoveryReport) Human(w io.Writer) error {
 	for _, source := range r.Sources {
-		socket, _ := json.Marshal(source.Socket)
-		if _, err := fmt.Fprintf(w, "%q on %s: %s\n", source.Host, socket, source.Status); err != nil {
+		// Native prints the socket with a serde_json Value's Debug, which
+		// names the variant (discovery_command.rs :331-338).
+		socket := "Null"
+		if source.Socket != nil {
+			socket = "String(" + rustDebugString(*source.Socket) + ")"
+		}
+		if _, err := fmt.Fprintf(w, "%s on %s: %s\n", rustDebugString(source.Host), socket, source.Status); err != nil {
 			return err
 		}
 	}
@@ -335,7 +366,7 @@ func finishDiscovery(report discoveryReport, candidates []discoveryCandidate, pa
 		if readErr != nil {
 			row.Reason, row.Adoptable, row.Expect = discoveryOptional("storage_unknown"), false, nil
 		}
-		encoded, _ := json.Marshal(row)
+		encoded, _ := output.Marshal(row)
 		bytes += len(encoded) + 1
 		if bytes > 1024*1024 {
 			report.Truncated = true
@@ -357,15 +388,15 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 	row, fence := candidate.row, candidate.fence
 	row.location = discoveryLocation{row.Host, fence.server.Socket, row.Pane}
 	row.State = "unknown"
-	row.Runtime = map[string]any{"driver": nil, "state": "unknown", "reason": "executable_hint_is_advisory", "recordedState": nil}
+	row.Runtime = discoveryRuntime{State: "unknown", Reason: "executable_hint_is_advisory"}
 	fenced := fence.serverProcess.StartIdentity != "" && fence.process.StartIdentity != ""
 	driver := discoveryDriver(row.Display.Command)
 	if fenced {
 		row.Socket = &fence.server.Socket
-		row.Server = map[string]any{"pid": fence.serverProcess.PID, "start": fence.serverProcess.StartIdentity,
-			"identity": discoveryOptional(fence.server.ID)}
-		row.Native = map[string]any{"pid": fence.process.PID, "start": fence.process.StartIdentity}
-		row.Runtime["driver"] = discoveryOptional(driver)
+		row.Server = discoveryServerDocument{fence.serverProcess.PID, fence.serverProcess.StartIdentity,
+			discoveryOptional(fence.server.ID)}
+		row.Native = discoveryProcessDocument{fence.process.PID, fence.process.StartIdentity}
+		row.Runtime.Driver = discoveryOptional(driver)
 	}
 	switch {
 	case len(owners) > 1:
@@ -378,8 +409,8 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 		state, _ := core.EvaluateBinding(owner.Identity, &owner.Binding, probe)
 		if state == core.BindingActive {
 			row.State = "known"
-			row.Identity = map[string]any{"id": owner.Identity.ID, "name": owner.Identity.Name, "binding": owner.Binding.ID}
-			row.Runtime["recordedState"] = owner.Binding.Session.RuntimeState
+			row.Identity = discoveryOwnerDocument(owner.Identity.ID, owner.Identity.Name, owner.Binding.ID)
+			row.Runtime.RecordedState = owner.Binding.Session.RuntimeState
 		} else {
 			row.State, row.Reason = "stale", discoveryOptional("stored_binding_stale")
 		}
@@ -390,6 +421,11 @@ func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryE
 		row.Adoptable, row.Expect = true, discoveryOptional(discoveryDigest(fence, row.Pane, driver))
 	}
 	return row
+}
+
+// discoveryOwnerDocument is a known row's identity member.
+func discoveryOwnerDocument(id, name, binding any) any {
+	return discoveryIdentityDocument{id, name, binding}
 }
 
 func discoveryOptional(value string) *string {
@@ -430,4 +466,40 @@ func discoveryDigest(fence discoveryFence, pane, driver string) string {
 	input := binary.BigEndian.AppendUint64([]byte("tmt-discovery-v1\x00"), uint64(len(payload)))
 	sum := sha256.Sum256(append(input, payload...))
 	return hex.EncodeToString(sum[:])
+}
+
+// rustDebugString is Rust's Debug of a str (char::escape_debug): the quote
+// and the backslash escaped, the short forms for tab, return, newline and
+// NUL, and any other character that is not printable as \u{hex}. A printable
+// character stays as it is, and a byte that is not UTF-8 is U+FFFD, as in
+// the String native holds. Printable is Go's unicode.IsPrint here: Rust's
+// own table, and its escaping of a combining mark, are not reproduced, so
+// the text is exact for the paths and names that occur and may differ for an
+// exotic character.
+func rustDebugString(text string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, char := range text {
+		switch char {
+		case 0:
+			out.WriteString(`\0`)
+		case '\t':
+			out.WriteString(`\t`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '"', '\\':
+			out.WriteByte('\\')
+			out.WriteRune(char)
+		default:
+			if unicode.IsPrint(char) {
+				out.WriteRune(char)
+			} else {
+				fmt.Fprintf(&out, "\\u{%x}", char)
+			}
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
 }

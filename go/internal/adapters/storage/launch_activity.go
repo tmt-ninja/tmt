@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -567,7 +568,7 @@ func reportedStartModel(observation ports.LaunchActivityObservation) *string {
 func startedDocument(previous map[string]json.RawMessage, observation ports.LaunchActivityObservation) (map[string]json.RawMessage, error) {
 	document := make(map[string]json.RawMessage)
 	if model := reportedStartModel(observation); model != nil {
-		encoded, err := json.Marshal(*model)
+		encoded, err := output.Marshal(*model)
 		if err != nil {
 			return nil, err
 		}
@@ -583,7 +584,7 @@ func startedDocument(previous map[string]json.RawMessage, observation ports.Laun
 	}
 	if tokens := observation.ContextTokens; tokens != nil && (observation.Transition == core.LaunchTransitionResumed ||
 		observation.Transition == core.LaunchTransitionForked) && core.ValidJSSafeInteger(*tokens) && safeTime(observation.ObservedAtMs) && observation.ObservedAtMs > 0 {
-		encoded, err := json.Marshal(struct {
+		encoded, err := output.Marshal(struct {
 			Tokens       uint64 `json:"tokens"`
 			ObservedAtMs uint64 `json:"observedAtMs"`
 		}{*tokens, observation.ObservedAtMs})
@@ -636,7 +637,7 @@ func activityDocument(document map[string]json.RawMessage, activity launchActivi
 }
 
 func storeLaunchActivity(document map[string]json.RawMessage, field string, version uint16, data any) (string, uint16, error) {
-	encoded, err := json.Marshal(data)
+	encoded, err := output.Marshal(data)
 	if err != nil {
 		return "", 0, err
 	}
@@ -651,7 +652,7 @@ func storeLaunchActivity(document map[string]json.RawMessage, field string, vers
 var errOversizedDriverState = errors.New("launch activity exceeds the driver state limit")
 
 func encodeDriverState(document map[string]json.RawMessage) (string, error) {
-	encoded, err := json.Marshal(document)
+	encoded, err := output.Marshal(document)
 	if err != nil {
 		return "", err
 	}
