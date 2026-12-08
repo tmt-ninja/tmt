@@ -4633,6 +4633,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Y = the Go row holds every assertion of the native test; P = it holds
     part, the gap named; G = the cited Go row is about something else.
     This line stays open until the P and G gaps have rows or a decision.
+    Gap rows (go-3, 12-08, pure, no production change): `:208`
+    `TestSnapshotRefusesAnUnknownVersionAndAPaneOfAMissingWindow`; `:593`
+    `TestWorkspaceBuiltinAndTmuxCodecsRefuseEachOthersDocuments`; `:614`
+    `TestWorkspaceBuiltinLogoutKeepsTheFullBaselineDownToNoMembers`; `:691`
+    `TestWorkspaceBuiltinNamedSavesListAndRemoveBesideTheGenerations` (the
+    tmux reader is asked directly for the built-in store's file: Go has no
+    public call that points it there); `:476` `internal/cli`
+    `TestWorkspaceRefreshWithoutASelectedTmuxPaneCreatesNoSnapshotOrDatabase`
+    (native's input, `TMUX` set and no pane). Still open: `:285`, `:388`,
+    `:447`, `:784`, `:321`.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
