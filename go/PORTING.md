@@ -5431,8 +5431,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Codex hook paths name their committed observation's server (2a530ac828,
-  paired by 4227fa1a23). Open: Agy tool activity names none (its storage
-  reports only waitingSince). `__hook --caller-session` is native
+  paired by 4227fa1a23). Agy tool activity is the open sub-line
+  below. `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
@@ -5723,8 +5723,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     cancelled for another reason says `server_changed` (go-2's read). The
     session list parses the window index of every listed row as a decimal
     u64, as native `inspect_live` (`:761-769`), not only a fresh
-    candidate's (core-codex's read). Open: Go's revival context is derived
-    from its caller's, which was not traced.
+    candidate's (core-codex's read).
+  - [ ] Stays open, a read not done (lifted from the line above, 12-08):
+    Go's revival context is derived from its caller's, and that caller's
+    deadline was not traced, so "revival has 3 s on both" holds for the
+    revival's own budget only.
+  - [ ] Stays open, no owner named (lifted from this entry's hook
+    paragraph, 12-08): an Agy tool-activity hook names no server for its
+    committed observation (its storage reports only `waitingSince`), where
+    the Codex hook paths name theirs (2a530ac828, paired by 4227fa1a23), so
+    that hook leaves no workspace note.
   - [ ] Divergence for the final gap review (Ben decides): one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
   - [ ] Divergence for the final gap review (Ben decides): a live session whose
     name holds a control character. Only the restore marker is affected:
@@ -10693,3 +10701,18 @@ paired row or a port closes it.
   (native dead code, reported to Core by the lead);
   `tmt-invoke/src/line_channel.rs` serves only the Colab, Ops, Remote and
   Digest companions and stays out of scope.
+
+## Branches kept for the merge-time cleanup
+
+Nobody deletes these before the merge (the lead's decision, 2026-12-08);
+each holds a commit that is not on `poc/go` by patch id.
+
+- `go-3/cli48i-wip` (d700dcc2a9, 2026-12-05): the root cutover before
+  every ordinary command. Superseded by go-2's landed form (`CLI-48i`);
+  not compared file by file.
+- `go-3/cli34-891-wip` (bc64c76f03, 2026-12-03): superseded by
+  98d328dd34 (case 891); one wip commit, the paired test that stopped at
+  the then unported `__hook --worker`, never landed.
+- `go-3/enxio-probe` (75526f4b47, 2026-12-05): two CI-only probe commits
+  for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
+  `poc/go`; kept for the next real hit.
