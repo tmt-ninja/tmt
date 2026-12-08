@@ -75,6 +75,20 @@ func (row *orderedDocument) put(name string, value any) *orderedDocument {
 	return row
 }
 
+// swapRemove is serde_json's Map::remove under preserve_order (map.rs
+// :150-162, IndexMap swap_remove): the last member takes the removed member's
+// place. A document native removes a member from keeps this order.
+func (row *orderedDocument) swapRemove(name string) {
+	fields := *row
+	for i, field := range fields {
+		if field.name == name {
+			fields[i] = fields[len(fields)-1]
+			*row = fields[:len(fields)-1]
+			return
+		}
+	}
+}
+
 // bytes is the document as the report encoder writes it.
 func (row orderedDocument) bytes() []byte {
 	out := []byte{'{'}

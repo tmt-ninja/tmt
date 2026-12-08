@@ -7319,7 +7319,14 @@ paired row or a port closes it.
   it (`setup.rs` `Entry::facts`, `list_upgrade.rs` :272-343): the facts,
   channel, pinned, commands, onPath, shadowedBy, update when checked, a
   partial removal's status and hint, then cli and uses, and last an
-  issue's status, path, detail and hint; onPath is computed for every row.
+  issue's status, path, detail and hint; onPath is computed for every row
+  and then REMOVED before the rows are published (:399-401), which under
+  serde_json's preserve_order is a swap remove: the row's last member
+  stands where onPath stood (`orderedDocument.swapRemove`). The first
+  version of this port published onPath and kept the build order; run
+  47967013376 showed native's bytes (commands, then hint or uses, then
+  shadowedBy) and three TypeScript rows of extension-install.test.ts
+  refused the extra member.
   Native's `frozen` member is not written: no listed product is frozen
   (`INSTALLABLE_EXTENSIONS` is the whole product list). Unit
   `TestExtensionListRowFollowsNativeMemberOrder`; pair

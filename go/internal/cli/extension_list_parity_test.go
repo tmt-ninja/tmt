@@ -18,7 +18,10 @@ import (
 )
 
 // The row as native builds it (setup.rs Entry::facts, list_upgrade.rs
-// :272-343), for its three shapes.
+// :272-343) and then publishes it: onPath is removed from every row after the
+// guidance is projected (:399-401), and serde_json's remove under
+// preserve_order is a swap remove (serde_json map.rs :150-162), so the row's
+// LAST member stands where onPath stood, after commands.
 func TestExtensionListRowFollowsNativeMemberOrder(t *testing.T) {
 	version, channel := "1.2.3", "alpha"
 	base := extensionListRow{Name: "ops", Official: true, Dependencies: []string{}, Commands: []string{"tmt-ops"}, ShadowedBy: []string{}}
@@ -34,16 +37,18 @@ func TestExtensionListRowFollowsNativeMemberOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const facts = `"official":true,"installed":false,"version":null,"missing":false,"dependencies":[],"channel":null,"pinned":null,"commands":["tmt-ops"],"onPath":false,"shadowedBy":[]`
+	const facts = `"official":true,"installed":false,"version":null,"missing":false,"dependencies":[],"channel":null,"pinned":null,"commands":["tmt-ops"]`
+	bare := base
 	for _, row := range []struct {
 		name string
 		row  extensionListRow
 		want string
 	}{
 		{"plain", plain, `{"name":"ops","official":true,"installed":true,"version":"1.2.3","missing":false,"dependencies":[],"channel":"alpha","pinned":null,` +
-			`"commands":["tmt-ops"],"onPath":true,"shadowedBy":[],"update":"current","cli":` + string(cli) + `}`},
-		{"partial removal", partial, `{"name":"ops",` + facts + `,"status":"partiallyRemoved","hint":"h"}`},
-		{"issue", issue, `{"name":"ops",` + facts + `,"cli":` + string(cli) + `,"status":"invalid","path":"/p","detail":"","hint":"h"}`},
+			`"commands":["tmt-ops"],"cli":` + string(cli) + `,"shadowedBy":[],"update":"current"}`},
+		{"nothing after shadowedBy", bare, `{"name":"ops",` + facts + `,"shadowedBy":[]}`},
+		{"partial removal", partial, `{"name":"ops",` + facts + `,"hint":"h","shadowedBy":[],"status":"partiallyRemoved"}`},
+		{"issue", issue, `{"name":"ops",` + facts + `,"hint":"h","shadowedBy":[],"cli":` + string(cli) + `,"status":"invalid","path":"/p","detail":""}`},
 	} {
 		got, err := json.Marshal(row.row)
 		if err != nil || string(got) != row.want {
@@ -136,11 +141,9 @@ func TestExtensionListJSONBytesMatchNative(t *testing.T) {
 	}
 	for _, state := range worlds {
 		got := documents["Go"][state]
-		// PATH selects this prefix's own command file in two states: the
-		// installed link and the foreign file standing in its place.
-		onPath := map[bool]string{true: "true", false: "false"}[state == "installed" || state == "foreign command"]
-		if !strings.Contains(got, `"commands":["tmt-ops"],"onPath":`+onPath+`,"shadowedBy":`) {
-			t.Errorf("Go, %s: the ops row's onPath member is missing or wrong in %q", state, got)
+		// Native removes onPath before it publishes the rows.
+		if strings.Contains(got, `"onPath"`) {
+			t.Errorf("Go, %s: a row publishes onPath in %q", state, got)
 		}
 		if native, paired := documents["Rust"]; paired && native[state] != got {
 			t.Errorf("extension ls --json, %s, differs:\n Go   %q\n Rust %q", state, got, native[state])
