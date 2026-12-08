@@ -461,6 +461,12 @@ export async function mountRenderer(
   let anchorReveal: { align(): void; end(): void } | undefined;
   let imageResolver: DocumentImages | undefined;
   const images = (input: DocumentImageInput) => {
+    // Readiness alone (#7402): the frame's request stands, and what it asked for while the page
+    // could not read its attachments is answered once it can.
+    if (!stopped && ready && imageResolver?.follow(input)) {
+      imageInput = input;
+      return;
+    }
     imageInput = input;
     imageResolver?.close();
     if (stopped || !ready) return;
