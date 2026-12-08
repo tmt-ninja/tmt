@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -410,8 +411,17 @@ func readGuideIntent(dir *os.File) ([]string, error) {
 			return nil, invalidIntent
 		}
 	}
-	slices.Sort(intent.Targets)
-	return slices.Compact(intent.Targets), nil
+	return sortedPathSet(intent.Targets), nil
+}
+
+// sortedPathSet is native's BTreeSet<PathBuf>: the paths in Rust's path
+// order (core.ComparePaths, by components), each once. The skill registry
+// (skill_installation/registry.rs read :27-54, remember :57-85) and
+// uninstall's candidates and retained targets (uninstall.rs :23-74) are
+// such sets.
+func sortedPathSet(paths []string) []string {
+	slices.SortStableFunc(paths, core.ComparePaths)
+	return slices.CompactFunc(paths, func(a, b string) bool { return core.ComparePaths(a, b) == 0 })
 }
 
 func rememberGuideIntent(state *os.Root, existing, targets []string) error {
@@ -419,9 +429,7 @@ func rememberGuideIntent(state *os.Root, existing, targets []string) error {
 }
 
 func mergedGuideIntent(existing, targets []string) []string {
-	retained := append(slices.Clone(existing), targets...)
-	slices.Sort(retained)
-	return slices.Compact(retained)
+	return sortedPathSet(append(slices.Clone(existing), targets...))
 }
 
 func writeGuideIntent(state *os.Root, existing, retained []string) error {

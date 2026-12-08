@@ -51,7 +51,7 @@ func planGuidedExtensionRow(root home.Root, prefix, product string, installed in
 		detail := install.ExtensionInstallation{Detail: err.Error()}
 		row.failure = bindingFailure("EXTENSION_INSTALLATION_INVALID", invalidExtensionPlanEntry(product, detail), 1)
 	case skillsErr != nil:
-		row.failure = bindingFailure("EXTENSION_SKILLS_FAILED", skillsErr.Error(), 1)
+		row.failure = bindingFailure("EXTENSION_SKILLS_FAILED", skillsErr.Error()+extensionInspectSuffix(), 1)
 	default:
 		row.version = installed.Version
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -64,7 +65,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	repair := inv.has("repair")
 	local := inv.has("archive") || inv.has("manifest")
-	if inv.has("to") && (repair || local || inv.options["to"] == "") {
+	// An empty --to is native's to refuse after the question, in the
+	// selection (install.rs passes it on), as extension upgrade's.
+	if inv.has("to") && (repair || local) {
 		return fail("USAGE_ERROR", "Select a valid exact published version with --to.", 1)
 	}
 	var channel release.NativeChannel
@@ -96,7 +99,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			err = install.EnsureSkillPublicationRoots(skillRoot.Dir, userHome)
 		}
 		if err != nil {
-			return fail("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+			return fail("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		}
 	}
 	question := "Install the verified " + name + " extension"
@@ -131,7 +134,12 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	} else if local {
 		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version, app.remoteUpgradeHooks())
 	} else {
-		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+		var selected *string
+		if inv.has("to") {
+			exact := inv.options["to"]
+			selected = &exact
+		}
+		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
 		return publish(stdout, stderr, extensionInstallFailure(code, result, err), inv.json)
@@ -247,7 +255,7 @@ func (app application) refreshExtensionSkills(prefix, product string, installed 
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		result := newExtensionSkillPublication(installed.Skills)
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		return result
 	}
 	return settleExtensionSkills(prefix, product, root, userHome, installed, true)
@@ -257,9 +265,33 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 	installed install.LocalExtensionInstallation, refreshOwned bool) *extensionSkillPublication {
 	result, err := publishExtensionSkills(prefix, product, root, userHome, installed, refreshOwned)
 	if err != nil {
-		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		result.warning = releaseSkillsFailure(err)
 	}
 	return result
+}
+
+// releaseSkillsFailure is native failure("EXTENSION_INSTALLATION_INVALID",
+// error) for a release whose skills cannot be read (skills.rs :151-152).
+// That read goes through the receipt, so failure() can answer its two
+// earlier cases (:200-210): a release that needs a newer CLI says so with
+// no suffix, a release that fails verification names its repair.
+func releaseSkillsFailure(err error) *output.Failure {
+	var required *install.LocalExtensionCLIRequired
+	if errors.As(err, &required) {
+		failure := bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		failure.Suggestion = flavor.Binary + " upgrade"
+		return failure
+	}
+	if repair := extensionRepairRequired(err); repair != nil {
+		return repair
+	}
+	return bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error()+extensionInspectSuffix(), 1)
+}
+
+// extensionInspectSuffix is what native's failure() appends to a cause it
+// publishes (extension_install_command.rs :211-219).
+func extensionInspectSuffix() string {
+	return " Inspect with: " + flavor.Binary + " extension ls"
 }
 
 // publishExtensionSkills distinguishes losing the selected receipt from a
@@ -269,7 +301,7 @@ func publishExtensionSkills(prefix, product string, root home.Root, userHome str
 	result := newExtensionSkillPublication(installed.Skills)
 	owners, err := skills.ReadOwners(root.Dir)
 	if err != nil {
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 		return result, nil
 	}
 	if refreshOwned {
@@ -309,7 +341,7 @@ func publishExtensionSkills(prefix, product string, root home.Root, userHome str
 				removal, err := install.RemoveOwnedSkills(root, product, &dropped)
 				result.removed = removal.Removed
 				if err != nil {
-					result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+					result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
 				}
 			}
 		})
@@ -403,13 +435,10 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	// does, including the agent skills the extension owns.
 	question := "Remove the " + name + " extension's commands (releases and data are kept)"
 	if flavor.NativeCompatible {
-		prefix = inv.options["prefix"]
-		if !inv.has("prefix") {
-			var err error
-			prefix, err = defaultInstallPrefix()
-			if err != nil {
-				return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
-			}
+		var failure *output.Failure
+		prefix, failure = extensionRemovePrefix(inv, defaultInstallPrefix)
+		if failure != nil {
+			return publish(stdout, stderr, failure, inv.json)
 		}
 	}
 	var root home.Root
@@ -427,7 +456,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 		var err error
 		owners, err = skills.ReadOwners(root.Dir)
 		if err != nil {
-			return fail("EXTENSION_SKILLS_FAILED", err.Error())
+			return publish(stdout, stderr, extensionCommandFailure("EXTENSION_SKILLS_FAILED", err), inv.json)
 		}
 	}
 	affects := extensionAffects(prefix, name, "")
@@ -441,7 +470,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	}
 	changed, err := install.DeactivateExtension(ctx, name, prefix)
 	if err != nil {
-		return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+		return publish(stdout, stderr, extensionCommandFailure("EXTENSION_UNINSTALL_FAILED", err), inv.json)
 	}
 	removed := install.OwnedRemoval{Removed: []string{}, Kept: []string{}}
 	if flavor.NativeCompatible {
@@ -455,20 +484,55 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	return publish(stdout, stderr, report, inv.json)
 }
 
+// extensionRemovePrefix is the prefix of native's Uninstall arm. Its shared
+// prefix() helper (extension_install_command.rs :155-162) reports a default
+// prefix that cannot be found as EXTENSION_INSTALL_FAILED for every command.
+func extensionRemovePrefix(inv invocation, defaultPrefix func() (string, error)) (string, *output.Failure) {
+	if inv.has("prefix") {
+		return inv.options["prefix"], nil
+	}
+	prefix, err := defaultPrefix()
+	if err != nil {
+		return "", bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+	}
+	return prefix, nil
+}
+
+// extensionCommandFailure is native failure() (:199-221) outside the install
+// path, where no CLI requirement arises (admit_cli is the install path's
+// alone, uses.rs :79-91): a damaged release names its repair, as removal
+// reads the current receipt too (native_install/remove.rs :91-93); any
+// other error gets the inspection advice, and an interrupt exits 130.
+func extensionCommandFailure(code string, err error) *output.Failure {
+	if failure := extensionRepairRequired(err); failure != nil {
+		return failure
+	}
+	status := 1
+	if errors.Is(err, context.Canceled) {
+		status = 130
+	}
+	return bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+}
+
+// extensionOwnedSkillsWarning lists each skill's targets in turn, as native
+// joins owned_by's map (owned.rs :946-961: names in order, each name's
+// targets sorted and unique; extension_install_command.rs :513-521).
 func extensionOwnedSkillsWarning(owners map[string]skills.OwnerRecord, owner string) string {
 	var names, targets []string
 	for _, name := range slices.Sorted(maps.Keys(owners)) {
 		record := owners[name]
 		if record.Owner == owner {
 			names = append(names, name)
-			targets = append(targets, record.Targets...)
+			// A Vec<PathBuf> sorted and deduplicated: by components.
+			own := slices.Clone(record.Targets)
+			slices.SortStableFunc(own, core.ComparePaths)
+			targets = append(targets, slices.CompactFunc(own, func(a, b string) bool { return core.ComparePaths(a, b) == 0 })...)
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	slices.Sort(targets)
-	return " and its agent skills " + strings.Join(names, ", ") + " from " + strings.Join(slices.Compact(targets), ", ")
+	return " and its agent skills " + strings.Join(names, ", ") + " from " + strings.Join(targets, ", ")
 }
 
 type extensionRemoveReport struct {
@@ -527,9 +591,12 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
 	}
 	unpin := inv.has("unpin")
+	// Native takes any --to, the empty one included, and refuses it in the
+	// adapter's selection after the question (list_upgrade.rs :20-58).
+	var selected *string
 	exact := inv.options["to"]
-	if inv.has("to") && exact == "" {
-		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
+	if inv.has("to") {
+		selected = &exact
 	}
 	prefix, failure := standaloneExtensionPrefix(inv, defaultInstallPrefix)
 	if failure != nil {
@@ -558,13 +625,13 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		return 0
 	}
 	if err := ctx.Err(); err != nil {
-		return fail("EXTENSION_UPGRADE_FAILED", "Extension update interrupted before activation.", 130)
+		return fail("EXTENSION_UPGRADE_FAILED", extensionUpdateInterrupted(flavor.Binary), 130)
 	}
 	channel := release.NativeChannel(strings.ToLower(inv.options["channel"]))
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
 		return fail("USAGE_ERROR", "Published release channel required.", 1)
 	}
-	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+	result, err := install.UpgradePublishedExtension(ctx, name, prefix, selected, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	if err != nil {
 		if errors.Is(err, install.ErrExtensionNotInstalled) {
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
@@ -581,7 +648,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 			return publish(stdout, stderr, failure, inv.json)
 		}
 		if errors.Is(err, context.Canceled) {
-			return fail(code, "Extension update interrupted before activation.", 130)
+			return fail(code, extensionUpdateInterrupted(flavor.Binary), 130)
 		}
 		if failure := extensionRepairRequired(err); failure != nil {
 			return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)

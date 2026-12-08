@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -427,8 +428,10 @@ func rememberSetupHook(record *usage.SetupRecord, entry usage.SetupHookConsent, 
 
 func sortSetupHooks(hooks []usage.SetupHookConsent) {
 	slices.SortFunc(hooks, func(a, b usage.SetupHookConsent) int {
-		return cmp.Or(cmp.Compare(a.Driver, b.Driver), cmp.Compare(a.Settings, b.Settings),
-			cmp.Compare(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
+		// Native's derived order of RecordedHooks (setup/record.rs :17-26):
+		// settings and launcher are paths, ordered by components.
+		return cmp.Or(cmp.Compare(a.Driver, b.Driver), core.ComparePaths(a.Settings, b.Settings),
+			core.ComparePaths(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
 	})
 }
 

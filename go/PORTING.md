@@ -7824,6 +7824,174 @@ both runtimes after receiving sync was added.
     native before; Go validates both trees after both "declared but empty"
     checks; Go refuses a duplicated asset path while reading where native
     collects every path first, so a later path that is not text wins there.
+- [ ] `extension rm` failure and question shapes (go-4; sweep of tmt-cli
+  `extension_install_command.rs`). Three differences, each visible to a
+  user, ported. (1) Native passes a failed command removal and a failed
+  read of the owned skills through `failure()` (:199-221), which appends
+  " Inspect with: tmt extension ls" and exits 130 for an interrupt; Go
+  printed the bare error with exit 1. A damaged current release names its
+  repair instead (EXTENSION_REPAIR_REQUIRED), since removal reads the
+  receipt too (`native_install/remove.rs` :91-93; core-opus's finding);
+  the row for it is in the hosted
+  `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition` and has
+  not run. The advice names `flavor.Binary`, as `extensionInstallFailure`
+  beside it does. (2) The remove question lists each
+  skill's targets in turn (`owned_by`, `skill_installation/owned.rs`
+  :946-961, joined at :513-521); Go sorted every target together, which
+  differs once an extension owns several skills in several roots. (3) A
+  default prefix that cannot be found is EXTENSION_INSTALL_FAILED from
+  native's shared `prefix()` (:155-162); Go's rm said
+  EXTENSION_UNINSTALL_FAILED. Unit
+  `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes` on the three
+  pure helpers; the command itself is not run on a seat's host. The
+  existing `TestExtensionRemoveConsentAndOwnedSkills` stays hosted (it
+  runs `extension rm`); that its one-root question is the same under both
+  orders is a read of its assertion, not a run. Open until a run is green.
+- [ ] A skill owner registry the system refuses to read (go-4; sweep of
+  `skill_installation/owned.rs`). Native `read_owners` (:338-392) keeps the
+  system error in "Could not read skill owner registry <path>: <error>",
+  e.g. "Not a directory (os error 20)"; only an entry that is not a regular
+  file, a file over 1 MiB and a document of the wrong shape are "Invalid
+  skill owner registry; preserve it for inspection.". Go said the invalid
+  sentence for every failure. Ported in `skills.ReadOwners` (the entry is
+  inspected without following a link first, as native does). Unit
+  `TestReadOwnersKeepsASystemErrorAsNative`. Go-only residue: an entry
+  swapped for a link between the inspection and the open is a system error
+  on Go and is followed by native. The system error is formatted into
+  the sentence, so its kind is lost to `errors.Is`, where native keeps the
+  io kind; no caller asks today. Open until a run is green.
+- [ ] `extension upgrade <name> --to ""` takes the malformed path (go-4;
+  sweep of tmt-adapters `native_install/upgrade.rs`), ported. Native takes
+  any `--to` (`grammar.rs` :391), asks the question, and its selection
+  refuses a version that does not parse, the empty one included
+  (`native_install.rs::select_upgrade` :170-185), leaving through
+  `failure()` as EXTENSION_UPGRADE_FAILED "Select a valid exact version or
+  unpin, not both. Inspect with: tmt extension ls". Go answered USAGE_ERROR
+  with the bare sentence before the question, because its adapter read ""
+  as no `--to`. `UpgradePublishedExtension` now takes the version as given
+  or absent, and the entry's special case is gone. Unit
+  `TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate` holds the
+  empty version alone, with unpin and on a pinned installation. OPEN proof:
+  the entry's order (question first) and code are not held by a row; every
+  `extension upgrade` row is hosted and none passes an empty `--to`. Not
+  read: `extension install --to ""`, which Go refuses as USAGE_ERROR
+  "Select a valid exact published version with --to.".
+- [ ] Paths are ordered by components where native sorts a PathBuf (go-4;
+  sweep of tmt-adapters `setup/record.rs`), ported. Native sorts
+  `RecordedHooks` by its derived order (:17-26; :186, :268), whose settings
+  and launcher are paths, and `owned_by` sorts each skill's targets
+  (`skill_installation/owned.rs` :956-959); Rust orders paths by their
+  components, so "/h/.claude/x" comes before "/h/.claude-work/x". Go sorted
+  them as text, which has ".claude-work" first ("-" sorts below "/"): the
+  order of `setup-record.json`'s entries and of everything that walks the
+  record, and of the targets in the `extension rm` question, differed with
+  a second Claude configuration directory beside the default one.
+  `core.ComparePaths` is that order; `sortSetupHooks` and
+  `extensionOwnedSkillsWarning` use it. Units
+  `TestComparePathsOrdersByComponents`,
+  `TestSetupRecordOrdersPathsByComponentsAsNative`, and a row in
+  `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes`.
+  - PROOF, stated as it is: Go's old order by a failing row; native's by
+    its lines and the standard library's documented path ordering, NOT by a
+    run. OPEN proof: one hosted pair row with two settings directories of
+    one driver (".claude" and ".claude-work") in one guided setup would
+    settle it.
+  - The skill registry and uninstall's path sets, read against native on
+    the lead's order and ported with the same helper: native keeps them as
+    `BTreeSet<PathBuf>` (`skill_installation/registry.rs` read :27-54,
+    remember :57-85; `uninstall.rs` candidates :23-42, retained_targets
+    :45-74). Go sorted five of them as text: the registry as read and as
+    merged and written (`guidance.go`), uninstall's roots, candidates and
+    retained targets (`native_uninstall_skills.go`). All five go through
+    `sortedPathSet`, so `skill-installations.json` lists its targets in
+    native's order. Unit `TestSkillPathSetsKeepNativePathOrder`. The same
+    proof statement holds: native's half is its lines and the documented
+    ordering, not a run.
+    A registry an earlier Go build wrote stays in byte order on disk until
+    its membership next changes (the read re-sorts in memory and an
+    unchanged set is not rewritten, as native), so an untouched file's
+    bytes can differ from what native would have written. Uninstall's
+    roots are a set in native too (`candidates` :24-33); where it walks
+    them as a list (`retained_targets` :54-58) the result is a set again.
+  - An INTERRUPT during an extension upgrade says native's sentence with
+    its suffix, "Extension update interrupted before activation. Inspect
+    with: tmt extension ls" (`list_upgrade.rs` :148 through `failure()`
+    :211-219), at three places through `extensionUpdateInterrupted`: the
+    apply worker's row (was "context canceled Inspect with: ..."), and
+    `extension upgrade <name>` after the question and on a cancelled
+    upgrade (both lacked the suffix), exit 130 unchanged. Unit
+    `TestInterruptedExtensionUpgradeRowSaysNativeSentence` holds the row.
+    Open proof: the two `extension upgrade` places have no pure row (an
+    interrupt needs a signal mid-command); native's half is its lines.
+    `upgrade_all/protocol.rs` plan validation is equal to
+    `decodeExtensionUpgradePlan` member by member (read whole); open:
+    `parse_results` against the parent's reading of the worker's report.
+  - `extension install <name> --to ""` is refused where native refuses it:
+    after the question, in the selection, "Select a valid exact version or
+    unpin, not both." as EXTENSION_INSTALL_FAILED with the Inspect suffix
+    (`extension_install_command/install.rs` passes `Some("")` on;
+    `native_install/online.rs` :514-519 for a fresh install,
+    `select_upgrade` for an installed one). Go refused it before the
+    question as USAGE_ERROR "Select a valid exact published version with
+    --to.", a sentence native does not have. `InstallPublishedExtension`
+    takes the optional version; a version that is not SemVer is refused by
+    the same parse before any fetch, and a version of another channel
+    ("The selected version does not belong to the selected channel.",
+    :521-525) before any fetch too, where Go asked the channel only on the
+    fetched evidence. Order settled, equal (`online.rs` read whole): native
+    looks at the slot in the caller before `online.rs`
+    (`extension_install_command.rs` installed() :225-246: any entry at
+    the command is the installed branch, an activation without a command
+    link is EXTENSION_INSTALLATION_INVALID), then parses `--to`, asks the
+    channel, takes its first checkpoint and downloads; a slot filled
+    later is activation's refusal. Unit
+    `TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion` holds
+    the fresh selection; the command's own row is a hosted install, unrun.
+    Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
+    grammar conflict on native (`grammar/installation.rs` :71) and that
+    USAGE_ERROR sentence on Go; the conflict's native text is not compared.
+  - Skill failures carry native's Inspect suffix. Native builds them with
+    `failure()`, which appends " Inspect with: tmt extension ls" to the
+    cause; Go published the adapter's text alone. Six places through
+    `extensionInspectSuffix`: the owner registry cannot be read
+    (`skills.rs` :172), dropped skills cannot be removed (:197), the
+    activated release's skills cannot be read (:154), the split-roots
+    refusal before `--skills` activates (:104), the provider environment
+    cannot be captured (:72), and guided setup's `owned_skills_current`
+    (`setup.rs` :139). Unit
+    `TestUnreadableOwnerRegistryWarningCarriesTheInspectSuffix` holds the
+    first; open proof for the other five (each needs a release or a
+    provider directory that fails mid-settlement); native's half is its
+    lines. Open lines, by lines only, no claim: a release lost between the
+    guided plan and the settlement is "<cause> Inspect with: ..." on native
+    (`skills.rs` :131) and the "could not be verified ... repair with"
+    sentence on Go; an OS error other than not-found while looking at the
+    command link or the activation is std's text on native and Go's own
+    text (or "unmanaged") on Go.
+  - Command names inside sentences, two families. The entry names
+    `flavor.Binary`; the upgrade workers' documents name the literal "tmt"
+    throughout, so `extensionUpdateInterrupted` takes the caller's name.
+    The two families never meet in one document: the worker
+    (`__native-upgrade-extensions`) is refused in the isolated flavor
+    (ISOLATED_INSTALLATION_REFUSED, `cli.go`) and in the trial flavor, so
+    a worker row exists only where the command is "tmt". The settlement's
+    warnings, built with `flavor.Binary`, are shared by the entry and the
+    workers for that reason. The 23 literal places in
+    `extension_upgrade_plan.go` and `extension_upgrade_complete.go` are
+    pinned by `extension_upgrade_plan_test.go` :149,
+    `extension_install_entry_test.go` :2081 and
+    `setup_guided_extensions_test.go` :163.
+    A release whose skills cannot be read answers native's two earlier
+    cases of `failure()` first (:200-210): CLI-required with no suffix,
+    repair-required with its repair
+    (`TestReleaseSkillsFailureKeepsNativeEarlierCases`).
+  - OPEN, tampered or hand-edited records only, not claimed: a record with
+    a repeated member name is read by native (the last wins) and refused by
+    Go; native sorts and deduplicates what it reads, Go only under the
+    update lock and in the refresh plan; Go refuses to write a record over
+    64 KiB, native writes it and cannot read it back; native compares
+    settings paths by components when it replaces or forgets an entry, Go
+    as text.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

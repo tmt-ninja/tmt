@@ -486,6 +486,15 @@ func extensionUpgradeApplyError(product string, err error, restartHint string) *
 	return failure
 }
 
+// extensionUpdateInterrupted is native's upgrade checkpoint
+// (list_upgrade.rs :148, extension_install_command.rs interruptible) as its
+// failure() publishes it (:211-219): the sentence with the Inspect suffix.
+// The command name is the caller's family: the worker documents name "tmt"
+// throughout, the entry names flavor.Binary.
+func extensionUpdateInterrupted(binary string) string {
+	return "Extension update interrupted before activation. Inspect with: " + binary + " extension ls"
+}
+
 func describeExtensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
 	const inspect = " Inspect with: tmt extension ls"
 	var conflict *install.LocalExtensionSlotConflict
@@ -496,6 +505,8 @@ func describeExtensionUpgradeApplyError(product string, err error) *extensionUpg
 		return &extensionUpgradePlanError{Code: repair.Code, Message: repair.Message}
 	}
 	switch {
+	case errors.Is(err, context.Canceled):
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: extensionUpdateInterrupted("tmt")}
 	case errors.Is(err, install.ErrExtensionUpgradePlanChanged):
 		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_PLAN_INVALID", Message: fmt.Sprintf(
 			"The %s installation changed after the upgrade preview. No new release was activated; run tmt upgrade again.", product)}
