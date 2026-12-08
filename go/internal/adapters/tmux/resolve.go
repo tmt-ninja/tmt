@@ -84,6 +84,14 @@ func PaneLookupSocketPermissionDenied(ctx context.Context, socket string, err er
 	})
 }
 
+// SocketPermissionDeniedOn recognizes a completed command's connection
+// failure on its explicit socket, including server-ID reads and writes.
+func SocketPermissionDeniedOn(ctx context.Context, socket string, err error) bool {
+	var exit *commandExit
+	return socket != "" && errors.As(err, &exit) && exit.status > 0 &&
+		socketExitDenied(socket, exit, func(path string) bool { return confirmSocketPermissionDenied(ctx, path) })
+}
+
 // Confirm only paths already matched to an explicit socket diagnostic.
 func confirmSocketPermissionDenied(ctx context.Context, path string) bool {
 	var dialer net.Dialer
@@ -127,6 +135,10 @@ func paneLookupSocketDenied(socket string, err error, confirm func(string) bool)
 	if exit.op != "display-message" && (exit.op != "list-panes" || socket == "") {
 		return false
 	}
+	return socketExitDenied(socket, exit, confirm)
+}
+
+func socketExitDenied(socket string, exit *commandExit, confirm func(string) bool) bool {
 	path, ok := socketConnectDiagnosticPath(exit.diagnostic)
 	return ok && validSocket(path) && utf8.ValidString(path) && (socket == "" || path == socket) && confirm(path)
 }

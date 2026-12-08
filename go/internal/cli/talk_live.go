@@ -256,7 +256,9 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	probe, err := observe(ctx, pane)
 	if err != nil || probe.State != core.EndpointProbeLive {
-		return nil, &output.Failure{Code: "RECONCILIATION_FAILED", Message: "Could not verify the recipient's tmux endpoint.", Status: 1}
+		// An endpoint/status failure precedes transport: native
+		// send_messages maps NotSent(Evidence) to Delivery::Unavailable.
+		return nil, unready
 	}
 	state, observed := core.EvaluateBinding(recipient, &binding, probe)
 	if state != core.BindingActive || binding.PaneIncarnation == nil || observed.Incarnation == nil {
@@ -677,7 +679,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
 	}
-	if target.Binding == nil && !handled && app.live.deliver != nil {
+	if !handled && app.live.deliver != nil && (target.Binding == nil || errors.As(err, &staged)) {
 		return delivered, paneRouteFailure(report, delivered, err)
 	}
 	var codexRefusal codexChannelRefusal

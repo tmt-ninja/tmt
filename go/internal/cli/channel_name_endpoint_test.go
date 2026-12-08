@@ -172,6 +172,9 @@ func TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes(t *testing.T) {
 	}{
 		{name: "the lookup ran out of its deadline", err: context.DeadlineExceeded,
 			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ETIMEDOUT).", status: 1},
+		{name: "the lookup timed out and cleanup was unconfirmed",
+			err: errors.Join(context.DeadlineExceeded, process.ErrChildCleanupUnconfirmed), status: 1,
+			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ETIMEDOUT) (cleanup failed)."},
 		{name: "the lookup's output passed its bound", reply: ports.Bounded{Truncated: true}, err: process.ErrOutputLimit,
 			code: "RECONCILIATION_FAILED", message: "Could not execute tmux operation (ENOBUFS).", status: 1},
 		{name: "tmux is not there to run", err: errors.Join(process.ErrChildNotStarted, os.ErrNotExist),

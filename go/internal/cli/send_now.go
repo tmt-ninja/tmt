@@ -209,21 +209,30 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 			delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay)
 		}
 	}
+	report, outcome = sendNowDeliveryResult(id, delivered, err)
+	return report
+}
+
+func sendNowDeliveryResult(id core.RequestID, delivered ports.DeliveryOutcome, err error) (output.Report, core.WakeState) {
 	switch {
 	case delivered == ports.DeliveryDelivered && err == nil:
-		outcome = core.WakeSent
-		return sendNowReport{Status: "sent", RequestID: id, State: "delivered"}
+		return sendNowReport{Status: "sent", RequestID: id, State: "delivered"}, core.WakeSent
 	case delivered == ports.DeliveryNotStarted:
-		if errors.Is(err, host.ErrExternalAwaitingApproval) {
-			return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
+		var transport *delivery.StageError
+		code := "SEND_NOW_UNREACHABLE"
+		switch {
+		case errors.Is(err, host.ErrExternalAwaitingApproval):
+			code = "DELIVERY_AWAITING_APPROVAL"
+		case errors.Is(err, delivery.ErrChannelEvidence):
+			code = "DELIVERY_CHANNEL_UNAVAILABLE"
+		case errors.As(err, &transport):
+			// Native reports any transport failure as uncertain, including
+			// prepare failures whose retained wake is still unavailable.
+			code = "DELIVERY_UNCERTAIN"
 		}
-		if errors.Is(err, delivery.ErrChannelEvidence) {
-			return sendNowUntyped(id, "DELIVERY_CHANNEL_UNAVAILABLE")
-		}
-		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		return sendNowUntyped(id, code), core.WakeUnavailable
 	default:
-		outcome = core.WakeUncertain
-		return sendNowUntyped(id, "DELIVERY_UNCERTAIN")
+		return sendNowUntyped(id, "DELIVERY_UNCERTAIN"), core.WakeUncertain
 	}
 }
 

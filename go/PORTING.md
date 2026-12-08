@@ -2377,6 +2377,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   binding whose server is alive but whose PID this process cannot see
   (another PID namespace, a container) from being detached or retired
   while its socket is still there.
+- [ ] Divergence for the final gap review (Ben decides): a raw focus
+  target carrying a marker with no stored binding returns
+  `FOCUS_CHANGED` in Go. Native resolves it as an unbound pane and takes
+  plain focus (`target.rs` :95-113, `binding/observation.rs` :235-255,
+  `focus_command.rs` :168-187). The raw-pane rows of
+  `TestFocusTmuxCommandsAgainstNative` use unmarked panes.
+- [ ] Divergence for the final gap review (Ben decides): plain focus by
+  name in Go rereads the binding by endpoint after the first probe
+  (`cli/focus.go` `plainFocusTarget`) and refuses if the stored entry
+  changed. Native reconciles during identity presence
+  (`target.rs` :135-158, `binding/observation.rs` :292-316), then checks
+  host presence before the action (`focus_command.rs` :189-198,
+  `host/driver.rs` :346-368). Go's extra read is in storage and issues no
+  tmux command.
 - Reservation conflict on the target pane: native `binding/operations.rs`
   reserve (:519-543) reports a reservation of the pane that appeared since
   the observation, or whose publisher is alive, as PaneAlreadyBound
@@ -3161,8 +3175,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
-    38 return sites printed one of them; 31 still print nothing else,
-    and 4 built-in ones keep it only for Go's own refusals. Ported, each
+    Ported, each
     with a failing row first: channel by name on tmux
     (`TestChannelByNameReportsATmuxErrorAsNative`; it also read a
     failed listing as a lost pane), a pane target's lookup in channel
@@ -3171,11 +3184,39 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     read after an external driver's snapshot
     (`TestExternalObservationProcessReadFailureIsTheDriversAsNative`),
     and a built-in pane target whose socket cannot be looked at
-    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). The 35:
-    - 11: talk_direct.go's tmux resolution (10) and talk_live.go at
-      send time (1). They wait for native's resolve_target, discovery
-      and send-now to be read per condition; the unbound marked pane
-      among them is core-codex's.
+    (`TestBuiltInPaneTargetLookupErrorIsNativeHostError`). Remaining
+    paths and the direct Talk slice:
+    - [x] Direct tmux Talk and send time. An absent target lookup reports
+      `Pane target '<input>' was not found.`; an empty successful scoped
+      listing reports `Pane '<id>' was not found.` (exit 3,
+      `target.rs` :95-113, `binding/observation.rs` :217-234).
+      Confirmed socket denial, server-ID refusal, shared snapshot field
+      errors and typed tmux command failures use native's diagnostics
+      (`tmux/mod.rs` :157-195, :228-265, :454-507,
+      `tmux/evidence.rs` :71-155). At send time a failed endpoint status is
+      unavailable before input (`host/driver.rs` :293-324,
+      `adapters/delivery.rs` :561-577). Send-now reports a transport
+      failure as uncertain, even when preparation failed and the wake
+      settles unavailable (`adapters/send_now.rs` :52-66, `delivery.rs`
+      :89-95). The red-first fake-command and send result tests pin these
+      transitions. A named Talk transport preparation failure keeps
+      its prepare stage and cleanup detail (`talk_command.rs` :536-551).
+    - [ ] Divergence for the final gap review (Ben decides): direct Talk
+      keeps its claimed server PID, exact socket/pane, scoped discovery,
+      topology and process start proof, including compatible linked
+      panes, truncated or ambiguous discovery, incompatible display
+      fields, and changes during the re-probe. Native's pane presence
+      uses the ordinary snapshot without those extra proofs
+      (`target.rs` :95-113, `binding/observation.rs` :217-255,
+      `tmux/binding.rs` :279-299, `tmux/evidence.rs` :148-163).
+      A failed extra process read or an inconclusive discovery retains
+      Go's endpoint refusal. Go also stops on caller-context cancellation
+      after buffer staging and before literal input or paste
+      (`adapters/tmux/transport.go`). Native's buffer transport proceeds
+      to the input command after staging (`tmux/transport.rs` :166-205).
+      Go treats those stops as caller cancellation. A binding without
+      matching identity evidence after reconciliation also remains
+      refused. Built-in resolution is unchanged.
     - [x] 4 built-in sites (check by name, channel by name, two in
       talk_direct.go) print the host error's own text (core-opus):
       `adapters/pty` carries the cause as `pty.HostFailure`, native's
@@ -3315,7 +3356,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `RECONCILIATION_FAILED` with `Could not execute tmux operation (ETIMEDOUT).`
   before capture. `TestDirectCheckLookupErrorsMatchNativeFailure` maps
   native `binding_error.rs::expired_target_lookup_preserves_the_cli_error_without_terminal_writes`
-  and pins the unchanged absent, cleanup-unconfirmed and success paths.
+  and pins absence after a completed lookup and the command's own
+  diagnostic for unconfirmed cleanup. Check, channel, and Talk
+  use the same lookup classifier.
   The same direct lookup maps a typed output cap with confirmed cleanup
   to native exit 1 and RECONCILIATION_FAILED with ENOBUFS
   (tmux/mod.rs TmuxError::fmt), before capture.

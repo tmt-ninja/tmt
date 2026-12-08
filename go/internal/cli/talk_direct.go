@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,6 +39,9 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	}
 	client, err := app.tmux()
 	if err != nil {
+		if errno := directCheckTmuxLookupErrno(os.Getenv("PATH"), err); errno != "" {
+			return result, directCheckTmuxExecFailure(errno)
+		}
 		return result, directTalkEvidenceFailure()
 	}
 	var pane ports.PaneRef
@@ -47,20 +51,23 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	} else {
 		pane, err = client.ResolvePane(ctx, socket, selector)
 	}
-	if errors.Is(err, tmux.ErrPaneNotFound) {
-		return result, bindingPaneMissing(selector)
-	}
-	if err != nil {
-		return result, directTalkEvidenceFailure()
+	if failure := paneLookupFailure(ctx, socket, selector, err); failure != nil {
+		return result, failure
 	}
 	current, err := client.Discover(ctx, socket, pane.PaneID)
-	if err != nil || current.Truncated || len(current.Candidates) > 1 {
+	if err != nil {
+		return result, directTalkTmuxFailure(ctx, socket, err)
+	}
+	if current.Truncated || len(current.Candidates) > 1 {
 		return result, directTalkEvidenceFailure()
 	}
 	if len(current.Candidates) == 0 {
-		return result, bindingPaneMissing(selector)
+		return result, directTalkPaneGone(pane.PaneID)
 	}
 	first := current.Candidates[0]
+	if first.HasInvalidServerID() {
+		return result, directTalkTmuxFailure(ctx, socket, tmux.ErrServerIdentityUnavailable)
+	}
 	if first.Pane != pane || first.Linked || first.Reason != "" || first.Server.PID != pid {
 		return result, directTalkEvidenceFailure()
 	}
@@ -72,14 +79,23 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 		}
 		id, err := client.EnsureServerID(ctx, socket)
 		if err != nil {
-			return result, directTalkEvidenceFailure()
+			return result, directTalkTmuxFailure(ctx, socket, err)
 		}
 		observed, err := client.Discover(ctx, socket, pane.PaneID)
-		if err != nil || observed.Truncated || len(observed.Candidates) != 1 {
+		if err != nil {
+			return result, directTalkTmuxFailure(ctx, socket, err)
+		}
+		if observed.Truncated || len(observed.Candidates) > 1 {
 			return result, directTalkEvidenceFailure()
+		}
+		if len(observed.Candidates) == 0 {
+			return result, directTalkPaneGone(pane.PaneID)
 		}
 		first.Server.ID = id
 		fresh := observed.Candidates[0]
+		if fresh.HasInvalidServerID() {
+			return result, directTalkTmuxFailure(ctx, socket, tmux.ErrServerIdentityUnavailable)
+		}
 		sameMarker := fresh.Marker == first.Marker || fresh.Marker != nil && first.Marker != nil && *fresh.Marker == *first.Marker
 		if fresh.Pane != pane || fresh.Linked || fresh.Reason != "" || !sameMarker || fresh.Server != first.Server ||
 			fresh.ServerProcess != first.ServerProcess || fresh.Process != first.Process {
@@ -131,6 +147,30 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
 	return result, nil
+}
+
+func directTalkPaneGone(pane string) *output.Failure {
+	// Native pane_presence after resolve_target (binding/observation.rs:217–234).
+	return bindingFailure("PANE_NOT_FOUND", fmt.Sprintf("Pane '%s' was not found.", pane), 3)
+}
+
+func directTalkTmuxFailure(ctx context.Context, socket string, err error) *output.Failure {
+	switch {
+	case tmux.SocketPermissionDeniedOn(ctx, socket, err):
+		return tmuxSocketPermissionFailure()
+	case errors.Is(err, tmux.ErrServerIdentityUnavailable):
+		return bindingFailure("RECONCILIATION_FAILED", "tmux server identity is unavailable.", 1)
+	default:
+		if text, ok := tmux.EvidenceDiagnostic(err); ok {
+			return bindingFailure("RECONCILIATION_FAILED", text, 1)
+		}
+		if text, ok := tmux.CommandDiagnostic(err); ok {
+			return bindingFailure("RECONCILIATION_FAILED", text, 1)
+		}
+		// Direct Talk's discovery and process checks have no equivalent
+		// failure in native's ordinary snapshot.
+		return directTalkEvidenceFailure()
+	}
 }
 
 func directTalkEvidenceFailure() *output.Failure {

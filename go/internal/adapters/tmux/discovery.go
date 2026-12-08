@@ -47,6 +47,12 @@ type PaneSnapshot struct {
 	Reason        string
 }
 
+// HasInvalidServerID distinguishes a present but invalid ID from missing
+// metadata and from the other reasons a discovery candidate is refused.
+func (p PaneSnapshot) HasInvalidServerID() bool {
+	return p.Server.ID != "" && !serverID(p.Server.ID)
+}
+
 type DiscoveryObservation struct {
 	Socket     string
 	Candidates []PaneSnapshot
@@ -133,10 +139,13 @@ func (c Client) discover(ctx context.Context, socket, filter string, allowEmpty 
 			server = row.Server
 		}
 		if row.Server != server {
-			return DiscoveryObservation{}, errDiscovery
+			return DiscoveryObservation{}, &EvidenceError{evidenceInconsistentServer}
 		}
 		if old, duplicate := rows[row.Pane.PaneID]; duplicate {
-			if old.Process != row.Process || old.rawMarker != row.rawMarker || old.Command != row.Command || old.CWD != row.CWD ||
+			if old.Process != row.Process || old.rawMarker != row.rawMarker {
+				return DiscoveryObservation{}, &EvidenceError{evidenceConflictingPane}
+			}
+			if old.Command != row.Command || old.CWD != row.CWD ||
 				old.Title != row.Title || old.WindowID != row.WindowID {
 				return DiscoveryObservation{}, errDiscovery
 			}
@@ -192,15 +201,22 @@ type observedPane struct {
 
 func decodeDiscoveryPane(line, socket string) (observedPane, error) {
 	values, ok := decodeRow(line, 15)
-	if !ok || !utf8.ValidString(line) || values[0] != socket || !validPane(values[4]) ||
-		!prefixedNumber(values[7], '$') || !prefixedNumber(values[9], '@') ||
-		!decimal(values[10]) || !decimal(values[11]) {
+	if !ok || !utf8.ValidString(line) {
 		return observedPane{}, errDiscovery
 	}
 	serverPID, serverErr := strconv.ParseUint(values[1], 10, 31)
 	panePID, paneErr := strconv.ParseUint(values[5], 10, 31)
 	start, startErr := strconv.ParseUint(values[3], 10, 64)
-	if serverErr != nil || paneErr != nil || startErr != nil || serverPID == 0 || panePID == 0 || start == 0 {
+	// Native's PID evidence range is wider than the one discovery can use
+	// for a process read. Give native's wording only for values it rejects.
+	if values[0] == "" || values[3] == "" || invalidSnapshotPID(values[1]) {
+		return observedPane{}, &EvidenceError{evidenceInconsistentServer}
+	}
+	if !validPane(values[4]) || !decimal(values[10]) || invalidSnapshotPID(values[5]) {
+		return observedPane{}, &EvidenceError{evidenceIncompletePane}
+	}
+	if values[0] != socket || !prefixedNumber(values[7], '$') || !prefixedNumber(values[9], '@') ||
+		!decimal(values[11]) || serverErr != nil || paneErr != nil || startErr != nil || start == 0 {
 		return observedPane{}, errDiscovery
 	}
 	row := observedPane{
@@ -214,7 +230,7 @@ func decodeDiscoveryPane(line, socket string) (observedPane, error) {
 		},
 		rawMarker: values[6],
 	}
-	if row.Server.ID != "" && !serverID(row.Server.ID) {
+	if row.HasInvalidServerID() {
 		row.Reason = "ownership_unknown"
 	}
 	if row.rawMarker != "" {
@@ -226,6 +242,11 @@ func decodeDiscoveryPane(line, socket string) (observedPane, error) {
 		}
 	}
 	return row, nil
+}
+
+func invalidSnapshotPID(value string) bool {
+	number, err := strconv.ParseUint(value, 10, 53)
+	return err != nil || number == 0
 }
 
 func prefixedNumber(value string, prefix byte) bool {
