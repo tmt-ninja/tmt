@@ -3038,11 +3038,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and test/tmuxtest TraceWrapper refuses every call that names no
   server; the two have different contracts. TraceWrapper stays that
   simple because it guards the host tmux rule.
-- [ ] Channel evidence detail edges (open, low). The details are native's
-  texts (`TestEvidenceDetailsAreNativeTexts`), written with Go %q where
-  native uses {:?}: they agree for ordinary paths and IDs, not for
-  control characters. Native's manual-removal guidance has a second form
-  for a path that is not UTF-8, which Go does not print.
+- [ ] Channel evidence detail edges (go-2). Native writes the names in
+  the Codex details with Rust's Debug (`{:?}`, `codex/record.rs` recovery
+  :556–582, `codex/pane.rs` :67–68); Go wrote them with %q, which differs
+  for a control character (`\a` against `\u{7}`) and for a non-ASCII
+  letter. Now `output.RustDebug`, the function `ls --detected` and the
+  root-move notice already used, moved from cli to `internal/output` so
+  an adapter can call it; its limits are the ones written on it
+  (printable is Go's table; a path that is not UTF-8 prints U+FFFD where
+  native's Path Debug prints the bytes). Native's manual-removal guidance
+  has a second form for a path that is not UTF-8 (`claude/channel.rs`
+  recovery :703–713); the own-record refusal now prints it
+  (`removalAction`), as the unreadable-record refusal of inspect and
+  recover already did. Rows `TestEvidenceDetailsQuoteNamesAsRustDebug`
+  (red first in its own commit) and
+  `TestOwnRecordGuidanceForANonUTF8PathNamesNoCommand` (seen red before
+  the change, same commit). Left: `EvidenceError.Error()`'s own sentence
+  ("Channel evidence … at %q") is Go's diagnostic text, in no native
+  source, and keeps %q. Open until a run is green.
 - [ ] Talk socket permission (open). Native Delivery::Transport splits a
   denied tmux socket off to socket_error (talk_command.rs :249-256,
   :538-540): TMUX_PERMISSION_DENIED with its own sentence. Go talk has no

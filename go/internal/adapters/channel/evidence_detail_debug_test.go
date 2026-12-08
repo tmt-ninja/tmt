@@ -3,6 +3,8 @@ package channel
 import (
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // Native writes the names in these details with Rust's Debug ({:?},
@@ -27,5 +29,16 @@ func TestEvidenceDetailsQuoteNamesAsRustDebug(t *testing.T) {
 	own := codexOwnRecordInvalid(record, paneRecord{ServerID: "s" + bell, PaneID: "%2" + escape}).Message()
 	if want := `Record "/private/w\u{1b}/b1.json" belongs to this binding. Verify pane "%2\u{1b}" on server "s\u{7}" no longer`; !strings.Contains(own, want) {
 		t.Errorf("own-record detail lacks %s:\n%s", want, own)
+	}
+}
+
+// Native's removal guidance has a second form for a path that is not UTF-8
+// (claude/channel.rs recovery :703-713): no command, whose lossy text would
+// name some other file.
+func TestOwnRecordGuidanceForANonUTF8PathNamesNoCommand(t *testing.T) {
+	got := invalidRecord(home.Root{Dir: "/private/w\xff"}, "b1").Message()
+	const want = "remove it with: a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)."
+	if !strings.HasSuffix(got, want) || strings.Contains(got, "rm -- ") {
+		t.Errorf("guidance = %s\nwant suffix %s and no rm command", got, want)
 	}
 }
