@@ -225,6 +225,8 @@ func (r guardedAddSuccess) HumanDiagnostic(w io.Writer) error {
 
 // agentNameDocument is the agentName member of a bind's document, in
 // native agent_name_json's order (binding_command/presentation.rs :923-942).
+// Native always writes name and message for a refusal; they are never empty
+// there (the name asked and the host's error text), so omitempty drops none.
 type agentNameDocument struct {
 	Status  string `json:"status"`
 	Name    string `json:"name,omitempty"`
