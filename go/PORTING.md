@@ -3569,13 +3569,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     and carries the receipt batch and the adopted batch as separate
     coordinates rechecked in `CommitHookUsage`. That capture closes its wake
     turn unmeasured meanwhile.
-  - [ ] Route of a turn end with no follow-up, older than the usage port
-    (seen in seat run 47906141008): native commits it directly and queues
-    nothing (`provider_hook_command.rs:586-600`); Go publishes it through
-    the hook queue, so a no-consent Claude Stop showed one queued write on
-    Go and none on native. The event carries no follow-up
-    (`TestTurnEndFollowUpCarriesUsageOnlyWithConsent`); the route itself is
-    unread and has to be held against the queue-count rule.
+  - [x] Route of a turn end with no follow-up (go-3, 12-08 review: read,
+    equal; the premise of this line was wrong). It said native commits such
+    an event directly and queues nothing (`provider_hook_command.rs:586-600`).
+    Those lines are the direct path of an UNAVAILABLE queue only
+    (`Unpublished` with `IncompatibleSchema`, :583-623). Every prepared
+    turn end, with or without a follow-up, goes through `enqueue` (:572):
+    `hook_flush_command.rs` enqueue :27-42 opens the queue, calls
+    `enqueue_observed` (`storage/hook_queue.rs` :440-452) and starts the
+    flusher; `enqueue` (:395-430) inserts the `hook_writes` row for any
+    valid event and has no early return for an empty follow-up. Go
+    publishes it through the hook queue the same way. The one queued write
+    seen on Go and none on native in seat run 47906141008 is therefore
+    when the row was counted (native's flusher had drained it), not a
+    different route; that run's count was not re-read.
   - First run declared (go-3, 12-08): usage-hooks `records claude usage only
     for the remembered conversation` is selected; it also asserts the
     consumption record, which this port did not touch, so a red there names
