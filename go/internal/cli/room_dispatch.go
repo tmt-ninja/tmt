@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -81,6 +82,7 @@ func (app application) roomDispatchSender(ctx context.Context, store ports.Store
 		// Room dispatch is allowed without a sender. A failed caller probe
 		// never supplies a sender identity.
 		if failure.Code == "IDENTITY_REQUIRED" || failure.Code == "PANE_NOT_FOUND" {
+			app.hintMissingCallerPane(failure)
 			return originator, nil
 		}
 		return originator, failure
@@ -156,4 +158,19 @@ func (r roomDispatchReport) Human(w io.Writer) error {
 		Title: "recipients", Count: &count, Rows: rows,
 		Hint: "queued is not completed; inspect each with " + flavor.Binary + " result <request-id>",
 	}})
+}
+
+// hintMissingCallerPane is native identity_context.rs select (:137-142) for
+// an optional caller: when no caller pane was resolved, the Claude lifecycle
+// may explain why (caller_context::missing_caller_pane_hint). It selects no
+// caller and changes no result. Room dispatch and an orchestration job's
+// send share roomDispatchSender (room_command/dispatch.rs :111,
+// orch_command/jobs.rs :188-192); resume is resume_command.rs :98.
+func (app application) hintMissingCallerPane(failure *output.Failure) {
+	if failure == nil || failure.Code != "IDENTITY_REQUIRED" || app.requestDiagnostics == nil {
+		return
+	}
+	if hint, ok := claude.MissingCallerPaneHint(app.caller.lookup); ok {
+		_ = clistyle.WriteHint(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), hint)
+	}
 }
