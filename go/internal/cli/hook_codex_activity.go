@@ -337,3 +337,12 @@ func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) boo
 		*session.ProviderSessionID == sessionID && session.Runtime != nil && *session.Runtime == evidence.main &&
 		session.LaunchOwner != nil && *session.LaunchOwner == evidence.owner
 }
+
+// queueLaunchedCodexUsageStop is native observe_turn for a launched Codex
+// Stop that named no turn (provider_hook_command.rs :510-518, :537-541,
+// :559-561): with the launch's proved evidence it prepares the usage-only
+// event and queues it. (Red-row stage: it does nothing yet.)
+func queueLaunchedCodexUsageStop(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
+	session string, transcript *string, publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
+) {
+}
