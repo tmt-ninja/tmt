@@ -1,9 +1,8 @@
 package storage
 
 import (
-	"encoding/json"
-
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // promptUsage is a prompt hook's own usage reading, validated and held in
@@ -86,7 +85,7 @@ func openWakeTurn(r records, id core.IdentityID, now uint64, read *uint64) error
 		if err != nil {
 			return err
 		}
-		encoded, err := json.Marshal(wakeUsageBaseline{
+		encoded, err := output.Marshal(wakeUsageBaseline{
 			InputTokens: &bucket.InputTokens, OutputTokens: &bucket.OutputTokens, CachedInputTokens: &bucket.CachedInputTokens,
 			CoveredMs: &bucket.CoveredMs, ReadAtMs: read, Models: bucket.ByModel,
 		})
