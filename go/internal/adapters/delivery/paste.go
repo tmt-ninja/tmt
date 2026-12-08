@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -28,10 +29,12 @@ type PasteHost interface {
 	Deliver(context.Context, ports.PaneRef, ports.DeliveryInput) (ports.DeliveryOutcome, error)
 }
 
-// UnboundPasteFence pins the server and pane process before request preparation.
+// UnboundPasteFence pins the server, pane process and any retained marker
+// observed when the pane was resolved without a current binding.
 type UnboundPasteFence struct {
 	Server  core.ServerEvidence
 	Process core.ProcessIncarnation
+	Marker  *core.BindingMarker
 }
 
 // PasteTarget carries the binding or exact unbound evidence selected by the caller.
@@ -73,7 +76,7 @@ func CheckPasteTarget(ctx context.Context, host PasteHost, runner ports.Process,
 	}
 	pane := probe.Panes[0]
 	if expected := target.Unbound; expected != nil && (target.Binding != nil || probe.Server != expected.Server ||
-		pane.PID != expected.Process.PID || *pane.Incarnation != expected.Process.StartIdentity || pane.Marker != nil) {
+		pane.PID != expected.Process.PID || *pane.Incarnation != expected.Process.StartIdentity || !reflect.DeepEqual(pane.Marker, expected.Marker)) {
 		return nil, errors.New("unbound pane changed before paste")
 	}
 	var bindingID core.BindingID
@@ -83,7 +86,7 @@ func CheckPasteTarget(ctx context.Context, host PasteHost, runner ports.Process,
 			return nil, errors.New("binding changed before paste")
 		}
 		bindingID = target.Binding.ID
-	} else if pane.Marker != nil {
+	} else if target.Unbound == nil && pane.Marker != nil {
 		// Direct paste must not bypass a newly attached binding's channel.
 		return nil, errors.New("the pane has a binding and must use bound delivery")
 	}
