@@ -239,8 +239,12 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return nil, nil
 	}
+	// An external pane can have exec'd the verified provider. Its exact
+	// recorded runtime key was checked above even when the pane start is NULL.
+	// Retain the existing tmux requirement and refuse a known mismatch.
 	if independent && (session.PlainProgram != nil || p.Runtime.PID == binding.PanePID &&
-		(binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity)) {
+		(core.IncarnationsDiffer(binding.PaneIncarnation, &p.Runtime.StartIdentity) ||
+			binding.Server.Host == "tmux" && binding.PaneIncarnation == nil)) {
 		return nil, nil
 	}
 	if agy {
