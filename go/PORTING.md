@@ -7435,7 +7435,12 @@ both runtimes after receiving sync was added.
     question as USAGE_ERROR "Select a valid exact published version with
     --to.", a sentence native does not have. `InstallPublishedExtension`
     takes the optional version; a version that is not SemVer is refused by
-    the same parse before any fetch. Unit
+    the same parse before any fetch, and a version of another channel
+    ("The selected version does not belong to the selected channel.",
+    :521-525) before any fetch too, where Go asked the channel only on the
+    fetched evidence. Order not settled: Go looks at the slot before the
+    parse; where native's fresh install refuses an occupied slot was not
+    found. Unit
     `TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion` holds
     the fresh selection; the command's own row is a hosted install, unrun.
     Open line: `--to` with `--repair`, `--archive` or `--manifest` is a

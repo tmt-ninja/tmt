@@ -217,6 +217,12 @@ func installPublishedExtension(ctx context.Context, product, prefix string, sele
 	if channel != release.NativeAlpha && channel != release.NativeStable {
 		return result, errors.New("Published release channel required.")
 	}
+	if exact != "" {
+		// Then the channel is asked, still before any fetch (:521-525).
+		if err := admitExtensionChannel(exact, channel); err != nil {
+			return result, err
+		}
+	}
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		return result, errors.New("No official extension artifact supports this platform.")
