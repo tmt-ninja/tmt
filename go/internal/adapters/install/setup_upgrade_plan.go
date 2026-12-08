@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,9 +117,17 @@ func ReadSetupUpgradePlans(root home.Root, prefix string) ([]SetupUpgradePlan, e
 		if err != nil && !occupied {
 			err = upgradeSkillScopeError(provider.directory, err)
 		}
+		// Then the owned-skill record (plan_for :126, plan_owned): its
+		// result is no part of an upgrade offer, its error is.
+		owned := false
+		if err == nil || occupied {
+			if ownedErr := upgradeOwnedScopeError(global, provider.directory); ownedErr != nil {
+				err, owned = ownedErr, true
+			}
+		}
 		if executable != "" && provider.settings != "" {
 			offer.Hint += " " + provider.agent
-			if err == nil || occupied {
+			if err == nil || occupied && !owned {
 				var hookErr error
 				if offer.Hooks, hook, hookErr = readUpgradeHookScope(root, provider, launcher, record.Hooks); hookErr != nil {
 					err = hookErr
@@ -164,6 +173,23 @@ func upgradeSkillScopeError(directory string, refusal error) error {
 		}
 	}
 	return refusal
+}
+
+// upgradeOwnedScopeError is the failure of native plan_owned
+// (skill_installation/setup_plan.rs :194-213) for one provider root: the
+// owner registry cannot be read, or the place of a recorded skill in the
+// root cannot be looked at.
+func upgradeOwnedScopeError(global, directory string) error {
+	owners, err := skills.ReadOwners(global)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(owners)) {
+		if _, err := os.Lstat(filepath.Join(directory, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(sys.IOErrorText(err))
+		}
+	}
+	return nil
 }
 
 func readUpgradeSkillScope(directory, source string, registered []string) ([]SetupUpgradeSkill, error) {

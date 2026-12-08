@@ -63,3 +63,52 @@ func TestProviderOfferTellsNativeErrorWhenSkillsAndHooksBothFail(t *testing.T) {
 		})
 	}
 }
+
+// Native's plan_for reads the owned-skill record between the skills and the
+// hooks (guided.rs :126, skill_installation plan_owned): when the record
+// cannot be read, or a recorded skill's place in the provider's root cannot
+// be looked at, the provider's row needs approval with that error; an offer
+// never goes on past it.
+func TestProviderOfferNeedsApprovalWhenTheOwnerRecordCannotBeRead(t *testing.T) {
+	for _, row := range []struct{ name, settings string }{
+		{"an unreadable owner record", ""},
+		{"an unreadable owner record and invalid settings", "{not json"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			state := filepath.Join(env["HOME"], "state")
+			for path, body := range map[string]string{
+				filepath.Join(env["PATH"], "claude"):                     "#!/bin/sh\nexit 99\n",
+				filepath.Join(state, "skill-owners.json"):                "{not json",
+				filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"): row.settings,
+			} {
+				if path == filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json") && body == "" {
+					continue
+				}
+				mode := os.FileMode(0600)
+				if filepath.Base(path) == "claude" {
+					mode = 0700
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := "Could not read skill owner registry " + filepath.Join(state, "skill-owners.json") +
+				": Invalid skill owner registry; preserve it for inspection."
+			rows := prepareCompleteExtensionProviders(home.Root{Dir: state}, env["PREFIX"])
+			if len(rows) != 1 || rows[0]["provider"] != "claude" || rows[0]["status"] != "needsApproval" || rows[0]["message"] != want {
+				t.Fatalf("rows = %v\nwant message %q", rows, want)
+			}
+		})
+	}
+}
