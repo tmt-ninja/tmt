@@ -1,6 +1,8 @@
 package install
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,5 +200,57 @@ func TestUpgradeOfferRefusesADirectorySwappedAfterPlanning(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 {
 		t.Fatalf("the swapped-in directory was written: %v, %v", entries, err)
+	}
+}
+
+// The upgrade's skills refresh replaces a retired former-name link under a
+// skills directory reached through a link, as native's retired::replace
+// does (skill_installation/retired.rs :20-62, through files::resolved
+// :46-66). In the merged build Go recorded a conflict there ("Recorded
+// coordinates do not authorize following a linked directory") at every
+// upgrade. The isolated build and the trial flavor keep their own stricter
+// policy, which this decision does not touch.
+func TestGuidanceRefreshReplacesTheFormerNameThroughALinkedDirectoryAsNative(t *testing.T) {
+	world := integrationPlanFixture(t)
+	root := home.Root{Dir: filepath.Join(world, ".config", "tmt")}
+	dotfiles, link := filepath.Join(world, "dotfiles-claude"), filepath.Join(world, ".claude")
+	real := filepath.Join(dotfiles, "skills")
+	for _, dir := range []string{real, root.Dir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(dotfiles, link); err != nil {
+		t.Fatal(err)
+	}
+	former := filepath.Join(link, "skills", skills.FormerMain)
+	main := filepath.Join(link, "skills", skills.Names()[0])
+	old := []byte("verified former guidance")
+	source := filepath.Join(root.Dir, "skill-assets", fmt.Sprintf("%x", sha256.Sum256(old)), skills.FormerMain)
+	writeIntegrationFixture(t, filepath.Join(source, "SKILL.md"), old)
+	if err := os.Symlink(source, filepath.Join(real, skills.FormerMain)); err != nil {
+		t.Fatal(err)
+	}
+	writeIntegrationFixture(t, filepath.Join(root.Dir, intentName), fmt.Appendf(nil, `{"version":1,"targets":[%q]}`, former))
+
+	var report GuidanceRefresh
+	err := refreshGuidance(root, &report)
+	if !replacesOccupiedSkillTargets() {
+		if err == nil || len(report.Conflicts) != 1 || report.Conflicts[0] != former {
+			t.Fatalf("outside the merged build the former name under a linked directory = %+v, %v; want the conflict kept", report, err)
+		}
+		return
+	}
+	if err != nil || len(report.Conflicts) != 0 || len(report.Refreshed) != 1 || report.Refreshed[0].Target != main {
+		t.Fatalf("refresh = %+v, %v; want %s refreshed and no conflict", report, err, main)
+	}
+	if _, err := os.Lstat(filepath.Join(real, skills.FormerMain)); !os.IsNotExist(err) {
+		t.Fatalf("the former name remains behind the link: %v", err)
+	}
+	if info, err := os.Lstat(filepath.Join(real, skills.Names()[0])); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the current skill was not linked behind the link: %v", err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the linked provider directory was replaced: %v", err)
 	}
 }
