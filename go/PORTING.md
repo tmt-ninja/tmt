@@ -7910,7 +7910,8 @@ paired row or a port closes it.
   older than this whose socket path holds one of the five characters
   carries the old encoding in its opened option, so closing it keeps the
   pane (never closes a wrong one); accepted before launch, no reader of
-  the old form is kept. Line-delimited frames now carry U+2028 and
+  the old form is kept. If tmt-go is ever installed before this
+  lands in a release, revisit. Line-delimited frames now carry U+2028 and
   U+2029 raw, as native's do: the Pi extension's reader waits for byte 10
   and parses the whole line (`channel-extension.mjs` :50-61, embedded
   byte for byte) and Go's socket reader splits on `\n`
