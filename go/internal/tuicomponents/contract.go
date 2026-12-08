@@ -8,6 +8,7 @@ import (
 	"math/bits"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // Token is a semantic color role serialized using its design-token name.
@@ -19,7 +20,7 @@ func (t Token) Role() clistyle.Role {
 }
 
 func (t Token) MarshalJSON() ([]byte, error) {
-	return json.Marshal(clistyle.Role(t).String())
+	return output.Marshal(clistyle.Role(t).String())
 }
 
 func (t *Token) UnmarshalJSON(data []byte) error {
@@ -101,7 +102,7 @@ const (
 )
 
 func (h HeatLevel) MarshalJSON() ([]byte, error) {
-	return json.Marshal(uint8(h))
+	return output.Marshal(uint8(h))
 }
 
 func (h *HeatLevel) UnmarshalJSON(data []byte) error {
@@ -166,7 +167,7 @@ func rolePtr(r clistyle.Role) *clistyle.Role {
 }
 
 func (c Cell) MarshalJSON() ([]byte, error) {
-	return json.Marshal(cellWire{
+	return output.Marshal(cellWire{
 		Glyph:        c.Glyph,
 		Underlay:     roleToTokenPtr(c.Underlay),
 		Fg:           roleToTokenPtr(c.Fg),
