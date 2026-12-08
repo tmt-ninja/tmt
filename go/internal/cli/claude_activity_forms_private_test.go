@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace, false)
+		results[rt.name], _ = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace, false)
 		for _, line := range results[rt.name] {
 			t.Logf("%s: %s", rt.name, line)
 		}
@@ -117,21 +118,44 @@ func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
 	trace := tmuxtest.TraceWrapper(t, bin)
 	claudeFake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
-	goLines := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
-	for _, line := range goLines {
-		t.Logf("go: %s", line)
-		if !strings.Contains(line, " activity=none kinds=[] ") {
-			t.Errorf("Go observed an event through a linked socket path: %s", line)
+	// The events that need the caller proof: the start, the prompt and the
+	// four activity events. Native refuses each once and quietly: one
+	// display-message, no output (resolve returns unavailable, which
+	// observe_main_event ends as Stop::UnboundSession,
+	// provider_hook_command.rs :2543-2562). A finished tool while nothing
+	// waits and the two events that are not activity reach no tmux.
+	proved := map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true, 8: true}
+	check := func(arm string, lines []string, issued [][]string, command string) {
+		t.Helper()
+		for i, line := range lines {
+			n := i + 1
+			t.Logf("%s: %s", arm, line)
+			if !strings.Contains(line, " activity=none kinds=[] ") {
+				t.Errorf("%s observed an event through a linked socket path: %s", arm, line)
+			}
+			if n > 2 && !strings.Contains(line, ` status=0 output="" `) {
+				t.Errorf("%s step %d: a refused caller is quiet; got %s", arm, n, line)
+			}
+			want := []string{}
+			if proved[n] {
+				want = []string{command}
+			}
+			if got := issued[i]; len(got) != len(want) || (command != "" && !slices.Equal(got, want)) {
+				t.Errorf("%s step %d issued %d tmux commands %v, want %d %v", arm, n, len(got), got, len(want), want)
+			}
 		}
 	}
+	// Go's one command may be its scoped list-panes where native's is
+	// display-message (the recorded difference in kind at the same count):
+	// with no command named, check pins its count alone.
+	goLines, goIssued := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
+	check("go", goLines, goIssued, "")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if !flavor.NativeCompatible || native == "" {
 		return
 	}
-	nativeLines := claudeFormStepOutcomes(t, ctx, bin, native, claudeFake, trace, true)
-	for _, line := range nativeLines {
-		t.Logf("native: %s", line)
-	}
+	nativeLines, nativeIssued := claudeFormStepOutcomes(t, ctx, bin, native, claudeFake, trace, true)
+	check("native", nativeLines, nativeIssued, "display-message")
 	for i := range max(len(nativeLines), len(goLines)) {
 		var g, n string
 		if i < len(goLines) {
@@ -149,7 +173,8 @@ func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
 // With linked set, the provider is started with a TMUX whose socket path is
 // a symbolic link to the server's own socket: the caller is bound under the
 // path tmux gave its pane, and every hook then names the server by the link.
-func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string, linked bool) []string {
+// The second result is each step's tmux commands, in order.
+func claudeFormStepOutcomes(t *testing.T, ctx context.Context, bin, executable, claudeFake, trace string, linked bool) ([]string, [][]string) {
 	t.Helper()
 	// The shared fake's own session.
 	const session = "55555555-5555-4555-8555-555555555555"
@@ -246,6 +271,7 @@ IFS= read -r keep
 	}
 	wait(filepath.Join(claudeDir, "ready"), "claude ready")
 	var outcomes []string
+	var issued [][]string
 	for i, step := range steps {
 		n := i + 1
 		if err := os.WriteFile(trace, nil, 0o600); err != nil {
@@ -283,9 +309,16 @@ IFS= read -r keep
 		// asks display-message and list-panes where Go asks list-panes
 		// (run 47897581687; an open PORTING line), so the list is logged.
 		commands := "none"
-		if list := tmuxtest.TraceCommands(traced); len(list) != 0 {
+		list := tmuxtest.TraceCommands(traced)
+		issued = append(issued, list)
+		if len(list) != 0 {
 			commands = "some"
 			t.Logf("%s: step %d tmux commands: %s", filepath.Base(executable), n, strings.Join(list, " "))
+		}
+		// Through a linked socket the arms are compared on how many
+		// commands a hook costs, not only on whether it reached tmux.
+		if linked {
+			commands = fmt.Sprint(len(list))
 		}
 		var activity string
 		var kinds, forms []string
@@ -317,7 +350,7 @@ IFS= read -r keep
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
-	return outcomes
+	return outcomes, issued
 }
 
 // TestLaunchedClaudeActivityEventsStoreFormsLikeNative is the same
