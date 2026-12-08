@@ -4,9 +4,11 @@ package channel
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -31,6 +33,29 @@ func ReadCodexHookScope(lookup func(string) (string, bool)) (CodexHookScope, boo
 	binding, hasBinding := lookup(codexHookBinding)
 	generation, hasGeneration := lookup(codexHookGeneration)
 	return CodexHookScope{binding, generation}, hasBinding || hasGeneration
+}
+
+// ValidCodexAdmissionBinding mirrors the UUID syntax checked by native
+// Store::path before reading the literal locator filename. Lease lookup
+// still requires canonical UUIDs.
+func ValidCodexAdmissionBinding(binding string) bool {
+	switch len(binding) {
+	case 32:
+		_, err := hex.DecodeString(binding)
+		return err == nil
+	case 38:
+		if binding[0] != '{' || binding[37] != '}' {
+			return false
+		}
+		binding = binding[1:37]
+	case 45:
+		const prefix = "urn:uuid:"
+		if !strings.HasPrefix(binding, prefix) {
+			return false
+		}
+		binding = binding[len(prefix):]
+	}
+	return core.ValidUUID(strings.ToLower(binding))
 }
 
 func (r codexRecord) hookEnv() []string {

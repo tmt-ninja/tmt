@@ -96,11 +96,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] With both Codex channel locators set and an empty binding, decoded
   starts and prompts warn, and decoded Stop and Interrupt take the silent
   parent failure path (`channel_hooks.rs:98–134`, `drivers/codex.rs:101–130`).
-- [ ] Nonempty malformed Codex channel binding locators still take Go's
-  quiet missing-lease path. Native `record.rs:263–276` rejects binding
-  strings that its UUID parser cannot decode. That parser accepts formats
-  beyond Go's canonical lease validation; preserve that distinction when
-  porting the parent refusal.
+- [x] The Codex channel parent refuses malformed nonempty binding UUIDs
+  before lookup, as native `record.rs:263–276` and
+  `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
+  warnings, silent terminal failures, and valid uppercase, simple, braced
+  and URN forms. Lease lookup still requires canonical locators.
 - [ ] Move Codex settings and Core callers that need native HOME behavior
   to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
   account home on Unix, with the private test guard intact.
