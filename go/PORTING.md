@@ -3059,6 +3059,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
         resolve does not ask), a recorded binding whose fields do not
         name a member (`inspectMember`'s first test). They print "Could
         not verify the recipient's built-in terminal endpoint.".
+        One of them shows under native's prefix: check's capture
+        prints `pty.HostErrorText`, which for such a bare refusal is
+        "Built-in host: could not verify the built-in terminal
+        binding", a sentence native never prints (go-2's read). A
+        caller's own spent deadline during an exchange reads as the
+        host's io timeout, "Built-in host: timed out"; native's
+        connection has one deadline, so it is taken as the same class.
       - [ ] Port still open, what it needs: a pane whose process is gone
         when its parent is asked answers "the supervisor is not the pane
         process owner" where native says "the pane ancestry is
