@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,26 +25,49 @@ var ErrPaneNotFound = errors.New("tmux pane target did not resolve")
 // the selected socket. An empty socket requests the native default for this
 // read; a supplied socket is never replaced after failure.
 func (c Client) ResolvePane(ctx context.Context, socket, target string) (ports.PaneRef, error) {
-	target = core.TargetText(target)
-	if !core.IsPaneTarget(target) || (!validPane(target) && !strings.ContainsRune(target, '.')) ||
-		strings.IndexFunc(target, unicode.IsControl) >= 0 {
-		return ports.PaneRef{}, ErrPaneNotFound
-	}
-	output, err := c.runPaneRead(ctx, socket, 1024, "display-message", "-p", "-t", target,
-		fields("socket_path", "pane_id"))
+	row, err := c.resolvePane(ctx, socket, target, "socket_path", "pane_id")
 	if err != nil {
 		return ports.PaneRef{}, err
 	}
-	row, ok := decodeRow(strings.TrimSuffix(output, "\n"), 2)
+	return ports.PaneRef{Server: row[0], PaneID: row[1]}, nil
+}
+
+// ResolveDefaultPaneWithPID observes the default server's PID in the same
+// read as its socket and the selected pane. Follow-up operations must pin
+// the reported socket.
+func (c Client) ResolveDefaultPaneWithPID(ctx context.Context, target string) (ports.PaneRef, uint64, error) {
+	row, err := c.resolvePane(ctx, "", target, "socket_path", "pane_id", "pid")
+	if err != nil {
+		return ports.PaneRef{}, 0, err
+	}
+	pid, err := strconv.ParseUint(row[2], 10, 31)
+	if err != nil || pid == 0 {
+		return ports.PaneRef{}, 0, errDiscovery
+	}
+	return ports.PaneRef{Server: row[0], PaneID: row[1]}, pid, nil
+}
+
+func (c Client) resolvePane(ctx context.Context, socket, target string, names ...string) ([]string, error) {
+	target = core.TargetText(target)
+	if !core.IsPaneTarget(target) || (!validPane(target) && !strings.ContainsRune(target, '.')) ||
+		strings.IndexFunc(target, unicode.IsControl) >= 0 {
+		return nil, ErrPaneNotFound
+	}
+	output, err := c.runPaneRead(ctx, socket, 1024, "display-message", "-p", "-t", target,
+		fields(names...))
+	if err != nil {
+		return nil, err
+	}
+	row, ok := decodeRow(strings.TrimSuffix(output, "\n"), len(names))
 	if !ok || !validSocket(row[0]) || !utf8.ValidString(row[0]) || socket != "" && row[0] != socket || !validPane(row[1]) || (validPane(target) && target != row[1]) {
-		return ports.PaneRef{}, ErrPaneNotFound
+		return nil, ErrPaneNotFound
 	}
 	if socket == "" {
 		if err := invoke.CheckTmuxTestObservedSocket(row[0], os.Environ()); err != nil {
-			return ports.PaneRef{}, err
+			return nil, err
 		}
 	}
-	return ports.PaneRef{Server: row[0], PaneID: row[1]}, nil
+	return row, nil
 }
 
 // PaneLookupSocketPermissionDenied confirms the socket in a completed
