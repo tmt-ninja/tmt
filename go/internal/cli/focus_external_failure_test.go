@@ -32,6 +32,13 @@ func TestExternalFocusFailureIsTheDriversOwnText(t *testing.T) {
 				tc.message != "" && failure.Message != tc.message || failure.Status != 1 {
 				t.Fatalf("report = %+v, want %s %q", failure, tc.code, tc.message)
 			}
+			// The pane route's two driver calls (the target's resolution and
+			// its discovery) print through the same function: native
+			// resolve_servers and focus_external_pane map_err(endpoint_failure),
+			// pane_presence binding_failure's Endpoint arm.
+			if got := externalFocusDriverFailure(tc.err); got.Code != tc.code || tc.message != "" && got.Message != tc.message {
+				t.Fatalf("pane route failure = %+v, want %s %q", got, tc.code, tc.message)
+			}
 		})
 	}
 }
