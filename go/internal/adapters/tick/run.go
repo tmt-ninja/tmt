@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -81,9 +82,17 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 // Native tick/clock.rs closes storage before releasing the lease and
 // gives release errors precedence. A failed open retains its own error,
 // matching native Lease::Drop.
+// leaseDiagnostics is the process's stderr.
+var leaseDiagnostics io.Writer = os.Stderr
+
 func finishClock(workErr error, closeStore, releaseLease func() error) error {
 	if closeStore == nil {
-		_ = releaseLease()
+		// Native drops the unreleased lease here; a release that fails is
+		// told on stderr with its code (tick/lease.rs :191-198).
+		if err := releaseLease(); err != nil {
+			code, _, _ := Failure(err)
+			_, _ = fmt.Fprintf(leaseDiagnostics, "Tick lease cleanup unconfirmed: %s\n", code)
+		}
 		return workErr
 	}
 	closeErr := closeStore()

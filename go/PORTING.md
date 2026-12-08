@@ -7988,6 +7988,20 @@ paired row or a port closes it.
   is error, status, identities, detected in native
   (`binding_command/presentation.rs` :150-164) and identities, detected,
   status, error in Go (`binding_list.go` :944).
+- [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
+  tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
+  the default-root move, is ported on its own line. `tick/lease.rs`
+  :191-198: when the clock's storage open fails after the lease is held
+  (`tick/clock.rs` :73-79) and releasing the dropped lease fails too,
+  native writes "Tick lease cleanup unconfirmed: <code>" to stderr and
+  still reports the open's error; Go discarded the release error. Ported
+  in `finishClock`; unit `TestFailedOpenTellsAnUnconfirmedLeaseCleanupAsNative`.
+  Open: the seven Codex cleanup lines (`drivers/codex/supervisor.rs` :187,
+  :272, :279, `lease.rs` :171, `server.rs` :197, :234, :305) have no Go
+  line with their sentence; the launcher prints Go's own warning for a
+  failed supervisor cleanup (`cli/run_foreground.go` :128-136) and the
+  hidden supervisor returns a joined error. Failure-only wording, for the
+  channel package's owner. Native's 8 `io::stderr()` writers are not read.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
