@@ -19,6 +19,14 @@ type promptUsageTestStore struct {
 	ports.RuntimeUsageStore
 	target *core.RuntimeUsageTarget
 	reads  int
+	// pending answers HandoverPending; asked counts its calls.
+	pending bool
+	asked   int
+}
+
+func (s *promptUsageTestStore) HandoverPending(context.Context, core.IdentityID, uint64) (bool, error) {
+	s.asked++
+	return s.pending, nil
 }
 
 func (s *promptUsageTestStore) ReadRuntimeUsageTarget(context.Context, core.IdentityID) (*core.RuntimeUsageTarget, error) {
@@ -106,7 +114,7 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 				remembered = tc.session
 			}
 			store := &promptUsageTestStore{target: &core.RuntimeUsageTarget{Binding: tc.binding, Driver: core.DriverClaude,
-				Mode: "default", Session: remembered, State: tc.state, Fence: "fence", HandoverPending: tc.pending}}
+				Mode: "default", Session: remembered, State: tc.state, Fence: "fence"}, pending: tc.pending}
 			called := false
 			collect := func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, path *string, now uint64) (*core.RuntimeUsageObservation, error) {
 				called = true
@@ -125,6 +133,15 @@ func TestPromptUsageSampleFollowsNativesCondition(t *testing.T) {
 			sample := promptUsageSample(ctx, home.Root{Dir: world}, store, tc.binding, core.DriverClaude, session, tc.source, !tc.textless, collect)
 			if (sample != nil) != tc.want {
 				t.Fatalf("sample = %+v, want one: %t", sample, tc.want)
+			}
+			// The pending handover is asked only where it can decide: a
+			// consumption remembered and a prompt with text.
+			wantAsked := 0
+			if tc.reads == 1 && tc.state != nil && tc.state.Version == 4 && !tc.textless && tc.session == "" {
+				wantAsked = 1
+			}
+			if store.asked != wantAsked {
+				t.Errorf("pending handover asked %d times, want %d", store.asked, wantAsked)
 			}
 			if store.reads != tc.reads {
 				t.Errorf("store reads = %d, want %d", store.reads, tc.reads)

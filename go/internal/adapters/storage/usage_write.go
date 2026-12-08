@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -24,18 +23,24 @@ func (s *Storage) ReadRuntimeUsageTarget(ctx context.Context, id core.IdentityID
 	err := s.transact(ctx, true, func(r records) error {
 		var err error
 		target, err = readRuntimeUsageTarget(r, id)
-		if err != nil || target == nil {
-			return err
-		}
-		// Filled here and not in readRuntimeUsageTarget: the hook path
-		// compares two inner reads whole, and this follows the clock.
-		if target.HandoverPending, err = handoverPending(r, id, uint64(time.Now().UnixMilli())); err != nil || target.Driver != core.DriverCodex {
+		if err != nil || target == nil || target.Driver != core.DriverCodex {
 			return err
 		}
 		target.Family, err = readUsageFamilySnapshot(r, id)
 		return err
 	})
 	return target, err
+}
+
+// HandoverPending is the read beside the prompt's write: both select with
+// handoverPendingFrom.
+func (s *Storage) HandoverPending(ctx context.Context, id core.IdentityID, nowMs uint64) (bool, error) {
+	var pending bool
+	err := s.transact(ctx, true, func(r records) (err error) {
+		pending, err = handoverPending(r, id, nowMs)
+		return err
+	})
+	return err == nil && pending, err
 }
 
 func readRuntimeUsageTarget(r records, id core.IdentityID) (*core.RuntimeUsageTarget, error) {

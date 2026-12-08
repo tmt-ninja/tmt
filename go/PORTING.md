@@ -3786,22 +3786,30 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     not the `orchestration_pending_wakes` row that Go's `WakePending`
     reads. Ported: the selection of the prompt's write is one constant
     (`storage/hook_prompt.go` `handoverPendingFrom`) with the read
-    `handoverPending` beside it; `ReadRuntimeUsageTarget` names it in
-    `core.RuntimeUsageTarget.HandoverPending`, in the public read alone,
-    because the hook path compares two inner reads whole
-    (`storage/hook_usage.go`) and the value follows the clock; and
-    `cli/hook_prompt_usage.go` takes the reading under
-    `first_sample || (pending && the prompt has text)`. Rows:
-    `TestPromptUsageSampleFollowsNativesCondition` (four woken cases),
+    `handoverPending` beside it; `ports.RuntimeUsageStore` gains
+    `HandoverPending(ctx, identity, nowMs)`, native's `has_pending` by
+    name and signature, which only the prompt's reading asks, and only
+    where it can decide (a consumption remembered and a prompt with
+    text); and `cli/hook_prompt_usage.go` takes the reading under
+    `first_sample || (pending && the prompt has text)`. A first version
+    carried it as a member of the usage target; the lead and go-1 refused
+    that shape (a clock-dependent value in a struct the hook path compares
+    whole, paid for by the sampler and the startup read), and core is
+    unchanged. Rows: `TestPromptUsageSampleFollowsNativesCondition` (four
+    woken cases, and how often the store is asked),
     `TestHandoverPendingIsWhatThePromptsWriteWouldOpen` (the read against
     the write's selection, nine cases; green at its first run, shown red
     with one condition of the clause removed) and
-    `TestRuntimeUsageTargetNamesAPendingHandoverOnlyInThePublicRead`.
-    Limits: units only, no pair drives a woken launched turn on both
-    arms; the public read is also the sampler's and the turn end's, which
-    now run one more query they do not use; Go reads the pending handover
-    at the reading, native has it in the snapshot taken at the hook's
-    entry.
+    `TestHandoverPendingReadsTheRequestTables`.
+    Limits: units only, on `promptUsageSample` itself and not through the
+    prompt's closure; no pair drives a woken launched turn on both arms.
+    Timing, labelled (go-1's read): native has the pending handover in
+    the caller's snapshot taken at the hook's entry
+    (`provider_hook_command.rs` :939, `storage/context.rs` :389, :430);
+    Go asks at the reading, after the prompt's context is rendered
+    (`renderPromptBoundary` writes nothing) and before the prompt's write
+    opens the request turns, so a request at the edge of the bound window
+    can be pending on one arm and not on the other.
   - [ ] Stays open, the second half of the woken turn (#6582): with no
     path in the payload native falls back to the stored locator
     (:2847-2859). Go takes no reading there. It needs an entry in each

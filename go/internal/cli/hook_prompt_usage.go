@@ -57,8 +57,13 @@ func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, b
 	}
 	// first_sample || woken_turn_start (:2836-2839): woken_turn_start is a
 	// handover no turn has accompanied yet and a prompt that carries text.
-	if usage.Previous(usage.Document(target.State)["consumption"]) != nil && !(target.HandoverPending && prompted) {
-		return nil
+	if usage.Previous(usage.Document(target.State)["consumption"]) != nil {
+		if !prompted {
+			return nil
+		}
+		if pending, err := usageStore.HandoverPending(work, binding.IdentityID, hookNowMs()); err != nil || !pending {
+			return nil
+		}
 	}
 	observation, err := collect(work, root, *target, source, hookNowMs())
 	if err != nil || observation == nil || work.Err() != nil ||

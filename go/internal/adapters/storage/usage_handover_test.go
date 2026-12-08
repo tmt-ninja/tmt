@@ -2,7 +2,6 @@ package storage
 
 import (
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -70,33 +69,30 @@ func TestHandoverPendingIsWhatThePromptsWriteWouldOpen(t *testing.T) {
 	}
 }
 
-// Only the public read of a usage target says whether a handover is pending.
-// The hook path compares two targets whole (hook_usage.go), so its reader
-// must leave the member false whatever the request tables hold.
-func TestRuntimeUsageTargetNamesAPendingHandoverOnlyInThePublicRead(t *testing.T) {
-	store := runtimeUsageFixture(t)
-	if runtimeUsageTarget(t, store).HandoverPending {
+// The public read is the inner one at a moment: it sees a request handed
+// over just now, and none once the prompt's write has given it a turn.
+func TestHandoverPendingReadsTheRequestTables(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	var _ ports.RuntimeUsageStore = store
+	ask := func(now uint64) bool {
+		t.Helper()
+		pending, err := store.HandoverPending(t.Context(), bindingOwnerID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+	if ask(10_001) {
 		t.Fatal("pending with no request handed over")
 	}
-	seedPiPromptRequest(t, store, "woken", "request text", uint64(time.Now().UnixMilli()))
-	target := runtimeUsageTarget(t, store)
-	if !target.HandoverPending {
-		t.Fatal("the public read does not name the pending handover")
+	seedPiPromptRequest(t, store, "woken", "request text", 10_000)
+	if !ask(10_001) || ask(9_999) || ask(10_001+core.DeliveryTurnWindowMs) {
+		t.Fatalf("pending at 10001, before it and past the window = %t, %t, %t; want true, false, false",
+			ask(10_001), ask(9_999), ask(10_001+core.DeliveryTurnWindowMs))
 	}
-	if err := store.transact(t.Context(), true, func(r records) error {
-		inner, err := readRuntimeUsageTarget(r, bindingOwnerID)
-		if err != nil || inner == nil || inner.HandoverPending {
-			t.Fatalf("the inner reader = %+v, %v; want a target with the member false", inner, err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if ask(10_001); ask(10_001) != true {
+		t.Fatal("asking changed the answer")
 	}
-	// The member is no part of the commit's fence: a sample taken on this
-	// target still commits.
-	ok, err := store.RememberRuntimeUsageSource(t.Context(), target, new("project/session.jsonl"))
-	if err != nil || !ok {
-		t.Fatalf("remember a source on a target with a pending handover = %t, %v", ok, err)
-	}
-	var _ ports.RuntimeUsageStore = store
 }
