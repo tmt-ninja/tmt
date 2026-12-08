@@ -58,6 +58,7 @@ env:
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '27'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+  COLAB_PARITY_SHARD_COUNT: ${{ (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')) && '6' || '4' }}
 
 jobs:
   test:
@@ -213,17 +214,51 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  race-nativecompat:
+    if: github.event_name == 'workflow_dispatch'
+    needs: race-shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: tmux
+        run: sudo apt-get install -y tmux >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: go-race-*
+          path: ${{ runner.temp }}/go-race
+      - name: Run and record the derived nativecompat race complement
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
+            "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: go-race-nativecompat
+          path: ${{ runner.temp }}/race-nativecompat.json
+          if-no-files-found: error
+          overwrite: true
+
   race:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    needs: [race-shard, test]
+    needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Require every race shard to pass
+      - name: Require standalone and nativecompat race jobs to pass
         env:
           SHARD_RESULT: ${{ needs.race-shard.result }}
-        run: test "$SHARD_RESULT" = success
+          NATIVE_RESULT: ${{ needs.race-nativecompat.result }}
+        run: test "$SHARD_RESULT" = success && test "$NATIVE_RESULT" = success
       - uses: actions/download-artifact@v4
         if: always()
         with:
@@ -231,7 +266,7 @@ jobs:
           path: ${{ runner.temp }}/go-race
       # Replay downloaded go-race-* artifacts at the tested checkout, without tmux:
       # python3 go/scripts/race-shards.py verify <receipt-dir>
-      - name: Verify the standalone union and ordinary Ubuntu skips
+      - name: Verify the standalone union, ordinary Ubuntu skips and nativecompat complement
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
@@ -250,8 +285,15 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - name: tmux
-        run: sudo apt-get install -y tmux >/dev/null
+      - name: tmux and zsh
+        # zsh: the zsh half of the completion pair runs /bin/zsh and skips
+        # without it. compaudit lists the completion directories compinit
+        # calls insecure on this runner: with any, a plain compinit stops to
+        # ask, which is why the pair's fixture runs compinit -u.
+        run: |
+          sudo apt-get install -y tmux zsh >/dev/null
+          echo "zsh insecure completion directories:"
+          zsh -fc 'autoload -Uz compaudit; compaudit' || :
       - name: native oracle
         working-directory: rust
         run: |
@@ -262,15 +304,41 @@ jobs:
           ls -l target/debug/tmt
           ./target/debug/tmt --version
           echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: native pair oracles
+        # Some pairs compare Go with a native function that no tmt command
+        # reaches, through a small Rust peer under the package's testdata
+        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
+        # built here against the crates the step above compiled: the same
+        # cargo call, now fresh, names the archives and link directories, and
+        # pair-oracles.py refuses a crate with none or with more than one.
+        working-directory: rust
+        run: |
+          start=$(date +%s)
+          set -o pipefail
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json \
+            | python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles"
+          cat "$RUNNER_TEMP/pair-oracles/env.sh"
+          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - *parity-workspace-version
       - name: nativecompat pairs
         run: |
           start=$(date +%s)
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # The TMT_GO_*_ORACLE peers from the step above.
+          . "$RUNNER_TEMP/pair-oracles/env.sh"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./...
+          # pair-skips.py prints what a plain run prints and then lists every
+          # paired test that ended as SKIP: a skipped arm is silent otherwise.
+          # A paired skip that test/parity/pair-skip-allow.txt does not list
+          # fails the step (the script exits 3); otherwise the status is go test's.
+          set -o pipefail
+          status=0
+          env -u TMUX -u TMUX_PANE go test -json -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./... \
+            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" test/parity/pair-skip-allow.txt || status=$?
+          cat "$RUNNER_TEMP/pair-skips.txt" >> "$GITHUB_STEP_SUMMARY" || :
           echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: pair evidence
         # A passing pair prints nothing without -v, so the rows it logs (tmux
         # command lists, timings, both arms' documents) are missing from a green
@@ -282,6 +350,7 @@ jobs:
           start=$(date +%s)
           trap 'echo "pair evidence: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          . "$RUNNER_TEMP/pair-oracles/env.sh"
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           sh scripts/pair-evidence.sh test/parity/pair-evidence.txt
       - name: trial build tests
@@ -359,23 +428,66 @@ jobs:
           retention-days: 14
 
   typescript-parity-leg:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    needs: typescript-parity-image
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # Each leg builds the pinned local image and runs one unchanged suite/arm pair.
+    # The two arms use the same whole-file assignments and run independently.
     strategy:
       fail-fast: false
       matrix:
         suite: [native, e2e]
         arm: [native, go]
+        shard: [0, 1]
     env:
       CGO_ENABLED: '0'
       PARITY_SUITE: ${{ matrix.suite }}
       PARITY_ARM: ${{ matrix.arm }}
+      PARITY_SHARD: ${{ matrix.shard }}
+      PARITY_IMAGE: tmt-go-parity:${{ github.run_id }}
     steps:
+      - name: Require the same-run image producer
+        working-directory: ${{ runner.temp }}
+        env:
+          IMAGE_RESULT: ${{ needs.typescript-parity-image.result }}
+        run: |
+          if [ "$IMAGE_RESULT" != success ]; then
+            echo "::error::TypeScript parity image producer did not succeed ($IMAGE_RESULT)"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        id: parity-image
+        continue-on-error: true
+        with:
+          name: typescript-parity-image
+          path: ${{ runner.temp }}/typescript-parity-image
+      - name: Verify and load the same-run TypeScript images
+        working-directory: .
+        env:
+          IMAGE_DOWNLOAD: ${{ steps.parity-image.outcome }}
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          trap 'echo "verify and load (TypeScript images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          artifact="$RUNNER_TEMP/typescript-parity-image"
+          if [ "$IMAGE_DOWNLOAD" != success ] || [ ! -s "$artifact/images.tar.zst" ] || [ ! -s "$artifact/images.sha256" ] || [ ! -s "$artifact/images.ids" ]; then
+            echo "::error::Missing same-run TypeScript parity image artifact"
+            exit 1
+          fi
+          cd "$artifact"
+          sha256sum --check --strict images.sha256
+          zstd -dc images.tar.zst | docker load
+          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" "$PARITY_IMAGE-native" > loaded.ids
+          diff -u images.ids loaded.ids
+          rm images.tar.zst
+          mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
+      - uses: actions/download-artifact@v4
+        with:
+          name: typescript-parity-plan
+          path: ${{ runner.temp }}/typescript-parity-plan
       - uses: actions/setup-go@v5
         if: matrix.arm == 'go'
         with:
@@ -391,18 +503,6 @@ jobs:
           go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt-go
           test "$("$RUNNER_TEMP/tmt-go-parity/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
           go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
-      - name: Configure the hosted Docker mirror
-        uses: ./.github/actions/setup-docker-mirror
-      - name: Build the existing native E2E image
-        working-directory: .
-        run: |
-          start=$(date +%s)
-          trap 'echo "compile and fixture (native E2E image): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
-          docker build --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
-          docker build --target native-tests --tag "$image-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
-          docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$image" "$image-native" >> "$GITHUB_STEP_SUMMARY"
       - name: Give the Go arm the native Ops companion
         if: matrix.arm == 'go'
         working-directory: .
@@ -412,20 +512,20 @@ jobs:
           # Ops is a Rust extension that calls Core through the CLI and API. The E2E
           # Ops suites look for tmt-ops beside the selected CLI, so the Go arm gets
           # the same companion binary the native arm uses.
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image="$PARITY_IMAGE"
           container="$(docker create "$image")"
           docker cp "$container:/workspace/rust/target/debug/tmt-ops" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
           docker rm "$container" >/dev/null
           test -x "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
       - name: Verify mixed Go and native SQLite
-        if: matrix.arm == 'go'
+        if: matrix.arm == 'go' && matrix.shard == 0
         working-directory: .
         shell: bash
         run: |
           start=$(date +%s)
           trap 'echo "compile and test (mixed SQLite): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          image="$PARITY_IMAGE-native"
           peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
           reports="$RUNNER_TEMP/tmt-go-parity/reports"
           peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
@@ -499,7 +599,7 @@ jobs:
         run: |
           start=$(date +%s)
           trap 'echo "fixture compile (native storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          image="$PARITY_IMAGE-native"
           docker run --rm --network none \
             --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin" \
             "$image" sh -eu -c '
@@ -512,7 +612,7 @@ jobs:
           start=$(date +%s)
           trap 'echo "fixture compile (native extensions and Herdr): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          image="$PARITY_IMAGE-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
           mkdir -p "$fixtures/native-release-fixture"
           docker run --rm \
@@ -555,7 +655,7 @@ jobs:
           start=$(date +%s)
           trap 'echo "fixture compile (synthetic alpha CLI): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          image="$PARITY_IMAGE-native"
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
           expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
           docker run --rm --network none \
@@ -583,13 +683,15 @@ jobs:
           cargo_path=$(rustup which cargo)
           printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
           printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
-      - name: Run unchanged TypeScript cases on the selected executable
+      - &typescript-case-selection
+        name: Plan or run unchanged TypeScript cases
         working-directory: .
         run: |
           start=$(date +%s)
-          trap 'echo "test (TypeScript selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          if [ "${PARITY_PLAN_ONLY:-}" != 1 ]; then
+            trap 'echo "test (TypeScript selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          fi
           python3 - <<'PY'
-          import hashlib
           import json
           import os
           import re
@@ -827,6 +929,7 @@ jobs:
                   ("test/native/setup.test.ts", "honors CODEX_HOME without changing provider trust or config"),
                   ("test/native/setup.test.ts", "silently ignores a valid hook with no resolvable caller pane"),
                   ("test/native/setup.test.ts", "fails open without context or storage on malformed, excessive or incomplete hook input"),
+                  ("test/native/setup.test.ts", "fails open and terminates a stalled probe and its descendant"),
                   ("test/native/installation.test.ts", "runs a moved native binary from a path with spaces and prints exact canonical guidance"),
                   ("test/native/installation.test.ts", "initializes the exact local file without storage, tmux, or global configuration"),
                   ("test/native/installation.test.ts", "refuses an existing malformed file, an ancestor file, and a broken link"),
@@ -1464,6 +1567,7 @@ jobs:
                   ("test/e2e/request-state.e2e.test.ts", "separates identical pane IDs on two private servers sharing one database"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved claude sessions after admitted compaction and obeys the global toggle"),
                   ("test/e2e/notes-path.e2e.test.ts", "reminds only saved codex sessions after admitted compaction and obeys the global toggle"),
+                  ("test/e2e/codex-hooks.e2e.test.ts", "maps independent Codex then shared exact-thread hooks without using the server pane"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "codex other session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude logout session end permits same-process turnover"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "claude prompt_input_exit session end permits same-process turnover"),
@@ -1524,6 +1628,7 @@ jobs:
                   ("test/e2e/transport-safety.e2e.test.ts", "clears wait request state after an uncertain submit"),
                   ("test/e2e/skill-reminder.e2e.test.ts", "warns only on an eligible terminal command without mutating stale guidance or storage"),
                   ("test/e2e/activity-hooks.e2e.test.ts", "a Stop returns while Core is locked and its queued activity commits after release"),
+                  ("test/e2e/activity-hooks.e2e.test.ts", "Claude form hooks record forms that close with waiting and refuse every answer (#6424)"),
                   ("test/e2e/codex-hooks.e2e.test.ts", "requires the hook runtime to exit and be reaped after publishing its report"),
                   ("test/e2e/completion.e2e.test.ts", "bash completes identities and delegates command arguments on real Tab input"),
                   ("test/e2e/completion.e2e.test.ts", "fish completes identities and delegates command arguments on real Tab input"),
@@ -1563,9 +1668,43 @@ jobs:
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: this completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: name completes its own session before any hook"),
                   ("test/e2e/hand-resume.e2e.test.ts", "external/codex: add completes its own session before any hook"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "tmux/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "tmux/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "external/claude: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/hand-resume.e2e.test.ts", "external/codex: refuses a live replacement, then adopts an ended session and records its next turn"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "records claude usage only for the remembered conversation"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "records codex usage only for the remembered conversation"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists claude model changes and cache-write separately through the CLI"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "persists codex model changes and cache-write separately through the CLI"),
               ],
           }
           project = "/workspace/typescript"
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          plan_dir = runner_temp / "typescript-parity-plan"
+          image_ids = (runner_temp / "typescript-parity-image" / "images.ids").read_text().splitlines()
+          context = {"sha": os.environ["GITHUB_SHA"], "runId": os.environ["GITHUB_RUN_ID"]}
+
+          if os.environ.get("PARITY_PLAN_ONLY") == "1":
+              weights = json.loads(Path("go/scripts/typescript-parity-weights.json").read_text())
+              suites = {}
+              for suite, inventory in cases.items():
+                  files = {file for file, _ in inventory}
+                  # Weigh by the slower arm's file time in run 47872225428.
+                  # Unmeasured files still run; a fallback weight only affects placement.
+                  durations = {file: weights.get(file, 10) for file in files}
+                  shards, elapsed = [[], []], [0, 0]
+                  for file in sorted(files, key=lambda file: (-durations[file], file)):
+                      index = min(range(2), key=lambda i: (elapsed[i], len(shards[i]), i))
+                      shards[index].append(file)
+                      elapsed[index] += durations[file]
+                  if not all(shards):
+                      raise SystemExit(f"Empty TypeScript shard for {suite}")
+                  suites[suite] = {"cases": inventory, "shards": shards}
+                  print(f"TypeScript {suite}: {len(inventory)} cases, whole-file shard seconds "
+                        f"{[round(seconds, 1) for seconds in elapsed]}", flush=True)
+              plan_dir.mkdir(parents=True, exist_ok=True)
+              (plan_dir / "plan.json").write_text(json.dumps({**context, "imageIds": image_ids, "suites": suites}) + "\n")
+              raise SystemExit(0)
 
           def measure(report, selected):
               expected = Counter((f"{project}/{file}", title) for file, title in selected)
@@ -1599,22 +1738,29 @@ jobs:
               )
               if not ok:
                   print(f"Missing cases: {list((expected - found).elements())}; duplicate cases: {list((found - expected).elements())}; unexpected executions: {unexpected}", flush=True)
-              return counts, ok
+              passed_cases = sorted((file.removeprefix(f"{project}/"), title) for file, title in found.elements())
+              return counts, ok, passed_cases
 
-          root = Path(os.environ["RUNNER_TEMP"]) / "tmt-go-parity"
+          root = runner_temp / "tmt-go-parity"
           reports = root / "reports"
-          image = f"tmt-go-parity:{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          image = os.environ["PARITY_IMAGE"]
           runtimes = {"native": "/workspace/rust/target/debug/tmt", "go": "/parity-bin/tmt"}
           runtime = os.environ["PARITY_ARM"]
           suite = os.environ["PARITY_SUITE"]
+          shard = int(os.environ["PARITY_SHARD"])
           executable = runtimes[runtime]
-          selected = cases[suite]
+          plan = json.loads((plan_dir / "plan.json").read_text())
+          if any(plan[key] != value for key, value in context.items()) or plan["imageIds"] != image_ids:
+              raise SystemExit("TypeScript plan does not identify this run or its verified images")
+          if plan["suites"][suite]["cases"] != [list(case) for case in cases[suite]]:
+              raise SystemExit("TypeScript plan and the unchanged suite inventory differ")
+          files = sorted(set(plan["suites"][suite]["shards"][shard]))
+          selected = [(file, title) for file, title in cases[suite] if file in files]
           if not selected:
               raise SystemExit("Empty TypeScript selection")
           descriptor = json.dumps({"executable": executable, "args": []})
           storage_probe = json.dumps({"executable": f"/parity-bin/storage-probe-{runtime}", "args": []})
-          name = f"{runtime}-{suite}"
-          files = sorted({file for file, _ in selected})
+          name = f"{runtime}-{suite}-{shard}"
           pattern = "(?:" + "|".join(re.escape(title).replace(r"\ ", " ") for _, title in selected) + ")$"
           log = reports / f"{name}.log"
           report_file = reports / f"{name}.json"
@@ -1660,7 +1806,7 @@ jobs:
               ], stdout=stream, stderr=subprocess.STDOUT)
           try:
               report = json.loads(report_file.read_text())
-              counts, ok = measure(report, selected)
+              counts, ok, passed_cases = measure(report, selected)
               (reports / f"{name}-selected.json").write_text(json.dumps(counts, indent=2) + "\n")
               passed = counts["numPassedTests"]
           except (OSError, ValueError, KeyError, TypeError) as error:
@@ -1671,9 +1817,9 @@ jobs:
               print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), flush=True)
               raise SystemExit(1)
           proof = {
-              "sha": os.environ["GITHUB_SHA"], "runId": os.environ["GITHUB_RUN_ID"],
-              "suite": suite, "arm": runtime, "exitCode": result.returncode,
-              "manifestSha256": hashlib.sha256(json.dumps(sorted(selected)).encode()).hexdigest(),
+              **context, "imageIds": image_ids,
+              "suite": suite, "arm": runtime, "shard": shard, "exitCode": result.returncode,
+              "passedCases": passed_cases,
               "selected": len(selected), "passed": passed,
           }
           (reports / "typescript-proof.json").write_text(json.dumps(proof) + "\n")
@@ -1683,10 +1829,58 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: typescript-executable-parity-${{ matrix.suite }}-${{ matrix.arm }}
+          name: typescript-executable-parity-${{ matrix.suite }}-${{ matrix.arm }}-${{ matrix.shard }}
           overwrite: true
           path: ${{ runner.temp }}/tmt-go-parity/reports/
           if-no-files-found: warn
+
+  typescript-parity-image:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PARITY_IMAGE: tmt-go-parity:${{ github.run_id }}
+      PARITY_PLAN_ONLY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure the hosted Docker mirror
+        uses: ./.github/actions/setup-docker-mirror
+      - name: Build the existing native E2E images once
+        working-directory: .
+        run: |
+          start=$(date +%s)
+          trap 'echo "compile and fixture (native E2E images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          docker build --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          docker build --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pack and checksum both images
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          trap 'echo "pack (TypeScript images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          mkdir -p "$RUNNER_TEMP/typescript-parity-image"
+          cd "$RUNNER_TEMP/typescript-parity-image"
+          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" "$PARITY_IMAGE-native" > images.ids
+          docker save "$PARITY_IMAGE" "$PARITY_IMAGE-native" | zstd -T2 -1 -o images.tar.zst
+          sha256sum images.tar.zst > images.sha256
+          echo "TypeScript image archive: $(stat -c %s images.tar.zst) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - *typescript-case-selection
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typescript-parity-image
+          path: ${{ runner.temp }}/typescript-parity-image/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typescript-parity-plan
+          path: ${{ runner.temp }}/typescript-parity-plan/plan.json
+          if-no-files-found: error
+          overwrite: true
 
   typescript-parity:
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
@@ -1706,53 +1900,41 @@ jobs:
         with:
           pattern: typescript-executable-parity-*
           path: ${{ runner.temp }}/parity-proofs
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: typescript-parity-plan
+          path: ${{ runner.temp }}/typescript-parity-plan
       - name: Verify all typescript parity evidence
         if: always()
-        run: node scripts/verify-parity-legs.mjs typescript "$RUNNER_TEMP/parity-proofs"
+        run: node scripts/verify-parity-legs.mjs typescript "$RUNNER_TEMP/parity-proofs" "$RUNNER_TEMP/typescript-parity-plan/plan.json"
 
-  colab-parity-leg:
-    # Colab through tmt-go (Phase 2, GUI). The native Colab real-binary acceptance runs on
-    # both arms, using companions from the same Cargo package selection. Only the
-    # selected Core executable is available to the harness. tmt-colab and tmt-remote reach Core only
-    # through the tmt that launched them, so the Go arm exercises tmt-go's API and CLI.
-    # Dispatch only, like typescript-parity; dist does not depend on it. Every spec runs,
-    # in the same four duration-balanced shards as colab-browser.yml, each shard on both arms.
-    # Demand rule: by default only poc/go and lead/integration-* heads run it.
+  colab-parity-bundle:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-        arm: [native, go]
+    outputs:
+      shards: ${{ steps.colab-matrix.outputs.shards }}
     env:
       CGO_ENABLED: '0'
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
-      PARITY_ARM: ${{ matrix.arm }}
-      PARITY_SHARD: ${{ matrix.shard }}
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select the Colab parity shards for this ref
+        id: colab-matrix
+        run: printf 'shards=[%s]\n' "$(seq -s, 1 "$COLAB_PARITY_SHARD_COUNT")" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
-        if: matrix.arm == 'go'
         with:
           go-version-file: go/go.mod
           cache: false
       - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - name: Build the app before embedding it
         working-directory: typescript
         run: |
@@ -1768,7 +1950,7 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
-      - name: Build the same native package set on both arms
+      - name: Build the unified native package set once
         working-directory: .
         run: |
           start=$(date +%s)
@@ -1776,22 +1958,160 @@ jobs:
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
           cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
       - *parity-workspace-version
-      - name: Assemble the Go arm and remove the native CLI
-        if: matrix.arm == 'go'
+      - name: Build the nativecompat Go CLI
         shell: bash
         run: |
           start=$(date +%s)
           trap 'echo "compile and fixture (Colab Go arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          native="$GITHUB_WORKSPACE/rust/target/debug"
-          arm="$RUNNER_TEMP/colab-parity/go-bin"
-          mkdir -p "$arm/examples" "$RUNNER_TEMP/colab-parity/reports"
+          arm="$RUNNER_TEMP/colab-parity-stage/go"
+          mkdir -p "$arm"
           go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt-go
           test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
-          cp "$native/tmt-remote" "$native/tmt-colab" "$arm/"
-          cp "$native/examples/provider-script-fixture" "$arm/examples/"
-          # The Rust cache restore and Cargo builds are already finished.
-          rm -f "$native/tmt"
+      - name: Pack and checksum the common files and separate CLIs
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          trap 'echo "pack (Colab bundles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          native="$GITHUB_WORKSPACE/rust/target/debug"
+          stage="$RUNNER_TEMP/colab-parity-stage"
+          bundles="$RUNNER_TEMP/colab-parity-bundles"
+          mkdir -p "$stage/bin/examples" "$bundles"/{common,native,go}
+          test -s "$TMT_COLAB_APP_DIR/index.html"
+          test "$("$native/tmt" --version)" = "$PARITY_CLI_VERSION"
+          cp "$native/tmt-remote" "$native/tmt-colab" "$stage/bin/"
+          cp "$native/examples/provider-script-fixture" "$stage/bin/examples/"
+          tar -cf - -C "$stage" bin -C "$(dirname "$TMT_COLAB_APP_DIR")" dist \
+            | zstd -T2 -1 -o "$bundles/common/bundle.tar.zst"
+          tar -cf - -C "$native" tmt | zstd -T2 -1 -o "$bundles/native/bundle.tar.zst"
+          tar -cf - -C "$stage/go" tmt | zstd -T2 -1 -o "$bundles/go/bundle.tar.zst"
+          for bundle in common native go; do
+            (
+              cd "$bundles/$bundle"
+              sha256sum bundle.tar.zst > bundle.sha256
+              printf 'Colab %s bundle: %d bytes\n' "$bundle" "$(wc -c < bundle.tar.zst)" >> "$GITHUB_STEP_SUMMARY"
+            )
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-parity-bundle-common
+          path: ${{ runner.temp }}/colab-parity-bundles/common/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-parity-bundle-native
+          path: ${{ runner.temp }}/colab-parity-bundles/native/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colab-parity-bundle-go
+          path: ${{ runner.temp }}/colab-parity-bundles/go/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  colab-parity-leg:
+    # Both arms use the same app and native companions. Only the selected Core
+    # executable is downloaded. Integration refs use six duration-balanced
+    # shards; seat refs use the same four as the main acceptance workflow.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    needs: colab-parity-bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the producer-failure diagnostic runnable if its output is absent.
+        shard: ${{ fromJSON(needs.colab-parity-bundle.outputs.shards || '[1,2,3,4]') }}
+        arm: [native, go]
+    env:
+      CGO_ENABLED: '0'
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      PARITY_ARM: ${{ matrix.arm }}
+      PARITY_SHARD: ${{ matrix.shard }}
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+    steps:
+      - name: Require the same-run Colab bundle producer
+        working-directory: ${{ runner.temp }}
+        env:
+          BUNDLE_RESULT: ${{ needs.colab-parity-bundle.result }}
+        run: |
+          if [ "$BUNDLE_RESULT" != success ]; then
+            echo "::error::Colab parity bundle producer did not succeed ($BUNDLE_RESULT)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        id: colab-common
+        continue-on-error: true
+        with:
+          name: colab-parity-bundle-common
+          path: ${{ runner.temp }}/colab-parity-bundles/common
+      - uses: actions/download-artifact@v4
+        id: colab-cli
+        continue-on-error: true
+        with:
+          name: colab-parity-bundle-${{ matrix.arm }}
+          path: ${{ runner.temp }}/colab-parity-bundles/cli
+      - name: Verify and unpack the Colab bundles
+        env:
+          COMMON_DOWNLOAD: ${{ steps.colab-common.outcome }}
+          CLI_DOWNLOAD: ${{ steps.colab-cli.outcome }}
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          trap 'echo "verify and unpack (Colab bundles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          bundles="$RUNNER_TEMP/colab-parity-bundles"
+          if [ "$COMMON_DOWNLOAD" != success ] || [ "$CLI_DOWNLOAD" != success ]; then
+            echo "::error::Missing same-run Colab parity bundle for $PARITY_ARM"
+            exit 1
+          fi
+          for bundle in common cli; do
+            (
+              cd "$bundles/$bundle"
+              test -s bundle.tar.zst && test -s bundle.sha256 || {
+                echo "::error::Incomplete same-run Colab $bundle bundle"
+                exit 1
+              }
+              sha256sum -c bundle.sha256
+            )
+          done
+          base="$RUNNER_TEMP/colab-parity"
+          common="$base/common"
+          native="$GITHUB_WORKSPACE/rust/target/debug"
+          if [ "$PARITY_ARM" = native ]; then dir="$native"; else dir="$base/go-bin"; fi
+          mkdir -p "$common" "$dir"
+          zstd -dc "$bundles/common/bundle.tar.zst" | tar -xf - -C "$common"
+          test ! -e "$common/bin/tmt" && test ! -L "$common/bin/tmt"
+          test -s "$common/dist/index.html"
+          test ! -e "$TMT_COLAB_APP_DIR" && test ! -L "$TMT_COLAB_APP_DIR"
+          mv "$common/dist" "$TMT_COLAB_APP_DIR"
+          cp -a "$common/bin/." "$dir/"
+          zstd -dc "$bundles/cli/bundle.tar.zst" | tar -xf - -C "$dir" tmt
+          test -x "$dir/tmt" && test -x "$dir/tmt-remote" && test -x "$dir/tmt-colab"
+          test -x "$dir/examples/provider-script-fixture"
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - *parity-workspace-version
       - name: Verify the selected Colab executable set
         run: |
           base="$RUNNER_TEMP/colab-parity"
@@ -1816,19 +2136,19 @@ jobs:
           trap 'echo "test (Colab selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Record the selected child's status before rendering any report.
           set -uo pipefail
-          read -r -a specs <<< "$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"
-          if [ "${#specs[@]}" -eq 0 ]; then
-            echo "Shard ${{ matrix.shard }} of 4 has no spec files; refusing to run the whole suite." >&2
+          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
+          if ! filters="$(node "$evidence" files "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT")" ||
+            ! read -r -a specs <<< "$filters" || [ "${#specs[@]}" -eq 0 ]; then
+            echo "Shard $PARITY_SHARD of $COLAB_PARITY_SHARD_COUNT has no spec filters; refusing to run the whole suite." >&2
             exit 1
           fi
           base="$RUNNER_TEMP/colab-parity"
-          evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
           mkdir -p "$base"
           discovery_start=$(date +%s)
           if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$base/discovery.json" \
             env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
             --list --forbid-only --reporter=json > "$base/discovery.log" 2>&1 ||
-            ! node "$evidence" plan "$base/discovery.json" ${{ matrix.shard }} > "$base/identity-plan.json"; then
+            ! node "$evidence" plan "$base/discovery.json" "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" > "$base/identity-plan.json"; then
             echo "Could not establish the exact Colab acceptance inventory." >&2
             exit 1
           fi
@@ -1870,13 +2190,27 @@ jobs:
             failed=1
           fi
           if [ "$status" -ne 0 ]; then failed=1; echo "$arm arm failed (exit $status)"; fi
+          # #7402 what a failed case's page showed: Playwright's own
+          # error-context.md (the page snapshot it writes beside the trace),
+          # for at most three failed cases and 120 lines each, with every
+          # URL and data: value removed. Nothing is uploaded. The world's
+          # serve log is not printed: the harness removes each world's
+          # directory when its case ends, so the job has no file to read.
+          if [ "$status" -ne 0 ] && [ -d "$private/traces" ]; then
+            find "$private/traces" -name error-context.md -type f 2>/dev/null | sort | head -3 | while IFS= read -r context; do
+              echo "#7402 $arm context: $(basename "$(dirname "$context")")"
+              head -c 65536 "$context" | head -120 \
+                | sed -E -e 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]]*#<url>#g' -e 's#data:[^[:space:])"]*#<data>#g' \
+                | cut -c1-240 | sed "s/^/#7402 $arm context: /" || true
+            done || true
+          fi
           # #7402 memory evidence per arm: this job's cgroup limit and running
           # peak, host memory, and any kernel OOM kill (no page content).
           cg="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
           echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
           free -m | sed "s/^/#7402 $arm free: /"
           sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
-          printf '## Colab acceptance parity, shard ${{ matrix.shard }}/4\n\n%s\n' "$rows" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Colab acceptance parity, shard %s/%s\n\n%s\n' "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -1908,4 +2242,4 @@ jobs:
           path: ${{ runner.temp }}/parity-proofs
       - name: Verify all colab parity evidence
         if: always()
-        run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs"
+        run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs" "$COLAB_PARITY_SHARD_COUNT"

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -124,9 +125,12 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 ) (core.HookCaptureReceipt, error) {
 	c := event.Capture
 	if !event.Valid() || c == nil || p.Driver != core.DriverClaude && p.Driver != core.DriverCodex || c.Provider != string(p.Driver) ||
-		p.Expected.Server.Host != "tmux" || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
+		!independentHookHost(&p.Expected) || p.Owner != (core.ProcessIncarnation{}) || p.Expected.Session.LaunchOwner != nil ||
 		c.Identity != p.Expected.IdentityID || c.Binding != p.Expected.ID || c.Session != p.ProviderSession ||
-		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) {
+		c.PID != p.Runtime.PID || c.Start != p.Runtime.StartIdentity || c.NowMs != p.ObservedAtMs || !equalOptionalText(c.Turn, p.Turn) ||
+		// A usage-only Stop has no direct capture: native skips it when
+		// there is no activity (provider_hook_command.rs:586-592).
+		p.UsageOnly {
 		return core.HookCaptureReceipt{}, errors.New("invalid independent direct capture")
 	}
 	var receipt core.HookCaptureReceipt
@@ -144,7 +148,12 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 			recorded.Batch, recorded.Provisional = nil, false
 		}
 		now := uint64(time.Now().UnixMilli())
-		outcome, err := commitIndependentDirect(r, recorded, p, now)
+		// The usage follow-up measures the wake turn only when it can find
+		// this capture again: on the batch recorded at preparation. A batch
+		// this writer has to create is not adopted yet (native
+		// adopt_direct_batch, PORTING), so that capture closes its wake here.
+		usage := event.FollowUp.Usage && recorded.Batch != nil
+		outcome, err := commitIndependentDirect(r, recorded, p, usage, now)
 		if err != nil {
 			return err
 		}
@@ -156,7 +165,7 @@ func (s *Storage) CommitIndependentDirectCapture(ctx context.Context, event core
 }
 
 func commitIndependentDirect(r records, recorded core.HookPendingCapture, p ports.HookCapturePreparation,
-	now uint64,
+	usage bool, now uint64,
 ) (core.HookCaptureOutcome, error) {
 	fresh, err := readCapturePreparation(r, p, true)
 	if err != nil {
@@ -194,7 +203,7 @@ func commitIndependentDirect(r records, recorded core.HookPendingCapture, p port
 		}
 		recorded.Batch = &id
 	}
-	return appendAdmittedHookFinal(r, &recorded, false, true, now)
+	return appendAdmittedHookFinal(r, &recorded, usage, true, now)
 }
 
 // CommitCaptureWithin uses the Digest worker's remaining budget for Core
@@ -275,6 +284,23 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 	}
 	if identity == nil {
 		return core.HookCaptureRetiredIdentity, nil
+	}
+	if usageOnlyCapture(c, usage) {
+		// Native usage_only keeps a real batch and tests it by id and
+		// identity only (hook_queue/capture.rs:235-246, :447, :956-979): the
+		// turnless Stop captures nothing and changes nothing here, and the
+		// usage read decides the sample from the receipt.
+		if c.Batch == nil {
+			return core.HookCaptureNotApplicable, nil
+		}
+		var exists bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM capture_batches WHERE id=? AND identity_id=?)", c.Batch, c.Identity).Scan(&exists); err != nil {
+			return "", err
+		}
+		if !exists {
+			return core.HookCaptureMissingBatch, nil
+		}
+		return core.HookCaptureNotApplicable, nil
 	}
 
 	currentBatch, err := openCaptureBatch(r, c)
@@ -359,6 +385,14 @@ func appendAdmittedHookFinal(r records, c *core.HookPendingCapture, usage, curre
 		}
 	}
 	return core.HookCaptureCommitted, nil
+}
+
+// usageOnlyCapture is the prepared shape of a Codex Stop that named no turn
+// (HookCapturePreparation.UsageOnly): no turn, no admission, no response,
+// only its usage follow-up.
+func usageOnlyCapture(c *core.HookPendingCapture, usage bool) bool {
+	return usage && c.Provider == string(core.DriverCodex) && c.Turn == nil && c.Response == nil && !c.Interrupted &&
+		!c.Provisional && c.Admitted == core.HookCaptureNotApplicable
 }
 
 // Pi capture selects the batch of the exact remembered runtime and session,
@@ -596,7 +630,7 @@ func recordHookModel(document map[string]json.RawMessage, model string, now uint
 	if !validHookModel(model) {
 		return nil
 	}
-	value, err := json.Marshal(struct {
+	value, err := output.Marshal(struct {
 		Model        string `json:"model"`
 		ObservedAtMs uint64 `json:"observedAtMs"`
 	}{model, now})

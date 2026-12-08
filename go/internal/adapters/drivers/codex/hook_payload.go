@@ -82,6 +82,31 @@ type ActivityHook struct {
 	Interrupted bool
 	Final       *core.HookFinalText
 	Prompt      *string
+	// Transcript is a Stop's transcript_path, read only by the consented
+	// usage follow-up.
+	Transcript *string
+}
+
+// DecodeTurnlessStop is native decode_turn (drivers/codex.rs:101-130) for the
+// Stop decode_activity does not admit: one that names no turn. It carries
+// the session and the transcript path only; native keeps its consented usage
+// follow-up and nothing else (provider_hook_command.rs:513-521, :556-560).
+func DecodeTurnlessStop(input []byte) (session string, transcript *string, ok bool) {
+	var wire struct {
+		Event   string         `json:"hook_event_name"`
+		Session string         `json:"session_id"`
+		Turn    jsontext.Value `json:"turn_id"`
+		Source  jsontext.Value `json:"transcript_path"`
+	}
+	if !decodeHookPayload(input, &wire) || wire.Event != "Stop" || !validHookSession(wire.Session) ||
+		len(wire.Turn) != 0 && string(wire.Turn) != "null" {
+		return "", nil, false
+	}
+	var source string
+	if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+		transcript = &source
+	}
+	return wire.Session, transcript, true
 }
 
 // DecodeIndependentPrompt follows native decode_prompt independently of
@@ -114,6 +139,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		Model        jsontext.Value `json:"model"`
 		Answer       jsontext.Value `json:"last_assistant_message"`
 		Prompt       jsontext.Value `json:"prompt"`
+		Source       jsontext.Value `json:"transcript_path"`
 	}
 	if !decodeHookPayload(input, &wire) || !validHookSession(wire.Session) || !validHookSession(wire.Turn) {
 		return ActivityHook{}, false
@@ -143,6 +169,10 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 				end--
 			}
 			event.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+		}
+		var source string
+		if len(wire.Source) != 0 && json.Unmarshal(wire.Source, &source) == nil && source != "" {
+			event.Transcript = &source
 		}
 	case "Interrupt":
 		if subagent {

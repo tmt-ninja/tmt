@@ -3,7 +3,6 @@ package release
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const nativePointerLimit = 16 << 10
@@ -419,7 +420,7 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	if err := checkNativeManifest(body, target, record.Version, archive); err != nil {
 		return NativeUpgradeMetadata{}, err
 	}
-	fingerprint, err := json.Marshal([]any{record.ReleaseID, record.Manifest.SHA256, archive.SHA256})
+	fingerprint, err := output.Marshal([]any{record.ReleaseID, record.Manifest.SHA256, archive.SHA256})
 	if err != nil {
 		return NativeUpgradeMetadata{}, err
 	}
@@ -516,126 +517,172 @@ func checkNativeManifest(body []byte, target, version string, archive nativeAsse
 	return checkNativeProductManifest(body, "tmt-cli", target, version, archive)
 }
 
-type nativeProductManifest struct {
-	Artifacts map[string]struct {
-		Kind          string            `json:"kind"`
-		Name          string            `json:"name"`
-		TargetTriples []string          `json:"target_triples"`
-		Checksums     map[string]string `json:"checksums"`
-	} `json:"artifacts"`
-	Releases []struct {
-		AppName    string   `json:"app_name"`
-		AppVersion string   `json:"app_version"`
-		Artifacts  []string `json:"artifacts"`
-	} `json:"releases"`
+// manifestMember is native's index of a serde_json Value by a name: the
+// member of an object, and nothing for a missing name or for a value that is
+// not an object. Duplicate names resolve to the last, as serde_json's map.
+func manifestMember(value jsontext.Value, key string) jsontext.Value {
+	var object map[string]jsontext.Value
+	if value.Kind() != '{' || jsonv2.Unmarshal(value, &object, jsontext.AllowDuplicateNames(true)) != nil {
+		return nil
+	}
+	return object[key]
 }
 
-func readNativeProductManifest(body []byte, app string) (nativeProductManifest, error) {
-	var manifest nativeProductManifest
+// manifestElements is native's as_array.
+func manifestElements(value jsontext.Value) ([]jsontext.Value, bool) {
+	var elements []jsontext.Value
+	if value.Kind() != '[' || jsonv2.Unmarshal(value, &elements, jsontext.AllowDuplicateNames(true)) != nil {
+		return nil, false
+	}
+	return elements, true
+}
+
+// manifestText is native's as_str.
+func manifestText(value jsontext.Value) (string, bool) {
+	var text string
+	if value.Kind() != '"' || jsonv2.Unmarshal(value, &text) != nil {
+		return "", false
+	}
+	return text, true
+}
+
+func manifestTextIs(value jsontext.Value, want string) bool {
+	text, ok := manifestText(value)
+	return ok && text == want
+}
+
+// manifestTargets is native's `value["target_triples"] == json!([target])`.
+func manifestTargets(entry jsontext.Value, target string) bool {
+	triples, _ := manifestElements(manifestMember(entry, "target_triples"))
+	return len(triples) == 1 && manifestTextIs(triples[0], target)
+}
+
+type nativeManifestSelection struct {
+	name, version, sha256 string
+}
+
+// selectNativeManifestArchive is native artifact.rs select (:136-174) with
+// its metadata (:189-225). Native reads the manifest as a JSON value and
+// only compares, so an artifact or a release whose member has another JSON
+// type fails its comparison and is skipped; only the selected entry and the
+// releases naming it are checked. A manifest that carries a later artifact
+// shape beside the archive being installed is therefore still read. The
+// version is returned as written: its callers compare it with a version
+// they have already admitted.
+func selectNativeManifestArchive(body []byte, app, target string) (nativeManifestSelection, error) {
+	var selection nativeManifestSelection
 	if len(body) > nativeManifestLimit {
-		return nativeProductManifest{}, errors.New("Invalid native manifest JSON.")
+		return selection, errors.New("Native manifest exceeds its bound.")
 	}
-	var err error
-	if app == "tmt-cli" {
-		err = json.Unmarshal(body, &manifest)
-	} else {
-		err = jsonv2.Unmarshal(body, &manifest, jsontext.AllowDuplicateNames(true))
+	var manifest jsontext.Value
+	if jsonv2.Unmarshal(body, &manifest, jsontext.AllowDuplicateNames(true)) != nil {
+		// Go only: native passes serde_json's own error on.
+		return selection, errors.New("Invalid native manifest JSON.")
 	}
-	if err != nil {
-		return nativeProductManifest{}, errors.New("Invalid native manifest JSON.")
+	releases, ok := manifestElements(manifestMember(manifest, "releases"))
+	if !ok {
+		return selection, errors.New("Native manifest releases are missing.")
 	}
-	if manifest.Releases == nil || manifest.Artifacts == nil {
-		return nativeProductManifest{}, errors.New("Native manifest releases or artifacts are missing.")
+	var artifacts map[string]jsontext.Value
+	if raw := manifestMember(manifest, "artifacts"); raw.Kind() != '{' ||
+		jsonv2.Unmarshal(raw, &artifacts, jsontext.AllowDuplicateNames(true)) != nil {
+		return selection, errors.New("Native manifest artifacts are missing.")
 	}
-	return manifest, nil
-}
-
-func (manifest nativeProductManifest) selectArchive(app, target string) (string, error) {
-	match := ""
-	for name, item := range manifest.Artifacts {
-		if item.Kind != "executable-zip" || !slices.Equal(item.TargetTriples, []string{target}) {
-			continue
-		}
-		for _, item := range manifest.Releases {
-			if item.AppName == app && slices.Contains(item.Artifacts, name) {
-				if match != "" && match != name {
-					return "", errors.New("Native manifest must select exactly one target archive.")
-				}
-				match = name
-				break
+	// Each release is read once: the package it belongs to and the archive
+	// names its artifacts array holds as text. A release of another shape
+	// names nothing.
+	type owner struct {
+		release jsontext.Value
+		names   []string
+	}
+	owners := make([]owner, 0, len(releases))
+	for _, release := range releases {
+		assets, _ := manifestElements(manifestMember(release, "artifacts"))
+		row := owner{release: release}
+		for _, asset := range assets {
+			if name, ok := manifestText(asset); ok {
+				row.names = append(row.names, name)
 			}
 		}
+		owners = append(owners, row)
 	}
-	if match == "" {
-		return "", errors.New("Native manifest must select exactly one target archive.")
+	var packaged []string
+	for _, row := range owners {
+		if manifestTextIs(manifestMember(row.release, "app_name"), app) {
+			packaged = append(packaged, row.names...)
+		}
 	}
-	return match, nil
+	var matches []string
+	for name, entry := range artifacts {
+		if manifestTextIs(manifestMember(entry, "kind"), "executable-zip") && manifestTargets(entry, target) &&
+			slices.Contains(packaged, name) {
+			matches = append(matches, name)
+		}
+	}
+	if len(matches) != 1 {
+		return selection, errors.New("Native manifest must select exactly one target archive.")
+	}
+	name := matches[0]
+	if !validNativeArchiveName(name) {
+		return selection, errors.New("Invalid native archive filename.")
+	}
+	entry := artifacts[name]
+	if !manifestTextIs(manifestMember(entry, "name"), name) {
+		return selection, errors.New("Native archive metadata or target does not match.")
+	}
+	digest, _ := manifestText(manifestMember(manifestMember(entry, "checksums"), "sha256"))
+	if !lowerHex(digest, 64) {
+		return selection, errors.New("Native archive requires a SHA-256 checksum.")
+	}
+	var named []jsontext.Value
+	for _, row := range owners {
+		if slices.Contains(row.names, name) {
+			named = append(named, row.release)
+		}
+	}
+	if len(named) != 1 || !manifestTextIs(manifestMember(named[0], "app_name"), app) {
+		return selection, errors.New("Native archive must belong to exactly one TMT release.")
+	}
+	version, ok := manifestText(manifestMember(named[0], "app_version"))
+	if !ok {
+		return selection, errors.New("Native release version is missing.")
+	}
+	return nativeManifestSelection{name: name, version: version, sha256: digest}, nil
+}
+
+// validNativeArchiveName is native artifact.rs archive_root (:176-187).
+func validNativeArchiveName(name string) bool {
+	root, ok := strings.CutSuffix(name, ".tar.gz")
+	alphanumeric := func(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' }
+	if !ok || root == "" || !alphanumeric(root[0]) {
+		return false
+	}
+	for i := range len(root) {
+		if !alphanumeric(root[i]) && !strings.ContainsRune("._-", rune(root[i])) {
+			return false
+		}
+	}
+	return true
 }
 
 // SelectNativeCLIArchive returns the manifest's unique CLI selection. In
 // a PR transfer the frozen artifact evidence binds the archive bytes.
 func SelectNativeCLIArchive(body []byte, target string) (name, version string, err error) {
-	const app = "tmt-cli"
-	manifest, err := readNativeProductManifest(body, app)
-	if err != nil {
-		return "", "", err
-	}
-	match, err := manifest.selectArchive(app, target)
-	if err != nil {
-		return "", "", err
-	}
-	entry := manifest.Artifacts[match]
-	if entry.Name != match {
-		return "", "", errors.New("Native archive metadata or target does not match.")
-	}
-	if !lowerHex(entry.Checksums["sha256"], 64) {
-		return "", "", errors.New("Native archive requires a SHA-256 checksum.")
-	}
-	matches := 0
-	for _, row := range manifest.Releases {
-		if slices.Contains(row.Artifacts, match) {
-			matches++
-			if row.AppName == app {
-				version = row.AppVersion
-			}
-		}
-	}
-	if matches != 1 || version == "" {
-		return "", "", errors.New("Native archive must belong to exactly one TMT release.")
-	}
-	return match, version, nil
+	selection, err := selectNativeManifestArchive(body, "tmt-cli", target)
+	return selection.name, selection.version, err
 }
 
 // Published extensions verify the syntactically valid manifest checksum
 // against acquired bytes at artifact verification time, as native does.
 func checkNativeProductManifest(body []byte, app, target, version string, archive nativeAsset) error {
-	manifest, err := readNativeProductManifest(body, app)
+	selection, err := selectNativeManifestArchive(body, app, target)
 	if err != nil {
 		return err
 	}
-	match, err := manifest.selectArchive(app, target)
-	if err != nil {
-		return err
-	}
-	entry := manifest.Artifacts[match]
-	if match != archive.Name || entry.Name != match || app == "tmt-cli" && entry.Checksums["sha256"] != archive.SHA256 {
+	// Native release.rs :147-150 and :182-185. The CLI's archive digest is
+	// also the index's here; an extension's is checked against the bytes.
+	if selection.version != version || selection.name != archive.Name || app == "tmt-cli" && selection.sha256 != archive.SHA256 {
 		return errors.New("Release index and cargo-dist manifest disagree.")
-	}
-	if app != "tmt-cli" && !lowerHex(entry.Checksums["sha256"], 64) {
-		return errors.New("Native archive requires a SHA-256 checksum.")
-	}
-
-	matches := 0
-	for _, item := range manifest.Releases {
-		if slices.Contains(item.Artifacts, match) {
-			matches++
-			if item.AppName != app || item.AppVersion != version {
-				return errors.New("Release index and cargo-dist manifest disagree.")
-			}
-		}
-	}
-	if matches != 1 {
-		return errors.New("Native archive must belong to exactly one TMT release.")
 	}
 	return nil
 }

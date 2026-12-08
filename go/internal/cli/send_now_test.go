@@ -5,9 +5,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -108,6 +114,141 @@ func TestSendNowUncertainPasteIsNeverRepeated(t *testing.T) {
 		!strings.Contains(input.Text, `<tmt-reply from="Sender">`) || !strings.Contains(input.Text, requestLine) {
 		t.Fatalf("send-now lost the original frame or configured delay: %d ms", input.BeforeSubmit.Milliseconds())
 	}
+}
+
+func TestSendNowRegistersInterruptOnlyAfterStorageOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		openFails  bool
+		status     int
+	}{
+		{name: "interrupt during open", code: "SEND_NOW_NOT_FOUND", status: 3},
+		{name: "genuine open failure", code: "SEND_NOW_ERROR", openFails: true, status: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			root := seedTalkInterruptStore(t, ctx, t.TempDir())
+			inv, failure := parse([]string{"send-now", "missing", "--identity", "lead", "--json"})
+			if failure != nil {
+				t.Fatalf("parse: %#v", failure)
+			}
+			var interrupt context.CancelFunc
+			var opened, armedBeforeOpen, stopped bool
+			notify := func(parent context.Context) (context.Context, context.CancelFunc) {
+				armedBeforeOpen = !opened
+				child, stop := context.WithCancel(parent)
+				interrupt = stop
+				return child, func() {
+					stopped = true
+					stop()
+				}
+			}
+			open := func(openCtx context.Context, root home.Root) (*storage.Storage, error) {
+				want, _ := ctx.Deadline()
+				if got, ok := openCtx.Deadline(); !ok || !got.Equal(want) {
+					t.Fatalf("Open deadline = %v, want %v", got, want)
+				}
+				// Model SIGINT reaching a registered handler while SQLite opens.
+				// The hosted pair verifies its default OS disposition without one.
+				if interrupt != nil {
+					interrupt()
+				}
+				if tc.openFails {
+					return nil, errors.New("fixture storage error")
+				}
+				if err := openCtx.Err(); err != nil {
+					return nil, err
+				}
+				store, err := storage.Open(openCtx, root)
+				opened = err == nil
+				return store, err
+			}
+			report := (application{}).runRequestWithOpen(ctx, resolvedRoot(root), inv, io.Discard, open, notify)
+			got, ok := report.(*output.Failure)
+			if !ok || got.Code != tc.code || got.ExitStatus() != tc.status {
+				t.Errorf("result = %#v, want %s (exit %d)", report, tc.code, tc.status)
+			}
+			if armedBeforeOpen || (interrupt != nil) == tc.openFails || stopped == tc.openFails {
+				t.Errorf("notifier armed before Open = %t, armed = %t, stopped = %t, Open failed = %t",
+					armedBeforeOpen, interrupt != nil, stopped, tc.openFails)
+			}
+			assertTalkInterruptRows(t, root, 0)
+		})
+	}
+}
+
+func TestSendNowStartupSIGINTMatchesNative(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux process descriptor observation")
+	}
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if goCLI.err != nil {
+		t.Fatal(goCLI.err)
+	}
+	run := func(t *testing.T, binary string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		world := t.TempDir()
+		root := seedTalkInterruptStore(t, ctx, world)
+		const id core.RequestID = "req_313af9b2-81c9-4fe9-af9a-f9ad56524e6f"
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, recipient, sender := requestIdentitiesFixture()
+		_, err = storage.NewRequestService(store, wallClock{}).Enqueue(ctx, core.PrepareRequest{
+			RequestID: id, AttemptID: "a_send_now_startup_fixture",
+			Kind: core.RequestKindRequest, Origin: core.RequestOriginPerson,
+			Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+			Recipient:  &recipient.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
+			Message: "private startup fixture", ExpiresAtMs: uint64(time.Now().Add(time.Minute).UnixMilli()),
+			RetentionDays: 1, DeliveryPolicy: &core.RequestDeliveryPolicy{
+				Kind: core.DigestKindFyi, Automatic: true, Mode: core.RequestDeliveryRequest,
+			},
+		})
+		if err := errors.Join(err, store.Close()); err != nil {
+			t.Fatal(err)
+		}
+		before := readSendNowStartupState(t, ctx, root, id)
+		args := []string{"send-now", string(id), "--identity", "lead", "--json"}
+		exit, stdout, stderr := interruptDuringRequestOpen(t, ctx, world, root, binary, args, false)
+		assertDefaultStartupSIGINT(t, exit, stdout, stderr)
+		if got := readSendNowStartupState(t, ctx, root, id); got != before {
+			t.Fatalf("request or wake state changed: %+v, want %+v", got, before)
+		}
+		assertTalkInterruptRows(t, root, 1)
+	}
+	t.Run("go", func(t *testing.T) { run(t, goCLI.path) })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
+		t.Run("native", func(t *testing.T) { run(t, native) })
+	}
+}
+
+type sendNowStartupState struct {
+	wakeState        string
+	receiptDeadline  sql.NullInt64
+	urgent           bool
+	cursor, captures int64
+}
+
+func readSendNowStartupState(t *testing.T, ctx context.Context, root home.Root, id core.RequestID) sendNowStartupState {
+	t.Helper()
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(root.Database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state sendNowStartupState
+	err = db.QueryRowContext(ctx, `SELECT a.wake_state, a.receipt_deadline_ms, p.urgent,
+		(SELECT value FROM change_cursor WHERE id=1),
+		(SELECT count(*) FROM request_passthrough) + (SELECT count(*) FROM capture_batches)
+		FROM request_attempts a JOIN request_delivery_policies p ON p.request_id=a.request_id
+		WHERE a.request_id=?`, id).Scan(&state.wakeState, &state.receiptDeadline, &state.urgent, &state.cursor, &state.captures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
 }
 
 func TestSendNowReportsNativeOutput(t *testing.T) {

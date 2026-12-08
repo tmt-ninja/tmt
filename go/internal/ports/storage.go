@@ -121,6 +121,9 @@ type BindingRepo interface {
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
+	// ObserveClaudeActivity commits a main-session approval prompt or tool
+	// finish and returns the waiting period an approval prompt shows in.
+	ObserveClaudeActivity(ClaudeActivityObservation) (*uint64, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
@@ -282,6 +285,7 @@ type StartRefusalReason string
 
 const (
 	StartRefusalDriverMismatch    StartRefusalReason = "driver_mismatch"
+	StartRefusalSharedRuntime     StartRefusalReason = "shared_runtime"
 	StartRefusalPaneProcess       StartRefusalReason = "pane_process"
 	StartRefusalPreviousUnknown   StartRefusalReason = "previous_session_unknown"
 	StartRefusalPreviousLive      StartRefusalReason = "previous_session_live"
@@ -291,7 +295,7 @@ const (
 
 func (r StartRefusalReason) Valid() bool {
 	switch r {
-	case StartRefusalDriverMismatch, StartRefusalPaneProcess, StartRefusalPreviousUnknown,
+	case StartRefusalDriverMismatch, StartRefusalSharedRuntime, StartRefusalPaneProcess, StartRefusalPreviousUnknown,
 		StartRefusalPreviousLive, StartRefusalProcessUnverified, StartRefusalAdmissionRefused:
 		return true
 	default:
@@ -321,6 +325,26 @@ type AgyPreInvocationObservation struct {
 	Prompt       *string
 	KeepOwner    *core.IdentityID
 	ObservedAtMs uint64
+}
+
+type ClaudeActivityKind string
+
+const (
+	ClaudeApprovalPrompt ClaudeActivityKind = "approvalPrompt"
+	ClaudeToolFinished   ClaudeActivityKind = "toolFinished"
+)
+
+// ClaudeActivityObservation is a verified main-session Claude activity
+// event that is neither a turn start nor a turn end (native hook_protocol.rs
+// :152-175): a form or permission prompt the session now waits on, or a
+// finished tool. A zero Owner is an independent caller, as in
+// DigestPromptObservation. Claude names no turn and no model for them.
+type ClaudeActivityObservation struct {
+	Expected        core.Binding
+	Owner, Runtime  core.ProcessIncarnation
+	ProviderSession string
+	Kind            ClaudeActivityKind
+	ObservedAtMs    uint64
 }
 
 type AgyToolActivityKind string

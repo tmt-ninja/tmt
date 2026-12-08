@@ -24,6 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -59,8 +60,49 @@ func TestIndependentStartupAdmitsSameProcessTurnover(t *testing.T) {
 	}
 }
 
+// Native refused_start rechecks a new process as the pane's private main
+// foreground before any admission (provider_hook_command.rs:2131-2145,
+// runtime/evidence.rs:233-261). With a proof for another process the first
+// start is refused, its reason recorded, and nothing is admitted.
+func TestIndependentStartupRefusesAnUnprovedProcess(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) { testIndependentStartupProof(t, driver, "", false) })
+	}
+}
+
 func testIndependentStartup(t *testing.T, driver core.DriverName, endReason string) {
 	t.Helper()
+	testIndependentStartupProof(t, driver, endReason, true)
+}
+
+// refusedStart reports the recorded reason and the snapshot without it.
+func refusedStart(snapshot *core.ResumeSnapshot) (string, *core.ResumeSnapshot) {
+	if snapshot == nil || snapshot.PriorBinding == nil || snapshot.PriorBinding.Session.StartRefusal == nil {
+		return "", snapshot
+	}
+	var recorded struct{ Reason string }
+	_ = json.Unmarshal([]byte(*snapshot.PriorBinding.Session.StartRefusal), &recorded)
+	bare, binding := *snapshot, *snapshot.PriorBinding
+	binding.Session.StartRefusal = nil
+	bare.PriorBinding = &binding
+	return recorded.Reason, &bare
+}
+
+func testIndependentStartupProof(t *testing.T, driver core.DriverName, endReason string, proved bool) {
+	t.Helper()
+	// The fixture's processes are synthetic: the unit states the
+	// movable-process proof it stands on instead of reading the host's table.
+	proof := runtime.Incarnation{PID: 30, Start: "provider-start"}
+	if !proved {
+		proof = runtime.Incarnation{PID: 31, Start: "another-start"}
+	}
+	observe := movableMainInPane
+	movableMainInPane = func(context.Context, int, int, string) (runtime.Incarnation, error) { return proof, nil }
+	// A stored process that is not the caller is the reused PID's old
+	// incarnation: gone.
+	liveness := storedRuntimeLiveness
+	storedRuntimeLiveness = func(context.Context, core.ProcessIncarnation) runtimeLiveness { return livenessGone }
+	t.Cleanup(func() { movableMainInPane, storedRuntimeLiveness = observe, liveness })
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "data"))
 	ctx := t.Context()
 	store, err := storage.Open(ctx, root)
@@ -144,6 +186,13 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	}
 	callback(before, incarnation, `{"hook_event_name":"SessionStart","session_id":"fixture-session","source":"startup","model":"fixture-model"}`)
 	after, err := read()
+	if !proved {
+		reason, bare := refusedStart(after)
+		if err != nil || reason != string(ports.StartRefusalProcessUnverified) || !reflect.DeepEqual(bare, before) {
+			t.Fatalf("unproved start: reason %q, state %+v (%v), want only the recorded refusal", reason, after, err)
+		}
+		return
+	}
 	if err != nil || after == nil || after.PriorBinding == nil || after.Selected == nil ||
 		after.Selected.Driver != driver || after.Selected.ProviderSession != session || after.PreferredDriver == nil || *after.PreferredDriver != driver {
 		t.Fatalf("%s startup did not learn its first session and preference: %+v (%v)", driver, after, err)
@@ -167,7 +216,13 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	if text, _ := callback(after, incarnation, start(successor)); text != "" {
 		t.Fatalf("different session emitted context while running: %q", text)
 	}
-	assertUnchanged(after)
+	// Native records the refused proposal (admission_refused); nothing else moves.
+	running, err := read()
+	if reason, bare := refusedStart(running); err != nil || reason != string(ports.StartRefusalAdmissionRefused) ||
+		!reflect.DeepEqual(bare, after) {
+		t.Fatalf("different session while running: reason %q, state %+v (%v), want only the recorded refusal", reason, running, err)
+	}
+	after = running
 
 	end := fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":%q}`, session, endReason)
 	callback(after, incarnation, end)
@@ -185,7 +240,14 @@ func testIndependentStartup(t *testing.T, driver core.DriverName, endReason stri
 	if text, _ := callback(ended, wrong, start(successor)); text != "" {
 		t.Fatalf("wrong incarnation emitted context: %q", text)
 	}
-	assertUnchanged(ended)
+	// Native records why the reused PID's start was refused; nothing else moves.
+	refused, err := read()
+	_, endedBare := refusedStart(ended)
+	if reason, bare := refusedStart(refused); err != nil || reason != string(ports.StartRefusalProcessUnverified) ||
+		!reflect.DeepEqual(bare, endedBare) {
+		t.Fatalf("wrong incarnation: reason %q, state %+v (%v), want only the recorded refusal", reason, refused, err)
+	}
+	ended = refused
 
 	if text, diagnostic := callback(ended, incarnation, start(successor)); diagnostic != "" || !strings.Contains(text, string(identity.ID)) {
 		t.Fatalf("successor context = %q, diagnostic = %q", text, diagnostic)
@@ -682,17 +744,51 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	fake := filepath.Join(bin, provider)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	contexts := make(map[string]string)
+	// Per arm: after each hook, how often the consented extension had been
+	// run so far. A hook answer that lacks the extension's line then shows
+	// whether the extension ran for it (its answer was dropped) or was never
+	// started (the collector's deadline was already spent).
+	extension := make(map[string][]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
-			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode)
+			note := func(line string) { extension[rt.name] = append(extension[rt.name], line) }
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("ctxfix runs per hook: %s", strings.Join(extension[rt.name], "; "))
+				}
+			})
+			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode, note)
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
-		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s", contexts["Go"], native)
+		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s\nctxfix runs per hook, Go: %s\nctxfix runs per hook, Rust: %s",
+			contexts["Go"], native, strings.Join(extension["Go"], "; "), strings.Join(extension["Rust"], "; "))
 	}
 }
 
-func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string) string {
+// independentHookEffect reads what a hook left in the store, for a failure
+// message only: the activity state of each remembered session and how many
+// capture batches are open. A read error is part of the answer. It relies on
+// the store's WAL mode: a read-only reader then never holds up the flusher.
+func independentHookEffect(ctx context.Context, database string) string {
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return "store=" + err.Error()
+	}
+	defer db.Close()
+	var activity string
+	var open int
+	if err := db.QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT group_concat(state) FROM (SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none') AS state
+			FROM identity_session_preferences ORDER BY identity_id)),'no-session'),
+		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&activity, &open); err != nil {
+		return "store=" + err.Error()
+	}
+	return fmt.Sprintf("activity=%s open-batches=%d", activity, open)
+}
+
+func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string, note func(string)) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -780,10 +876,23 @@ IFS= read -r keep
 	send := func(index int, payload string) string {
 		t.Helper()
 		stage := fmt.Sprintf("event-%d", index)
+		published := time.Now()
 		publishFixtureFile(t, filepath.Join(world, stage), []byte(payload))
 		read(ctx, stage+".done")
+		// As the test sees it: the fake's pickup, the hook and the poll.
+		elapsed := time.Since(published).Milliseconds()
 		out, stderr := read(ctx, stage+".out"), read(ctx, stage+".err")
 		t.Logf("%s stdout=%q stderr=%q", stage, out, stderr)
+		// The fixture extension appends one line each time it is run and
+		// keeps its last input. With the stored effect of the hook these tell
+		// a silent answer's cause apart: the extension never started, ran and
+		// was dropped, or the prompt itself was not committed.
+		ran, _ := os.ReadFile(trace)
+		// The input file is rewritten by every run: only one written since
+		// this event was published speaks for this hook.
+		input, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
+		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
+			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
 		if stderr != "" {
 			t.Fatalf("%s diagnostic = %q", stage, stderr)
 		}

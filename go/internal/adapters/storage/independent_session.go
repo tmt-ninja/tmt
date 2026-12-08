@@ -6,11 +6,12 @@ import (
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // CommitIndependentSession is native provider_hook_command.rs commit_session
-// (:2360-2430) for an ownerless independent start (launch None,
+// (:2360-2430) for an ownerless caller start (launch None,
 // fence_preferences true), shared by every driver's caller-session
 // observation: the exact binding and preferences fence, the proposed state
 // over the exact stored one, then launched and remember for the started
@@ -49,21 +50,46 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	selected := current.Selected
 	keepsProcess := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil &&
 		*state.Runtime == *next.Runtime && state.ProviderSessionID != nil
-	matchesOld := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
-		selected != nil && selected.Driver == event.Driver && selected.Mode == event.Mode &&
-		selected.ProviderSession == *state.ProviderSessionID
+	matchesOldKey := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
+		selected != nil && selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	matchesOld := matchesOldKey && selected.Mode == event.Mode
+	// Shared attribution supplies the new Codex mode. Native keys the
+	// proposal on the thread and incarnation, independent of the saved mode.
+	sharedCodex := event.Driver == core.DriverCodex && event.Mode == core.ResumeRuntimeShared
+	if sharedCodex && transition != core.LaunchTransitionCompacted {
+		if transition != core.LaunchTransitionStarted && transition != core.LaunchTransitionCleared &&
+			transition != core.LaunchTransitionResumed && transition != core.LaunchTransitionForked ||
+			state.LaunchOwner != nil || state.PlainProgram != nil ||
+			state.Runtime == nil || state.ProviderSessionID == nil || *state.ProviderSessionID != event.ProviderSession ||
+			selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != event.ProviderSession {
+			return false, nil
+		}
+		if *state.Runtime == *next.Runtime {
+			// Native drivers/codex.rs:199–242 never revives an Ended runtime.
+			if state.RuntimeState == "ended" {
+				return false, nil
+			}
+		} else if transition == core.LaunchTransitionCleared {
+			// The caller proves Gone before moving. Clear requires the
+			// same incarnation (binding/session.rs:476–499).
+			return false, nil
+		}
+	}
 	// A compacted start changes only the transition on an exact live key.
-	if transition == core.LaunchTransitionCompacted &&
-		(expected.Server.Host != "tmux" || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
-			state.RuntimeState != "running" || !matchesOld || selected.ProviderSession != event.ProviderSession) {
-		return false, nil
+	if transition == core.LaunchTransitionCompacted {
+		matchesCompaction := matchesOldKey && (sharedCodex || selected.Mode == event.Mode)
+		if expected.Server.Host != "tmux" || event.Driver != core.DriverClaude && event.Driver != core.DriverCodex ||
+			state.RuntimeState != "running" || !matchesCompaction || selected.ProviderSession != event.ProviderSession {
+			return false, nil
+		}
 	}
 
 	var previous *core.ResumeDriverState
 	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession {
 		previous = selected.State
-	} else if transition == core.LaunchTransitionStarted && matchesOld && state.RuntimeState == "unknown" &&
-		state.LastTransition != nil && *state.LastTransition == string(core.LaunchTransitionEnded) {
+	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
+		matchesOld && state.RuntimeState == "unknown" && state.LastTransition != nil &&
+		*state.LastTransition == string(core.LaunchTransitionEnded) {
 		// Native SessionPreferences::remember keeps the prior same-harness state
 		// across a session change. after_start keeps its valid model only.
 		// The exact old key, mode and transition are the caller's turnover
@@ -71,6 +97,12 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		if readDriverState(selected.State) != nil {
 			previous = selected.State
 		}
+	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
+		event.Mode != core.ResumeRuntimeShared && state == (core.BindingSessionState{RuntimeState: "unknown"}) &&
+		selected != nil && selected.Driver == event.Driver && readDriverState(selected.State) != nil {
+		// A start on a keyless binding re-remembers the same harness even
+		// when its thread differs (binding/session.rs:150–178).
+		previous = selected.State
 	}
 	var encoded *string
 	var version *uint16
@@ -140,7 +172,7 @@ func independentCompactionDocument(previous *core.ResumeDriverState, event ports
 	}
 	if decoded != nil {
 		if decoded.activity != nil {
-			activity, err := json.Marshal(decoded.activity)
+			activity, err := output.Marshal(decoded.activity)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -190,11 +222,11 @@ func encodeIndependentCompaction(document map[string]json.RawMessage) (string, e
 	return string(data), err
 }
 
-// independentSessionMode is each driver's native lifecycle.mode for an
-// independent host: Codex embedded, every other driver MODE_DEFAULT.
+// independentSessionMode is each driver's native lifecycle mode. Only Codex
+// has a shared variant, whose ownerless transitions are separately fenced.
 func independentSessionMode(driver core.DriverName, mode core.ResumeRuntimeMode) bool {
 	if driver == core.DriverCodex {
-		return mode == core.ResumeRuntimeEmbedded
+		return mode == core.ResumeRuntimeEmbedded || mode == core.ResumeRuntimeShared
 	}
 	return mode == core.ResumeRuntimeDefault
 }

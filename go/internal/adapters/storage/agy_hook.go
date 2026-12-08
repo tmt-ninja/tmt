@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -57,14 +58,17 @@ func (r bindingRows) ReadRememberedStart(harness core.DriverName, session string
 func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session string) bool {
 	waiting := false
 	err := withCurrentReadOnlyDatabase(ctx, root, "Antigravity tool activity", callerContextWaitMs, func(r records) error {
-		_, activity, err := readAgyToolActivity(r, session)
+		_, activity, err := readToolActivity(r, agyDriver, session)
 		waiting = activity != nil && activity.State == "waiting"
 		return err
 	})
 	return err == nil && waiting
 }
 
-func readAgyToolActivity(r records, session string) (core.BindingID, *launchActivity, error) {
+// readToolActivity is the stored activity of the one live binding that
+// observes this provider session, for the read-only shortcut of a finished
+// tool (native Storage::context_by_provider_session).
+func readToolActivity(r records, harness core.DriverName, session string) (core.BindingID, *launchActivity, error) {
 	type toolSession struct {
 		binding core.BindingID
 		state   *core.ResumeDriverState
@@ -73,7 +77,7 @@ func readAgyToolActivity(r records, session string) (core.BindingID, *launchActi
 		FROM bindings b JOIN identities i ON i.id=b.identity_id
 		JOIN identity_session_preferences p ON p.identity_id=b.identity_id
 		WHERE i.retired_at_ms IS NULL AND b.observed_provider_session_id=?1
-		  AND p.provider_session_id=?1 AND p.remembered_harness='agy' LIMIT 2`,
+		  AND p.provider_session_id=?1 AND p.remembered_harness=?2 LIMIT 2`,
 		func(row scanner) (toolSession, error) {
 			var found toolSession
 			var raw *string
@@ -83,7 +87,7 @@ func readAgyToolActivity(r records, session string) (core.BindingID, *launchActi
 				found.state = &core.ResumeDriverState{JSON: *raw, Version: *version}
 			}
 			return found, err
-		}, session)
+		}, session, harness)
 	if err != nil || len(sessions) != 1 {
 		return "", nil, err
 	}
@@ -273,6 +277,16 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	return settled, requiredMutation(settled, err, "Antigravity intent changed during plain startup")
 }
 
+// independentHookHost is the host of an independent Claude or Codex hook:
+// a tmux pane or an approved external host's pane. Native's writers for these
+// hooks carry no host condition at all (provider_hook_command.rs
+// commit_session :2384-2470, commit_main_event_turn_with :2804-2960,
+// storage/responses/capture.rs capture_turn_end :60-260); the built-in PTY
+// host keeps its own launched paths here.
+func independentHookHost(binding *core.Binding) bool {
+	return binding.Server.Host == "tmux" || externalAgyBinding(binding)
+}
+
 func externalAgyBinding(binding *core.Binding) bool {
 	host := binding.Server.Host
 	return host != "" && host != "tmux" && host != "pty" && binding.PaneIncarnation != nil
@@ -363,7 +377,7 @@ func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriver
 		version = 5
 	}
 	if model != nil {
-		value, err := json.Marshal(*model)
+		value, err := output.Marshal(*model)
 		if err != nil {
 			return nil, nil, err
 		}

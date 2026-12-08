@@ -22,9 +22,7 @@ func independentCodexLocatorsAbsent(lookup func(string) (string, bool)) bool {
 }
 
 func (app application) withIndependentCodex(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
-	tmuxSocket, _ := app.caller.lookup("TMUX")
-	pane, _ := app.caller.lookup("TMUX_PANE")
-	if tmuxSocket == "" || pane == "" || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	observed, err := (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())
@@ -71,6 +69,9 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
 		starting := event.Transition == codex.HookStarted
+		if starting && refuseIndependentStart(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
+			return codexHookReport{}
+		}
 		// Native drivers/codex.rs:235–242 admits a proved starting key
 		// even when the ownerless binding has no prior runtime.
 		if starting && unadmittedHookKey(current) {
@@ -112,12 +113,15 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 		}
 		if starting {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, incarnation,
-				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model); handled {
+				core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session, event.Model, core.LaunchTransitionStarted); handled {
 				return report
 			}
 		}
 		if event.Transition == codex.HookEnded &&
 			staleIndependentSessionEnd(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded, event.Session) {
+			return codexHookReport{}
+		}
+		if starting && refusedIndependentAdmission(ctx, store, current, core.DriverCodex, incarnation, event.Session) {
 			return codexHookReport{}
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != incarnation ||
@@ -156,6 +160,41 @@ func (app application) independentCodexLifecycle(ctx context.Context, root home.
 	}
 }
 
+// observeIndependentCodexUsageStop queues the usage-only event of an
+// independent Codex Stop that named no turn. Without consent nothing is
+// prepared; the capture is never admitted and Idle is never recorded.
+func (app application) observeIndependentCodexUsageStop(ctx context.Context, root home.Root, session string, transcript *string) {
+	if !codex.UsageConsented(root) {
+		return
+	}
+	var selection string
+	app.withIndependentCodex(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
+		_ core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		capture, ok := store.(ports.CaptureStore)
+		if !ok || current == nil || current.PriorBinding == nil || !hookCommitAllowed(ctx) {
+			return hookReport{}
+		}
+		preparation := ports.HookCapturePreparation{
+			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: session,
+			FollowUp: turnEndFollowUp(true, transcript), UsageOnly: true, ObservedAtMs: hookNowMs(),
+			CaptureSelectionFingerprint: selection,
+		}
+		event, err := capture.PrepareHookCapture(ctx, preparation)
+		if err != nil {
+			noteHookFailure(ctx)
+		} else if event != nil {
+			// Queue only. With no activity native skips the direct capture
+			// of an unavailable queue (:586-592); its usage sample on that
+			// path (:619-623) is not ported (PORTING), so nothing is written.
+			if _, err := app.publishHookCapture(ctx, root, *event); err != nil {
+				noteHookFailure(ctx)
+			}
+		}
+		return hookReport{}
+	})
+}
+
 func (app application) observeIndependentCodexStop(ctx context.Context, root home.Root, stop codex.ActivityHook) bool {
 	var selection string
 	_, handled := app.withIndependentCodex(ctx, root, &selection, func(store ports.Store, current *core.ResumeSnapshot,
@@ -178,6 +217,9 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 			Turn: &stop.Turn, Model: model, Continuation: stop.Kind == codex.HookContinuationEnded,
 			Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
 		}
+		// Native observe_turn queues the consented usage follow-up with the
+		// turn end (provider_hook_command.rs:504-507, :537-541).
+		preparation.FollowUp = turnEndFollowUp(!stop.Interrupted && codex.UsageConsented(root), stop.Transcript)
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)
@@ -252,7 +294,11 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	if !ok {
 		return false, errCodexHookUnavailable
 	}
-	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly)
+	// Native observe_turn: the full, uninterrupted turn end carries the
+	// consented usage follow-up (provider_hook_command.rs:400-403, :504-507,
+	// :537-541).
+	usage := !activityOnly && !event.Interrupted && codex.UsageConsented(root)
+	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly, usage)
 	if err != nil || prepared == nil {
 		return false, err
 	}
@@ -260,7 +306,7 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 }
 
 func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore, evidence codexHookEvidence,
-	event codex.ActivityHook, activityOnly bool,
+	event codex.ActivityHook, activityOnly, usage bool,
 ) (*core.HookCaptureEvent, error) {
 	var model *string
 	if event.Model != "" {
@@ -270,12 +316,14 @@ func prepareCodexTerminalCapture(ctx context.Context, capture ports.CaptureStore
 	if activityOnly || event.Interrupted {
 		final = nil
 	}
-	return capture.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+	preparation := ports.HookCapturePreparation{
 		Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 		Driver: core.DriverCodex, ProviderSession: event.Session, Turn: &event.Turn, Model: model,
 		Continuation: event.Kind == codex.HookContinuationEnded, Interrupted: event.Interrupted,
 		Final: final, ObservedAtMs: evidence.observedAt,
-	})
+	}
+	preparation.FollowUp = turnEndFollowUp(usage, event.Transcript)
+	return capture.PrepareHookCapture(ctx, preparation)
 }
 
 func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) bool {

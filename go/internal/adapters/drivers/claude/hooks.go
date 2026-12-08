@@ -58,8 +58,12 @@ func StartsAtPrompt(command ports.ProcessSpec) bool {
 // drivers/claude/digest.rs). The executable is the current build with its
 // __hook and __digest-hook handlers wired.
 func composeLaunchHooks(args []string, executable string, digest *digestLaunchSettings) ([]string, error) {
-	if !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary ||
-		strings.IndexFunc(executable, unicode.IsControl) >= 0 || !invoke.IsExecutable(executable) {
+	// Native digest.rs prepare :19-23.
+	if !filepath.IsAbs(executable) || strings.IndexFunc(executable, unicode.IsControl) >= 0 {
+		return nil, errHookLauncher
+	}
+	// Go only: the callback must be this build's own executable.
+	if filepath.Base(executable) != flavor.Binary || !invoke.IsExecutable(executable) {
 		return nil, errors.New("Claude hooks require an absolute " + flavor.Binary + " callback executable")
 	}
 	boundary := slices.Index(args, "--")
@@ -70,24 +74,26 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 	input := "{}"
 	includeUser := true
 	var sourcesSeen bool
+	// Native reads an option's value from the next argument whatever it is
+	// (:43-48, :69-74), and only then refuses a second selection.
 	for i := 0; i < boundary; i++ {
 		word := args[i]
 		if word == "--bare" || word == "--safe-mode" {
-			return nil, errors.New("the Claude launch disables hooks")
+			return nil, errLaunchDisablesHooks
 		}
 		value, inline := strings.CutPrefix(word, "--setting-sources=")
 		if word == "--setting-sources" || inline {
-			if sourcesSeen {
-				return nil, errClaudeSettings
-			}
-			sourcesSeen = true
 			if !inline {
 				i++
-				if i >= boundary {
-					return nil, errClaudeSettings
+				if i >= len(args) {
+					return nil, errSettingSourcesValue
 				}
 				value = args[i]
 			}
+			if sourcesSeen {
+				return nil, errSettingSources
+			}
+			sourcesSeen = true
 			includeUser = false
 			for source := range strings.SplitSeq(value, ",") {
 				switch source {
@@ -95,50 +101,71 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 					includeUser = true
 				case "", "project", "local":
 				default:
-					return nil, errClaudeSettings
+					return nil, errSettingSources
 				}
 			}
 			continue
 		}
 		value, inline = strings.CutPrefix(word, "--settings=")
 		if word == "--settings" || inline {
-			if remove != 0 {
-				return nil, errors.New("multiple Claude --settings values cannot be composed")
-			}
-			insert, remove = i, 1
+			at, count := i, 1
 			if !inline {
-				if i+1 >= boundary {
-					return nil, errors.New("Claude --settings requires inline JSON")
+				if i+1 >= len(args) {
+					return nil, errSettingsValue
 				}
 				i++
 				value = args[i]
-				remove++
+				count++
 			}
+			if remove != 0 {
+				return nil, errMultipleSettings
+			}
+			insert, remove = at, count
 			input = value
 		}
 	}
 	if !strings.HasPrefix(strings.TrimSpace(input), "{") {
 		value, exists, err := readClaudeSettings(claudeAbsolutePath(digest.dir, input))
-		if err != nil || !exists {
-			return nil, errClaudeSettings
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, errSettingsFileMissing
 		}
 		input = value
 	}
-	_, hooks, err := decodeClaudeSettings(input)
+	if len(input) > settingsLimit {
+		return nil, errLaunchSettingsLarge
+	}
+	// The user's settings are read before anything is validated (:104-112).
+	globalText, err := digest.globalText(includeUser)
 	if err != nil {
 		return nil, err
 	}
-	// Native setup/document.rs compose_launch_hooks splices the raw text:
-	// every byte of the caller's settings stays, and each new event is
-	// appended in observation order.
+	// Native setup/document.rs compose_launch_hooks (:90-104): both
+	// documents' switches, then the launch settings' hooks.
+	settings, err := decodeClaudeSwitches(input)
+	if err != nil {
+		return nil, err
+	}
+	globalSettings, err := decodeClaudeSwitches(globalText)
+	if err != nil {
+		return nil, err
+	}
+	hooks, err := decodeClaudeHooks(settings)
+	if err != nil {
+		return nil, err
+	}
+	// It splices the raw text: every byte of the caller's settings stays,
+	// and each new event is appended in observation order.
 	hooksText, found, err := rawField(input, "hooks")
 	if err != nil {
-		return nil, errClaudeSettings
+		return nil, errInvalidSettings
 	}
 	if !found {
 		hooksText = "{}"
 	}
-	global, err := digest.global(includeUser)
+	global, err := decodeClaudeHooks(globalSettings)
 	if err != nil {
 		return nil, err
 	}
@@ -196,10 +223,10 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 	}
 	data, err := setRawField(input, "hooks", hooksText)
 	if err != nil {
-		return nil, errClaudeSettings
+		return nil, errInvalidSettings
 	}
 	if len(data) > settingsLimit {
-		return nil, errors.New("Claude launch settings exceed 1 MiB")
+		return nil, errSettingsTooLarge
 	}
 	args = slices.Clone(args)
 	return slices.Replace(args, insert, insert+remove, "--settings", data), nil
@@ -218,17 +245,17 @@ func rawField(text, key string) (string, bool, error) {
 func rawFieldSpan(text, key string) (start, end int, found bool, err error) {
 	decoder := jsontext.NewDecoder(strings.NewReader(text))
 	if token, err := decoder.ReadToken(); err != nil || token.Kind() != '{' {
-		return 0, 0, false, errClaudeSettings
+		return 0, 0, false, errInvalidSettings
 	}
 	for decoder.PeekKind() != '}' {
 		token, err := decoder.ReadToken()
 		if err != nil || token.Kind() != '"' {
-			return 0, 0, false, errClaudeSettings
+			return 0, 0, false, errInvalidSettings
 		}
 		name := token.String()
 		value, err := decoder.ReadValue()
 		if err != nil {
-			return 0, 0, false, errClaudeSettings
+			return 0, 0, false, errInvalidSettings
 		}
 		if !found && name == key {
 			end = int(decoder.InputOffset())
@@ -236,7 +263,7 @@ func rawFieldSpan(text, key string) (start, end int, found bool, err error) {
 		}
 	}
 	if _, err := decoder.ReadToken(); err != nil {
-		return 0, 0, false, errClaudeSettings
+		return 0, 0, false, errInvalidSettings
 	}
 	return start, end, found, nil
 }
@@ -254,11 +281,11 @@ func setRawField(text, key, value string) (string, error) {
 	}
 	closing := strings.LastIndexByte(text, '}')
 	if closing < 0 {
-		return "", errClaudeSettings
+		return "", errInvalidSettings
 	}
 	var members map[string]jsontext.Value
 	if json.Unmarshal([]byte(text), &members) != nil {
-		return "", errClaudeSettings
+		return "", errInvalidSettings
 	}
 	comma := ""
 	if len(members) > 0 {
@@ -276,14 +303,14 @@ func setRawField(text, key, value string) (string, error) {
 func appendRawEvent(hooks, event, entry string) (string, error) {
 	current, found, err := rawField(hooks, event)
 	if err != nil {
-		return "", errClaudeSettings
+		return "", errInvalidSettings
 	}
 	if !found {
 		current = "[]"
 	}
 	var entries []jsontext.Value
 	if json.Unmarshal([]byte(current), &entries) != nil {
-		return "", errClaudeSettings
+		return "", errInvalidSettings
 	}
 	values := make([]string, 0, len(entries)+1)
 	for _, raw := range entries {

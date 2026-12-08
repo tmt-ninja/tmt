@@ -10,12 +10,42 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestHookStorageDiagnosticPrintsOnlyTheFirstFailure(t *testing.T) {
+	ctx, state := withHookBudget(t.Context())
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	cause := &os.PathError{Op: "write", Path: "/private/path\nprivate-message", Err: errors.New("denial")}
+	fail := func(ctx context.Context, err error) {
+		noteHookWriteFailure(ctx, store.Write(ctx, func(ports.StoreTx) error { return err }))
+	}
+	fail(ctx, cause)
+	if state.writeFailure != nil {
+		t.Fatal("a write without diagnostic opt-in captured a packet")
+	}
+	ctx = storage.WithHookWritePhase(ctx)
+	fail(ctx, cause)
+	fail(ctx, errors.New("second failure"))
+	var stderr bytes.Buffer
+	writeHookStorageDiagnostic(&stderr, state.writeFailure)
+	const want = "tmt: hook storage failure session-start-transaction - io - unspent\n"
+	if stderr.String() != want {
+		t.Fatalf("diagnostic = %q, want %q", stderr.String(), want)
+	}
+}
 
 // Native provider_hook_command.rs::execute: BUDGET (2000 ms, or the Codex
 // channel's 1500 ms work duration) from the callback start, less the 200 ms
@@ -236,6 +266,77 @@ func TestUnboundCallerFailureOutputMatchesNative(t *testing.T) {
 			}
 			if status != 0 || stdout.String() != tc.stdout || stderr.String() != tc.stderr {
 				t.Fatalf("status %d stdout %q stderr %q", status, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+// The no-store Claude startup still runs native's bounded caller discovery.
+// Its result can produce a warning, but cannot supply a pane or create storage.
+func TestClaudeStartupDiscoversDefaultCallerWithoutStore(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		source   string
+		locators map[string]string
+		err      error
+		discover bool
+		warn     bool
+	}{
+		{name: "stalled discovery", source: "startup", err: context.DeadlineExceeded, discover: true, warn: true},
+		{name: "no pane", source: "startup", err: errors.New("no default server"), discover: true},
+		{name: "observed pane cannot supply context", source: "startup", discover: true},
+		{name: "tmux locator", source: "startup", locators: map[string]string{"TMUX": "/tmp/private-test,42,0"}},
+		{name: "pty locator", source: "startup", locators: map[string]string{"TMT_PTY_PANE": "member"}},
+		{name: "resume", source: "resume"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			payload := `{"hook_event_name":"SessionStart","source":"` + tc.source + `","session_id":"fixture-session"}`
+			if _, err := writer.WriteString(payload); err != nil {
+				writer.Close()
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			calls := 0
+			app := application{stdin: reader, hookStarted: time.Now(), caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := tc.locators[key]; return value, ok },
+				discover: func(ctx context.Context, socket string, serverPID uint64, pane string, pid int) (tmux.PaneSnapshot, error) {
+					calls++
+					deadline, bounded := ctx.Deadline()
+					if !bounded || !deadline.After(time.Now()) || socket != "" || serverPID != 0 || pane != "" || pid != os.Getpid() {
+						t.Fatalf("default discovery arguments: bounded=%v socket=%q serverPID=%d pane=%q pid=%d", bounded, socket, serverPID, pane, pid)
+					}
+					return tmux.PaneSnapshot{Pane: ports.PaneRef{Server: "/tmp/private-test-probe", PaneID: "%9"}}, tc.err
+				},
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatal("unexpected pane probe without a database")
+					return core.EndpointProbe{}, nil
+				},
+			}}
+			var stdout, stderr bytes.Buffer
+			status := app.runHookParent(t.Context(), root, invocation{operands: []string{"claude"}}, &stdout, &stderr)
+			wantWarning := ""
+			if tc.warn {
+				wantWarning = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+			}
+			wantCalls := 0
+			if tc.discover {
+				wantCalls = 1
+			}
+			if calls != wantCalls || status != 0 || stdout.Len() != 0 || stderr.String() != wantWarning {
+				t.Fatalf("discovery=%d want %d, exit=%d, stdout=%q, stderr=%q want %q", calls, wantCalls, status, stdout.String(), stderr.String(), wantWarning)
+			}
+			if _, err := os.Lstat(root.Database); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("database should be absent, stat error = %v", err)
 			}
 		})
 	}

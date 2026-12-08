@@ -3,7 +3,6 @@ package install
 import (
 	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -529,14 +529,11 @@ func writeSetupRecord(state *os.Root, dir *os.File, record usage.SetupRecord) er
 		return invalid()
 	}
 	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(struct {
+	if err := output.EncodeJSON(&out, struct {
 		Version   int                        `json:"version"`
 		Hooks     []usage.SetupHookConsent   `json:"hooks"`
 		PerLaunch []usage.SetupLaunchConsent `json:"perLaunch,omitempty"`
-	}{1, record.Hooks, record.PerLaunch}); err != nil {
+	}{1, record.Hooks, record.PerLaunch}, "  "); err != nil {
 		return err
 	}
 	raw := bytes.TrimSuffix(out.Bytes(), []byte("\n"))

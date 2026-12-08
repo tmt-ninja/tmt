@@ -946,17 +946,20 @@ func (r bindingListReport) JSON() any {
 	for _, row := range r.rows {
 		rows = append(rows, row.listed())
 	}
-	doc := struct {
+	// Native binding_command/presentation.rs :150-164: a partial list is the
+	// error envelope first, then status, then the members and the scan.
+	if r.failure != nil {
+		return struct {
+			Error      map[string]string     `json:"error"`
+			Status     string                `json:"status"`
+			Identities []bindingListDocument `json:"identities"`
+			Detected   *discoveryReport      `json:"detected,omitempty"`
+		}{map[string]string{"code": r.failure.Code, "message": r.failure.Message}, "partial", rows, r.detected}
+	}
+	return struct {
 		Identities []bindingListDocument `json:"identities"`
 		Detected   *discoveryReport      `json:"detected,omitempty"`
-		Status     string                `json:"status,omitempty"`
-		Error      map[string]string     `json:"error,omitempty"`
-	}{Identities: rows, Detected: r.detected}
-	if r.failure != nil {
-		doc.Status = "partial"
-		doc.Error = map[string]string{"code": r.failure.Code, "message": r.failure.Message}
-	}
-	return doc
+	}{rows, r.detected}
 }
 
 func (r bindingListReport) HumanStream() output.Stream { return output.Stdout }

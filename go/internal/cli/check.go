@@ -171,7 +171,13 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 ) output.Report {
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	probe, err := app.checkListing(ctx, binding, pane)
-	if err != nil || probe.State != core.EndpointProbeLive {
+	if err != nil {
+		// Native target.rs resolve_identity :147-153 sends an endpoint error
+		// to recipient_failure (:167-196): the command's own text, the
+		// socket denial, and the suggestion that names the server.
+		return recipientEndpointFailure(ctx, binding.Server, err)
+	}
+	if probe.State != core.EndpointProbeLive {
 		return checkEndpointFailure()
 	}
 	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
@@ -203,10 +209,12 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 }
 
 // checkListing is the one observation check makes of a named member's
-// recorded tmux server: the scoped listing that tells a pane that is not
-// listed (Live without it) from rows it could not read (Unknown) and from
-// a server that is gone (Dead). Without a tmux client, a selector's own
-// pane probe stands in.
+// recorded tmux server, as native's current_snapshot: the scoped listing
+// that tells a pane that is not listed (Live without it) from a command
+// that failed (the error, whatever became of the socket or the server
+// process) and from rows it could not read (Unknown or Dead, an open
+// PORTING line). Without a tmux client, a selector's own pane probe stands
+// in.
 func (app application) checkListing(ctx context.Context, binding core.Binding, pane ports.PaneRef) (core.EndpointProbe, error) {
 	if app.tmux == nil {
 		if app.caller.probe == nil {
@@ -218,7 +226,7 @@ func (app application) checkListing(ctx context.Context, binding core.Binding, p
 	if err != nil {
 		return core.EndpointProbe{}, err
 	}
-	return client.ProbeBindings(ctx, binding.Server, []string{binding.PaneID})
+	return client.ObserveBindings(ctx, binding.Server, []string{binding.PaneID})
 }
 
 // pinnedRecheck is native target.rs resolve_capture's pin after presence:

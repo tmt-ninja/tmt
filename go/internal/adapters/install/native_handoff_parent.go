@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -122,7 +123,7 @@ func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []str
 		confirm = current.ConfirmActive
 	}
 	return runNativeHandoffProcess(ctx, runner, env, dir, current, next, NativeHandoffVersion, NativeHandoffLimit,
-		func() ([]byte, error) { return json.Marshal(request) }, confirm, observe)
+		func() ([]byte, error) { return output.Marshal(request) }, confirm, observe)
 }
 
 func runNativeHandoffProcess(ctx context.Context, runner ports.Process, env []string, dir string, current NativeInstallation,

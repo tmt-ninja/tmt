@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 var extensionUpgradePlanOption = optionSpec{name: "plan"}
@@ -77,8 +77,6 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		}
 	}
 	input, err := app.readExtensionUpgradeWorkerInput()
-	encoder := json.NewEncoder(stdout)
-	encoder.SetEscapeHTML(false)
 	// Native planning can reuse bytes read before an input error. Apply
 	// refuses a read failure before interpreting even a complete document.
 	if inv.has("yes") {
@@ -92,7 +90,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		ctx, stop := interrupt.NotifyTermination(ctx)
 		defer stop()
 		report, status := app.applyExtensionUpgradePlan(ctx, current.Prefix(), plan.Pending, progress)
-		if err := encoder.Encode(report); err != nil {
+		if err := output.EncodeJSON(stdout, report, ""); err != nil {
 			return fail("EXTENSION_UPGRADE_FAILED", err.Error())
 		}
 		return status
@@ -104,7 +102,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		latest = release.NewNativeSource().LatestExtensionVersion
 	}
 	plan := planInstalledExtensionUpgrades(ctx, current.Prefix(), latest)
-	if err := encoder.Encode(plan); err != nil {
+	if err := output.EncodeJSON(stdout, plan, ""); err != nil {
 		return publish(stdout, stderr, bindingFailure("EXTENSION_UPGRADE_FAILED", err.Error(), 1), false)
 	}
 	return 0

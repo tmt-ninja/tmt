@@ -94,6 +94,7 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 		transition core.LaunchTransition
 		idle       bool
 		refused    bool
+		diagnoses  bool
 	}{
 		{name: "stage pending", body: payload, pid: "20", write: true, storeOK: true, idle: true},
 		// Native: a proven start the writer neither commits nor stages is Err.
@@ -106,11 +107,11 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 			pid: "20", write: true, storeOK: true},
 		{name: "nested does not reach writer", body: `{"hook_event_name":"SessionStart","source":"startup","session_id":"exact-session","agent_id":null}`, pid: "20"},
 		{name: "unverified PID does not reach writer", body: payload, pid: "100"},
-		{name: "admitted exact runtime", body: payload, pid: "20", write: true, storeOK: true, idle: true, change: func(c *StartupCapture) {
+		{name: "admitted exact runtime", body: payload, pid: "20", write: true, storeOK: true, idle: true, diagnoses: true, change: func(c *StartupCapture) {
 			session := "exact-session"
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner, ProviderSessionID: &session}
 		}},
-		{name: "late startup of exact sessionless runtime", body: payload, pid: "20", write: true, storeOK: true, idle: true, change: func(c *StartupCapture) {
+		{name: "late startup of exact sessionless runtime", body: payload, pid: "20", write: true, storeOK: true, idle: true, diagnoses: true, change: func(c *StartupCapture) {
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner}
 		}},
 		// The writer owns native's defer and propose: another runtime and
@@ -120,7 +121,7 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 			other.PID++
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &other, LaunchOwner: &owner}
 		}},
-		{name: "already admitted different session", body: payload, pid: "20", write: true, idle: true, refused: true, change: func(c *StartupCapture) {
+		{name: "already admitted different session", body: payload, pid: "20", write: true, idle: true, refused: true, diagnoses: true, change: func(c *StartupCapture) {
 			session := "different"
 			c.Binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner, ProviderSessionID: &session}
 		}},
@@ -130,8 +131,16 @@ func TestAdmitStartupUsesOneExactCAS(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&captured)
 			}
+			diagnoses := false
+			captured.AdmittedWriteContext = func(ctx context.Context) context.Context {
+				diagnoses = true
+				return ctx
+			}
 			store := &activityStore{repo: activityRepo{ok: tc.storeOK, err: tc.storeErr}, commitErr: tc.commitErr}
 			got, err := admitStartup(t.Context(), []byte(tc.body), captured, processes, store, 40, tc.pid, true)
+			if diagnoses != tc.diagnoses {
+				t.Fatalf("marked admitted transaction for diagnostics = %t, want %t", diagnoses, tc.diagnoses)
+			}
 			wantErr := tc.storeErr
 			if wantErr == nil {
 				wantErr = tc.commitErr

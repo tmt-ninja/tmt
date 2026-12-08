@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const (
@@ -140,7 +140,7 @@ func (s *extensionProgressSender) send(event extensionProgressEvent) {
 	if s.output == nil || s.disabled {
 		return
 	}
-	data, err := json.Marshal(extensionProgressRecord{Version: 1, Product: s.product, Event: event})
+	data, err := output.Marshal(extensionProgressRecord{Version: 1, Product: s.product, Event: event})
 	data = append(data, '\n')
 	if err != nil || len(data) > extensionProgressLineLimit || s.written+len(data) > extensionProgressLimit {
 		s.disabled = true

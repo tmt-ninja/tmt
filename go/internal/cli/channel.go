@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -277,23 +278,22 @@ func (r channelInspectReport) ExitStatus() int            { return 0 }
 func (r channelInspectReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r channelInspectReport) JSON() any {
-	enrollments := make([]map[string]any, 0, len(r.reports))
+	// Native channel_command.rs report_document (:330-356) and :424.
+	enrollments := make([]jsontext.Value, 0, len(r.reports))
 	for _, report := range r.reports {
 		var pane any
 		if report.Pane != nil {
-			pane = map[string]any{
-				"host": report.Pane.Host, "serverId": report.Pane.ServerID, "socketPath": report.Pane.SocketPath,
-				"paneId": report.Pane.PaneID, "panePid": report.Pane.PanePID,
-			}
+			pane = (&orderedDocument{}).put("host", report.Pane.Host).put("serverId", report.Pane.ServerID).
+				put("socketPath", report.Pane.SocketPath).put("paneId", report.Pane.PaneID).put("panePid", report.Pane.PanePID)
 		}
-		enrollments = append(enrollments, map[string]any{
-			"driver": report.Driver, "record": report.Record, "identityId": report.IdentityID,
-			"generation": report.Generation, "state": report.State, "pane": pane,
-			"processes": report.Processes, "foregroundRecorded": report.ForegroundRecorded, "verification": report.Verification,
-			"removes": report.Removes, "keeps": report.Keeps, "recover": report.Recover,
-		})
+		enrollment := (&orderedDocument{}).put("driver", report.Driver).put("record", report.Record).
+			put("identityId", report.IdentityID).put("generation", report.Generation).put("state", report.State).
+			put("pane", pane).put("processes", report.Processes).put("foregroundRecorded", report.ForegroundRecorded).
+			put("verification", report.Verification).put("removes", report.Removes).put("keeps", report.Keeps).
+			put("recover", report.Recover)
+		enrollments = append(enrollments, enrollment.value())
 	}
-	return map[string]any{"bindingId": r.binding, "enrollments": enrollments}
+	return (&orderedDocument{}).put("bindingId", r.binding).put("enrollments", enrollments).value()
 }
 
 func (r channelInspectReport) Human(w io.Writer) error {

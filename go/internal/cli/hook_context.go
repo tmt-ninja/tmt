@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -267,6 +268,33 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 	return app.withIndependentHostHook(ctx, root, provider, selection, matchesPID, use, nil)
 }
 
+// independentCallerHasHost reports whether an independent hook's caller names
+// a host that can prove its pane: a tmux pane (both locators), or, with no
+// tmux locator at all, exactly one approved external host named
+// unambiguously by its caller variables. Native for_verified_caller serves
+// any verified bound caller; an unapproved or ambiguous host, or half a tmux
+// locator, stays not handled.
+func (app application) independentCallerHasHost(root home.Root) bool {
+	tmuxEnv, _ := app.caller.lookup("TMUX")
+	paneEnv, _ := app.caller.lookup("TMUX_PANE")
+	return independentHostAdmitted(tmuxEnv, paneEnv, func() (string, bool) {
+		return host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup)
+	})
+}
+
+// independentHostAdmitted is the rule itself; approved reads the one approved
+// external host the caller's variables name, and whether that is unambiguous.
+func independentHostAdmitted(tmuxEnv, paneEnv string, approved func() (string, bool)) bool {
+	if tmuxEnv != "" && paneEnv != "" {
+		return true
+	}
+	if tmuxEnv != "" || paneEnv != "" {
+		return false
+	}
+	name, unique := approved()
+	return unique && name != ""
+}
+
 // withIndependentHostHook is withIndependentTmuxHook whose tmux caller may
 // also carry an approved external host's locator: native
 // for_verified_caller then admits only the owner one pinned ancestry proves
@@ -276,11 +304,9 @@ func (app application) withIndependentTmuxHook(ctx context.Context, root home.Ro
 func (app application) withIndependentHostHook(ctx context.Context, root home.Root, provider string, selection *string,
 	matchesPID func(int) bool, use independentHookUse, refused output.Report,
 ) (output.Report, bool) {
-	tmuxEnv, _ := app.caller.lookup("TMUX")
-	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
 	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
-	if tmuxEnv == "" || paneEnv == "" || ptyPane != "" || ptySocket != "" {
+	if !app.independentCallerHasHost(root) || ptyPane != "" || ptySocket != "" {
 		return hookReport{}, false
 	}
 	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {
@@ -499,12 +525,14 @@ func staleIndependentSessionEnd(current *core.ResumeSnapshot, runtime core.Proce
 		*state.ProviderSessionID != session
 }
 
-// independentTurnover admits an ordinary start after the exact ownerless
-// process ended its previous session, as in the Claude and Codex proposals.
+// independentTurnover admits a started or resumed start after the exact
+// ownerless process ended its previous session, with the event's own
+// transition, as in the Claude and Codex proposals (drivers/claude.rs:97-103,
+// drivers/codex.rs:214-219).
 // The same transaction fences that binding and its remembered selection.
 func (app application) independentTurnover(ctx context.Context, root home.Root, store ports.Store,
 	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation,
-	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string,
+	driver core.DriverName, mode core.ResumeRuntimeMode, session string, model *string, transition core.LaunchTransition,
 ) (output.Report, bool) {
 	state := current.PriorBinding.Session
 	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionEnded) ||
@@ -512,7 +540,7 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 		return nil, false
 	}
 	return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
-		core.LaunchTransitionStarted), true
+		transition), true
 }
 
 // admitIndependentStart commits the admission of a proved start on an
@@ -548,6 +576,65 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 	return hookReport{context: encodeHookContext(text)}
 }
 
+// storedRuntimeLiveness observes the process a binding recorded. A variable
+// so a unit with a synthetic process can state what it stands on.
+var storedRuntimeLiveness = observeRuntimeLiveness
+
+// refuseIndependentStart is native refused_start with record_start_refusal
+// (provider_hook_command.rs:1783-1806, :2089-2112) for a start on an
+// ownerless binding: it runs on the stored state before any admission, and a
+// refused start records its reason under the binding and preference fence.
+// Another recorded driver is driver_mismatch, the pane's own process is
+// pane_process, and a new process while the previous one is not known gone
+// is previous_session_unknown or previous_session_live.
+func refuseIndependentStart(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, runtime core.ProcessIncarnation, session string,
+) bool {
+	previous := livenessUnknown
+	if stored := current.PriorBinding.Session.Runtime; stored != nil && *stored == runtime {
+		previous = livenessAlive
+	} else if stored != nil {
+		previous = storedRuntimeLiveness(ctx, *stored)
+	}
+	reason, refused := callerStartRefusal(ctx, current, driver, runtime, previous)
+	if !refused {
+		return false
+	}
+	recordIndependentRefusal(ctx, store, current, driver, session, reason)
+	return true
+}
+
+func recordIndependentRefusal(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, session string, reason ports.StartRefusalReason,
+) {
+	_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+			Expected: *current.PriorBinding, Fence: current.Fence, Driver: driver, ProviderSession: session,
+			Refusal: &reason, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+}
+
+// refusedIndependentAdmission is native's refused proposal for a start
+// (provider_hook_command.rs:1808-1822): the same verified process reports an
+// ordinary start for another session while its recorded one has not ended,
+// which admit refuses, so admission_refused is recorded and the hook fails.
+func refusedIndependentAdmission(ctx context.Context, store ports.Store, current *core.ResumeSnapshot,
+	driver core.DriverName, runtime core.ProcessIncarnation, session string,
+) bool {
+	state := current.PriorBinding.Session
+	if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
+		state.ProviderSessionID == nil || *state.ProviderSessionID == session {
+		return false
+	}
+	if _, ok := state.Admit(runtime, &session, core.LaunchTransitionStarted); ok {
+		return false
+	}
+	recordIndependentRefusal(ctx, store, current, driver, session, ports.StartRefusalAdmissionRefused)
+	return true
+}
+
 // independentResumedFirstKey is native's proposal for a start on a binding
 // with no key (ClaudeObservation::propose, drivers/claude.rs:60-139; the
 // Codex proposal, drivers/codex.rs:200-242): with nothing to compare it
@@ -556,29 +643,21 @@ func (app application) admitIndependentStart(ctx context.Context, root home.Root
 // commit_session remembers it (provider_hook_command.rs:2360-2430). Any
 // binding that already has a key sets declined and is left to its own path.
 func (app application) independentResumedFirstKey(ctx context.Context, root home.Root, driver core.DriverName,
-	mode core.ResumeRuntimeMode, session string, model *string, declined *bool,
+	mode core.ResumeRuntimeMode, session string, model *string, declined *bool, failed output.Report,
 ) independentHookUse {
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if refuseIndependentStart(ctx, store, current, driver, runtime, session) {
+			return failed
+		}
 		if !unadmittedHookKey(current) {
+			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime, driver, mode,
+				session, model, core.LaunchTransitionResumed); handled {
+				return report
+			}
 			*declined = true
 			return hookReport{}
-		}
-		// Native refused_start runs on the stored state before the admission
-		// (provider_hook_command.rs:1783-1806, :2089-2102): another recorded
-		// driver, or the pane's own process, is refused and the reason is
-		// recorded under the same fence. No key means no previous process.
-		if reason, refused := callerStartRefusal(ctx, current, driver, runtime, livenessUnknown); refused {
-			binding := *current.PriorBinding
-			_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
-				_, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
-					Expected: binding, Fence: current.Fence, Driver: driver, ProviderSession: session,
-					Refusal: &reason, ObservedAtMs: hookNowMs(),
-				})
-				return err
-			})
-			return app.hookFailed(string(driver), nil, false)
 		}
 		return app.admitIndependentStart(ctx, root, store, current, probe, runtime, driver, mode, session, model,
 			core.LaunchTransitionResumed)
@@ -599,6 +678,9 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		if lifecycle.Starting && refuseIndependentStart(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
+		}
 		// Native provider_hook_command.rs:299–334 admits the first proved
 		// key before running the normal independent startup observation.
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && unadmittedHookKey(current) {
@@ -615,12 +697,15 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		}
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
-				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model); handled {
+				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model, core.LaunchTransitionStarted); handled {
 				return report
 			}
 		}
 		if !lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionEnded &&
 			staleIndependentSessionEnd(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session) {
+			return app.hookFailed("claude", body, false)
+		}
+		if lifecycle.Starting && refusedIndependentAdmission(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
 			return app.hookFailed("claude", body, false)
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
@@ -855,10 +940,14 @@ func unboundHookContext() string {
 // bind_remembered; rebound, its fresh pane probe, continues the callback as
 // Bound.
 func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation,
-	session string,
+	session string, discoverWithoutStore bool,
 ) (text string, failed bool, rebound *core.EndpointProbe) {
-	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
+		// Native discovers the default tmux caller before looking for a
+		// binding. A missing store still rules out context or adoption.
+		if discoverWithoutStore && errors.Is(err, os.ErrNotExist) {
+			return "", app.discoverClaudeStartupWithoutStore(ctx, root), nil
+		}
 		return "", false, nil
 	}
 	var current hookCallerObservation
@@ -907,6 +996,21 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 		return "", false, fresh
 	}
 	return unboundHookContext(), false, nil
+}
+
+func (app application) discoverClaudeStartupWithoutStore(ctx context.Context, root home.Root) bool {
+	caller := app.caller
+	if caller.discover == nil {
+		return false
+	}
+	socket, _ := caller.lookup("TMUX")
+	pane, _ := caller.lookup("TMUX_PANE")
+	if socket != "" || pane != "" || app.startingHookOffTmux(root) {
+		return false
+	}
+	// DiscoverCaller already owns the cap and the probe's process group.
+	_, err := caller.discover(ctx, "", 0, "", os.Getpid())
+	return errors.Is(err, context.DeadlineExceeded) || tmux.IsInterruptedProbe(err)
 }
 
 // hookCallerObservation is one callback's caller claim and pane probe.

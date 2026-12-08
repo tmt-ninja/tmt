@@ -154,6 +154,219 @@ func TestCommitIndependentSessionFencesStartTurnoverAndRefusal(t *testing.T) {
 	}
 }
 
+func TestCommitIndependentSessionFencesSharedCodexLifecycle(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const thread = "shared-thread"
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='ended',
+		runtime_pid=42,runtime_start_identity='ps-v1:old',observed_provider_session_id=? WHERE id=?`, thread, binding.ID)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES(?,'codex','codex','embedded',?,1,'{"model":"gpt-5"}')`, binding.IdentityID, thread)
+	current := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	server := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:shared"}
+	resumed, ok := current.PriorBinding.Session.Admit(server, new(thread), core.LaunchTransitionResumed)
+	if !ok {
+		t.Fatal("no shared Resume proposal")
+	}
+	event := ports.IndependentSessionCommit{Expected: *current.PriorBinding, Fence: current.Fence,
+		Next: resumed, Driver: core.DriverCodex, Mode: core.ResumeRuntimeShared, ProviderSession: thread, ObservedAtMs: 2700}
+	commit := func(event ports.IndependentSessionCommit, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().CommitIndependentSession(event)
+			requireBindingChange(t, ok, err, want)
+			return nil
+		})
+	}
+	wrong := event
+	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
+	commit(wrong, false)
+	wrong = event
+	wrong.Next.LastTransition = new(string(core.LaunchTransitionCleared))
+	commit(wrong, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(current, after) {
+		t.Fatal("a refused shared Resume wrote")
+	}
+	// The preference fence includes the observed mode even though native's
+	// shared proposal accepts both modes on the exact thread.
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='shared' WHERE identity_id=?", binding.IdentityID)
+	drift := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	commit(event, false)
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, drift) {
+		t.Fatal("a stale shared Resume changed the binding or preferences")
+	}
+	event.Fence = drift.Fence
+	commit(event, true)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(current.PriorBinding.Session, resumed) || current.Selected == nil ||
+		current.Selected.Mode != core.ResumeRuntimeShared || current.Selected.State == nil ||
+		current.Selected.State.JSON != `{"model":"gpt-5"}` {
+		t.Fatalf("shared Resume = %+v, preference = %+v", current.PriorBinding.Session, current.Selected)
+	}
+	sharedPreference := current.Selected
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", binding.IdentityID)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event.Expected, event.Fence = *current.PriorBinding, current.Fence
+	event.Next, ok = resumed.Transition(server, new(thread), core.LaunchTransitionCompacted, nil)
+	if !ok {
+		t.Fatal("no shared Compact proposal")
+	}
+	wrong = event
+	wrong.Next.Runtime = &core.ProcessIncarnation{PID: 44, StartIdentity: "ps-v1:other"}
+	commit(wrong, false)
+	commit(event, true)
+	after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(after.PriorBinding.Session, event.Next) || !reflect.DeepEqual(after.Selected, sharedPreference) {
+		t.Fatalf("shared Compact = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
+	}
+
+	stale := event
+	stale.Next = resumed
+	commit(stale, false)
+	event.Expected, event.Fence, event.Next = *after.PriorBinding, after.Fence, resumed
+	// The CLI proves Gone for moves even when the old mode says shared.
+	// The private pair checks live and stopped incumbents for that route.
+	wrong = event
+	wrong.ProviderSession, wrong.Next.ProviderSessionID = "other", new("other")
+	commit(wrong, false)
+	commit(event, true)
+	sameProcess := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	if !reflect.DeepEqual(sameProcess.PriorBinding.Session, resumed) || !reflect.DeepEqual(sameProcess.Selected, after.Selected) {
+		t.Fatalf("same-process shared Resume = %+v, preference = %+v", sameProcess.PriorBinding.Session, sameProcess.Selected)
+	}
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_state='ended', last_transition='ended' WHERE id=?", binding.ID)
+	ended := resumeFixtureSnapshot(t, store, binding.IdentityID)
+	event.Expected, event.Fence = *ended.PriorBinding, ended.Fence
+	commit(event, false)
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionStarted, core.LaunchTransitionCleared, core.LaunchTransitionForked} {
+		event.Next.LastTransition = new(string(transition))
+		commit(event, false)
+	}
+	if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, ended) {
+		t.Fatal("a forged shared start changed the ended binding")
+	}
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_state='unknown', last_transition='ended' WHERE id=?", binding.ID)
+	current = resumeFixtureSnapshot(t, store, binding.IdentityID)
+	for _, transition := range []core.LaunchTransition{core.LaunchTransitionCleared, core.LaunchTransitionStarted, core.LaunchTransitionForked} {
+		event.Expected, event.Fence, event.Next = *current.PriorBinding, current.Fence, resumed
+		event.Next.LastTransition = new(string(transition))
+		commit(event, true)
+		next := resumeFixtureSnapshot(t, store, binding.IdentityID)
+		if !reflect.DeepEqual(next.PriorBinding.Session, event.Next) || !reflect.DeepEqual(next.Selected, current.Selected) {
+			t.Fatalf("shared %s = %+v, preference = %+v", transition, next.PriorBinding.Session, next.Selected)
+		}
+		current = next
+	}
+}
+
+func TestCommitIndependentSessionResumedRetainsSameHarnessModel(t *testing.T) {
+	for _, name := range []string{"keyless", "same process after end"} {
+		t.Run(name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			runtime := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:caller"}
+			if name != "keyless" {
+				editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='ended',
+					runtime_pid=?,runtime_start_identity=?,observed_provider_session_id='old' WHERE id=?`,
+					runtime.PID, runtime.StartIdentity, binding.ID)
+			}
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+				VALUES(?,'codex','codex','embedded','old',1,'{"model":"gpt-5"}')`, binding.IdentityID)
+			current := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			next, ok := current.PriorBinding.Session.Admit(runtime, new("next"), core.LaunchTransitionResumed)
+			if !ok {
+				t.Fatal("no independent Resume proposal")
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().CommitIndependentSession(ports.IndependentSessionCommit{
+					Expected: *current.PriorBinding, Fence: current.Fence, Next: next, Driver: core.DriverCodex,
+					Mode: core.ResumeRuntimeEmbedded, ProviderSession: "next", ObservedAtMs: 2700})
+				requireBindingChange(t, ok, err, true)
+				return nil
+			})
+			after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+			if !reflect.DeepEqual(after.PriorBinding.Session, next) || after.Selected == nil ||
+				after.Selected.ProviderSession != "next" || after.Selected.State == nil ||
+				after.Selected.State.JSON != `{"model":"gpt-5"}` {
+				t.Fatalf("resumed = %+v, preference = %+v", after.PriorBinding.Session, after.Selected)
+			}
+		})
+	}
+}
+
+// Native SessionPreferences::remember retains the previous same-harness
+// document across threads. The ownerless after_start keeps its model but
+// records a new observation only when the startup supplies one.
+func TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel(t *testing.T) {
+	const valid = `{"model":"old-model","observed":{"model":"old-model","observedAtMs":1400}}`
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		mode, other, otherMode := core.ResumeRuntimeDefault, core.DriverCodex, core.ResumeRuntimeEmbedded
+		if driver == core.DriverCodex {
+			mode, other, otherMode = core.ResumeRuntimeEmbedded, core.DriverClaude, core.ResumeRuntimeDefault
+		}
+		for _, row := range []struct {
+			name        string
+			priorDriver core.DriverName
+			priorMode   core.ResumeRuntimeMode
+			previous    string
+			reported    *string
+			want        *core.ResumeDriverState
+		}{
+			{"unreported", driver, mode, valid, nil, &core.ResumeDriverState{Version: 1, JSON: `{"model":"old-model"}`}},
+			{"reported", driver, mode, valid, new("new-model"), &core.ResumeDriverState{Version: 5,
+				JSON: `{"model":"new-model","observed":{"model":"new-model","observedAtMs":2700}}`}},
+			{"unreadable", driver, mode, `{"model":"old-model"}`, nil, nil},
+			{"foreign harness", other, otherMode, valid, nil, nil},
+		} {
+			t.Run(string(driver)+"/"+row.name, func(t *testing.T) {
+				parallelStorageFixture(t)
+				store := bindingFixture(t)
+				binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+				editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+					(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+					VALUES(?,?,?,?, 'old',5,?)`, binding.IdentityID, row.priorDriver, row.priorDriver, row.priorMode, row.previous)
+				before := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				process := core.ProcessIncarnation{PID: 43, StartIdentity: "ps-v1:caller"}
+				next, ok := before.PriorBinding.Session.Admit(process, new("next"), core.LaunchTransitionStarted)
+				if !ok {
+					t.Fatal("no keyless Started proposal")
+				}
+				event := ports.IndependentSessionCommit{
+					Expected: *before.PriorBinding, Fence: before.Fence, Next: next, Driver: driver,
+					Mode: mode, ProviderSession: "next", Model: row.reported, ObservedAtMs: 2700,
+				}
+				stale := event
+				stale.Fence.Digest[0]++
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CommitIndependentSession(stale)
+					requireBindingChange(t, ok, err, false)
+					return nil
+				})
+				if after := resumeFixtureSnapshot(t, store, binding.IdentityID); !reflect.DeepEqual(after, before) {
+					t.Fatal("a stale keyless start changed the binding or preferences")
+				}
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().CommitIndependentSession(event)
+					requireBindingChange(t, ok, err, true)
+					return nil
+				})
+				after := resumeFixtureSnapshot(t, store, binding.IdentityID)
+				if !reflect.DeepEqual(after.PriorBinding.Session, next) || after.Selected == nil ||
+					after.Selected.Driver != driver || after.Selected.Mode != mode || after.Selected.ProviderSession != "next" ||
+					!reflect.DeepEqual(after.Selected.State, row.want) {
+					t.Fatalf("Started = %+v, preference = %+v, want state %+v", after.PriorBinding.Session, after.Selected, row.want)
+				}
+			})
+		}
+	}
+}
+
 func TestIndependentCompactionPreservesCountersAndTurn(t *testing.T) {
 	const model = `"model":"gpt-5"`
 	const activity = `"activity":{"session":"sess","pid":42,"start":"birth","state":"idle","turn":null,"sinceMs":1,"lastActivityMs":2}`

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -90,7 +90,7 @@ type discoveryReport struct {
 }
 
 func (s discoverySource) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	return output.Marshal(struct {
 		Host   *string `json:"host"`
 		Socket *string `json:"socket"`
 		Status string  `json:"status"`
@@ -104,8 +104,13 @@ func (r discoveryReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r discoveryReport) Human(w io.Writer) error {
 	for _, source := range r.Sources {
-		socket, _ := json.Marshal(source.Socket)
-		if _, err := fmt.Fprintf(w, "%q on %s: %s\n", source.Host, socket, source.Status); err != nil {
+		// Native prints the socket with a serde_json Value's Debug, which
+		// names the variant (discovery_command.rs :331-338).
+		socket := "Null"
+		if source.Socket != nil {
+			socket = "String(" + rustDebugString(*source.Socket) + ")"
+		}
+		if _, err := fmt.Fprintf(w, "%s on %s: %s\n", rustDebugString(source.Host), socket, source.Status); err != nil {
 			return err
 		}
 	}
@@ -335,7 +340,7 @@ func finishDiscovery(report discoveryReport, candidates []discoveryCandidate, pa
 		if readErr != nil {
 			row.Reason, row.Adoptable, row.Expect = discoveryOptional("storage_unknown"), false, nil
 		}
-		encoded, _ := json.Marshal(row)
+		encoded, _ := output.Marshal(row)
 		bytes += len(encoded) + 1
 		if bytes > 1024*1024 {
 			report.Truncated = true
@@ -430,4 +435,40 @@ func discoveryDigest(fence discoveryFence, pane, driver string) string {
 	input := binary.BigEndian.AppendUint64([]byte("tmt-discovery-v1\x00"), uint64(len(payload)))
 	sum := sha256.Sum256(append(input, payload...))
 	return hex.EncodeToString(sum[:])
+}
+
+// rustDebugString is Rust's Debug of a str (char::escape_debug): the quote
+// and the backslash escaped, the short forms for tab, return, newline and
+// NUL, and any other character that is not printable as \u{hex}. A printable
+// character stays as it is, and a byte that is not UTF-8 is U+FFFD, as in
+// the String native holds. Printable is Go's unicode.IsPrint here: Rust's
+// own table, and its escaping of a combining mark, are not reproduced, so
+// the text is exact for the paths and names that occur and may differ for an
+// exotic character.
+func rustDebugString(text string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for _, char := range text {
+		switch char {
+		case 0:
+			out.WriteString(`\0`)
+		case '\t':
+			out.WriteString(`\t`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\n':
+			out.WriteString(`\n`)
+		case '"', '\\':
+			out.WriteByte('\\')
+			out.WriteRune(char)
+		default:
+			if unicode.IsPrint(char) {
+				out.WriteRune(char)
+			} else {
+				fmt.Fprintf(&out, "\\u{%x}", char)
+			}
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
 }

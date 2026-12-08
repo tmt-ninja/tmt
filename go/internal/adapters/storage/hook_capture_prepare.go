@@ -23,6 +23,7 @@ import (
 // open_hook_with_wait it follows a database link and disables SQLite's
 // last-close checkpoint. An absent database returns a nil store.
 func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration) (*Storage, error) {
+	allowance := time.Now().Add(wait)
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid capture database path")
 	}
@@ -40,7 +41,11 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	if err != nil {
 		return nil, err
 	}
-	return openCaptureStore(ctx, root, name, true)
+	store, err := openCaptureStore(ctx, root, name, true)
+	if store != nil {
+		store.hookAllowance = allowance
+	}
+	return store, err
 }
 
 // OpenHookFlusher opens an existing, current-schema database for the finite
@@ -180,6 +185,13 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	if err != nil {
 		return nil, err
 	}
+	if p.UsageOnly {
+		// Native usage_only: no admission, no response, no provisional batch.
+		capture.Admitted, capture.Response = core.HookCaptureNotApplicable, nil
+		if capture.Provisional {
+			capture.Batch, capture.Provisional = nil, false
+		}
+	}
 	followUp := p.FollowUp
 	if p.Interrupted && (p.Driver == piDriver || p.Driver == agyDriver) ||
 		!followUp.Usage || followUp.Transcript != nil && (!utf8.ValidString(*followUp.Transcript) || len(*followUp.Transcript) > 4096) {
@@ -195,11 +207,19 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bool) (*core.HookPendingCapture, error) {
 	pi, agy := p.Driver == piDriver, p.Driver == agyDriver
 	unowned := p.Owner == (core.ProcessIncarnation{})
-	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && p.Expected.Server.Host == "tmux"
+	independent := (p.Driver == core.DriverClaude || p.Driver == core.DriverCodex) && unowned && independentHookHost(&p.Expected)
 	fenced := pi || agy || independent
 	codex := independent && p.Driver == core.DriverCodex
-	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != codex) ||
-		independent && (p.Interrupted || p.FollowUp.Usage || p.FollowUp.Learning != nil || p.FollowUp.Transcript != nil) ||
+	// A usage-only Stop is the Codex Stop that named no turn; it carries
+	// nothing but its usage follow-up.
+	if p.UsageOnly && (!codex || p.Turn != nil || p.Final != nil || !p.FollowUp.Usage) {
+		return nil, nil
+	}
+	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != (codex && !p.UsageOnly)) ||
+		// An independent turn end carries the consented usage follow-up and
+		// its transcript path as native's does (observe_turn,
+		// provider_hook_command.rs:537-541); it has no launch to learn.
+		independent && (p.Interrupted || p.FollowUp.Learning != nil) ||
 		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
 		return nil, nil
 	}

@@ -487,7 +487,7 @@ func (s *Schedule) Document() map[string]any {
 
 // MarshalJSON encodes the schedule as its canonical document JSON.
 func (s *Schedule) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Document())
+	return marshalJSON(s.Document())
 }
 
 // UnmarshalJSON decodes a schedule from its canonical document JSON.

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -176,7 +177,7 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	if len(pending) == 0 {
 		return []byte("{\"products\":[]}\n"), nil
 	}
-	input, err := json.Marshal(extensionUpgradePlan{Products: []extensionUpgradePlanRow{}, Pending: pending})
+	input, err := output.Marshal(extensionUpgradePlan{Products: []extensionUpgradePlanRow{}, Pending: pending})
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +584,7 @@ func extensionUpgradeProductRows(document []byte) []json.RawMessage {
 
 func extensionUpgradePhaseFailure(product string, err error) json.RawMessage {
 	command := flavor.Binary + " upgrade"
-	body, _ := json.Marshal(extensionUpgradePlanRow{
+	body, _ := output.Marshal(extensionUpgradePlanRow{
 		Product: product, Status: "failed", Hint: command,
 		Error: &extensionUpgradePlanError{
 			Code:    "EXTENSION_UPGRADE_FAILED",

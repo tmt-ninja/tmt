@@ -113,7 +113,8 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 			name = "stale write"
 		}
 		t.Run(name, func(t *testing.T) {
-			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}}
+			var touches []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &touches}}
 			expected := binding
 			if !refused {
 				expected.Session = core.BindingSessionState{RuntimeState: "running", LastTransition: new("started"), Runtime: &replacement}
@@ -147,6 +148,14 @@ func TestNamedTalkRecoversClaudeBeforeEnqueueAndDelivery(t *testing.T) {
 					}, nil
 				}},
 				live: liveTalkHost{
+					// The status reads and resolution's read see the same
+					// live pane as the caller probe above.
+					listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+						return core.EndpointProbe{
+							State: core.EndpointProbeLive, Server: binding.Server,
+							Panes: []core.PaneObservation{{ID: pane.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}},
+						}, nil
+					},
 					runtimeLiveness: func(_ context.Context, incumbent core.ProcessIncarnation) (runtime.State, error) {
 						samples++
 						if samples == 2 && !refused && incumbent == replacement {
@@ -242,9 +251,13 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 		initialErr, replacementErr   error
 		stale, wantWrite, wantQueued bool
 	}{
-		{name: "gone", initial: runtime.Gone, wantWrite: true, wantQueued: true},
-		{name: "lookup failure after exact loss", initial: runtime.Gone, replacementErr: errors.New("lookup failed"),
+		{name: "gone", initial: runtime.Gone, fresh: runtime.Gone, wantWrite: true, wantQueued: true},
+		{name: "lookup failure after exact loss", initial: runtime.Gone, fresh: runtime.Gone, replacementErr: errors.New("lookup failed"),
 			wantWrite: true, wantQueued: true},
+		// The loss was written and its key kept, but native samples the
+		// runtime again at the second status read of a present pane
+		// (host/driver.rs :242-260): a fresh Unknown is not Offline.
+		{name: "gone and written, then unknown", initial: runtime.Gone, fresh: runtime.Unknown, wantWrite: true},
 		{name: "inconclusive then gone", initial: runtime.Unknown, fresh: runtime.Gone, wantQueued: true},
 		{name: "probe error then unknown", initial: runtime.Gone, initialErr: errors.New("probe failed"), fresh: runtime.Unknown},
 		{name: "CAS miss then gone", initial: runtime.Gone, stale: true, fresh: runtime.Gone, wantWrite: true, wantQueued: true},
@@ -252,10 +265,11 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var write, enqueued, settled, released bool
-			var samples int
+			var samples, listings int
 			var request core.RequestID
 			var attempt core.AttemptID
-			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding}, preferred: core.DriverCodex}
+			var touches []string
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &touches}, preferred: core.DriverCodex}
 			repo.lost = func(identity core.Identity, expected core.Binding) *core.Binding {
 				if identity != *recipient || !reflect.DeepEqual(expected, binding) || write {
 					t.Fatalf("unexpected loss CAS: %+v", expected)
@@ -297,13 +311,14 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 						}
 						return nil, nil
 					},
-					// Native's status answers Offline for a proved loss and
-					// reads nothing more: no listing follows it.
+					// Native's status reads twice for a present pane, before
+					// and after recovery (delivery.rs :349-365), and Offline
+					// ends it there; only an undecided recipient reaches
+					// resolution's own third read.
 					listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
-						if tc.wantQueued {
-							t.Fatal("a proved loss was followed by a listing")
-						}
-						return core.EndpointProbe{}, nil
+						listings++
+						return core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+							Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}, nil
 					},
 					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (talkPaste, error) {
 						t.Fatal("unavailable runtime received input")
@@ -367,12 +382,17 @@ func TestNamedTalkQueuesOnlyAProvenLostRuntime(t *testing.T) {
 			} else if failure, ok := report.(*output.Failure); !ok || failure.Code != "DELIVERY_PREPARATION_FAILED" || !enqueued || !settled || !released {
 				t.Fatalf("unproved loss bypassed the live readiness fence: %+v", report)
 			}
-			wantSamples := 2
-			if tc.wantWrite && !tc.stale {
-				wantSamples = 1
+			// One sample for recovery and a fresh one after the second
+			// status read, also after a committed loss.
+			if samples != 2 || write != tc.wantWrite {
+				t.Fatalf("samples = %d, loss write = %t; want 2, %t", samples, write, tc.wantWrite)
 			}
-			if samples != wantSamples || write != tc.wantWrite {
-				t.Fatalf("samples = %d, loss write = %t; want %d, %t", samples, write, wantSamples, tc.wantWrite)
+			wantListings := 3
+			if tc.wantQueued {
+				wantListings = 2
+			}
+			if listings != wantListings {
+				t.Fatalf("listed the recipient's server %d times, want %d", listings, wantListings)
 			}
 		})
 	}
@@ -1274,9 +1294,11 @@ func TestTalkRefusesAnUnreachableRecipientServerBeforeTheDelayAndTheStore(t *tes
 	if !reflect.DeepEqual(report, want) {
 		t.Fatalf("refusal = %+v, want %+v", report, want)
 	}
-	// Native's counts bind: resolution reuses the one listing.
-	if listed != 1 {
-		t.Fatalf("listed the server %d times, want 1", listed)
+	// Native's counts bind: the status read fails and decides nothing,
+	// and resolution's own read fails and refuses (two filtered list-panes
+	// in TestNamedTalkPreparationMatchesNative's unreachable row).
+	if listed != 2 {
+		t.Fatalf("listed the server %d times, want 2", listed)
 	}
 }
 
@@ -1304,8 +1326,9 @@ func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes []string
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
-			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding, talkAvailability{probe: tc.probe})
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return tc.probe, nil }}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, &binding)
 			if failure != nil || resolved == nil || resolved.ID != binding.ID {
 				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
 			}
@@ -1332,8 +1355,8 @@ func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
 		Session: core.BindingSessionState{RuntimeState: "unknown"},
 	}
 	marker := binding.Marker(*recipient)
-	listed := talkAvailability{probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
-		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}}
+	listed := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
 	rebound := binding
 	rebound.ID, rebound.PaneID = "newer-binding", "%9"
 	for _, tc := range []struct {
@@ -1352,8 +1375,9 @@ func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes []string
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: tc.row, writes: &writes}}
-			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), "Worker", *recipient, &binding, listed)
+			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return listed, nil }}}
+			resolved, failure := app.resolveTalkRecipient(t.Context(), "Worker", *recipient, &binding)
 			if resolved != nil || !reflect.DeepEqual(failure, tc.want) {
 				t.Fatalf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.want)
 			}
@@ -1519,6 +1543,73 @@ func TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff(t *testing.T) {
 			}
 			if !reflect.DeepEqual(writes, tc.writes) {
 				t.Fatalf("writes = %v, want %v", writes, tc.writes)
+			}
+		})
+	}
+}
+
+// Native reads a named tmux recipient's server as status (delivery.rs
+// :339-392: once, and once more after recovery when the pane is present) and
+// then as resolution's own snapshot (target.rs, unless Offline). The counts
+// are the filtered list-panes of TestNamedTalkPreparationMatchesNative.
+func TestNamedTalkReadsTheRecipientAsNativeDoes(t *testing.T) {
+	records, recipient, _ := requestIdentitiesFixture()
+	binding := core.Binding{
+		ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20, PaneIncarnation: new("pane-start"),
+		Server:  core.ServerEvidence{Host: "tmux", Socket: "/private/tmp/go-talk-fixture.sock", ID: "server", PID: 10, StartTime: "start"},
+		Session: core.BindingSessionState{RuntimeState: "unknown"},
+	}
+	marker := binding.Marker(*recipient)
+	live := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker}}}
+	gone := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server}
+	failed := errors.New("fixture tmux failure")
+	type read struct {
+		probe core.EndpointProbe
+		err   error
+	}
+	for _, tc := range []struct {
+		name    string
+		reads   []read
+		offline bool
+		// resolved is whether resolution runs and what it answers.
+		refused bool
+		writes  []string
+	}{
+		{name: "ready", reads: []read{{probe: live}, {probe: live}, {probe: live}}, writes: []string{"touch"}},
+		{name: "pane gone", reads: []read{{probe: gone}}, offline: true},
+		{name: "unreachable", reads: []read{{err: failed}, {err: failed}}, refused: true},
+		// The first sample is never the final answer: a pane lost between
+		// the two status reads is undecided, and resolution's read decides.
+		{name: "lost after the first status read", reads: []read{{probe: live}, {probe: gone}, {probe: gone}}},
+		{name: "unreachable only at the first status read", reads: []read{{err: failed}, {probe: live}}, writes: []string{"touch"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes []string
+			var listed int
+			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
+			app := application{
+				store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
+				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) {
+					if listed == len(tc.reads) {
+						t.Fatalf("read the recipient's server more than %d times", len(tc.reads))
+					}
+					listed++
+					return tc.reads[listed-1].probe, tc.reads[listed-1].err
+				}},
+			}
+			current, availability, err := app.talkRecipientAvailability(t.Context(), home.Root{Dir: t.TempDir()}, *recipient, &binding)
+			if err != nil || availability.offline != tc.offline || availability.notAgent != nil {
+				t.Fatalf("availability = %+v, %v; want offline %t", availability, err, tc.offline)
+			}
+			if !availability.offline {
+				_, failure := app.resolveTalkRecipient(t.Context(), string(recipient.Name), *recipient, current)
+				if (failure != nil) != tc.refused {
+					t.Fatalf("resolution failure = %+v, want refused %t", failure, tc.refused)
+				}
+			}
+			if listed != len(tc.reads) || !reflect.DeepEqual(writes, tc.writes) {
+				t.Fatalf("read the recipient's server %d times, writes %v; want %d, %v", listed, writes, len(tc.reads), tc.writes)
 			}
 		})
 	}

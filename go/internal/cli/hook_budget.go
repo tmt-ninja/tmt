@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -77,9 +80,34 @@ var errHookCommitBudget = errors.New("hook budget too short to commit")
 // the server of an admitted observation (native Observation.workspace) and a
 // failure the provider-facing report keeps silent (a turn end's Err).
 type hookBudgetState struct {
-	refused   bool
-	failed    bool
-	workspace *core.ServerEvidence
+	refused      bool
+	failed       bool
+	workspace    *core.ServerEvidence
+	writeFailure *storage.HookWriteFailure
+}
+
+func noteHookWriteFailure(ctx context.Context, err error) {
+	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
+	if ok && state.writeFailure == nil {
+		errors.As(err, &state.writeFailure)
+	}
+}
+
+func writeHookStorageDiagnostic(w io.Writer, failure *storage.HookWriteFailure) {
+	if failure == nil {
+		return
+	}
+	phase, class, code, spent := failure.Diagnostic()
+	result, allowance := "-", "unspent"
+	if code != 0 {
+		result = strconv.Itoa(code)
+	}
+	if spent {
+		allowance = "spent"
+	}
+	// Native forwards a single printable packet, built from fixed words and
+	// an optional SQLite number. It never forwards the underlying error.
+	_, _ = fmt.Fprintf(w, "tmt: hook storage failure session-start-transaction %s %s %s %s\n", phase, class, result, allowance)
 }
 
 // noteHookWorkspace records the bound server of a committed, verified

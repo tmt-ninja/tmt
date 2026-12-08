@@ -142,16 +142,29 @@ func (c Client) ProbeBindingsWithPanes(ctx context.Context, recorded core.Server
 	return c.probeBindings(ctx, recorded, paneIDs, true)
 }
 
+// ObserveBindings is ProbeBindings for a caller that resolves one named
+// identity, with the same commands. Native takes that observation through
+// current_snapshot (tmux/binding.rs :279-285, tmux/mod.rs observe_snapshot
+// :548-570), which has no death probe: a command that fails is the error,
+// whatever became of the socket or the recorded server process, and rows
+// that cannot be read are an *EvidenceError with native's sentence. A
+// refusal native's parser does not have (a row outside the scope or of
+// another socket, bytes that are not UTF-8) answers as ProbeBindings does.
+func (c Client) ObserveBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string) (core.EndpointProbe, error) {
+	probe, _, err := c.probeBindingsOnly(ctx, recorded, paneIDs, false, true)
+	return probe, err
+}
+
 func (c Client) probeBindings(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
 ) (core.EndpointProbe, map[string]ports.PaneEvidence, error) {
-	probe, details, err := c.probeBindingsOnly(ctx, recorded, paneIDs, withPanes)
+	probe, details, err := c.probeBindingsOnly(ctx, recorded, paneIDs, withPanes, false)
 	if err != nil || probe.State != core.EndpointProbeLive {
 		details = nil
 	}
 	return probe, details, err
 }
 
-func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes bool,
+func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvidence, paneIDs []string, withPanes, observe bool,
 ) (probe core.EndpointProbe, details map[string]ports.PaneEvidence, err error) {
 	if recorded.Host != "tmux" || !validSocket(recorded.Socket) || recorded.PID == 0 || recorded.PID > math.MaxInt32 {
 		return core.EndpointProbe{}, details, nil
@@ -173,6 +186,11 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		if err == nil && text != "" {
 			probe, details = parseScopedBindingRows(text, recorded.Socket, scope, withPanes)
 			if probe.State != core.EndpointProbeLive {
+				if observe && !withPanes {
+					if sentence := scopedBindingRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
+				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
 		}
@@ -183,10 +201,20 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 		if err == nil {
 			row, valid := decodeRow(strings.TrimSuffix(text, "\n"), 4)
 			if !valid || !utf8.ValidString(text) {
+				if observe {
+					if sentence := serverRowRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
+				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
 			server, valid := parseBindingServer(row, recorded.Socket)
 			if !valid {
+				if observe {
+					if sentence := serverRowRejection(text); sentence != "" {
+						return core.EndpointProbe{}, details, &EvidenceError{sentence}
+					}
+				}
 				return absentRecordedServer(ctx, recorded), details, nil
 			}
 			probe = core.EndpointProbe{State: core.EndpointProbeLive, Server: server}
@@ -195,7 +223,7 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 	if err != nil {
 		// A missing socket and ESRCH independently prove loss. Preserve
 		// other tmux failures so inaccessible evidence never retires a row.
-		if _, socketErr := os.Lstat(recorded.Socket); errors.Is(socketErr, os.ErrNotExist) {
+		if _, socketErr := os.Lstat(recorded.Socket); !observe && errors.Is(socketErr, os.ErrNotExist) {
 			if dead := absentRecordedServer(ctx, recorded); dead.State == core.EndpointProbeDead {
 				return dead, details, nil
 			}
@@ -407,6 +435,116 @@ func scopedBindingProbe(rows [][]string, socket string, scope map[string]bool) c
 		probe.Panes = append(probe.Panes, pane)
 	}
 	return probe
+}
+
+// EvidenceError is native TmuxError::evidence for an observation whose rows
+// cannot be read (tmux/evidence.rs): a fixed sentence, never tmux's output.
+type EvidenceError struct{ sentence string }
+
+func (e *EvidenceError) Error() string { return e.sentence }
+
+// EvidenceDiagnostic is native TmuxError's Display for an evidence refusal:
+// the sentence and a full stop (tmux/mod.rs :228-266, no cause).
+func EvidenceDiagnostic(err error) (string, bool) {
+	var evidence *EvidenceError
+	if !errors.As(err, &evidence) {
+		return "", false
+	}
+	return evidence.sentence + ".", true
+}
+
+// Native's sentences, tmux/evidence.rs server :71-97 and parse_snapshot
+// :105-160.
+const (
+	evidenceServerEmpty        = "tmux server evidence is empty"
+	evidenceInconsistentServer = "tmux endpoint snapshot contains inconsistent server evidence"
+	evidenceIncompletePane     = "tmux endpoint snapshot contains incomplete pane evidence"
+	evidenceConflictingPane    = "tmux endpoint snapshot contains conflicting pane evidence"
+)
+
+// scopedBindingRejection names, in native's order, why the rows of a scoped
+// listing that parseScopedBindingProbe refused are not evidence to native
+// either: the server fields of the first row and their agreement on every
+// row first, then each row's shape, its pane, and a linked appearance that
+// disagrees. It judges the decoded fields by what native accepts, not by
+// Go's own admission, and answers "" where native's parser would take the
+// rows: a server start that is not a number, a row of another socket or
+// outside the scope (native compares those after parsing), more fields
+// than the format has, an escape Go's format does not write, or bytes that
+// are not UTF-8. Admission itself is unchanged.
+func scopedBindingRejection(text string) string {
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		fields, valid := decodeRow(line, strings.Count(line, "\t")+1)
+		if !valid {
+			return ""
+		}
+		rows = append(rows, fields)
+	}
+	first := rows[0]
+	if len(first) < 4 {
+		return evidenceServerEmpty
+	}
+	if sentence := serverFieldsRejection(first[:4]); sentence != "" {
+		return sentence
+	}
+	for _, row := range rows {
+		if len(row) < 4 || !slices.Equal(row[:4], first[:4]) {
+			return evidenceInconsistentServer
+		}
+	}
+	seen := make(map[string][]string, len(rows))
+	for _, row := range rows {
+		if len(row) < 7 {
+			return evidenceInconsistentServer
+		}
+		if len(row) > 7 {
+			return ""
+		}
+		pid, err := strconv.ParseUint(row[5], 10, 31)
+		if !validPane(row[4]) || !decimal(row[5]) || err != nil || pid == 0 {
+			return evidenceIncompletePane
+		}
+		if last, found := seen[row[4]]; found && !slices.Equal(last, row) {
+			return evidenceConflictingPane
+		}
+		seen[row[4]] = row
+	}
+	return ""
+}
+
+// serverRowRejection is the same for the server row read when the scoped
+// listing was empty (native server_evidence -> parse_server, which reads
+// the first four fields and takes a row that has more).
+func serverRowRejection(text string) string {
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	line := strings.TrimSuffix(text, "\n")
+	fields, valid := decodeRow(line, strings.Count(line, "\t")+1)
+	if !valid {
+		return ""
+	}
+	if len(fields) < 4 {
+		return evidenceServerEmpty
+	}
+	return serverFieldsRejection(fields[:4])
+}
+
+// serverFieldsRejection is native server (tmux/evidence.rs :71-97) on the
+// four server fields, the socket, the server id, its PID and its start
+// time: a valid id and a positive PID, a socket and a start that are not
+// empty. Native takes any start text; a start Go's own parser refuses for
+// not being a number is therefore no native sentence.
+func serverFieldsRejection(fields []string) string {
+	pid, err := strconv.ParseUint(fields[2], 10, 31)
+	if fields[0] == "" || !serverID(fields[1]) || !decimal(fields[2]) || err != nil || pid == 0 || fields[3] == "" {
+		return evidenceInconsistentServer
+	}
+	return ""
 }
 
 func parseBindingProbe(text string, pane ports.PaneRef) (core.EndpointProbe, bool) {

@@ -185,7 +185,8 @@ func (app application) prepareClaudeDigestFromStore(ctx context.Context, root ho
 	if setupObserver {
 		capture, main, err := app.proveClaudeStop(ctx, root, store, stop, nil, runner, claudeDigestBeforeCapture)
 		if err == nil && main.PID != 0 {
-			event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main)
+			// Native TurnMode::BeforeDigest carries no usage follow-up (:538).
+			event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main, false)
 			if err == nil && event != nil {
 				if _, err := app.publishPreparedProviderCapture(ctx, root, store, *event); err != nil {
 					return hookDigestRefusal("capture_failed")
@@ -246,7 +247,9 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 	}
 	// Native observe_turn: a committed or duplicate capture names its server;
 	// an unpublished one is the turn end's silent Err.
-	captured, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
+	// Native observe_turn: the full turn end carries the consented usage
+	// follow-up (provider_hook_command.rs:504-507, :537-541).
+	captured, err := app.recordClaudeStop(ctx, root, store, capture, stop, main, !activityOnly && claude.UsageConsented(root))
 	if err != nil {
 		noteHookFailure(ctx)
 	} else if captured {
@@ -273,6 +276,10 @@ func (app application) observeIndependentClaudeStop(ctx context.Context, root ho
 			Model: stop.Model, Continuation: stop.Continuation, Final: stop.Final, ObservedAtMs: hookNowMs(),
 			CaptureSelectionFingerprint: selection,
 		}
+		// Native observe_turn queues the consented usage follow-up with the
+		// turn end (provider_hook_command.rs:504-507, :537-541); this path is
+		// never activity-only. Without consent nothing of usage is queued.
+		preparation.FollowUp = turnEndFollowUp(claude.UsageConsented(root), stop.Transcript)
 		event, err := capture.PrepareHookCapture(ctx, preparation)
 		if err != nil {
 			noteHookFailure(ctx)
@@ -301,6 +308,9 @@ func (app application) publishIndependentStop(ctx context.Context, root home.Roo
 		closeErr := writer.Close()
 		if err == nil {
 			err = closeErr
+		}
+		if err == nil {
+			app.finishDirectHookUsage(ctx, root, event)
 		}
 		return receipt, err
 	},
@@ -654,9 +664,9 @@ func digestCallerProcessRefusal(ctx context.Context) hookDigestRefusal {
 // recordClaudeStop verifies the evidence once more against a read snapshot
 // before publishing the exact event. A changed launch never grants a claim.
 func (app application) recordClaudeStop(ctx context.Context, root home.Root, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
-	main core.ProcessIncarnation,
+	main core.ProcessIncarnation, usage bool,
 ) (bool, error) {
-	event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main)
+	event, err := prepareClaudeStopCapture(ctx, store, capture, stop, main, usage)
 	if err != nil || event == nil {
 		return false, err
 	}
@@ -664,13 +674,29 @@ func (app application) recordClaudeStop(ctx context.Context, root home.Root, sto
 }
 
 func prepareClaudeStopCapture(ctx context.Context, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
-	main core.ProcessIncarnation,
+	main core.ProcessIncarnation, usage bool,
 ) (*core.HookCaptureEvent, error) {
-	return store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
+	preparation := ports.HookCapturePreparation{
 		Expected: capture.Binding, Owner: capture.Owner, Runtime: main, Driver: core.DriverClaude,
 		ProviderSession: stop.Session, Model: stop.Model, Continuation: stop.Continuation,
 		Final: stop.Final, ObservedAtMs: capture.ObservedAtMs,
-	})
+	}
+	preparation.FollowUp = turnEndFollowUp(usage, stop.Transcript)
+	return store.PrepareHookCapture(ctx, preparation)
+}
+
+// turnEndFollowUp is native observe_turn's CaptureFollowUp for a Claude or
+// Codex turn end (provider_hook_command.rs:537-541): the usage follow-up
+// and the payload's transcript when usage is on. Native sets the transcript
+// unconditionally (:539); dropping it without usage is Go's own
+// normalisation, the one storage applies to the stored event
+// (prepareCaptureEvent). These turn ends queue no learning; if one ever
+// does, the transcript has to come back.
+func turnEndFollowUp(usage bool, transcript *string) core.HookCaptureFollowUp {
+	if !usage {
+		return core.HookCaptureFollowUp{}
+	}
+	return core.HookCaptureFollowUp{Usage: true, Transcript: transcript}
 }
 
 func hookNowMs() uint64 { return uint64(time.Now().UnixMilli()) }
