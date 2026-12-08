@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -275,6 +277,14 @@ IFS= read -r ignored`, "fixture", binary, fake},
 		t.Fatal(err)
 	}
 	ownedRunning := waitForState("Owned", ownedPane, "running", "")
+	owner := ownedRunning.Session.LaunchOwner
+	if owner == nil {
+		t.Fatal("Owned fixture has no launch owner to join")
+	}
+	ownedRun := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
+	if !ownedRun.Valid() {
+		t.Fatalf("Owned fixture has invalid launch owner: %+v", ownedRun)
+	}
 	const ownedSession = "9759f9ee-46a8-46e8-8b6e-294531382acc"
 	recordStopSession(ownedRunning, ownedSession)
 	stoppedJSON := command("stop", "Owned", "--close", "--json")
@@ -305,6 +315,13 @@ IFS= read -r ignored`, "fixture", binary, fake},
 	if !userPaneKept {
 		t.Fatal("closing the Go-owned pane disturbed the user pane")
 	}
+	// Stop settles the binding and closes the pane before the launch
+	// command necessarily finishes closing storage and publishing workspace state.
+	observer := runtime.Observer{Process: process.Runner{}}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		observed, err := observer.Observe(ctx, ownedRun.PID)
+		return observed.Match(ownedRun) == runtime.Gone, err
+	})
 }
 
 func waitForPrivateFake(t *testing.T, ctx context.Context, probe func() (bool, error)) {
