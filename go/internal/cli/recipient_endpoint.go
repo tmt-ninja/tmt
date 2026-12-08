@@ -42,6 +42,9 @@ func recipientEndpointFailure(ctx context.Context, server core.ServerEvidence, e
 	failure := checkEndpointFailure()
 	if text, ok := tmux.CommandDiagnostic(err); ok {
 		failure = bindingFailure("RECONCILIATION_FAILED", text, 1)
+	} else if text, ok := tmux.EvidenceDiagnostic(err); ok {
+		// Rows that cannot be read: native's evidence sentence.
+		failure = bindingFailure("RECONCILIATION_FAILED", text, 1)
 	}
 	failure.Suggestion = restoreServerAccess(server)
 	return failure

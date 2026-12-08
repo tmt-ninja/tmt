@@ -78,20 +78,33 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 		if label == "" {
 			label = provider.name
 		}
-		for _, consented := range []bool{true, false} {
+		type usageCase struct{ consented, missingQueue bool }
+		cases := []usageCase{{true, false}, {false, false}}
+		if provider.label == "" {
+			// The hook queue removed before the Stop: the capture is committed
+			// directly and native runs the same usage follow-up after it
+			// (provider_hook_command.rs:619-623). The Stop that names no
+			// turn has no direct capture and is not ported there (PORTING).
+			cases = append(cases, usageCase{true, true})
+		}
+		for _, row := range cases {
+			consented := row.consented
 			name, want := label+"/consented", provider.want
 			if !consented {
 				// Without the owned Stop entry nothing of usage is queued or read.
 				name, want = label+"/no consent", "driver:"+provider.name+" model:model-a usage:none"
 			}
+			if row.missingQueue {
+				name = label + "/missing queue"
+			}
 			t.Run(name, func(t *testing.T) {
-				facts, transcript := usageStopCase(t, ctx, launcher, fake, provider, consented)
+				facts, transcript := usageStopCase(t, ctx, launcher, fake, provider, consented, row.missingQueue)
 				t.Logf("Go %s: %s\n%s", name, facts, transcript)
 				if facts != want {
 					t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
 				}
 				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-					nativeFacts, nativeTranscript := usageStopCase(t, ctx, native, fake, provider, consented)
+					nativeFacts, nativeTranscript := usageStopCase(t, ctx, native, fake, provider, consented, row.missingQueue)
 					t.Logf("native %s: %s\n%s", name, nativeFacts, nativeTranscript)
 					if nativeFacts != want || nativeFacts != facts {
 						t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
@@ -113,7 +126,7 @@ type usageStopProvider struct {
 }
 
 // usageStopCase runs one arm and returns its facts and what it observed.
-func usageStopCase(t *testing.T, ctx context.Context, launcher, fake string, provider usageStopProvider, consented bool) (string, string) {
+func usageStopCase(t *testing.T, ctx context.Context, launcher, fake string, provider usageStopProvider, consented, missingQueue bool) (string, string) {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -215,6 +228,10 @@ IFS= read -r keep
 	}
 	// queued is how many hook writes wait in the queue (-1: no queue yet).
 	queued := func() int {
+		// Never open a queue that is not there: that would create one.
+		if _, err := os.Lstat(filepath.Join(root.Dir, "hook-writes.db")); err != nil {
+			return -1
+		}
 		db, err := sql.Open("sqlite", filepath.Join(root.Dir, "hook-writes.db"))
 		if err != nil {
 			return -1
@@ -258,7 +275,18 @@ IFS= read -r keep
 		stop["turn_id"] = provider.turn
 	}
 	fmt.Fprintf(&observed, "  hook queue before the Stop: %d\n", queued())
+	if missingQueue {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if err := os.Remove(filepath.Join(root.Dir, "hook-writes.db") + suffix); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+		fmt.Fprintf(&observed, "  hook queue removed before the Stop\n")
+	}
 	step(false, hook(stop))
+	if _, err := os.Lstat(filepath.Join(root.Dir, "hook-writes.db")); missingQueue && !os.IsNotExist(err) {
+		t.Errorf("the direct Stop created a hook queue: %v", err)
+	}
 	fmt.Fprintf(&observed, "  hook queue right after the Stop: %d\n", queued())
 	// The Stop is flushed in the background; the TypeScript case waits for
 	// the queue to empty. Here the list is read until usage shows, for at
