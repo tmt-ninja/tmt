@@ -111,8 +111,49 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   (`skill_installation/providers.rs:29–40`, `config/paths.rs:153–175`).
   Explicit `CODEX_HOME` and nonempty child HOME retain precedence; the
   private test guard prevents account-home lookup in guarded fixtures.
-- [ ] Audit the remaining `invoke.UserHomeDir` callers against native
-  before switching each eligible path to `invoke.HomeDir`.
+- [x] The remaining `invoke.UserHomeDir` callers, audited against native
+  and moved (go-4; the lead's mandate for the home call sites). Native
+  reads the home with `std::env::home_dir` at every site these 29 callers
+  port: the root (`config/paths.rs` :160) for `cli.go` (the skill reminder
+  and the main entry), `api_entry.go` adapterRoot, `consumption_sample.go`,
+  `hook_flush_publish.go`, `upgrade_root_cutover_merged.go`; the shell
+  startup file (`paths.rs` :102) for `completion.go`; the default prefix
+  (`native_install/online.rs` :56) for `help.go`, `extension_install_entry.go`
+  and `extension_upgrade_complete.go`; the provider environment
+  (`skill_installation/providers.rs` :29-47) for `caller_session_worker.go`,
+  install's `guidance.go`, `native_former_references.go`, `owned_skills.go`
+  (two), `pi_extension.go`, `providers.go`, `setup_apply.go`,
+  `setup_status.go`, `setup_upgrade_plan.go` and skills'
+  `inventory_roots.go`; and the display sites that shorten a path to `~`
+  (`config_command.rs` :401, `storage_command.rs` :229,
+  `extension_command.rs` :118, `extension_command/missing.rs` :76,
+  `extension_install_command/{repair.rs :50, skills.rs :77, :181,
+  list_upgrade.rs :364, :404}`) for `config.go`, `help.go`, `storage.go`,
+  `extension_list.go`, `extension_missing_offer.go` and two in
+  `extension_install_entry.go`. Each package asks one variable,
+  `processHome = invoke.HomeDir`. What moves is HOME unset or empty only:
+  Go failed there (HOME_UNKNOWN from the root, or the caller's own
+  failure) or showed full paths; it now uses the account's entry, as
+  native. A HOME that is set and not empty changes nothing. Not moved,
+  because native reads the HOME variable itself there: the binding list
+  (`binding_command/presentation.rs` :761), Herdr's default path
+  (`setup/herdr_keys.rs` :32), workspace restore, the API's terminal
+  directory; and `test/clitest`, which wants the host account's home.
+  Rows, per package: `TestNoFileAsksTheHomeVariableAlone` (a scan of the
+  package's files; red on all 29), `TestProcessHomeIsTheOneOwner` (the
+  variable is `invoke.HomeDir` by function identity), and with a stand-in
+  for the account's entry, HOME unset and HOME empty:
+  `TestTheDefaultRootStartsFromTheProcessHomeWithoutHOME` and
+  `TestDisplayedPathsReadFromTheProcessHomeWithoutHOME` (cli),
+  `TestSetupStatusStartsFromTheProcessHomeWithoutHOME` (install),
+  `TestInventoryRootsStartFromTheProcessHomeWithoutHOME` (skills). The
+  guard forbids reading the real account entry in a test, so the owner
+  itself is held by `TestHomeDirTreatsAnEmptyHomeAsUnset` in invoke and the
+  sites by identity and the scan; routes without a row of their own (the
+  shell startup file, the default prefix, the consumption sample, the hook
+  flush, the cutover) are held by the scan alone. Not changed: the text
+  when neither HOME nor the account gives a home (Go passes its own
+  error where native says "Cannot determine the home directory").
 - [ ] Divergence for the final gap review (Ben decides): Go requires 0600
   on existing Codex records. Native can publish and read 0400 after a
   later invocation changes to umask 0200 under a previously private
@@ -1796,11 +1837,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Go took a present but empty `HOME` as the home, so an extension command
   without `--prefix` used `<working directory>/.local`, install included.
   `TestHomeDirTreatsAnEmptyHomeAsUnset` holds present, empty and absent.
-  - [ ] Label for the final gap review: every other default below the home
-    goes through `invoke.UserHomeDir`, Go's `os.UserHomeDir`, which FAILS
+  - [x] Ported with the audit of the remaining `invoke.UserHomeDir`
+    callers (see that item): every other default below the home went
+    through Go's `os.UserHomeDir`, which FAILS
     for an empty or unset `HOME` where native's `home_dir` reads the
-    account's home. Go refuses there and writes nothing; the callers that
-    ignore the error only shorten paths for display. The readers of `HOME`
+    account's home. The readers of `HOME`
     itself (binding list, Herdr and Codex settings, workspace restore, the
     API's terminal directory) are native's direct readers too and refuse a
     path that is not absolute.
