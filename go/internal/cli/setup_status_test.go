@@ -459,8 +459,31 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 				}
 				return change
 			}
+			// What the record says about this provider: whether it is named
+			// and with which usage choice.
+			recorded := func() (named, usage bool) {
+				t.Helper()
+				var document struct {
+					Hooks []struct {
+						Driver string `json:"driver"`
+						Usage  *bool  `json:"usage"`
+					} `json:"hooks"`
+				}
+				if err := json.Unmarshal([]byte(read(record)), &document); err != nil {
+					t.Fatalf("setup record %q: %v", read(record), err)
+				}
+				for _, hook := range document.Hooks {
+					if hook.Driver == provider {
+						return true, hook.Usage != nil && *hook.Usage
+					}
+				}
+				return false, false
+			}
 			blocked := func(name string) {
 				t.Helper()
+				// The refusals this row replaces held the record untouched.
+				// A blocked setup writes it, and --remove puts it back.
+				recordBefore := read(record)
 				human := string(runSetupFixtureCommand(t, world, env, native, 0, "setup", provider, "--yes"))
 				for _, sentence := range []string{
 					"Leaves " + allowance + " as it is: it is not TMT's, so the claude mod is not installed.",
@@ -473,6 +496,9 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 				if !strings.Contains(read(settings), ` __hook `+provider+`"`) {
 					t.Fatalf("%s: the hooks were not written: %q", name, read(settings))
 				}
+				if named, usage := recorded(); !named || !usage {
+					t.Fatalf("%s: the record after a blocked setup names the provider %v with usage %v: %q", name, named, usage, read(record))
+				}
 				change := decode(call(0, "--yes"))
 				if change.Changed || change.Removed || !change.Usage || change.Mod == nil ||
 					change.Mod.Status != install.SetupModBlocked || change.Mod.Path != allowance || change.Mod.Note != "" {
@@ -481,6 +507,9 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 				change = decode(call(0, "--yes", "--remove"))
 				if !change.Changed || !change.Removed || change.Mod != nil || read(settings) != original {
 					t.Fatalf("%s: removal beside a path that is not TMT's = %+v, mod %+v", name, change, change.Mod)
+				}
+				if after := read(record); after != recordBefore {
+					t.Fatalf("%s: the record after --remove = %q, want it as before the row %q", name, after, recordBefore)
 				}
 				if read(sibling) != "private sibling" {
 					t.Fatalf("%s: setup changed a neighboring skill", name)
