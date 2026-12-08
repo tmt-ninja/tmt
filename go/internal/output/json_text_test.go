@@ -56,3 +56,14 @@ func TestEncodeJSONWritesStringsAsSerdeDoes(t *testing.T) {
 		t.Errorf("an escape is left: %q", out.String())
 	}
 }
+
+// The indented form is encoding/json's Encoder layout: an empty array and an
+// empty object stay on one line.
+func TestEncodeJSONIndentsEmptyContainersOnOneLine(t *testing.T) {
+	var out bytes.Buffer
+	err := EncodeJSON(&out, map[string]any{"a": []int{}, "n": []any{map[string]any{}}, "o": map[string]int{}}, "  ")
+	want := "{\n  \"a\": [],\n  \"n\": [\n    {}\n  ],\n  \"o\": {}\n}\n"
+	if err != nil || out.String() != want {
+		t.Fatalf("%q (%v), want %q", out.String(), err, want)
+	}
+}
