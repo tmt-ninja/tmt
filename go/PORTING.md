@@ -3470,6 +3470,43 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     history baseline and the consumption bucket were already ported and were
     unreachable only while no hand-run Stop queued its usage. The two rows
     left, `samples <provider> before Stop`, wait for the item below.
+  - [x] go-3's sweep of api, workspace, usage and drivers/claude for what
+    native does outside its report (12-08, read-only at ef7552b8ff: stderr,
+    created files and modes under umask 022, environment reads, exit
+    statuses; 67 native non-test files). Ported: the sampler's debug line
+    names the worker's failure kind, native `tmt: sampler worker {kind}`
+    with `CommandFailure`'s Debug text and a non-zero exit as
+    `Exit { code: Some(n), signal: None }` (consumption_sample_command.rs
+    :76-91, process.rs :74-84); row
+    `TestSamplerDebugLineNamesTheWorkersFailureKind` (on the wording
+    function; that Go's runner reports a deadline as
+    `context.DeadlineExceeded` is not proven by it). Named, not changed:
+    Go's worker is given `TMT_SAMPLE_DEBUG` (empty when not debugging) and
+    the home variable, native's inherits unchanged. Labelled, Go differing
+    only where native never goes or being stricter: the home directory is
+    0700 when a tmux capture is its first creator (native 0755,
+    workspace.rs :467), and the built-in capture and the restore report
+    need the home to exist where native creates it; the Claude channel
+    directory and record are accepted only at exactly 0700 and 0600
+    (`channel/record.go`), native accepts any mode without group or other
+    bits (private_file.rs :63-70) and its record read checks no mode; a
+    staged file is `.{name}.{random}.tmp` (native `.{name}.{pid}.tmp`),
+    seen only after a crash; `HOME` set and empty gives the Ops auxiliary
+    terminal `/` (native the empty string), and a non-UTF-8 `HOME` that is
+    a directory is used by the restore's fallback (native `/`); with
+    `HOME` unset the Claude usage and digest-launch paths have no
+    password-database fallback (native `env::home_dir`), unless the
+    prepared environment is filled upstream, not traced; the adapter's own
+    over-limit fallback for the restore report drops the four members
+    without adding `truncated` (the command adds it before calling).
+    Open, other owners: the `CLAUDE_JOB_DIR` hint (core-codex's Talk
+    follow-up, with `whoami`; native's other optional-identity callers,
+    room dispatch, orch jobs, orch write and resume, print it too); the
+    api command's I/O failure prints `error: {err}` without native's
+    `Could not write CLI output: ` prefix (`cli/api_entry.go`). Not read:
+    api/shell's exitCode and signal members on the Go side, the allowance
+    writer's head, and what the terminal supervisor gives the api's shell
+    and terminal children.
   - [x] A model row carries the one-hour cache write count (go-3, 12-08;
     found by go-4). Native `ModelUsage.cache_write_1h_tokens`
     (`runtime/consumption/attribution.rs:8-63`): written as

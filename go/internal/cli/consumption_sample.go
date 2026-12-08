@@ -140,22 +140,32 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 // samplerOutcome words one debug tick's worker result, native
 // consumption_sample_command.rs tick (:76-91).
 func samplerOutcome(result ports.Bounded, err error) string {
-	outcome := "worker exited without a report"
-	if err != nil {
-		outcome = "worker failed"
-	} else if result.ExitCode == 0 {
-		switch string(result.Stdout) {
-		case "Skipped":
-			outcome = "skipped"
-		case "CommitDeclined":
-			outcome = "commit declined"
-		case "NoCounter":
-			outcome = "commit without a counter"
-		case "CounterCommitted":
-			outcome = "counter committed"
-		}
+	// Native CommandFailure's Debug text (process.rs :74-84).
+	switch {
+	case errors.Is(err, process.ErrChildNotStarted):
+		return "worker Spawn"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "worker Timeout"
+	case errors.Is(err, process.ErrOutputLimit):
+		return "worker OutputLimit"
+	case err != nil:
+		return "worker Io"
+	case result.Signal != 0:
+		return fmt.Sprintf("worker Exit { code: None, signal: Some(%d) }", result.Signal)
+	case result.ExitCode != 0:
+		return fmt.Sprintf("worker Exit { code: Some(%d), signal: None }", result.ExitCode)
 	}
-	return outcome
+	switch string(result.Stdout) {
+	case "Skipped":
+		return "skipped"
+	case "CommitDeclined":
+		return "commit declined"
+	case "NoCounter":
+		return "commit without a counter"
+	case "CounterCommitted":
+		return "counter committed"
+	}
+	return "worker exited without a report"
 }
 
 func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int {
