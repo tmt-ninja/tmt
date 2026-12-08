@@ -218,6 +218,30 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		tmux.answers = []string{live(1, "first")}
 		_, err = host.RestoreSessions(t.Context())
 		require(t, err, unexpected("a number"))
+		// Native parses the window index of every admitted row (:761-769),
+		// not only a fresh candidate's: a restored, a bound and a two-pane
+		// session with a bad index stop the restore before any planning.
+		bad := func(session int, pane int, agent, marker string) string {
+			return row(self, "22", fmt.Sprintf("$%d", session), fmt.Sprintf("s%d", session), fmt.Sprintf("@%d", session), "first",
+				fmt.Sprintf("%%%d", pane), self, agent, "", marker)
+		}
+		for name, rows := range map[string]string{
+			"restored":  bad(1, 1, "", "7/$1"),
+			"bound":     bad(1, 1, "alice", ""),
+			"two panes": bad(1, 1, "", "") + bad(1, 2, "", ""),
+			"too large": strings.Replace(bad(1, 1, "", "7/$1"), "first", "18446744073709551616", 1),
+		} {
+			tmux.answers = []string{rows}
+			if _, err := host.RestoreSessions(t.Context()); err == nil || err.Error() != unexpected("a number") {
+				t.Errorf("%s session with a bad window index = %v, want %q", name, err, unexpected("a number"))
+			}
+		}
+		// A decimal index beyond what a fresh target can use is still a
+		// number: a session that is not a fresh candidate is listed.
+		tmux.answers = []string{strings.Replace(bad(1, 1, "", "7/$1"), "first", "4294967296", 1)}
+		if found, err := host.RestoreSessions(t.Context()); err != nil || len(found) != 1 || found[0].Marker != "7/$1" {
+			t.Errorf("a restored session with a large index = %+v, %v", found, err)
+		}
 		var many strings.Builder
 		for session := range 1025 {
 			many.WriteString(live(session, "0"))
