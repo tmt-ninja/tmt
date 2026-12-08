@@ -8149,7 +8149,12 @@ both runtimes after receiving sync was added.
     the command is the installed branch, an activation without a command
     link is EXTENSION_INSTALLATION_INVALID), then parses `--to`, asks the
     channel, takes its first checkpoint and downloads; a slot filled
-    later is activation's refusal. Unit
+    later is activation's refusal. Not covered by "equal" (core-opus):
+    native's installed() is ANY entry at the command path, Go's
+    installed branch only a link with TMT's own text, so a foreign file
+    or link at `bin/tmt-<name>` takes native's installed branch (its
+    inspection refuses) and Go's fresh-slot refusal; both refuse, the
+    two sentences are not compared. Unit
     `TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion` holds
     the fresh selection; the command's own row is a hosted install, unrun.
     Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
