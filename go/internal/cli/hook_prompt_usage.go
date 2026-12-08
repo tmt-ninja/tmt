@@ -17,6 +17,12 @@ import (
 type promptUsageCollector func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, source *string,
 	observedAtMs uint64) (*core.RuntimeUsageObservation, error)
 
+// storedUsageCollector is a driver's consent-checked reading of the source
+// the target's stored locator names (claude.CollectStoredUsage). A driver
+// without one passes nil.
+type storedUsageCollector func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error)
+
 // promptUsageSample is native's reading at the prompt of a launched session
 // (provider_hook_command.rs commit_main_event_turn_with :2836-2884): taken
 // before the prompt's write and committed in it, so the sampler's next tick
@@ -32,8 +38,9 @@ type promptUsageCollector func(ctx context.Context, root home.Root, target core.
 // spent bound, like every other refusal, returns nil and the prompt commits
 // as it would without a reading.
 func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, binding core.Binding, driver core.DriverName,
-	session string, source *string, prompted bool, collect promptUsageCollector,
+	session string, source *string, prompted bool, collect promptUsageCollector, stored storedUsageCollector,
 ) *core.PromptUsageSample {
+	_ = stored
 	if source == nil || *source == "" || binding.Session.LaunchOwner == nil {
 		return nil
 	}
