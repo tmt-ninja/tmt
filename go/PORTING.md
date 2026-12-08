@@ -9325,9 +9325,18 @@ both runtimes after receiving sync was added.
   command as kept (`remove.rs` plan_current_product_removal, the plan's
   prefix taking `inspect` only when it succeeds, tmt-cli
   `uninstall_command.rs` :193), and Go's plan fails whole when its read
-  fails. Open against that plan, not ported here: with a `tmt` link that
-  names the former installation Go's uninstall plan still stops where
-  native's lists the link for removal. Native's full removal calls no
+  fails. Ported since (go-4): with a `tmt` link that names the former
+  installation Go's uninstall plan stopped where native's lists the link
+  for removal. The uninstall's read is a mode of its own now
+  (`nativeRemovalInstallation`, for the plan and the removal's two
+  confirmations): the launcher alone, absent, managed or, in the build
+  whose plan removes it, naming the former installation
+  (`checkNativeRemovalLauncher`); `bin` a real directory as before;
+  `tmux-team` left to the plan. Rows:
+  `TestRemovalReaderAdmitsAFormerCommandLinkAsNative` (three shapes on
+  temp paths; the former-link shape red first) and, hosted and not seen
+  red, `TestNativeUninstallPlanRemovesAFormerCommandLinkBesideAnInstallation`.
+  Native's full removal calls no
   `check_links` either (`remove_product` :166-182; the one at :93 is
   `uninstall_extension`'s). go-2 found the plan's regression in the first
   version of this head, and the removal had the same loss a third read
@@ -11016,3 +11025,11 @@ each holds a commit that is not on `poc/go` by patch id.
 - `go-3/enxio-probe` (75526f4b47, 2026-12-05): two CI-only probe commits
   for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
   `poc/go`; kept for the next real hit.
+## Found after the freeze (final gap review, not ported)
+
+- (go-4) A FOREIGN `tmt` command link beside a real installation at
+  uninstall. Native: `remove.rs` plan_current_product_removal :144,
+  `Ok(_) => plan.kept.push(link)`, the plan keeps it and goes on. Go:
+  `native_managed.go` checkNativeCommandLink, "Refusing to replace %s.
+  Remove it using its original package manager or choose another
+  prefix.", through the removal read, so the whole plan stops.

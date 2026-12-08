@@ -137,6 +137,7 @@ const (
 	nativeActiveInstallation
 	nativeCompanionReceipt
 	nativeRetainedInstallation
+	nativeRemovalInstallation
 )
 
 // ReadActiveNativeCompanion mirrors native_install::active_companion. The
@@ -158,19 +159,23 @@ func ReadActiveNativeCompanion(path, name string) (companionPath, digest string,
 	return filepath.Join(filepath.Dir(installation.executable), name), digest, nil
 }
 
-func readNativeInstallation(path string, readMode nativeInstallationRead) (NativeInstallation, error) {
-	return readNativeInstallationLinks(path, readMode, false)
-}
-
-// readNativeInstallationForRemoval is the uninstall plan's read. Native's
-// plan does not inspect the command links (remove.rs
-// plan_current_product_removal lists a foreign command as kept), so this
-// read keeps the launcher check it had and does not look at tmux-team.
+// readNativeInstallationForRemoval is the uninstall's read, for its plan
+// and its removal. Native's plan does not inspect the command links: it
+// sorts each one itself, the managed target and the former installation's
+// being TMT's (remove.rs plan_current_product_removal :127-147). So this
+// read looks at the launcher alone, admits it absent, managed or, where the
+// plan removes it, naming the former installation, and leaves tmux-team to
+// the plan.
 func readNativeInstallationForRemoval(path string) (NativeInstallation, error) {
-	return readNativeInstallationLinks(path, nativeCurrentInstallation, true)
+	return readNativeInstallation(path, nativeRemovalInstallation)
 }
 
-func readNativeInstallationLinks(path string, readMode nativeInstallationRead, launcherOnly bool) (NativeInstallation, error) {
+func readNativeInstallation(path string, readMode nativeInstallationRead) (NativeInstallation, error) {
+	// The removal read is the publication read with its own link check.
+	removal := readMode == nativeRemovalInstallation
+	if removal {
+		readMode = nativeCurrentInstallation
+	}
 	executable, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -208,7 +213,11 @@ func readNativeInstallationLinks(path string, readMode nativeInstallationRead, l
 		// Native verifies the former payload before using it as a fallback
 		// from an intact but unactivated replacement layout.
 		verifyPayload = verifyPayload || fallback
-	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible && !launcherOnly {
+	} else if removal {
+		if err := checkNativeRemovalLauncher(prefix); err != nil {
+			return NativeInstallation{}, err
+		}
+	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible {
 		// Native has one inspection of a current layout (managed.rs
 		// inspect_layout :112-119): both command links, each absent, the
 		// managed target or the former installation's. The publication
@@ -361,6 +370,20 @@ func checkNativeLauncher(prefix string) error {
 		return errNativeUpgradeUnmanaged
 	}
 	return checkNativeCommandLink(filepath.Join(bin, flavor.Binary), nativeManagedLinkTarget())
+}
+
+// checkNativeRemovalLauncher is checkNativeLauncher for the uninstall: the
+// build whose plan removes a link naming the former installation
+// (native_uninstall_plan.go) admits that link here too.
+func checkNativeRemovalLauncher(prefix string) error {
+	if !flavor.NativeCompatible || flavor.Trial {
+		return checkNativeLauncher(prefix)
+	}
+	bin := filepath.Join(prefix, "bin")
+	if err := requireNativeDirectories(bin); err != nil {
+		return err
+	}
+	return checkNativeCommandLink(filepath.Join(bin, flavor.Binary), nativeManagedLinkTarget(), nativeFormerLinkTarget())
 }
 
 func checkNativeCommandLink(path string, allowed ...string) error {
