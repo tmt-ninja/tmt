@@ -55,6 +55,17 @@ func TestUninstallThroughALinkedClaudeDirectoryMatchesNative(t *testing.T) {
 		env["TMT_HOME"] = filepath.Join(env["HOME"], "state", "tmt")
 		env["TMT_GO_HOME"] = filepath.Join(env["HOME"], "state-go", "tmt")
 		prefix := filepath.Join(root, "prefix-under-test")
+		// The world guard wants Herdr's configuration named inside the
+		// world, as the model does: a user's own file and a check that
+		// accepts any existing one. No Herdr key is installed here.
+		env["HERDR_CONFIG_PATH"] = filepath.Join(root, "herdr.toml")
+		if err := os.WriteFile(env["HERDR_CONFIG_PATH"], []byte("[ui]\ntheme = \"dark\"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check := "#!/bin/sh\n[ \"$1\" = config ] && [ \"$2\" = check ] && [ -f \"$HERDR_CONFIG_PATH\" ] || exit 95\n"
+		if err := os.WriteFile(filepath.Join(env["PATH"], "herdr"), []byte(check), 0700); err != nil {
+			t.Fatal(err)
+		}
 		launcher := filepath.Join(env["PATH"], "tmt")
 		if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -72,10 +83,10 @@ func TestUninstallThroughALinkedClaudeDirectoryMatchesNative(t *testing.T) {
 			t.Fatal(err)
 		}
 		mod := filepath.Join(dotfiles, "skills", "tmt-allowance")
-		invoke := run(t, root, env)
+		call := run(t, root, env)
 		uninstallWorldGuard(t, root, realHome, env, prefix, filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"), settings,
 			filepath.Join(env["HOME"], ".codex", "hooks.json"), filepath.Join(env["HOME"], ".gemini", "config", "hooks.json"))
-		if status, stdout, stderr := invoke("setup", "claude", "--usage", "--yes"); status != 0 {
+		if status, stdout, stderr := call("setup", "claude", "--usage", "--yes"); status != 0 {
 			t.Fatalf("seed setup claude = %d %s %s", status, stdout, stderr)
 		}
 		// The seed wrote through the link: the hooks and the mod are behind it.
@@ -92,7 +103,7 @@ func TestUninstallThroughALinkedClaudeDirectoryMatchesNative(t *testing.T) {
 			if json {
 				args = append(args, "--json")
 			}
-			status, stdout, stderr := invoke(args...)
+			status, stdout, stderr := call(args...)
 			tree := installMatrixTree(t, root)
 			for _, dir := range []string{"home/state", "home/state-go"} {
 				_, err := os.Lstat(filepath.Join(root, dir, "tmt"))
