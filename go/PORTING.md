@@ -4752,7 +4752,19 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the three states read: a missing layout directory is the lstat's own
   text, an entry that is not a real directory is "Native installation
   directory is occupied by another entry.", a layout with no activation is
-  the sentence above; any later failure is Go's reader's. This is a CHANGE
+  the sentence above; then the pointer's own refusals
+  (`publication.rs` current_directory :190-204): a `current` that is not
+  a link is the readlink's text, one that is not exactly
+  `releases/<uuid>` is "Native current pointer is not an owned release.",
+  a missing release is the lstat's text, a release that is not a real
+  directory is "Native current release is not a real directory."; any
+  later failure is Go's reader's. Between the layout and the pointer the
+  plan takes the former namespace's install lock, as native does in its
+  plan too (`remove.rs` :24): this CREATES `lib/tmux-team/install.lock`
+  when absent, so the plan is not read-only there on either runtime. A
+  linked prefix is refused before all of this by the plan's own
+  "Installation prefix must be a real directory." (native: the occupied
+  sentence from `existing_identity` :97; words differ, unproven by a run). This is a CHANGE
   for the user: a leftover `lib/tmux-team` that does not verify now stops
   `uninstall` where Go went on and left it; the user removes that
   directory by hand and runs uninstall again. A `lib/tmux-team` that
@@ -4761,7 +4773,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   older and the other way: for the CURRENT `lib/tmt` Go refuses when its
   receipt does not verify, where native lists the directory on its being
   a real directory (`remove.rs` :142-151); stricter, never wider.
-  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (six;
+  Pure rows `TestNativeUninstallPlanCoversTheFormerLayoutAsNative` (ten;
   the first four were red first). Hosted pair
   `TestUninstallFormerCLILayoutMatchesNative`: plan, `--yes` and its repeat
   over four worlds, human and JSON, status, streams and the world tree on

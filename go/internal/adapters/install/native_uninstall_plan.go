@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -171,8 +172,29 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 					return plan, errors.New("Native installation directory is occupied by another entry.")
 				}
 			}
-			if _, err := os.Lstat(filepath.Join(formerRoot, "current")); errors.Is(err, fs.ErrNotExist) {
+			// Native takes the former namespace's install lock in the plan
+			// too (remove.rs :24), which creates install.lock when absent.
+			directory, lock, err := lockNativeNamespace(formerRoot)
+			if err != nil {
+				return plan, err
+			}
+			defer directory.Close()
+			defer lock.Close()
+			// publication.rs current_directory :190-204.
+			pointer, err := os.Readlink(filepath.Join(formerRoot, "current"))
+			if errors.Is(err, fs.ErrNotExist) {
 				return plan, errors.New("Former product has no verified activation.")
+			} else if err != nil {
+				return plan, errors.New(sys.IOErrorText(err))
+			}
+			id, owned := strings.CutPrefix(pointer, "releases/")
+			if !owned || !core.ValidUUID(id) {
+				return plan, errors.New("Native current pointer is not an owned release.")
+			}
+			if info, err := os.Lstat(filepath.Join(formerRoot, pointer)); err != nil {
+				return plan, errors.New(sys.IOErrorText(err))
+			} else if !info.IsDir() {
+				return plan, errors.New("Native current release is not a real directory.")
 			}
 			former, err := readNativeInstallation(filepath.Join(formerRoot, "current", flavor.Binary), nativeRetainedInstallation)
 			if err != nil {

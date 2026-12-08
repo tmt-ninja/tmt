@@ -118,6 +118,53 @@ func TestNativeUninstallPlanCoversTheFormerLayoutAsNative(t *testing.T) {
 				}
 			},
 			links: map[string]string{}, refused: true, sentence: "Former product has no verified activation."},
+		{name: "a current that is not a link",
+			stage: func(t *testing.T, prefix string) {
+				root := filepath.Join(prefix, "lib", "tmux-team")
+				if err := os.MkdirAll(filepath.Join(root, "releases"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(root, "current"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "Invalid argument (os error 22)"},
+		{name: "a current that points outside releases",
+			stage: func(t *testing.T, prefix string) {
+				root := filepath.Join(prefix, "lib", "tmux-team")
+				if err := os.MkdirAll(filepath.Join(root, "releases"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("elsewhere", filepath.Join(root, "current")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "Native current pointer is not an owned release."},
+		{name: "a current whose release is gone",
+			stage: func(t *testing.T, prefix string) {
+				root := filepath.Join(prefix, "lib", "tmux-team")
+				if err := os.MkdirAll(filepath.Join(root, "releases"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join("releases", former), filepath.Join(root, "current")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "No such file or directory (os error 2)"},
+		{name: "a current whose release is a file",
+			stage: func(t *testing.T, prefix string) {
+				root := filepath.Join(prefix, "lib", "tmux-team")
+				if err := os.MkdirAll(filepath.Join(root, "releases"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "releases", former), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join("releases", former), filepath.Join(root, "current")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			links: map[string]string{}, refused: true, sentence: "Native current release is not a real directory."},
 		{name: "a lib/tmux-team that links to another prefix's verified former installation",
 			stage: func(t *testing.T, prefix string) {
 				other, err := filepath.EvalSymlinks(t.TempDir())
@@ -153,8 +200,13 @@ func TestNativeUninstallPlanCoversTheFormerLayoutAsNative(t *testing.T) {
 			}
 			before := snapshotNativeInspection(t, prefix)
 			plan, err := PlanNativeUninstall(filepath.Join(prefix, "absent"), prefix, t.TempDir(), home.Root{Dir: filepath.Join(t.TempDir(), "tmt")}, false)
-			if after := snapshotNativeInspection(t, prefix); len(after) != len(before) {
-				t.Fatal("planning changed the prefix")
+			// Native's plan takes the former namespace's install lock, which
+			// creates install.lock there; nothing else may change.
+			after := snapshotNativeInspection(t, prefix)
+			delete(after, filepath.Join(prefix, "lib", "tmux-team", "install.lock"))
+			delete(after, filepath.Join("lib", "tmux-team", "install.lock"))
+			if len(after) != len(before) {
+				t.Fatalf("planning changed the prefix: %d entries, then %d", len(before), len(after))
 			}
 			if row.refused {
 				if err == nil || err.Error() != row.sentence || len(plan.Entries) != 0 {
