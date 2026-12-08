@@ -270,15 +270,77 @@ jobs:
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
-  # The nativecompat flavor against the native oracle built from this ref's
-  # rust tree: the Go/native paired comparisons (TMT_GO_PARITY_NATIVE) that
-  # otherwise run only in the local gate (12-04: host memory gate).
-  native-pairs:
+  # Nativecompat pairs compare against the native oracle built once on this ref.
+  native-pairs-oracles:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: native oracle
+        working-directory: rust
+        run: |
+          start=$(date +%s)
+          # No debuginfo: fixtures install this binary as a release file, and
+          # native receipts bound each file at 128 MiB (artifact EXPANDED_LIMIT).
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json > "$RUNNER_TEMP/pair-cargo.json"
+          ls -l target/debug/tmt
+          ./target/debug/tmt --version
+          echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: native pair oracles
+        # Some pairs compare Go with a native function that no tmt command
+        # reaches, through a small Rust peer under the package's testdata
+        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
+        # built here against the crates the step above compiled. Its Cargo
+        # output names the archives and link directories, and
+        # pair-oracles.py refuses a crate with none or with more than one.
+        working-directory: rust
+        run: |
+          start=$(date +%s)
+          python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles" < "$RUNNER_TEMP/pair-cargo.json"
+          rm "$RUNNER_TEMP/pair-oracles/env.sh"
+          cp target/debug/tmt "$RUNNER_TEMP/pair-oracles/tmt"
+          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - *parity-workspace-version
+      - name: Discover the full nativecompat test inventory
+        run: |
+          start=$(date +%s)
+          trap 'echo "nativecompat discovery: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
+          env -u TMUX -u TMUX_PANE python3 scripts/pairs-shards.py plan "$RUNNER_TEMP/pair-oracles" "$RUNNER_TEMP/pair-plan.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-pairs-oracles
+          path: ${{ runner.temp }}/pair-oracles/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-pairs-plan
+          path: ${{ runner.temp }}/pair-plan.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  native-pairs-shard:
+    if: github.event_name == 'workflow_dispatch'
+    needs: native-pairs-oracles
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cli-0, cli-1, remainder]
+    env:
+      CGO_ENABLED: '0'
+      PAIR_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -294,74 +356,46 @@ jobs:
           sudo apt-get install -y tmux zsh >/dev/null
           echo "zsh insecure completion directories:"
           zsh -fc 'autoload -Uz compaudit; compaudit' || :
-      - name: native oracle
-        working-directory: rust
-        run: |
-          start=$(date +%s)
-          # No debuginfo: fixtures install this binary as a release file, and
-          # native receipts bound each file at 128 MiB (artifact EXPANDED_LIMIT).
-          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt
-          ls -l target/debug/tmt
-          ./target/debug/tmt --version
-          echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
-      - name: native pair oracles
-        # Some pairs compare Go with a native function that no tmt command
-        # reaches, through a small Rust peer under the package's testdata
-        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
-        # built here against the crates the step above compiled: the same
-        # cargo call, now fresh, names the archives and link directories, and
-        # pair-oracles.py refuses a crate with none or with more than one.
-        working-directory: rust
-        run: |
-          start=$(date +%s)
-          set -o pipefail
-          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json \
-            | python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles"
-          cat "$RUNNER_TEMP/pair-oracles/env.sh"
-          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pairs-oracles
+          path: ${{ runner.temp }}/pair-oracles
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-pairs-plan
+          path: ${{ runner.temp }}/pair-plan
       - *parity-workspace-version
+      - name: Verify and install native pair oracles
+        id: oracle-inputs
+        run: |
+          python3 scripts/pairs-shards.py setup "$RUNNER_TEMP/pair-plan/pair-plan.json" \
+            "$RUNNER_TEMP/pair-oracles" "$GITHUB_WORKSPACE/rust/target/debug/tmt"
+          # FixtureCompilerEnvironment also passes this flag to nested Go builds.
+          echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" >> "$GITHUB_ENV"
       - name: nativecompat pairs
         run: |
           start=$(date +%s)
-          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
-          # The TMT_GO_*_ORACLE peers from the step above.
-          . "$RUNNER_TEMP/pair-oracles/env.sh"
-          # FixtureCompilerEnvironment also passes this flag to nested Go builds.
-          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          # pair-skips.py prints what a plain run prints and then lists every
-          # paired test that ended as SKIP: a skipped arm is silent otherwise.
-          # A paired skip that test/parity/pair-skip-allow.txt does not list
-          # fails the step (the script exits 3); otherwise the status is go test's.
-          set -o pipefail
-          status=0
-          env -u TMUX -u TMUX_PANE go test -json -tags nativecompat -count=1 -timeout 25m -skip "$WORKSPACE_BUDGET_TESTS" ./... \
-            | python3 scripts/pair-skips.py "$RUNNER_TEMP/pair-skips.txt" test/parity/pair-skip-allow.txt || status=$?
-          cat "$RUNNER_TEMP/pair-skips.txt" >> "$GITHUB_STEP_SUMMARY" || :
-          echo "nativecompat: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          trap 'echo "nativecompat pairs: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          env -u TMUX -u TMUX_PANE python3 scripts/pairs-shards.py run "$PAIR_SHARD" \
+            "$RUNNER_TEMP/pair-plan/pair-plan.json" "$RUNNER_TEMP/pair-receipts/$PAIR_SHARD.json"
       - name: pair evidence
         # A passing pair prints nothing without -v, so the rows it logs (tmux
         # command lists, timings, both arms' documents) are missing from a green
         # run. The pairs listed in test/parity/pair-evidence.txt run once more,
         # verbosely and one package at a time. Every listed name must still
         # match a test, and a failure here fails the job like any other.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
           trap 'echo "pair evidence: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
-          . "$RUNNER_TEMP/pair-oracles/env.sh"
-          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           sh scripts/pair-evidence.sh test/parity/pair-evidence.txt
       - name: trial build tests
         # The binary Ben runs on his native root before merge (-tags
         # nativecompat,trial): its tag-only and flavor.Trial branches, which
         # the vet step above only compiles. The rehearsal pair runs here too.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
-          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
-          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
           env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m ./internal/home ./internal/adapters/install
           # host's flavor.Trial branches only skip under trial, so it is not
           # listed: a skipped test is no trial coverage. cli's shipped Herdr
@@ -370,19 +404,49 @@ jobs:
             -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
           echo "trial: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget pairs
-        # Runs even when the parallel step failed, so these tests are always reported.
-        if: ${{ !cancelled() }}
-        env:
-          TAGS: -tags nativecompat
+        # Run separately at -p 1, including when the primary tests failed.
+        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
           trap 'echo "test (native workspace budget pairs): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          export TMT_GO_PARITY_NATIVE="$GITHUB_WORKSPACE/rust/target/debug/tmt"
-          # Same version stamp as the parallel pairs step (native workspace version).
-          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION"
-          listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
-          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat -p 1 -count=1 -timeout 25m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+          env -u TMUX -u TMUX_PANE python3 scripts/pairs-shards.py run workspace \
+            "$RUNNER_TEMP/pair-plan/pair-plan.json" "$RUNNER_TEMP/pair-receipts/workspace.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-pairs-receipt-${{ matrix.shard }}
+          path: ${{ runner.temp }}/pair-receipts/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  native-pairs:
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    needs: [native-pairs-oracles, native-pairs-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the oracle producer and all nativecompat shards to pass
+        env:
+          ORACLE_RESULT: ${{ needs.native-pairs-oracles.result }}
+          SHARD_RESULT: ${{ needs.native-pairs-shard.result }}
+        run: test "$ORACLE_RESULT" = success && test "$SHARD_RESULT" = success
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: native-pairs-plan
+          path: ${{ runner.temp }}/pair-plan
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: native-pairs-receipt-*
+          path: ${{ runner.temp }}/pair-receipts
+      - name: Verify the exact nativecompat test union
+        if: always()
+        run: python3 scripts/pairs-shards.py verify "$RUNNER_TEMP/pair-plan/pair-plan.json" "$RUNNER_TEMP/pair-receipts"
 
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
