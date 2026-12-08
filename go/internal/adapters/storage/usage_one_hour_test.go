@@ -1,7 +1,9 @@
 package storage
 
 import (
+	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -112,6 +114,26 @@ func TestStoredNamedModelRowRefusesANullOneHourCount(t *testing.T) {
 		reading, ok := resumeConsumptionReading(jsontext.Value(head + row + test.tail + `]}`))
 		if ok != test.ok || ok && uint64(reading.DeltaByModel[0].CacheWrite1hTokens) != test.long {
 			t.Errorf("%s in the resume document: %+v, %t", name, reading.DeltaByModel, ok)
+		}
+	}
+}
+
+// Zero is never written out (native skip_serializing_if is_zero,
+// consumption/attribution.rs:17-18), by the store's own writer and by
+// encoding/json alike; a count is written after cacheWriteTokens.
+func TestModelRowWritesTheOneHourCountOnlyWhenNotZero(t *testing.T) {
+	for long, want := range map[core.OneHourTokens]string{
+		0: `{"modelId":"a","inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"cacheWriteTokens":5}`,
+		3: `{"modelId":"a","inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"cacheWriteTokens":5,"cacheWrite1hTokens":3}`,
+	} {
+		row := oneHourRow("a", 10, count(5), long)
+		stored, err := json.Marshal(row)
+		if err != nil || string(stored) != want {
+			t.Errorf("the store writes %s (%v), want %s", stored, err, want)
+		}
+		printed, err := jsonv1.Marshal(row)
+		if err != nil || string(printed) != want {
+			t.Errorf("encoding/json writes %s (%v), want %s", printed, err, want)
 		}
 	}
 }
