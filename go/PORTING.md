@@ -5483,7 +5483,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   guide targets and unrecorded file hooks with exact before/after SHA-256.
   Occupied or unreadable targets need manual approval. A linked Agy input
   is inspected only when its destination is another `hooks.json`; other
-  leaves need manual review before any input is read. Private fake homes
+  leaves need manual review before any input is read. DIVERGENCE, Go only,
+  for the gap review: that refusal is "The linked settings target is
+  outside the upgrade preview scope; review setup manually."; native's
+  plan follows any regular target the user owns. When a provider's skills
+  plan and its hook plan both fail, the one message told is native's
+  choice: the skills plan's I/O error first, in std's text
+  (`guided.rs` `plan_for` :122; `setup_plan.rs` `core_state` :115), then
+  the settings or hook error (`upgrade.rs` :76-78), then an occupied
+  target (:88-96); Go told the hook's first and printed Go's own text for
+  the I/O error ("open <path>: not a directory").
+  `TestProviderOfferTellsNativeErrorWhenSkillsAndHooksBothFail` holds four
+  rows on Go; native's half is its lines and std's documented error
+  format, not a run. Labels: `setup/mod.rs` `PlanError::UnresolvedLink`
+  ("Provider settings is a link that does not resolve to a regular file
+  you own; setup will not replace it.") has no holder on Go; native
+  reaches it only if an Agy settings link stops resolving between the
+  caller's read and the plan. Open line: the setup record's entry for a
+  settings file is found by path equality, by components on native and by
+  text on Go; TMT writes that path itself, so no spelling is known that
+  makes them differ. Private fake homes
   pin scope order, shared roots, recorded targets, and matching native
   hook digests. Bounded v2 encoding follows `complete.rs::Plan::document`.
   Private frozen product and provider fixtures compare the whole document
