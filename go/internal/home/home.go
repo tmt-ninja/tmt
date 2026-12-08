@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -192,4 +193,20 @@ func CompanionEnv(env []string, root Root) []string {
 		return append(out, "TMT_HOME="+root.Dir)
 	}
 	return append(out, "TMT_HOME="+root.Dir, EnvHome+"="+root.Dir, EnvCompanionRoot+"="+root.Dir)
+}
+
+// ChildEnv is the environment of a child that native starts with the
+// caller's own environment: an extension command or hook, tick's api child
+// and Digest. The native-compatible build hands the caller's on unchanged,
+// as native does (extension_command.rs :69-78, extension_hooks.rs :299-303,
+// tick/port.rs :86-97): TMT_HOME stays the caller's or absent, and the child
+// discovers the root as this process did, without an explicit one that would
+// read as the user's choice. The isolated build pins its own root through
+// CompanionEnv: its root is not native's, and a child must never fall back
+// to the native one.
+func ChildEnv(env []string, root Root) []string {
+	if flavor.NativeCompatible {
+		return slices.Clone(env)
+	}
+	return CompanionEnv(env, root)
 }
