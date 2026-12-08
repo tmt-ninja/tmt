@@ -3168,6 +3168,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   adopts an ended session and records its next turn` rows green on both
   arms, with the twelve `completes its own session before any hook` external
   rows and the nested-host rows unchanged.
+  - [ ] Legacy external bindings with a NULL pane incarnation: native's
+    optional-start check allows a matching PID and marker
+    (`binding/observation.rs:61-76`), and its Compact commit has no host gate
+    (`provider_hook_command.rs:2384-2416`). Go previously left this Compact
+    unhandled. It now reports lifecycle context unavailable without writing
+    state. The interim output for these rows is a lead decision.
 - [x] `CLI-29` Claude activity events and their forms (go-2, #6424): a main
   session's approval prompt (a `Notification` of a permission prompt, a
   `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, a `PermissionRequest`
