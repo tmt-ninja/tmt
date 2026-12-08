@@ -3154,13 +3154,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   terminalsLeft (native `pty/terminal.rs` list_owned :293-323 feeding
   close_all :801-837; Go `scanAuxiliaries`). A test that starts a real
   supervisor must end it itself.
-  - [ ] Open, one condition, not ported: inside the 3 s wait native
-    returns an error at once when the process cannot be observed
-    (`host/pty.rs` wait_for_supervisor_end :784-785, map_err ... ?); Go's
-    loop keeps polling to the deadline. The result is dropped by every
-    production caller, so only the time spent differs. No row: the wait
-    builds its own observer and has no seam (go-2 writes adapters/pty
-    under the lead's mandate while its owner is on hold).
+  - [ ] Divergence for the final gap review (Ben decides): inside the 3 s
+    wait native returns at once when the process cannot be observed
+    (`host/pty.rs` wait_for_supervisor_end :784-785); Go's loop polls to
+    the 3 s. The result is dropped by every production caller, so no
+    caller sees the difference: only the time spent differs. No seam is
+    added for it (lead).
 - [x] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
   "Could not tell which host this command runs in: a process started to
   look for the caller's pane could not be stopped. Nothing was changed;
@@ -3193,9 +3192,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     binding_failure's Endpoint arm; focus_command.rs :176-180,
     focus_external_pane through endpoint_failure); the row holds the
     function, not the two call sites, which no unit can drive without a
-    driver; open until a run is green. The other three sites (the
-    caller's observation before an identity focus, the selection's other
-    failures, the implicit caller's probe) are as before: Go
+    driver; green in run 48038955820. The caller's observation before
+    an identity focus (`host.ObserveExternalFocusCaller`) is a Go-only
+    check and STAYS: Divergence for the final gap review (Ben decides);
+    native's focus route asks the caller's pane only for a swap
+    (`focus_command.rs` :99-110, inside 'if into.is_some()') and an
+    external identity focus goes straight to session.focus (:190-199).
+    Still open, native not read to the end: the selection's other
+    failures and the implicit caller's probe. For the sites not ported, Go
     answers CLEANUP_ERROR "Could not clean up the host driver. Inspect it
     before retrying." for an unconfirmed cleanup and RECONCILIATION_FAILED
     "Could not verify the selected pane. Inspect the client before
