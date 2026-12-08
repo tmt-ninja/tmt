@@ -4271,19 +4271,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     which no context ends on either arm. Codex's collector reads through
     the same shared reader; its own file and Pi's and Agy's collectors
     are other seats' and were not read here.
-  - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
-    lead, 12-08): a launched Codex prompt delivered a second time for the
-    SAME turn takes no reading. Go returns at the unchanged turn before the
-    sample is written (`storage/codex_activity.go`); native drops the
-    duplicate activity transition but keeps the sampled state and commits
-    the reading with no turn boundary (`binding/session/activity.rs`
-    :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
-    only when the first delivery of that turn had no readable source and
-    the replay has one. Native returns the already rendered context after
-    the observation (`provider_hook_command.rs:2757–2784`). The separate
-    context fix `c78d798f84` was offered after run `48035171980` passed
-    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`; it
-    deliberately leaves replay usage unwritten.
+  - [ ] Divergence for the final gap review (Ben decides): on a replayed
+    launched Codex prompt (the same turn delivered a second time) whose
+    first delivery found no readable source, native takes the reading at
+    the replay and Go leaves it to the sampler's next tick (go-1's
+    reading; the lead's decision, 12-08). Native drops the duplicate
+    activity transition (`binding/session/activity.rs` :92-113), takes the
+    reading's own state as the next state (`provider_hook_command.rs`
+    :2898-2906) and commits it with no turn boundary (:2936-2960). Go's
+    hook stages the same reading, and `storage/codex_activity.go` returns
+    at the unchanged turn before the sample is written, by intent: the
+    context half is ported (c78d798f84, pair
+    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`) and its
+    storage rows assert that the staged sample stays unwritten. What
+    differs: which writer takes that first reading and when, at most one
+    sampler cadence (five seconds) later on Go, and the wake-turn
+    measurement if that replay opened one. No row: a hosted pair would
+    race the sampler, whose first reading has the same shape (sequence 1,
+    a gap) and which the store does not tell from the prompt's; native has
+    no test of the case (searched 12-08: `provider_hook_command/` tests,
+    `activity.rs` tests, `consumption_history/tests.rs`). No such replay
+    has been observed from Codex.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
@@ -5171,37 +5179,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Resume and terminal consumer rows (go-3/day, run 47649536188 against
   baseline 47649165336). The Go allowlist runs the Ops live-screen case
   (#3536), driver-switch 2 and run-harness 3 (move, auto-name, exact
-  remembered resume) and direct-session 4 (refusals). Parked, owners named, until their port lands (they
-  run on go-3/agy-hooks, which merges go-2/remembered-bind):
-  - hand-resume 32 (tmux and external, Claude and Codex): hook-time
-    adoption of an ended or remembered session, CLI-29b2 (go-2) and R4
-    (go-1). All 32 failed on Go.
-  - direct-session: the 4 'refuses an unbound provider or unrelated
-    bound shell' rows run on Go; the 10 'preserves successful commands and
-    admits only exact main sessions' rows and the 3 Codex resume-address
-    rows and the output-first flush row run with go-3's caller-session
-    port (complete-binding).
-  - run-harness 'resumes a verified bound seat through its recorded
-    wrapper, observed model and bounded preset': failed on Go.
-  - TestResumeDriverSwitchMatchesNative 'foreign': native resumes over
-    another identity's marker on the same pane (status 0); Go refuses with
-    'Could not verify the identity binding'. go-3 ports native's resume
-    reconcile after the agy-hooks run, coordinating resume.go with go-2.
-  cli48i stays deferred (Ben's root is already ~/.config/tmt).
-  Handoff (go-3 park, 12-05 10:00 JST; replaces the 12-04 entry).
-  Item 1, go-3/cli48i-wip (d700dcc2a9, on 42d05f2243, needs a rebase; HELD,
-  never for poc/go until the mapping below is done). It runs native's root
-  cutover (home.PlanNativeRootCutover plus
-  install.PrepareManagedNativeRootCutover) once per process before ordinary
-  commands open state, with clitest.NewDefaultRootWorld and
-  TestDefaultRootCutoverMatchesNative. Run 47421595839: native refuses the
-  three former-root rows too and creates nothing, but each native command
-  renders a ConfigPaths::discover failure its own way, so Go's one
-  INTERNAL_ERROR differs (identity: IDENTITY_ERROR "Could not complete the
-  identity operation.", exit 1), and Go's hooks would fail loudly where
-  native's stay silent. Agreed design: keep the one sync.Once pre-check,
-  return its error as the root-resolution error, let each family render it
-  as native does, and add a hidden-hook row beside the identity row.
+  remembered resume) and direct-session 4 (refusals). The rows this entry
+  listed as parked on 12-04 (hand-resume's 32, direct-session's
+  'preserves successful commands and admits only exact main sessions',
+  resume-address and output-first rows, run-harness 'resumes a verified
+  bound seat through its recorded wrapper, observed model and bounded
+  preset') are selected in `.github/workflows/go.yml` now and run on both
+  arms (go-3, 12-08 re-read of the selection: 16 hand-resume lines, the
+  run-harness case at its own line, 18 direct-session lines of which 10
+  are the 'preserves ... exact main sessions' rows, 3 name a resume
+  and 1 the flush; the landing runs' e2e legs are green). `TestResumeDriverSwitchMatchesNative` runs
+  its `foreign` mode with the others (`resume_switch_private_test.go`);
+  whether the 12-04 difference there (native resumes over another
+  identity's marker, Go refused) was ported or pinned as it stood was not
+  re-read for this note.
+  A root that cannot be resolved is rendered per command family as native
+  renders it (`CLI-48i`, landed, its own entry below, with
+  `TestDefaultRootCutoverMatchesNative`). The mapping it rests on is kept
+  here, its only copy.
   Native's 78 non-test discover() sites in tmt-cli/src, by mapping:
   - Failure::from, INTERNAL_ERROR with the raw text (22): attach, binding,
     channel, check, focus, resume x2, room dispatch, run, send_now, setup
@@ -5237,10 +5232,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     hook flush, request observer, reply notice x2, caller session
     ('storage'), provider hook caller probe (CallerProbeFailure::Config,
     fail open), Digest hook worker (DigestStop::WorkerConfig).
-  extension-context's two e2e rows: Go's Claude and Codex hooks lack native
-  context_command::render_prompt for a verified UserPromptSubmit (extension
-  lines and incoming attention), and Go's SessionStart never ran the fixture
-  extension (cause unsettled); routed to go-1's 11:00 list (CLI-29).
   The shared bounded prompt renderer and event envelope map to native
   context_command/presentation.rs::bounded_prompt and
   runtime/hook_protocol.rs::encode_event_context. Agy uses the shared
@@ -5290,33 +5281,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `hook_callback.go::dispatchHook`, `hook_codex_activity.go::observeIndependentCodexStop`,
   `hook_digest.go::publishIndependentStop`, `storage/hook_capture_prepare.go::readCapturePreparation`,
   and `storage/hook_capture.go::CommitIndependentDirectCapture`, `commitIndependentDirect` and `commitHookFinal`.
-  Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
-  2 API pairs; the Digest claim, flush and wake.step pairs, offline and
-  live; the orch pairs and why producers and the live 'orch job send' pair,
-  with a job run waking its owner through the API dispatch wake like native
-  dispatch::wake_direct (CLI-33); the install matrix (CLI-37); upgrade's
-  human refusals (CLI-38); native Digest paste closing; uninstall of hooks,
-  the Claude mod, the Pi extension, the Herdr key, skill links and official
-  extensions, the applied guided setup and extension lifecycle human pairs,
-  deterministic indented release receipts and native skill lines
-  (CLI-39/36/41); the install-area gaps (install --dir usage errors, hidden
-  subcommand suggestions, the refresh worker's operand refusal, the
-  former-name Core database #2292, the linked Claude settings refusal, the
-  extension exec failure line); and the TypeScript parity allowlist at 243
-  cases on both runtimes (132 the night before).
-  Next Go items: extension-context's two e2e rows (the ctxfix-calls fixture
-  file is never written on Go), then the remaining TS audit groups. Held
-  with reasons in PORTING: extension-install.test.ts, setup-guided.test.ts
-  and setup's 32-backup case until the parity image builds tmt-colab and
-  tmt-digest (e2e issue draft, ~/dev/enotempty-issue-draft.md); four
-  known-blocked it.each templates. Not ported, with reasons: skill-refresh's
-  'over occupied entries' (native deletes a user-owned target without a
-  backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
-  raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
-  caller probe when TMUX is unset; in go-2's handoff).
-  On any red pair row, fix toward native; a Digest row goes to go-1.
-  CLI-34's case 891 landed in poc/go (98d328dd34); go-3/cli34-891-wip is
-  superseded and can be deleted.
+  Selected and running on both arms (go-3, 12-08 re-read of `go.yml`):
+  extension-context's three e2e rows, extension-install and setup-guided
+  (22 and 8 lines naming them). Not re-read here: setup's 32-backup case
+  and the four known-blocked it.each templates. skill-refresh's 'over
+  occupied entries' and setup's stalled probe have their own record under
+  the install-area sweep.
   For go-1 (Digest): the paste closing is native now
   (output.RequestWithReply, one SharedClosingGuidance after the last
   replyable item, the line counted in the fitting budget).
@@ -5490,8 +5460,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `__hook` and `__digest-hook` (clap invalid-value text), paired in
   TestOptionValueStartingWithDashMatchesNative with a spent-budget worker.
   Codex hook paths name their committed observation's server (2a530ac828,
-  paired by 4227fa1a23). Open: Agy tool activity names none (its storage
-  reports only waitingSince). `__hook --caller-session` is native
+  paired by 4227fa1a23). Agy tool activity is the open sub-line
+  below. `__hook --caller-session` is native
   caller_session_command::worker (`caller_session_worker.go`, go-3 12-07)
   on the tmux, approved external and built-in hosts, and `add`/`name` run
   native complete_binding plus the Bound session completion
@@ -5782,8 +5752,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     cancelled for another reason says `server_changed` (go-2's read). The
     session list parses the window index of every listed row as a decimal
     u64, as native `inspect_live` (`:761-769`), not only a fresh
-    candidate's (core-codex's read). Open: Go's revival context is derived
-    from its caller's, which was not traced.
+    candidate's (core-codex's read).
+  - [ ] Stays open, a read not done (lifted from the line above, 12-08):
+    Go's revival context is derived from its caller's, which was not
+    traced.
+  - [ ] Stays open, no owner named (lifted from this entry's hook
+    paragraph, 12-08): an Agy tool-activity hook names no server for its
+    committed observation (its storage reports only `waitingSince`), where
+    the Codex hook paths name theirs (2a530ac828, paired by 4227fa1a23).
   - [ ] Divergence for the final gap review (Ben decides): one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
   - [ ] Divergence for the final gap review (Ben decides): a live session whose
     name holds a control character. Only the restore marker is affected:
@@ -10796,3 +10772,18 @@ paired row or a port closes it.
   (native dead code, reported to Core by the lead);
   `tmt-invoke/src/line_channel.rs` serves only the Colab, Ops, Remote and
   Digest companions and stays out of scope.
+
+## Branches kept for the merge-time cleanup
+
+Nobody deletes these before the merge (the lead's decision, 2026-12-08);
+each holds a commit that is not on `poc/go` by patch id.
+
+- `go-3/cli48i-wip` (d700dcc2a9, 2026-12-05): the root cutover before
+  every ordinary command. Superseded by go-2's landed form (`CLI-48i`);
+  not compared file by file.
+- `go-3/cli34-891-wip` (bc64c76f03, 2026-12-03): superseded by
+  98d328dd34 (case 891); one wip commit, the paired test that stopped at
+  the then unported `__hook --worker`, never landed.
+- `go-3/enxio-probe` (75526f4b47, 2026-12-05): two CI-only probe commits
+  for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
+  `poc/go`; kept for the next real hit.
