@@ -22,6 +22,8 @@ type scriptedRestoreTmux struct {
 	process.Runner
 	answers []string
 	calls   int
+	// seen is each tmux command's arguments, in order.
+	seen [][]string
 }
 
 const scriptedTmuxPath = "/nonexistent/scripted-tmux"
@@ -31,6 +33,7 @@ func (r *scriptedRestoreTmux) Run(ctx context.Context, spec ports.ProcessSpec) (
 		return r.Runner.Run(ctx, spec)
 	}
 	r.calls++
+	r.seen = append(r.seen, append([]string(nil), spec.Args...))
 	if len(r.answers) == 0 {
 		return ports.Bounded{}, errors.New("scripted tmux has no answer left")
 	}

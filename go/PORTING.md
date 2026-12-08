@@ -4633,6 +4633,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     Y = the Go row holds every assertion of the native test; P = it holds
     part, the gap named; G = the cited Go row is about something else.
     This line stays open until the P and G gaps have rows or a decision.
+    Rows written since (go-3, 12-08, pure, no tmux): `:541` is
+    `adapters/workspace` `TestWorkspaceTmuxStoreBytesAreNativeBytes`
+    (native's digest over the store's files for its sample's four
+    captures; through `PublishRecorded`, not a capture, the directory made
+    by the test); `:115` and `:188` are
+    `TestWorkspaceDispatchMarkerReadsOnlyTheSelectedTTYAndOwnerThenWritesTheMarker`
+    and `…RefusesAForeignOrUnknownSelectedTTYAfterItsOneRead`, through a
+    foreground check handed to `prepareDispatchMarker` as native's test
+    hands it (native's start read is a ps, Go's is in process); `:892`,
+    `:935`, `:987` are `adapters/tmux`
+    `TestWorkspaceRestorePlaceholderIsProvenWithoutItsShellName`,
+    `…RefusedPlaceholderRemovalNamesWhatNoLongerHolds` and
+    `…AcceptedPlaceholderRemovalKillsItUnderEveryCondition` on a scripted
+    tmux. The marks below for those six are superseded by these rows.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
