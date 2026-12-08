@@ -3316,8 +3316,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   harness carries the unreported model (`binding/session.rs:150-178`).
   `TestCommitIndependentSessionKeylessStartedRetainsOnlySameHarnessModel`
   pins the Claude and Codex documents and the unchanged admission CAS.
-- [ ] `CLI-29` Written, proof owed in hosted CI (go-3, 12-08): independent
-  provider hooks on a pure external host. The entry of every independent
+- [x] `CLI-29` Independent provider hooks on a pure external host (go-3,
+  12-08; the hosted proof that was owed is in, see the end of this entry). The entry of every independent
   Claude and Codex hook now serves a caller with no tmux locator when its
   variables name exactly one approved external host unambiguously
   (`cli/hook_context.go` `independentCallerHasHost`; the proof is the existing
@@ -3338,11 +3338,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestExternalIndependentCompactionAndRememberedRefusalMatchNative` also
   checks the unbound hint, intact bindings and markers when the remembered
   identity is active elsewhere, and binding of an eligible remembered
-  identity (`provider_hook_command.rs:1034-1143`). Hosted proof owed:
-  the two reselected `external/<provider>: refuses a live replacement, then
-  adopts an ended session and records its next turn` rows green on both
-  arms, with the twelve `completes its own session before any hook` external
-  rows and the nested-host rows unchanged.
+  identity (`provider_hook_command.rs:1034-1143`). Hosted proof, in: the
+  two `external/<provider>: refuses a live replacement, then adopts an
+  ended session and records its next turn` rows are selected
+  (`.github/workflows/go.yml`, the `hand-resume.e2e.test.ts` block, beside
+  the tmux pair and the `completes its own session before any hook` rows)
+  and a leg is green only when every selected case passed on its arm: the
+  four e2e legs, Go and native, 270 and 197 selected cases each, were
+  green in seat run 47996254484 and in the landing run 47995593813.
   - [x] Legacy external bindings with a NULL pane incarnation use the
     verified caller's matching PID and marker
     (`binding/observation.rs:61-76`). Compact commits the exact running key
@@ -3405,10 +3408,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     carries those three with the binding row, and `cli/caller.go`
     matchesProbe `:296-306` refuses in the same cases (run 47897581687,
     the pair's logged lists; the pair compares whether a hook reached tmux).
-    - [ ] Open, untested: native runs that `display-message` on the
-      inherited server and compares `socket_path`; Go passes `-S` with the
-      socket from `TMUX`. A `TMUX` whose socket path is a symlink of the
-      server's own path has not been compared.
+    - [ ] Stays open, untested (go-3, 12-08 review): native runs that
+      `display-message` on the inherited server and compares `socket_path`;
+      Go passes `-S` with the socket from `TMUX`. A `TMUX` whose socket
+      path is a symlink of the server's own path has not been compared.
+      Why open and not labelled: no difference is known, only an input
+      nobody ran. It needs a hosted row on a private server started
+      through a symlinked socket path, both arms; a pure row cannot
+      answer it, since the answer is what tmux prints for `socket_path`.
     - The first start differs in kind at the same count (6 and 6): after
       the caller proof it is the pane badge of a committed start. Native
       `pane_badge.rs` refresh `:12-55`, `tmux/binding.rs`
@@ -3418,13 +3425,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       marker with `show-options` and writes under `if-shell` only while the
       marker is still this binding's. That guarded write is the pane-badge
       divergence already on the list for Ben (#6938, comment 7476460130).
-  - [ ] Open proof: an independent Claude on a pure approved external host
-    has its approval prompts and finished tools observed (`ObserveClaudeActivity`
-    takes `independentHookHost`), proven by the storage unit
+  - [ ] Stays open, proof (go-3, 12-08 review): an independent Claude on a
+    pure approved external host has its approval prompts and finished
+    tools observed (`ObserveClaudeActivity` takes `independentHookHost`),
+    proven by the storage unit
     `TestClaudeActivityOfAnIndependentCallerOnItsHost` only. No hosted row
-    drives a Claude form on an external host.
-  - [ ] Open: a repeated envelope member outside the eight the typed
-    decoder knows is accepted by both arms; not paired.
+    drives a Claude form on an external host. Why open: the code is
+    written and no difference is known; the missing piece is a pair that
+    joins the external fixture driver of
+    `TestExternalIndependentCompactionAndRememberedRefusalMatchNative`
+    with the form payloads of
+    `TestLaunchedClaudeActivityEventsStoreFormsLikeNative`, hosted, one
+    dispatch.
+  - [ ] Stays open, low (go-3, 12-08 review): a repeated envelope member
+    outside the eight the typed decoder knows is accepted by both arms;
+    not paired. Why open: equal by reading on both sides (serde's typed
+    struct and Go's decoder each keep the last value of a member they do
+    not name), so it is a missing row and not a difference; it belongs in
+    the envelope pair as one more input.
 - [ ] `CLI-29` Usage at a Claude or Codex turn end (go-3, 12-08). Every case of
   usage-hooks.e2e was red on the Go arm: no hand-run Claude or Codex Stop
   recorded usage, because Go never queued native's usage follow-up for them
