@@ -3088,12 +3088,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   cleanup-unconfirmed rows hold CLEANUP_ERROR on both sides of the change.
   In that one class native's `?` at verified_stop/identity.rs :200 skips
   its kept-terminal close too, and so does Go.
-- [ ] check.go direct-pane tmux error text through
-  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
-  commit of its own. Goes into the next core-opus commit that touches
-  check.go; only the text source moves (budget and not-started paths),
-  check keeps its gate and its LookPath case; existing units unchanged;
-  go-1 reads.
+- [x] check.go direct-pane tmux error text through
+  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07). Done in
+  the commits that followed, closed by reading (go-2, 12-08): the
+  pane-target failure of check takes its text from
+  `tmux.CommandDiagnostic` in both places (`cli/check.go`, the pane
+  lookup's default arm and paneSnapshotFailure), since 074f5cd8f8
+  (core-opus) and bbbb371724 (core-codex, the shared paneLookupFailure
+  order); check keeps its gate and its LookPath case.
 - [x] Named talk settles the recipient before the caller (core-opus).
   Native order (preparation.rs): the implicit caller's host is selected
   (:20-24), then the recipient's status and resolution (:53-97), the
