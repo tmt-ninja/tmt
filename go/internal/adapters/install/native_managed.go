@@ -159,6 +159,18 @@ func ReadActiveNativeCompanion(path, name string) (companionPath, digest string,
 }
 
 func readNativeInstallation(path string, readMode nativeInstallationRead) (NativeInstallation, error) {
+	return readNativeInstallationLinks(path, readMode, false)
+}
+
+// readNativeInstallationForRemoval is the uninstall plan's read. Native's
+// plan does not inspect the command links (remove.rs
+// plan_current_product_removal lists a foreign command as kept), so this
+// read keeps the launcher check it had and does not look at tmux-team.
+func readNativeInstallationForRemoval(path string) (NativeInstallation, error) {
+	return readNativeInstallationLinks(path, nativeCurrentInstallation, true)
+}
+
+func readNativeInstallationLinks(path string, readMode nativeInstallationRead, launcherOnly bool) (NativeInstallation, error) {
 	executable, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -196,7 +208,7 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 		// Native verifies the former payload before using it as a fallback
 		// from an intact but unactivated replacement layout.
 		verifyPayload = verifyPayload || fallback
-	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible {
+	} else if (readMode == nativeActiveInstallation || readMode == nativeCurrentInstallation) && flavor.NativeCompatible && !launcherOnly {
 		// Native has one inspection of a current layout (managed.rs
 		// inspect_layout :112-119): both command links, each absent, the
 		// managed target or the former installation's.

@@ -9137,13 +9137,25 @@ both runtimes after receiving sync was added.
   `checkNativeInspectionLinks(prefix, true)`, the check
   `InspectNativeInstallation` already had; the isolated build keeps
   `checkNativeLauncher`, owning one link and no former installation.
-  Both halves are native's, for every caller of that reader, the publish
+  Both halves are native's for the callers that inspect, the publish
   confirm (`native_activation.go`), the managed handoff
-  (`native_managed.go`), the skills refresh (`guidance_refresh.go`) and
-  the uninstall plan (`native_uninstall_plan.go`, twice): a `tmt` link
-  that still names the former installation no longer stops them, and a
-  foreign `bin/tmux-team`, file or link, now stops them with native's
-  sentence. `TestInstallationReaderChecksBothCommandLinksAsNative`: six
+  (`native_managed.go`) and the skills refresh (`guidance_refresh.go`): a
+  `tmt` link that still names the former installation no longer stops
+  them, and a foreign `bin/tmux-team`, file or link, now stops them with
+  native's sentence. The UNINSTALL PLAN is not one of them and keeps the
+  read it had (`readNativeInstallationForRemoval`, the launcher check
+  alone): native's plan does not inspect the links, it lists a foreign
+  command as kept (`remove.rs` plan_current_product_removal, the plan's
+  prefix taking `inspect` only when it succeeds, tmt-cli
+  `uninstall_command.rs` :193), and Go's plan fails whole when its read
+  fails. Open against that plan, not ported here: with a `tmt` link that
+  names the former installation Go's uninstall plan still stops where
+  native's lists the link for removal. Native's full removal calls no
+  `check_links` either (`remove_product` :166-182; the one at :93 is
+  `uninstall_extension`'s). go-2 found the plan's regression in the first
+  version of this head. Row, hosted (the plan reads the provider paths
+  of the environment), not seen red:
+  `TestNativeUninstallPlanKeepsAForeignSecondCommandBesideAnInstallation`. `TestInstallationReaderChecksBothCommandLinksAsNative`: six
   shapes on a release without a receipt, told apart by which refusal
   answers (the link check comes before the receipt); the former-link
   shape and the two foreign `tmux-team` shapes were red.
