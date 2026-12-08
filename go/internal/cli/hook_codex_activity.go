@@ -62,6 +62,37 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 	})
 }
 
+// independentCodexRunningStart handles an already-running embedded key.
+// Native drivers/codex.rs:199–242 lets Clear and Resume name a successor
+// before End; Fork uses Admit and must name the current thread.
+func (app application) independentCodexRunningStart(ctx context.Context, root home.Root, event codex.LifecycleHook,
+	declined *bool,
+) independentHookUse {
+	return func(store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
+		read func() (*core.ResumeSnapshot, error),
+	) output.Report {
+		state := current.PriorBinding.Session
+		if state.RuntimeState != "running" ||
+			!matchesIndependentRememberedKey(current, incarnation, core.DriverCodex, core.ResumeRuntimeEmbedded) {
+			if event.Transition == codex.HookResumed {
+				use := app.independentResumedFirstKey(ctx, root, core.DriverCodex, core.ResumeRuntimeEmbedded,
+					event.Session, event.Model, declined, codexHookReport{})
+				return use(store, current, probe, incarnation, read)
+			}
+			*declined = true
+			return hookReport{}
+		}
+		next, ok := state.ProposeCodex(incarnation, event.Session, core.LaunchTransition(event.Transition), true)
+		if !ok {
+			recordIndependentRefusal(ctx, store, current, core.DriverCodex, event.Session, ports.StartRefusalAdmissionRefused)
+			return codexHookReport{}
+		}
+		next.StartRefusal = nil
+		return app.commitIndependentStart(ctx, root, store, current, probe, core.DriverCodex, core.ResumeRuntimeEmbedded,
+			event.Session, event.Model, next)
+	}
+}
+
 func (app application) runIndependentCodexLifecycle(ctx context.Context, root home.Root, event codex.LifecycleHook) (output.Report, bool) {
 	return app.withIndependentCodex(ctx, root, nil, app.independentCodexLifecycle(ctx, root, event))
 }

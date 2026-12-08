@@ -5273,12 +5273,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
     turnover scenario sends both starts from the same provider process
     and does not exercise process replacement.
-  - [ ] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` on
-    an already-running key remain open in the independent callback route.
-    Go routes independent startup, end, exact-key compaction, and first-key
-    or post-End resume (`hook_codex.go:148–174`,
-    `hook_context.go::independentResumedFirstKey`); the native running-key
-    switch continues through `drivers/codex.rs:199–242`.
+  - [x] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` use
+    the exact same running process and remembered key
+    (`drivers/codex.rs:199–242`). Clear or Resume can name the successor
+    before End; Fork admits only the current thread and records an
+    admission refusal for another. `TestIndependentCodexRunningKeyTransitionsMatchNative`
+    pins caller proof, remembered model, batch ownership and End on the
+    successor; `TestCommitIndependentSessionKeepsRunningCodexTransitionModel`
+    pins model carry and the preference CAS.
   Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
   2 API pairs; the Digest claim, flush and wake.step pairs, offline and
   live; the orch pairs and why producers and the live 'orch job send' pair,
