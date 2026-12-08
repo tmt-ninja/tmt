@@ -9255,8 +9255,21 @@ paired row or a port closes it.
     :447, :450); after it only a finalization error is returned
     (`nativeActivatedError`, never a cancel), and the Remote step returns a
     hint, not an error. Read for the local, the published, the upgrade of
-    an installed one and the repair paths. Not traced: guided setup's and
-    the missing-extension offer's own signal subscription.
+    an installed one and the repair paths.
+  - [x] The missing-extension offer and guided setup installed an
+    extension without subscribing a signal either. Native subscribes for
+    each installation alone: the offer runs the ordinary installer
+    (`extension_command/missing.rs` :100, `install.rs` :50) and guided
+    setup `install_offered_at` (`extension_install_command.rs` :374,
+    from `setup.rs` :176), so an interrupt is told as that product's
+    failure and, in setup, as the interrupted row with status 130
+    (`guided/extensions.rs` :254, `guided.rs` :490-493). Go now
+    subscribes around each of the two installer calls and releases the
+    subscription after it, so Ctrl-C outside an installation keeps its
+    default action as in native. No row: the subscription is not run on
+    a seat's host; the row and status it leads to are held by
+    `TestExtensionInstallInterruptedSaysNativeSentence` and the guided
+    outcome tests.
   - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
     second SIGINT in an installer. Native's install, handoff worker,
     upgrade, extension install and whole extension upgrade call
