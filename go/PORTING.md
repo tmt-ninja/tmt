@@ -3156,9 +3156,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   change: native `refresh_pane_badge` returns for `HostKind::External`
   (`provider_hook_command.rs:2228`), and Go's hook refresh already returns
   for any host but tmux (`refreshRuntimePaneBadge` called with external
-  false, `cli/binding_commands.go:425-430`). Not lifted, unread on native:
-  compaction (`independent_session.go`, `hook_callback.go`
-  `runIndependentCompaction`) and the remembered-bind refusal proof. Owed:
+  false, `cli/binding_commands.go:425-430`). Compact uses the same
+  external caller proof and retains the exact session key, model, turn
+  activity and consumption (`drivers/claude.rs:91-109`,
+  `drivers/codex.rs:199-209`, `runtime/driver_state.rs:436-469`).
+  `TestExternalIndependentCompactionAndRememberedRefusalMatchNative` also
+  checks the unbound hint, intact bindings and markers when the remembered
+  identity is active elsewhere, and binding of an eligible remembered
+  identity (`provider_hook_command.rs:1034-1143`). Hosted proof owed:
   the two reselected `external/<provider>: refuses a live replacement, then
   adopts an ended session and records its next turn` rows green on both
   arms, with the twelve `completes its own session before any hook` external
