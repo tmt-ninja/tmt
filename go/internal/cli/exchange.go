@@ -38,7 +38,9 @@ type exchangeItemDocument struct {
 	Acknowledged         bool                  `json:"acknowledged"`
 	Settled              bool                  `json:"settled"`
 	RetentionExpiresAtMs uint64                `json:"retentionExpiresAtMs"`
-	// Native exchange_document appends the room after its literal.
+	// Native exchange_document appends the room after its literal, and then
+	// parentRequestId for a thread reply, which Go does not carry yet (its
+	// place is right after RoomID).
 	RoomID *core.RoomID `json:"roomId,omitempty"`
 }
 

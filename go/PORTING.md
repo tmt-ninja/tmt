@@ -7494,9 +7494,19 @@ both runtimes after receiving sync was added.
   `revival` in Go and `[]` in native; and the report FILE is written
   before `report` is assigned on native (:580-582), so the file has no
   `report` member, where Go marshals the struct with `"report":null`.
-  Not read: nested order below the top level of the 94 script-matched
-  structs (their Go maps first: every map-typed member is written
-  sorted).
+  Every map literal in cli production (29) was then traced to its
+  writer: the extension install, upgrade and complete-plan maps pass
+  through `orderedDocument` before they are written; the ones written
+  directly (preamble: agent, preamble, status; role: identity, role with
+  content, updatedAt; status: identityId, status or removed; the socket
+  hint: error, socketStores; bind warnings and the skills warning: code,
+  message; the partial list's error) have native's order because it
+  happens to be the sorted one. One more for go-3: the FAILED restore
+  report file is a map (`workspace_restore.go` :196), written error,
+  status, version where native writes version, status, error
+  (`workspace_restore_command.rs` :561-562).
+  Not read: nested struct-typed members below the top level of the 94
+  script-matched structs.
 - [ ] Three `--json` members native writes and Go does not, store-backed
   (go-1; found by go-4's member-order audit, both sides' lines):
   (1) `parentRequestId` on an `x` and `x show` item of a thread reply:
