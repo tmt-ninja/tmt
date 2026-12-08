@@ -4242,19 +4242,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     which no context ends on either arm. Codex's collector reads through
     the same shared reader; its own file and Pi's and Agy's collectors
     are other seats' and were not read here.
-  - [ ] Open port, a first-reading gap (go-1's reading; deferred by the
-    lead, 12-08): a launched Codex prompt delivered a second time for the
-    SAME turn takes no reading. Go returns at the unchanged turn before the
-    sample is written (`storage/codex_activity.go`); native drops the
-    duplicate activity transition but keeps the sampled state and commits
-    the reading with no turn boundary (`binding/session/activity.rs`
-    :92-113, `provider_hook_command.rs` :2898-2906, :2936-2960). It matters
-    only when the first delivery of that turn had no readable source and
-    the replay has one. Native returns the already rendered context after
-    the observation (`provider_hook_command.rs:2757–2784`). The separate
-    context fix `c78d798f84` was offered after run `48035171980` passed
-    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`; it
-    deliberately leaves replay usage unwritten.
+  - [ ] Divergence for the final gap review (Ben decides): on a replayed
+    launched Codex prompt (the same turn delivered a second time) whose
+    first delivery found no readable source, native takes the reading at
+    the replay and Go leaves it to the sampler's next tick (go-1's
+    reading; the lead's decision, 12-08). Native drops the duplicate
+    activity transition (`binding/session/activity.rs` :92-113), takes the
+    reading's own state as the next state (`provider_hook_command.rs`
+    :2898-2906) and commits it with no turn boundary (:2936-2960). Go's
+    hook stages the same reading, and `storage/codex_activity.go` returns
+    at the unchanged turn before the sample is written, by intent: the
+    context half is ported (c78d798f84, pair
+    `TestLaunchedCodexPromptReplayShowsItsContextMatchesNative`) and its
+    storage rows assert that the staged sample stays unwritten. What
+    differs: which writer takes that first reading and when, at most one
+    sampler cadence (five seconds) later on Go, and the wake-turn
+    measurement if that replay opened one. No row: a hosted pair would
+    race the sampler, whose first reading has the same shape (sequence 1,
+    a gap) and which the store does not tell from the prompt's; native has
+    no test of the case (searched 12-08: `provider_hook_command/` tests,
+    `activity.rs` tests, `consumption_history/tests.rs`). No such replay
+    has been observed from Codex.
   - [x] The woken-turn half of the same native condition (go-3, 12-08): a
     prompt that starts a turn with a wake pending takes a reading too
     (`woken_turn_start` :2839). "A wake pending" is
