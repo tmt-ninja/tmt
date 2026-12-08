@@ -482,6 +482,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if invocation.has("context") {
 			return publish(stdout, stderr, app.whoamiContext(ctx, root, invocation), invocation.json)
 		}
+		app.requestDiagnostics = stderr
 		return publish(stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "add", "name", "rm", "mv", "ls":
 		return app.presentBinding(ctx, root, stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
@@ -498,10 +499,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 		return app.runHookParent(ctx, root, invocation, stdout, stderr)
 	case "__channel-server":
-		if invocation.operands[0] == "claude" {
-			return app.serveClaudeChannel(ctx, root, invocation.operands, stdout)
-		}
-		return app.runChannelServer(ctx, root, invocation, stdout)
+		return app.runChannelServerCommand(ctx, root, invocation, stdout, stderr)
 	case "__pty-serve":
 		return runPTYServe(ctx, root, invocation, stdout, stderr)
 	case "__reply-notice-worker", "__request-observer":

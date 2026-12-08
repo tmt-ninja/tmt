@@ -77,7 +77,7 @@ printf '%s\n' '{"running":true,"origin":"http://127.0.0.1","path":"/fixture","ad
 			key, _, _ := strings.Cut(entry, "=")
 			return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
 		}) || !slices.Contains(spec.Env, "TMT_EXECUTABLE="+callback) ||
-			!slices.Contains(spec.Env, "TMT_HOME="+root.Dir) {
+			!slices.Contains(spec.Env, remoteChildHome(root)) {
 			t.Fatal("status did not use the filtered Core callback environment")
 		}
 	}
@@ -206,7 +206,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 			key, _, _ := strings.Cut(entry, "=")
 			return key == "GH_TOKEN" || key == "GITHUB_TOKEN"
 		}) || !slices.Contains(spec.Env, "TMT_EXECUTABLE="+callback) ||
-			!slices.Contains(spec.Env, "TMT_HOME="+root.Dir) {
+			!slices.Contains(spec.Env, remoteChildHome(root)) {
 			t.Fatal("restart did not use the filtered Core callback environment")
 		}
 	}
@@ -296,4 +296,16 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 	if hint := CompleteRemoteUpgrade(t.Context(), prefix, root, refuse, RemoteUpgradeRunning, installed); hint != remoteUpgradeUnknownHint {
 		t.Fatalf("superseded activation reported %q", hint)
 	}
+}
+
+// remoteChildHome is the TMT_HOME the Remote child must carry (home.ChildEnv
+// through extcmd.Environment): this root in the isolated build; in the
+// native-compatible build the caller's own, as native post_upgrade.rs invoke
+// (:193-220) hands on the caller's environment. Both tests set the caller's
+// TMT_HOME to a directory of their private world that is not the root.
+func remoteChildHome(root home.Root) string {
+	if flavor.NativeCompatible {
+		return "TMT_HOME=" + os.Getenv("TMT_HOME")
+	}
+	return "TMT_HOME=" + root.Dir
 }

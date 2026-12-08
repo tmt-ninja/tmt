@@ -39,7 +39,7 @@ func TestObserversFenceUnchangedExecutableAndShareNativeBudget(t *testing.T) {
 		if !slices.Equal(spec.Args, []string{"__tmt-hooks", "1", "observe"}) ||
 			!bytes.Equal(spec.Stdin, payload) || spec.Timeout <= 0 || spec.Timeout > 500*time.Millisecond ||
 			!slices.Contains(spec.Env, deliveryMarker+"=1") ||
-			!slices.Contains(spec.Env, "TMT_HOME="+root.Dir) ||
+			!carriesChildHome(spec.Env, root) ||
 			!slices.Contains(spec.Env, "TMT_EXECUTABLE="+core) {
 			t.Fatalf("unexpected observer invocation %q %+v", spec.Path, spec.Args)
 		}
