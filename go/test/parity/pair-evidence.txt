@@ -34,3 +34,4 @@
 ./internal/cli TestExternalPaneWithNoSampledStartIsNotLostMatchesNative
 ./internal/cli TestCheckOfAGonePaneMatchesNative
 ./internal/cli TestCheckOfAnUnreachableServerMatchesNative
+./internal/cli TestLaunchedCodexPromptReplayShowsItsContextMatchesNative
