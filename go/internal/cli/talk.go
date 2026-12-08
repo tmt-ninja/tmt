@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -742,10 +743,9 @@ func (app application) talkSender(ctx context.Context, explicit *string, directP
 			if failure.Code == "IDENTITY_REQUIRED" {
 				// Native identity_context.rs:137–143 calls the Claude
 				// lifecycle hint only when no caller pane was resolved.
-				if claim.pane.PaneID == "" && app.caller.lookup != nil && app.requestDiagnostics != nil {
-					if _, present := app.caller.lookup("CLAUDE_JOB_DIR"); present {
-						_ = clistyle.WriteHint(app.requestDiagnostics, outputTerminal(app.requestDiagnostics),
-							"This command may run inside a Claude background session that cannot be tied to a pane. Stop it (`claude agents --json` lists its id and sessionId; then `claude stop <id>`) and resume it in that pane: `tmt run <name> claude --resume <sessionId>`.")
+				if claim.pane.PaneID == "" && app.requestDiagnostics != nil {
+					if hint, ok := claude.MissingCallerPaneHint(app.caller.lookup); ok {
+						_ = clistyle.WriteHint(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), hint)
 					}
 				}
 				return nil, unknown, nil
