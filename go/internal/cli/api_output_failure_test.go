@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -34,7 +35,13 @@ func TestAPIOutputFailureSaysNativeLine(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	status := application{stdin: input}.runAPI(nil, refusingWriter{errors.New("reader went away")}, &stderr)
-	if want := "error: Could not write CLI output: reader went away\n"; status != 1 || stderr.String() != want {
-		t.Fatalf("status %d, stderr %q; want 1 and %q", status, stderr.String(), want)
+	// The line and its prefix are native's. What follows the colon is Go's
+	// own error text (native's is the io::Error's Display, "Broken pipe (os
+	// error 32)"): this row does not pin it.
+	const prefix = "error: Could not write CLI output: "
+	got := stderr.String()
+	if status != 1 || !strings.HasPrefix(got, prefix) || !strings.HasSuffix(got, "\n") ||
+		strings.Count(got, "\n") != 1 || len(got) == len(prefix)+1 {
+		t.Fatalf("status %d, stderr %q; want 1 and one line %q with a cause", status, got, prefix)
 	}
 }

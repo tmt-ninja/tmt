@@ -3476,7 +3476,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     statuses; 67 native non-test files). Ported: the sampler's debug line
     names the worker's failure kind, native `tmt: sampler worker {kind}`
     with `CommandFailure`'s Debug text and a non-zero exit as
-    `Exit { code: Some(n), signal: None }` (consumption_sample_command.rs
+    `Exit { code: Some(n), signal: None }`, taken from the one owner of
+    those kinds, `process.RunFailure` and `process.ExitFailure`
+    (consumption_sample_command.rs
     :76-91, process.rs :74-84); row
     `TestSamplerDebugLineNamesTheWorkersFailureKind` (on the wording
     function; that Go's runner reports a deadline as
@@ -3501,7 +3503,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     without adding `truncated` (the command adds it before calling).
     Also ported: the api command's I/O failure prints native's line,
     `error: Could not write CLI output: {error}` (main.rs :98-112;
-    `cli/api_entry.go`; row `TestAPIOutputFailureSaysNativeLine`); its two
+    `cli/api_entry.go`; row `TestAPIOutputFailureSaysNativeLine`, on the
+    prefix and the status: the cause after the colon is Go's error text,
+    `write |1: broken pipe`, where native's is the io::Error's Display,
+    `Broken pipe (os error 32)`, here and at the other five sites that say
+    the line; one helper for Rust's text would fix all six and is open);
+    its two
     Go-only sentences (`api requires stdin`, `api --session requires
     redirected stdout`) and its report of a close failure after a status-1
     session stay, labelled. Read to the end and equal: the api command's

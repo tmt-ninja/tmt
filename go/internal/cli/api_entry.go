@@ -96,8 +96,9 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 		status, err = server.ServeOnce(app.stdin, stdout)
 	}
 	if err != nil {
-		// Native main.rs:98-112: an output-stream failure cannot produce
-		// another document, only this line.
+		// Native main.rs:98-112 words every io::Error the api command
+		// returns this way, a failed read of stdin included. The cause
+		// after the colon is Go's error text, not native's.
 		fmt.Fprintf(stderr, "error: Could not write CLI output: %s\n", err)
 		return 1
 	}

@@ -140,20 +140,19 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 // samplerOutcome words one debug tick's worker result, native
 // consumption_sample_command.rs tick (:76-91).
 func samplerOutcome(result ports.Bounded, err error) string {
-	// Native CommandFailure's Debug text (process.rs :74-84).
-	switch {
-	case errors.Is(err, process.ErrChildNotStarted):
-		return "worker Spawn"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "worker Timeout"
-	case errors.Is(err, process.ErrOutputLimit):
-		return "worker OutputLimit"
-	case err != nil:
+	// The kind is native CommandFailure's Debug form, from its one owner
+	// (process.RunFailure, process.ExitFailure). Native adds "(cleanup
+	// failed)" to the Display, not to the kind, so the line leaves it out.
+	// An error that is not the runner's own (a cancelled caller, a refused
+	// spec) is Io, as in adapters/host.
+	if err != nil {
+		if failure := process.RunFailure(err); failure != nil {
+			return "worker " + failure.Kind
+		}
 		return "worker Io"
-	case result.Signal != 0:
-		return fmt.Sprintf("worker Exit { code: None, signal: Some(%d) }", result.Signal)
-	case result.ExitCode != 0:
-		return fmt.Sprintf("worker Exit { code: Some(%d), signal: None }", result.ExitCode)
+	}
+	if result.Signal != 0 || result.ExitCode != 0 {
+		return "worker " + process.ExitFailure(result).Kind
 	}
 	switch string(result.Stdout) {
 	case "Skipped":
