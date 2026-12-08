@@ -1580,8 +1580,11 @@ func TestNamedTalkReadsTheRecipientAsNativeDoes(t *testing.T) {
 		{name: "pane gone", reads: []read{{probe: gone}}, offline: true},
 		{name: "unreachable", reads: []read{{err: failed}, {err: failed}}, refused: true},
 		// The first sample is never the final answer: a pane lost between
-		// the two status reads is undecided, and resolution's read decides.
-		{name: "lost after the first status read", reads: []read{{probe: live}, {probe: gone}, {probe: gone}}},
+		// the two status reads is undecided by status, and resolution's
+		// read decides: its snapshot is reconciled (the binding detached)
+		// and the recipient refused before anything is stored.
+		{name: "lost after the first status read", reads: []read{{probe: live}, {probe: gone}, {probe: gone}},
+			refused: true, writes: []string{"detach"}},
 		{name: "unreachable only at the first status read", reads: []read{{err: failed}, {probe: live}}, writes: []string{"touch"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

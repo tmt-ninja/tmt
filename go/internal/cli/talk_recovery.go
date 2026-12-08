@@ -137,8 +137,8 @@ func (app application) talkBindingPresent(ctx context.Context, root home.Root, i
 // talk preparation runs it for a recipient that is not offline
 // (preparation.rs :79-97), before anything is stored. A tmux command that
 // failed is recipient_failure (:171-197). A live pane is reconciled in the
-// same step, which touches an active binding. A listing that answered
-// without proving either is left to the send-time checks, as before.
+// same step, which touches an active binding; a listed pane that is not
+// active is reconciled too and refused here, before anything is stored.
 func (app application) resolveTalkRecipient(ctx context.Context, target string, identity core.Identity, binding *core.Binding,
 ) (*core.Binding, *output.Failure) {
 	// Resolution's own read (native target.rs current_snapshot): it never
@@ -147,7 +147,13 @@ func (app application) resolveTalkRecipient(ctx context.Context, target string, 
 	if err != nil {
 		return nil, recipientEndpointFailure(ctx, binding.Server, err)
 	}
-	if state, pane := core.EvaluateBinding(identity, binding, probe); state != core.BindingActive || pane == nil {
+	// Native reconciles every snapshot it got (binding/observation.rs
+	// current_presence: reconcile_observed, then only an Active row is a
+	// presence): a pane that is gone, or there without this binding's
+	// marker, detaches the binding (retires a temporary identity on a lost
+	// pane) and is refused below from the committed row. Only a read that
+	// did not answer reconciles nothing.
+	if probe.State != core.EndpointProbeLive {
 		return binding, nil
 	}
 	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
