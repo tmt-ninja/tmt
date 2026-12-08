@@ -20,7 +20,9 @@ type Message struct {
 	ID, Request string
 	Counts      core.UsageCounts
 	CacheWrite  *uint64
-	Model       *string
+	// CacheWrite1h is the part of CacheWrite written for one hour.
+	CacheWrite1h uint64
+	Model        *string
 }
 
 func HashID(id string) string {

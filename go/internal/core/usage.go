@@ -208,6 +208,10 @@ type UsageModel struct {
 	ModelID string `json:"modelId"`
 	UsageTokens
 	CacheWriteTokens *uint64 `json:"cacheWriteTokens,omitempty"`
+	// CacheWrite1hTokens is the part of CacheWriteTokens the source reported
+	// as written for one hour (native ModelUsage cache_write_1h_tokens).
+	// Zero is never written out.
+	CacheWrite1hTokens uint64 `json:"cacheWrite1hTokens,omitempty"`
 }
 
 type UsageDriver struct {

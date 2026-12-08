@@ -1,0 +1,84 @@
+package storage
+
+import (
+	"encoding/json/jsontext"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+func oneHourRow(model string, input uint64, write *uint64, long uint64) core.UsageModel {
+	return core.UsageModel{ModelID: model, UsageTokens: core.UsageTokens{InputTokens: input, OutputTokens: 1},
+		CacheWriteTokens: write, CacheWrite1hTokens: long}
+}
+
+func count(n uint64) *uint64 { return &n }
+
+// The resume document's consumption holds native's compact model rows with
+// five or six members (runtime/consumption.rs State::read :296-305).
+func TestResumeConsumptionReadsNativeOneHourRow(t *testing.T) {
+	const head = `{"inputTokens":10,"outputTokens":1,"cachedInputTokens":0,"complete":true,"gap":false,"deltaByModel":`
+	reading, ok := resumeConsumptionReading(jsontext.Value(head + `[["model-a",10,1,0,5,3]]}`))
+	if !ok || len(reading.DeltaByModel) != 1 || reading.DeltaByModel[0].CacheWrite1hTokens != 3 {
+		t.Fatalf("six members = %+v, %t", reading.DeltaByModel, ok)
+	}
+	reading, ok = resumeConsumptionReading(jsontext.Value(head + `[["model-a",10,1,0,5]]}`))
+	if !ok || len(reading.DeltaByModel) != 1 || reading.DeltaByModel[0].CacheWrite1hTokens != 0 {
+		t.Fatalf("five members = %+v, %t", reading.DeltaByModel, ok)
+	}
+	if _, ok := resumeConsumptionReading(jsontext.Value(head + `[["model-a",10,1,0,5,3,0]]}`)); ok {
+		t.Fatal("seven members read")
+	}
+}
+
+// Native ModelUsage::valid long_writes_fit (consumption/attribution.rs:40-46).
+func TestUsageModelsRequireOneHourWritesInsideKnownWrites(t *testing.T) {
+	total := core.UsageTokens{InputTokens: 10, OutputTokens: 1}
+	for name, test := range map[string]struct {
+		row  core.UsageModel
+		want bool
+	}{
+		"inside the writes":    {oneHourRow("a", 10, count(5), 3), true},
+		"all of the writes":    {oneHourRow("a", 10, count(5), 5), true},
+		"more than the writes": {oneHourRow("a", 10, count(5), 6), false},
+		"of an unknown write":  {oneHourRow("a", 10, nil, 1), false},
+		"none, writes unknown": {oneHourRow("a", 10, nil, 0), true},
+	} {
+		if got := validUsageModels([]core.UsageModel{test.row}, total); got != test.want {
+			t.Errorf("%s: valid = %t, want %t", name, got, test.want)
+		}
+	}
+}
+
+// Native ModelUsage::merge (:47-63).
+func TestMergeUsageModelsAddsOneHourWrites(t *testing.T) {
+	rows := mergeUsageModels([]core.UsageModel{oneHourRow("a", 10, count(5), 3)}, []core.UsageModel{oneHourRow("a", 10, count(4), 2)})
+	if len(rows) != 1 || rows[0].CacheWriteTokens == nil || *rows[0].CacheWriteTokens != 9 || rows[0].CacheWrite1hTokens != 5 {
+		t.Fatalf("known writes = %+v, want 9 with 5 for one hour", rows)
+	}
+	rows = mergeUsageModels(rows, []core.UsageModel{oneHourRow("a", 10, nil, 0)})
+	if len(rows) != 1 || rows[0].CacheWriteTokens != nil || rows[0].CacheWrite1hTokens != 0 {
+		t.Fatalf("after an unknown write count = %+v, want neither", rows)
+	}
+}
+
+// Native wake_turns.rs subtract (:199-221): the one-hour part comes out the
+// same way and stays inside the known writes, else it is zero.
+func TestSubtractWakeModelsTakesOutOneHourWrites(t *testing.T) {
+	for name, test := range map[string]struct {
+		now, start core.UsageModel
+		write      *uint64
+		long       uint64
+	}{
+		"both known":                 {oneHourRow("a", 30, count(20), 9), oneHourRow("a", 10, count(5), 4), count(15), 5},
+		"start had more for an hour": {oneHourRow("a", 30, count(20), 3), oneHourRow("a", 10, count(5), 4), count(15), 0},
+		"start's writes unknown":     {oneHourRow("a", 30, count(20), 9), oneHourRow("a", 10, nil, 0), nil, 0},
+		"more than what is left":     {oneHourRow("a", 30, count(20), 19), oneHourRow("a", 10, count(18), 1), count(2), 0},
+	} {
+		rows := subtractWakeModels([]core.UsageModel{test.now}, []core.UsageModel{test.start})
+		if len(rows) != 1 || (rows[0].CacheWriteTokens == nil) != (test.write == nil) ||
+			test.write != nil && *rows[0].CacheWriteTokens != *test.write || rows[0].CacheWrite1hTokens != test.long {
+			t.Errorf("%s: rows = %+v, want writes %v with %d for one hour", name, rows, test.write, test.long)
+		}
+	}
+}
