@@ -49,19 +49,41 @@ func (c *Collector) Flush(ctx context.Context) {
 	if len(events) == 0 {
 		return
 	}
-	batch := make([]map[string]any, 0, len(events))
-	for _, event := range events {
-		item := map[string]any{"kind": event.Kind, "retired": event.Retired}
-		if event.IdentityID != nil {
-			item["identityId"], item["lifetime"] = event.IdentityID, event.Lifetime
-		} else {
-			item["roomId"], item["revision"] = event.RoomID, event.Revision
-		}
-		batch = append(batch, item)
-	}
-	body, err := json.Marshal(map[string]any{"version": 1, "events": batch}, json.Deterministic(true))
+	body, err := deliveryRequest(events)
 	if err != nil {
 		return
 	}
 	c.observers.Deliver(ctx, c.runner, body)
+}
+
+// deliveryRequest is the document an observer extension reads on stdin, with
+// native's member order (serde_json with preserve_order): the request is
+// extension_hooks.rs deliver_pending :511, an identity event and a room
+// event are collect :484-486. A lifetime or revision that was not recorded
+// is null, as native's Option.
+func deliveryRequest(events []core.LifecycleObservation) ([]byte, error) {
+	type identityEvent struct {
+		Kind       string           `json:"kind"`
+		IdentityID *core.IdentityID `json:"identityId"`
+		Lifetime   *core.Lifetime   `json:"lifetime"`
+		Retired    bool             `json:"retired"`
+	}
+	type roomEvent struct {
+		Kind     string       `json:"kind"`
+		RoomID   *core.RoomID `json:"roomId"`
+		Revision *uint64      `json:"revision"`
+		Retired  bool         `json:"retired"`
+	}
+	batch := make([]any, 0, len(events))
+	for _, event := range events {
+		if event.IdentityID != nil {
+			batch = append(batch, identityEvent{event.Kind, event.IdentityID, event.Lifetime, event.Retired})
+		} else {
+			batch = append(batch, roomEvent{event.Kind, event.RoomID, event.Revision, event.Retired})
+		}
+	}
+	return json.Marshal(struct {
+		Version int   `json:"version"`
+		Events  []any `json:"events"`
+	}{1, batch})
 }

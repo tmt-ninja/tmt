@@ -750,21 +750,55 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	fake := filepath.Join(bin, provider)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	contexts := make(map[string]string)
+	// Per arm: after each hook, how often the consented extension had been
+	// run so far. A hook answer that lacks the extension's line then shows
+	// whether the extension ran for it (its answer was dropped) or was never
+	// started (the collector's deadline was already spent).
+	extension := make(map[string][]string)
 	for _, rt := range engines {
 		t.Run(rt.name, func(t *testing.T) {
 			if stopMode == "external-compact-bind" {
 				contexts[rt.name] = checkExternalIndependentHooks(t, ctx, fake, rt.binary, provider)
-			} else {
-				contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode)
+				return
 			}
+			note := func(line string) { extension[rt.name] = append(extension[rt.name], line) }
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Logf("ctxfix runs per hook: %s", strings.Join(extension[rt.name], "; "))
+				}
+			})
+			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode, note)
 		})
 	}
 	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
-		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s", contexts["Go"], native)
+		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s\nctxfix runs per hook, Go: %s\nctxfix runs per hook, Rust: %s",
+			contexts["Go"], native, strings.Join(extension["Go"], "; "), strings.Join(extension["Rust"], "; "))
 	}
 }
 
-func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string) string {
+// independentHookEffect reads what a hook left in the store, for a failure
+// message only: the activity state of each remembered session and how many
+// capture batches are open. A read error is part of the answer. It relies on
+// the store's WAL mode: a read-only reader then never holds up the flusher.
+func independentHookEffect(ctx context.Context, database string) string {
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return "store=" + err.Error()
+	}
+	defer db.Close()
+	var activity string
+	var open int
+	if err := db.QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT group_concat(state) FROM (SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none') AS state
+			FROM identity_session_preferences ORDER BY identity_id)),'no-session'),
+		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&activity, &open); err != nil {
+		return "store=" + err.Error()
+	}
+	return fmt.Sprintf("activity=%s open-batches=%d", activity, open)
+}
+
+func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string, note func(string)) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -852,10 +886,23 @@ IFS= read -r keep
 	send := func(index int, payload string) string {
 		t.Helper()
 		stage := fmt.Sprintf("event-%d", index)
+		published := time.Now()
 		publishFixtureFile(t, filepath.Join(world, stage), []byte(payload))
 		read(ctx, stage+".done")
+		// As the test sees it: the fake's pickup, the hook and the poll.
+		elapsed := time.Since(published).Milliseconds()
 		out, stderr := read(ctx, stage+".out"), read(ctx, stage+".err")
 		t.Logf("%s stdout=%q stderr=%q", stage, out, stderr)
+		// The fixture extension appends one line each time it is run and
+		// keeps its last input. With the stored effect of the hook these tell
+		// a silent answer's cause apart: the extension never started, ran and
+		// was dropped, or the prompt itself was not committed.
+		ran, _ := os.ReadFile(trace)
+		// The input file is rewritten by every run: only one written since
+		// this event was published speaks for this hook.
+		input, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
+		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
+			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
 		if stderr != "" {
 			t.Fatalf("%s diagnostic = %q", stage, stderr)
 		}

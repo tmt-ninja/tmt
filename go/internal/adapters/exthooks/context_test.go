@@ -27,7 +27,8 @@ func TestContextContributionsShareDeadlineAndVerifyConsent(t *testing.T) {
 			spec.Timeout <= 0 || spec.Timeout > contextDeadline || spec.MaxOut != contextOutput ||
 			!slices.Equal(spec.Args, []string{"__tmt-hooks", "1", "context"}) ||
 			!slices.Contains(spec.Env, deliveryMarker+"=1") ||
-			string(spec.Stdin) != `{"identityId":"11111111-1111-4111-8111-111111111111","version":1}` {
+			// Native extension_hooks.rs :589 writes version first.
+			string(spec.Stdin) != `{"version":1,"identityId":"11111111-1111-4111-8111-111111111111"}` {
 			t.Fatalf("unexpected context call %q %v with deadline %s and output cap %d", name, spec.Args, current, spec.MaxOut)
 		}
 		deadline = current
@@ -88,5 +89,71 @@ func TestExtensionContextSummaryStrictShapeAndScalarLimit(t *testing.T) {
 		if got := decodeSummary([]byte(tc.input)); got != tc.want {
 			t.Fatalf("summary for %q = %q", tc.input, got)
 		}
+	}
+}
+
+// Native extension_hooks.rs context_contributions :578-610: the shared cap
+// bounds the child through the runner; an answer the runner returned without
+// error is kept even when the cap has passed by the time it is read, a runner
+// error is no contribution, and a child that has not answered is cut at the
+// cap, or at the caller's own deadline when that is nearer.
+func TestContextContributionKeepsAnAnswerTheRunnerReturned(t *testing.T) {
+	root, _, bin := updateFixture(t)
+	id := core.IdentityID("11111111-1111-4111-8111-111111111111")
+	if err := os.WriteFile(filepath.Join(bin, "tmt-d"), []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	probe := probeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{Stdout: []byte("TMT-HOOKS/1\ncontext_v1\n")}, nil
+	})
+	if _, err := Enable(t.Context(), probe, root, "d", bin, filepath.Join(bin, "core")); err != nil {
+		t.Fatal(err)
+	}
+	answer := ports.Bounded{Stdout: []byte(`{"summary":"kept"}`)}
+	want := []ContextContribution{{Extension: "d", Summary: "kept"}}
+
+	// The child answered inside the cap; the runner hands the answer over
+	// just after it. Native has no second look at the clock.
+	late := probeRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		deadline, bounded := ctx.Deadline()
+		if !bounded || spec.Timeout <= 0 || spec.Timeout > contextDeadline {
+			t.Fatalf("context call without the shared cap: %v, %v", deadline, spec.Timeout)
+		}
+		time.Sleep(time.Until(deadline) + 20*time.Millisecond)
+		return answer, nil
+	})
+	if got := ContextContributions(t.Context(), root, late, id); !slices.Equal(got, want) {
+		t.Fatalf("an answer returned without error = %+v, want %+v", got, want)
+	}
+
+	// The same answer beside a runner error is no contribution.
+	for _, failure := range []error{context.DeadlineExceeded, errors.New("child cleanup unconfirmed")} {
+		failed := probeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) { return answer, failure })
+		if got := ContextContributions(t.Context(), root, failed, id); len(got) != 0 {
+			t.Fatalf("runner error %v kept %+v", failure, got)
+		}
+	}
+
+	// A child that has not answered is cut at the cap, and at the caller's
+	// deadline when that is nearer: the hook's own budget does not grow.
+	silent := probeRunner(func(ctx context.Context, _ ports.ProcessSpec) (ports.Bounded, error) {
+		<-ctx.Done()
+		return ports.Bounded{}, ctx.Err()
+	})
+	started := time.Now()
+	if got := ContextContributions(t.Context(), root, silent, id); len(got) != 0 {
+		t.Fatalf("a silent child contributed %+v", got)
+	}
+	if elapsed := time.Since(started); elapsed < contextDeadline-20*time.Millisecond || elapsed > contextDeadline+time.Second {
+		t.Fatalf("a silent child was cut after %v, want about %v", elapsed, contextDeadline)
+	}
+	near, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	started = time.Now()
+	if got := ContextContributions(near, root, silent, id); len(got) != 0 {
+		t.Fatalf("a silent child contributed %+v", got)
+	}
+	if elapsed := time.Since(started); elapsed > contextDeadline-50*time.Millisecond {
+		t.Fatalf("the caller's nearer deadline did not bound the child: %v", elapsed)
 	}
 }
