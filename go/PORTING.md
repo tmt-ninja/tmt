@@ -4724,7 +4724,11 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `:447` is `adapters/tmux`
     `TestWorkspaceRestoreStaleSocketNeedsAKernelRefusalInsideTheDeadline`
     (a private unix socket; the spent deadline is guarded three times and
-    has no single mutation). Still open: `:784`.
+    has no single mutation). `:784` is
+    `TestWorkspaceRestoreLiveSessionsAreToldApartByWhatIsInThem` (red
+    when any one of the four fresh conditions is dropped; the two
+    divergences labelled below keep no row). No P or G gap of this table
+    is left without a row or a label.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure
