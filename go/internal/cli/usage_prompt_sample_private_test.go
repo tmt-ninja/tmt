@@ -22,23 +22,22 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// TestLaunchedPromptSampleFactsMatchNative is a DIAGNOSTIC pair for the
-// TypeScript row "samples <provider> before Stop" (usage-hooks.e2e.test.ts
-// :306-436), which Go fails with "foreground counter advanced before Stop".
-// It runs that row's sequence on each arm through the shared compiled
-// fakes: a provider started by 'tmt run', a SessionStart and a
-// UserPromptSubmit that both carry transcript_path, the transcript then
-// appended, and one foreground sampler tick. After each step it logs what
-// the arm has stored: the consumption_sources row (locator, sampled_at_ms,
-// latest), the bucket totals and the listed resume facts.
+// TestLaunchedPromptSampleFactsMatchNative pairs the reading a launched
+// session's prompt takes, on the sequence of the TypeScript row "samples
+// <provider> before Stop" (usage-hooks.e2e.test.ts :306-436) through the
+// shared compiled fakes: a provider started by 'tmt run', a SessionStart and
+// a UserPromptSubmit that both carry transcript_path, the transcript then
+// appended, and one foreground sampler tick.
 //
 // Native reads the consumption at the prompt of a launched session
-// (provider_hook_command.rs commit_main_event_turn_with :2836-2884), so its
-// later tick records an increment. What Go stores at each step is the thing
-// under diagnosis, so the Go arm's stored facts are LOGGED and not pinned
-// here; the head that ports the prompt-time reading pins them. Native's last
-// step is pinned to the row's own expectation, and each arm's callbacks must
-// succeed.
+// (provider_hook_command.rs commit_main_event_turn_with :2836-2884), so the
+// tick records what the turn added. Both arms are pinned on what that needs:
+// after the prompt a first reading (sequence 1, a gap) and one bucket, after
+// the tick the second reading (sequence 2, no gap) and the BUCKET sum of
+// output tokens, which is the increment (a total cannot tell a baseline and
+// an increment from one late first reading). The prompt hook must answer
+// inside its two-second budget with the reading in it. Everything stored is
+// logged per step.
 func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 	const fixtures = "../../../rust/crates/tmt-adapters/src/runtime/fixtures"
 	claudeRecords, err := os.ReadFile(filepath.Join(fixtures, "claude-usage-sequence.jsonl"))
@@ -62,14 +61,18 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 	// The row's own figures (usage-hooks.e2e.test.ts :38-56): the output
 	// tokens of the whole transcript once the appended records are read.
 	for _, provider := range []promptSampleProvider{
-		{name: "claude", fake: claudeFake, line: claudeLine + "\n", appended: claudeRest, updatedOutput: 5609},
-		{name: "codex", fake: codexFake, line: string(codexLine), appended: codexTenMoreOutputTokens(t, codexLine),
-			updatedOutput: 6910978},
+		{name: "claude", fake: claudeFake, line: claudeLine + "\n", appended: claudeRest, addedOutput: 5609},
+		{name: "codex", fake: codexFake, line: string(codexLine), appended: codexTenMoreOutputTokens(t, codexLine), addedOutput: 10},
 	} {
 		t.Run(provider.name, func(t *testing.T) {
+			want := fmt.Sprintf("at the prompt: sequence=1 gap=true buckets=1; after the tick: sequence=2 gap=false bucket output=%d",
+				provider.addedOutput)
 			facts := launchedPromptSampleFacts(t, ctx, launcher, flavor.EnvHome, bin, provider)
 			for _, line := range facts.lines {
 				t.Logf("Go %s: %s", provider.name, line)
+			}
+			if facts.pinned != want {
+				t.Errorf("Go %s\n got: %s\nwant: %s", provider.name, facts.pinned, want)
 			}
 			native := os.Getenv("TMT_GO_PARITY_NATIVE")
 			if !flavor.NativeCompatible || flavor.Trial || native == "" {
@@ -79,28 +82,23 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 			for _, line := range nativeFacts.lines {
 				t.Logf("native %s: %s", provider.name, line)
 			}
-			if nativeFacts.finalOutput != provider.updatedOutput {
-				t.Errorf("native %s: output tokens after the tick = %d, want %d (the appended transcript's total)",
-					provider.name, nativeFacts.finalOutput, provider.updatedOutput)
+			if nativeFacts.pinned != want || nativeFacts.pinned != facts.pinned {
+				t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", provider.name, nativeFacts.pinned, want, facts.pinned)
 			}
-			// A reading is a stored consumption (latest), not a sample time or
-			// a locator alone: Go's startup seed stores a locator without one.
-			t.Logf("%s: output tokens after the tick: native %d, Go %d (want %d); a READING stored at the prompt (latest holds a consumption): native %t, Go %t",
-				provider.name, nativeFacts.finalOutput, facts.finalOutput, provider.updatedOutput,
-				nativeFacts.readingAtPrompt, facts.readingAtPrompt)
 		})
 	}
 }
 
 type promptSampleProvider struct {
 	name, fake, line, appended string
-	updatedOutput              int64
+	// addedOutput is the output tokens the appended records add.
+	addedOutput int64
 }
 
 type promptSampleFacts struct {
-	lines           []string
-	readingAtPrompt bool
-	finalOutput     int64
+	lines []string
+	// pinned is the compared line: the reading at the prompt and after the tick.
+	pinned string
 }
 
 // codexTenMoreOutputTokens is the row's appended Codex record: the fixture's
@@ -284,7 +282,12 @@ IFS= read -r keep
 	out, took = callback("prompt")
 	facts.lines = append(facts.lines, fmt.Sprintf("UserPromptSubmit reported %q within %s", out, took.Round(time.Millisecond)))
 	requireCallbackSucceeded(t, arm, provider.name, "UserPromptSubmit", out)
-	facts.readingAtPrompt = stored("after UserPromptSubmit").output >= 0
+	// The figure holds the pane's typing and a poll step besides the hook,
+	// so it bounds the hook, and the reading in it, from above.
+	if took >= 2*time.Second {
+		t.Errorf("%s %s: the prompt hook with its reading took %s, outside the two-second budget", arm, provider.name, took)
+	}
+	atPrompt := stored("after UserPromptSubmit")
 	file, err := os.OpenFile(source, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -297,11 +300,11 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	// The sampler ticks every five seconds. The row waits 8.5 s for the
-	// counter; this waits for it, or for two full cadences, whichever is
-	// first, and then reads whatever the arm has.
+	// counter; this waits for a reading after the prompt's, or for two full
+	// cadences, whichever is first, and then reads whatever the arm has.
 	appended := time.Now()
 	for time.Since(appended) < 11*time.Second {
-		if readPromptSampleStore(t, ctx, root).output == provider.updatedOutput {
+		if readPromptSampleStore(t, ctx, root).sequence > atPrompt.sequence {
 			break
 		}
 		select {
@@ -311,7 +314,8 @@ IFS= read -r keep
 		}
 	}
 	last := stored(fmt.Sprintf("%s after the append", time.Since(appended).Round(100*time.Millisecond)))
-	facts.finalOutput = last.output
+	facts.pinned = fmt.Sprintf("at the prompt: sequence=%d gap=%t buckets=%d; after the tick: sequence=%d gap=%t bucket output=%d",
+		atPrompt.sequence, atPrompt.gap, atPrompt.buckets, last.sequence, last.gap, last.bucketOutput)
 	send(quit)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		_, err := os.Stat(exitFile)
@@ -332,8 +336,10 @@ func requireCallbackSucceeded(t *testing.T, arm, provider, event, report string)
 
 type promptSampleStored struct {
 	text string
-	// output is latest.consumption.outputTokens, or -1 without a reading.
-	output int64
+	// sequence and gap are latest.consumption's; sequence is -1 without a
+	// reading. buckets and bucketOutput are the fine buckets' count and sum.
+	sequence, buckets, bucketOutput int64
+	gap                             bool
 }
 
 // readPromptSampleStore reads Worker's consumption source and bucket totals
@@ -347,7 +353,7 @@ func readPromptSampleStore(t *testing.T, ctx context.Context, root home.Root) pr
 		t.Fatal(err)
 	}
 	defer db.Close()
-	stored := promptSampleStored{output: -1}
+	stored := promptSampleStored{sequence: -1}
 	var locator, latest sql.NullString
 	var sampledAt sql.NullInt64
 	err = db.QueryRowContext(ctx, `SELECT s.locator, s.sampled_at_ms, s.latest FROM consumption_sources s
@@ -360,11 +366,12 @@ JOIN identities i ON i.id = s.identity_id WHERE i.name = 'Worker'`).Scan(&locato
 	default:
 		var reading struct {
 			Consumption *struct {
-				OutputTokens int64 `json:"outputTokens"`
+				Sequence int64 `json:"sequence"`
+				Gap      bool  `json:"gap"`
 			} `json:"consumption"`
 		}
 		if latest.Valid && json.Unmarshal([]byte(latest.String), &reading) == nil && reading.Consumption != nil {
-			stored.output = reading.Consumption.OutputTokens
+			stored.sequence, stored.gap = reading.Consumption.Sequence, reading.Consumption.Gap
 		}
 		show := func(value sql.NullString) string {
 			if !value.Valid {
@@ -380,6 +387,7 @@ coalesce(sum(b.cached_input_tokens), 0) FROM consumption_buckets b JOIN identiti
 WHERE i.name = 'Worker'`).Scan(&buckets, &input, &output, &cached); err != nil {
 		t.Fatal(err)
 	}
+	stored.buckets, stored.bucketOutput = buckets, output
 	stored.text += fmt.Sprintf(" buckets=%d(input=%d,output=%d,cached=%d)", buckets, input, output, cached)
 	return stored
 }
