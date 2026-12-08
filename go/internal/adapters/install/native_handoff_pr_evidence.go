@@ -490,7 +490,7 @@ func (e nativePRActionsEvidence) validateHistorical(transfer nativeHandoffReques
 		e.Eligibility.EnabledAtMS > observed.PublishedAtMS || observed.ExpiresAtMS <= observed.ObservedAtMS ||
 		observed.ExpiresAtMS-observed.PublishedAtMS > nativePRMaxLifetimeMS ||
 		!positiveNativePR(alpha.ReleaseID) || !lowerHexNativePR(alpha.ManifestSHA256, 64) ||
-		!validVersion || len(version.pre) == 0 || version.pre[0] != "alpha" {
+		!validVersion || !release.NativeAlpha.Accepts(version) {
 		return errors.New("Invalid installed PR admission observation.")
 	}
 	for _, digest := range []string{

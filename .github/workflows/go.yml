@@ -464,26 +464,43 @@ jobs:
         with:
           name: typescript-parity-image
           path: ${{ runner.temp }}/typescript-parity-image
-      - name: Verify and load the same-run TypeScript images
+      - name: Verify and load the same-run TypeScript image and fixtures
         working-directory: .
         env:
           IMAGE_DOWNLOAD: ${{ steps.parity-image.outcome }}
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "verify and load (TypeScript images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "verify and load (TypeScript image and fixtures): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           artifact="$RUNNER_TEMP/typescript-parity-image"
-          if [ "$IMAGE_DOWNLOAD" != success ] || [ ! -s "$artifact/images.tar.zst" ] || [ ! -s "$artifact/images.sha256" ] || [ ! -s "$artifact/images.ids" ]; then
-            echo "::error::Missing same-run TypeScript parity image artifact"
+          if [ "$IMAGE_DOWNLOAD" != success ] || [ ! -s "$artifact/image.tar.zst" ] ||
+            [ ! -s "$artifact/image.sha256" ] || [ ! -s "$artifact/image.id" ] ||
+            [ ! -s "$artifact/fixtures.tar.zst" ] || [ ! -s "$artifact/fixtures.sha256" ]; then
+            echo "::error::Missing same-run TypeScript parity image or fixtures"
             exit 1
           fi
           cd "$artifact"
-          sha256sum --check --strict images.sha256
-          zstd -dc images.tar.zst | docker load
-          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" "$PARITY_IMAGE-native" > loaded.ids
-          diff -u images.ids loaded.ids
-          rm images.tar.zst
-          mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
+          sha256sum --check --strict image.sha256 fixtures.sha256
+          zstd -dc image.tar.zst | docker load
+          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" > loaded.id
+          diff -u image.id loaded.id
+          root="$RUNNER_TEMP/tmt-go-parity"
+          mkdir -p "$root/reports"
+          zstd -dc fixtures.tar.zst | tar --extract --file=- --directory="$root" --no-same-owner
+          # The native CLI runs as root in the test container and checks the
+          # owner of this bind-mounted driver before approving it.
+          herdr="$root/fixtures/native-release-fixture/tmt-driver-herdr"
+          test -f "$herdr" && test ! -L "$herdr" || {
+            echo "::error::Missing regular Herdr driver fixture"
+            exit 1
+          }
+          sudo chown 0:0 "$herdr"
+          sudo chmod 0755 "$herdr"
+          test "$(stat -c '%u:%g:%a' "$herdr")" = '0:0:755' || {
+            echo "::error::Herdr driver fixture must be root:root with mode 0755"
+            exit 1
+          }
+          rm image.tar.zst fixtures.tar.zst
       - uses: actions/download-artifact@v4
         with:
           name: typescript-parity-plan
@@ -517,62 +534,24 @@ jobs:
           docker cp "$container:/workspace/rust/target/debug/tmt-ops" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
           docker rm "$container" >/dev/null
           test -x "$RUNNER_TEMP/tmt-go-parity/bin/tmt-ops"
+          # createArtifact copies the CLI release's Herdr companion from the
+          # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
+          # The suites run as root in the container and the driver trust rule
+          # (owned by the caller, not writable by others) reads this copy through
+          # /parity-bin, so it is installed root-owned like the native arm's.
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
+          sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
       - name: Verify mixed Go and native SQLite
         if: matrix.arm == 'go' && matrix.shard == 0
         working-directory: .
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "compile and test (mixed SQLite): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "test (mixed SQLite): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          image="$PARITY_IMAGE-native"
           peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
           reports="$RUNNER_TEMP/tmt-go-parity/reports"
-          peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
-          mkdir -p "$peer_dir"
-
-          python3 - "$image" "$peer_source" "$peer_dir" <<'PY'
-          import json
-          import subprocess
-          import sys
-
-          image, source, output = sys.argv[1:]
-          container = ["docker", "run", "--rm", "--network", "none"]
-          # Ask the same locked dev-profile tmt-cli build for its compiled
-          # dependency paths. Fail on ambiguity instead of selecting a glob.
-          cargo = subprocess.check_output([
-              *container, image, "cargo", "build", "--locked", "--offline",
-              "--profile", "dev", "-p", "tmt-cli", "--message-format=json",
-          ], text=True)
-          messages = [json.loads(line) for line in cargo.splitlines() if line]
-
-          def exactly_one(values, label):
-              if len(values) != 1:
-                  raise SystemExit(f"Expected one {label} from tmt-cli, found {sorted(values)}")
-              return next(iter(values))
-
-          artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
-          rusqlite = exactly_one({
-              path for m in artifacts if m["target"]["name"] == "rusqlite"
-              for path in m["filenames"] if path.endswith(".rlib")
-          }, "rusqlite archive")
-          sqlite_sys = exactly_one({
-              m["package_id"] for m in artifacts if m["target"]["name"] == "libsqlite3_sys"
-          }, "libsqlite3-sys package")
-          sqlite_out = exactly_one({
-              m["out_dir"] for m in messages
-              if m["reason"] == "build-script-executed" and m["package_id"] == sqlite_sys
-          }, "bundled SQLite output directory")
-          subprocess.run([
-              *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
-              "--mount", f"type=bind,source={output},target=/mixed",
-              image, "sh", "-eu", "-c",
-              'test -f "$1/libsqlite3.a"; exec rustc --edition 2024 '
-              '-L dependency=/native/rust/target/debug/deps -L "native=$1" '
-              '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
-              "mixed-sqlite", sqlite_out, rusqlite,
-          ], check=True)
-          PY
+          test -x "$peer_dir/native-peer"
 
           cd go
           env -u TMUX -u TMUX_PANE TMT_GO_SQLITE_RUST_PEER="$peer_dir/native-peer" \
@@ -593,94 +572,15 @@ jobs:
           if terminal != ["pass"]:
               raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
           PY
-      - name: Build the native storage probe
-        if: matrix.arm == 'native'
-        working-directory: .
-        run: |
-          start=$(date +%s)
-          trap 'echo "fixture compile (native storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          image="$PARITY_IMAGE-native"
-          docker run --rm --network none \
-            --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin" \
-            "$image" sh -eu -c '
-              cargo build --locked --offline -p tmt-adapters --example storage-probe
-              cp target/debug/examples/storage-probe /parity-bin/storage-probe-native
-            '
-      - name: Build native extension and Herdr fixtures
-        working-directory: .
-        run: |
-          start=$(date +%s)
-          trap 'echo "fixture compile (native extensions and Herdr): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -euo pipefail
-          image="$PARITY_IMAGE-native"
-          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
-          mkdir -p "$fixtures/native-release-fixture"
-          docker run --rm \
-            --mount "type=bind,source=$fixtures,target=/fixtures" \
-            "$image" sh -eu -c '
-              cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
-              cargo build --locked -p tmt-test-support --example recording-cli-fixture
-              cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
-              cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
-              cp target/debug/examples/recording-cli-fixture /fixtures/
-            '
-          # createArtifact copies the CLI release's Herdr companion from the
-          # selected CLI's directory, so the Go arm gets it beside /parity-bin/tmt.
-          # The suites run as root in the container and the driver trust rule
-          # (owned by the caller, not writable by others) reads this copy through
-          # /parity-bin, so it is installed root-owned like the native arm's.
-          if [ "$PARITY_ARM" = go ]; then
-            sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
-          fi
-      - uses: actions/setup-node@v4
-        if: matrix.suite == 'native'
-        with:
-          node-version: 26.14.0
-      - name: Prepare the pinned fixture toolchain
+      - name: Prepare offline Cargo metadata inputs
         if: matrix.suite == 'native'
         working-directory: .
         run: |
           set -euo pipefail
           rustup toolchain install 1.97.0 --profile minimal
-          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
-      - name: Inject the synthetic alpha installation fixture
-        if: matrix.suite == 'native'
-        uses: ./.github/actions/inject-release-version
-        with:
-          product: cli
-      - name: Build the synthetic alpha CLI in the native test image
-        if: matrix.suite == 'native'
-        working-directory: .
-        run: |
-          start=$(date +%s)
-          trap 'echo "fixture compile (synthetic alpha CLI): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -euo pipefail
-          image="$PARITY_IMAGE-native"
-          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
-          expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
-          docker run --rm --network none \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.toml,target=/native/rust/Cargo.toml,readonly" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.lock,target=/native/rust/Cargo.lock,readonly" \
-            --mount "type=bind,source=$fixtures,target=/fixtures" \
-            "$image" sh -eu -c '
-              cargo build --locked --offline -p tmt-cli --bin tmt
-              test "$(target/debug/tmt --version)" = "$1"
-              cp target/debug/tmt /fixtures/
-            ' fixture "$expected"
-      - name: Verify the synthetic alpha fixture source gate
-        if: matrix.suite == 'native'
-        uses: ./.github/actions/inject-release-version
-        with:
-          product: cli
-          phase: verify
-      - name: Restore development sources and expose offline Cargo metadata inputs
-        if: matrix.suite == 'native'
-        working-directory: .
-        run: |
-          set -euo pipefail
-          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock
-          git diff --exit-code HEAD --
-          cargo_path=$(rustup which cargo)
+          # The native suite reads metadata from the reviewed development lock.
+          sh scripts/retry-command.sh 3 30 cargo +1.97.0 fetch --locked --manifest-path rust/Cargo.toml
+          cargo_path=$(rustup +1.97.0 which cargo)
           printf 'PARITY_RUST_TOOLCHAIN=%s\n' "$(dirname "$(dirname "$cargo_path")")" >> "$GITHUB_ENV"
           printf 'PARITY_CARGO_REGISTRY=%s\n' "${CARGO_HOME:-$HOME/.cargo}/registry" >> "$GITHUB_ENV"
       - &typescript-case-selection
@@ -1676,12 +1576,18 @@ jobs:
                   ("test/e2e/usage-hooks.e2e.test.ts", "records codex usage only for the remembered conversation"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "persists claude model changes and cache-write separately through the CLI"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "persists codex model changes and cache-write separately through the CLI"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "samples claude before Stop and seeds closed history without recounting"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "samples codex before Stop without recounting"),
               ],
           }
           project = "/workspace/typescript"
           runner_temp = Path(os.environ["RUNNER_TEMP"])
           plan_dir = runner_temp / "typescript-parity-plan"
-          image_ids = (runner_temp / "typescript-parity-image" / "images.ids").read_text().splitlines()
+          artifact = runner_temp / "typescript-parity-image"
+          inputs = {
+              "imageId": (artifact / "image.id").read_text().strip(),
+              "fixturesSha256": (artifact / "fixtures.sha256").read_text().split()[0],
+          }
           context = {"sha": os.environ["GITHUB_SHA"], "runId": os.environ["GITHUB_RUN_ID"]}
 
           if os.environ.get("PARITY_PLAN_ONLY") == "1":
@@ -1703,7 +1609,7 @@ jobs:
                   print(f"TypeScript {suite}: {len(inventory)} cases, whole-file shard seconds "
                         f"{[round(seconds, 1) for seconds in elapsed]}", flush=True)
               plan_dir.mkdir(parents=True, exist_ok=True)
-              (plan_dir / "plan.json").write_text(json.dumps({**context, "imageIds": image_ids, "suites": suites}) + "\n")
+              (plan_dir / "plan.json").write_text(json.dumps({**context, **inputs, "suites": suites}) + "\n")
               raise SystemExit(0)
 
           def measure(report, selected):
@@ -1750,8 +1656,8 @@ jobs:
           shard = int(os.environ["PARITY_SHARD"])
           executable = runtimes[runtime]
           plan = json.loads((plan_dir / "plan.json").read_text())
-          if any(plan[key] != value for key, value in context.items()) or plan["imageIds"] != image_ids:
-              raise SystemExit("TypeScript plan does not identify this run or its verified images")
+          if any(plan[key] != value for key, value in {**context, **inputs}.items()):
+              raise SystemExit("TypeScript plan does not identify this run or its verified inputs")
           if plan["suites"][suite]["cases"] != [list(case) for case in cases[suite]]:
               raise SystemExit("TypeScript plan and the unchanged suite inventory differ")
           files = sorted(set(plan["suites"][suite]["shards"][shard]))
@@ -1817,7 +1723,7 @@ jobs:
               print("\n".join(log.read_text(errors="replace").splitlines()[-40:]), flush=True)
               raise SystemExit(1)
           proof = {
-              **context, "imageIds": image_ids,
+              **context, **inputs,
               "suite": suite, "arm": runtime, "shard": shard, "exitCode": result.returncode,
               "passedCases": passed_cases,
               "selected": len(selected), "passed": passed,
@@ -1855,17 +1761,166 @@ jobs:
           docker build --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
           docker build --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
           docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
-      - name: Pack and checksum both images
+      - name: Build the native peer for mixed SQLite
+        working-directory: .
+        shell: bash
+        run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (mixed SQLite peer): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          set -euo pipefail
+          image="$PARITY_IMAGE-native"
+          peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
+          peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
+          mkdir -p "$peer_dir"
+
+          python3 - "$image" "$peer_source" "$peer_dir" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          image, source, output = sys.argv[1:]
+          container = ["docker", "run", "--rm", "--network", "none"]
+          # Ask the same locked dev-profile tmt-cli build for its compiled
+          # dependency paths. Fail on ambiguity instead of selecting a glob.
+          cargo = subprocess.check_output([
+              *container, image, "cargo", "build", "--locked", "--offline",
+              "--profile", "dev", "-p", "tmt-cli", "--message-format=json",
+          ], text=True)
+          messages = [json.loads(line) for line in cargo.splitlines() if line]
+
+          def exactly_one(values, label):
+              if len(values) != 1:
+                  raise SystemExit(f"Expected one {label} from tmt-cli, found {sorted(values)}")
+              return next(iter(values))
+
+          artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
+          rusqlite = exactly_one({
+              path for m in artifacts if m["target"]["name"] == "rusqlite"
+              for path in m["filenames"] if path.endswith(".rlib")
+          }, "rusqlite archive")
+          sqlite_sys = exactly_one({
+              m["package_id"] for m in artifacts if m["target"]["name"] == "libsqlite3_sys"
+          }, "libsqlite3-sys package")
+          sqlite_out = exactly_one({
+              m["out_dir"] for m in messages
+              if m["reason"] == "build-script-executed" and m["package_id"] == sqlite_sys
+          }, "bundled SQLite output directory")
+          subprocess.run([
+              *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
+              "--mount", f"type=bind,source={output},target=/mixed",
+              image, "sh", "-eu", "-c",
+              'test -f "$1/libsqlite3.a"; exec rustc --edition 2024 '
+              '-L dependency=/native/rust/target/debug/deps -L "native=$1" '
+              '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
+              "mixed-sqlite", sqlite_out, rusqlite,
+          ], check=True)
+          PY
+
+      - name: Build the native storage probe
+        working-directory: .
+        run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (native storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          image="$PARITY_IMAGE-native"
+          mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin"
+          docker run --rm --network none \
+            --mount "type=bind,source=$RUNNER_TEMP/tmt-go-parity/bin,target=/parity-bin" \
+            "$image" sh -eu -c '
+              cargo build --locked --offline -p tmt-adapters --example storage-probe
+              cp target/debug/examples/storage-probe /parity-bin/storage-probe-native
+            '
+      - name: Build native extension and Herdr fixtures
+        working-directory: .
+        run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (native extensions and Herdr): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          set -euo pipefail
+          image="$PARITY_IMAGE-native"
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
+          mkdir -p "$fixtures/native-release-fixture"
+          docker run --rm \
+            --mount "type=bind,source=$fixtures,target=/fixtures" \
+            "$image" sh -eu -c '
+              cargo build --locked -p tmt-colab -p tmt-digest -p tmt-driver-herdr --bins
+              cargo build --locked -p tmt-test-support --example recording-cli-fixture
+              cp target/debug/tmt-colab target/debug/tmt-digest /fixtures/
+              cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
+              cp target/debug/examples/recording-cli-fixture /fixtures/
+            '
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Prepare the pinned fixture toolchain
+        working-directory: .
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.0 --profile minimal
+          printf 'RUSTUP_TOOLCHAIN=1.97.0\n' >> "$GITHUB_ENV"
+      - name: Inject the synthetic alpha installation fixture
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+      - name: Build the synthetic alpha CLI in the native test image
+        working-directory: .
+        run: |
+          start=$(date +%s)
+          trap 'echo "fixture compile (synthetic alpha CLI): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          set -euo pipefail
+          image="$PARITY_IMAGE-native"
+          fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture"
+          expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
+          docker run --rm --network none \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.toml,target=/native/rust/Cargo.toml,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/rust/Cargo.lock,target=/native/rust/Cargo.lock,readonly" \
+            --mount "type=bind,source=$fixtures,target=/fixtures" \
+            "$image" sh -eu -c '
+              cargo build --locked --offline -p tmt-cli --bin tmt
+              test "$(target/debug/tmt --version)" = "$1"
+              cp target/debug/tmt /fixtures/
+            ' fixture "$expected"
+      - name: Verify the synthetic alpha fixture source gate
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
+      - name: Restore the reviewed development sources
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock
+          git diff --exit-code HEAD --
+      - name: Pack and checksum the test image and native fixtures
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "pack (TypeScript images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "pack (TypeScript image and fixtures): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           mkdir -p "$RUNNER_TEMP/typescript-parity-image"
           cd "$RUNNER_TEMP/typescript-parity-image"
-          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" "$PARITY_IMAGE-native" > images.ids
-          docker save "$PARITY_IMAGE" "$PARITY_IMAGE-native" | zstd -T2 -1 -o images.tar.zst
-          sha256sum images.tar.zst > images.sha256
-          echo "TypeScript image archive: $(stat -c %s images.tar.zst) bytes" >> "$GITHUB_STEP_SUMMARY"
+          docker image inspect --format '{{.Id}}' "$PARITY_IMAGE" > image.id
+          docker save "$PARITY_IMAGE" | zstd -T2 -1 -o image.tar.zst
+          root="$RUNNER_TEMP/tmt-go-parity"
+          files=(
+            bin/storage-probe-native
+            mixed/native-peer
+            fixtures/tmt-colab
+            fixtures/tmt-digest
+            fixtures/recording-cli-fixture
+            fixtures/native-release-fixture/tmt-driver-herdr
+            fixtures/native-release-fixture/tmt
+          )
+          for file in "${files[@]}"; do
+            test -s "$root/$file" && test -x "$root/$file" || {
+              echo "::error::Missing executable TypeScript parity fixture $file"
+              exit 1
+            }
+          done
+          tar -cf - -C "$root" "${files[@]}" | zstd -T2 -1 -o fixtures.tar.zst
+          sha256sum image.tar.zst > image.sha256
+          sha256sum fixtures.tar.zst > fixtures.sha256
+          image_bytes=$(stat -c %s image.tar.zst)
+          fixture_bytes=$(stat -c %s fixtures.tar.zst)
+          printf 'TypeScript parity payload: image %d bytes, fixtures %d bytes, total %d bytes\n' \
+            "$image_bytes" "$fixture_bytes" "$((image_bytes + fixture_bytes))" | tee -a "$GITHUB_STEP_SUMMARY"
       - *typescript-case-selection
       - uses: actions/upload-artifact@v4
         with:
@@ -1880,6 +1935,7 @@ jobs:
           name: typescript-parity-plan
           path: ${{ runner.temp }}/typescript-parity-plan/plan.json
           if-no-files-found: error
+          retention-days: 1
           overwrite: true
 
   typescript-parity:

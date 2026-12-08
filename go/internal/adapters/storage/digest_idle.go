@@ -135,6 +135,13 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 	if err != nil {
 		return false, err
 	}
+	// The reading is admitted before the prompt and written after it: a
+	// declined prompt has written nothing.
+	usage, err := stagePromptUsage(p.Usage, core.DriverClaude, p.ProviderSession)
+	if err != nil {
+		return false, err
+	}
+	old, version = usage.state(old, version)
 	document, previous, valid := loadActivityDocument(old, version)
 	if !valid || previous != nil && previous.Session == p.ProviderSession &&
 		previous.PID == p.Runtime.PID && previous.Start == p.Runtime.StartIdentity &&
@@ -156,8 +163,13 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 	if err != nil || !changed {
 		return false, err
 	}
+	read, err := usage.record(r.records, *current, core.DriverClaude, p.ProviderSession)
+	if err != nil {
+		return false, err
+	}
 	err = recordPromptBoundary(r.records, promptBoundary{
 		binding: *current, driver: core.DriverClaude, runtime: p.Runtime, session: p.ProviderSession, now: p.ObservedAtMs,
+		read: read,
 	}, p.Prompt, p.KeepOwner)
 	return err == nil, err
 }

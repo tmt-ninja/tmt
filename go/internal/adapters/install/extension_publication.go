@@ -116,9 +116,7 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 
 func admitExtensionChannel(text string, channel release.NativeChannel) error {
 	version, valid := parseExtensionVersion(text)
-	if !valid || channel != release.NativeStable && channel != release.NativeAlpha ||
-		channel == release.NativeStable && len(version.pre) != 0 ||
-		channel == release.NativeAlpha && (len(version.pre) == 0 || version.pre[0] != "alpha") {
+	if !valid || !channel.Accepts(version) {
 		return errors.New("The selected version does not belong to the selected channel.")
 	}
 	return nil
@@ -128,7 +126,7 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 	if requirement := candidate.requiresCLI; requirement != "" {
 		minimum, _ := parseExtensionMinimum(requirement)
 		current, valid := parseExtensionVersion(running)
-		if !valid || current.compareMinimum(minimum) < 0 {
+		if !valid || current.Precedence(minimum) < 0 {
 			return &LocalExtensionCLIRequired{Product: product, Requirement: requirement, Running: running}
 		}
 	}
@@ -684,7 +682,7 @@ func compareExtensionUpgradeVersion(receipt installedExtensionReceipt, text stri
 	if !ok {
 		return 0, errors.New("Select a valid exact version or unpin, not both.")
 	}
-	order := version.compareMinimum(receipt.version)
+	order := version.Precedence(receipt.version)
 	switch {
 	case order < 0:
 		return 0, errors.New("Native installation does not permit a version downgrade.")

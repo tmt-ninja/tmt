@@ -68,8 +68,8 @@ function verifyTypeScript(directory, planPath) {
   const name = (suite, arm, shard) => 'typescript-executable-parity-' + suite + '-' + arm + '-' + shard;
   const plan = read(planPath, 'TypeScript inventory plan');
   check(plan.sha === process.env.GITHUB_SHA && plan.runId === process.env.GITHUB_RUN_ID &&
-    Array.isArray(plan.imageIds) && plan.imageIds.length === 2 &&
-    plan.imageIds.every((id) => /^sha256:[a-f0-9]{64}$/.test(id)), 'Invalid TypeScript plan provenance or images');
+    /^sha256:[a-f0-9]{64}$/.test(plan.imageId ?? '') &&
+    /^[a-f0-9]{64}$/.test(plan.fixturesSha256 ?? ''), 'Invalid TypeScript plan provenance or inputs');
   requireLegs(directory, suites.flatMap((suite) => arms.flatMap((arm) => shards.map((shard) => name(suite, arm, shard)))));
   for (const suite of suites) {
     const inventory = plan.suites?.[suite]?.cases;
@@ -93,7 +93,7 @@ function verifyTypeScript(directory, planPath) {
         const selected = caseKeys(inventory.filter(([file]) => shardFiles.has(file)), suite);
         const passed = caseKeys(proof.passedCases, suite);
         check(proof.suite === suite && proof.shard === shard &&
-          JSON.stringify(proof.imageIds) === JSON.stringify(plan.imageIds) &&
+          proof.imageId === plan.imageId && proof.fixturesSha256 === plan.fixturesSha256 &&
           proof.selected === selected.length && proof.passed === passed.length &&
           JSON.stringify(passed) === JSON.stringify(selected), 'Incomplete or duplicate TypeScript cases in ' + leg);
         if (arm === 'go' && shard === 0) verifySQLite(join(dir, 'mixed-sqlite.json'));

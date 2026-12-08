@@ -15,6 +15,9 @@ type promptBoundary struct {
 	session string
 	turn    *string
 	now     uint64
+	// read is when this event's own usage reading that holds a consumption
+	// was taken, nil without one.
+	read *uint64
 }
 
 func beginPromptBatch(r records, boundary promptBoundary) (string, error) {
@@ -68,7 +71,7 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 		return err
 	}
 	if opened {
-		return openUnmeasuredWakeTurn(r, id, now)
+		return openWakeTurn(r, id, now, boundary.read)
 	}
 	return nil
 }
@@ -148,16 +151,6 @@ func openPromptRequestTurns(r records, id core.IdentityID, now uint64) (bool, er
 	}
 	count, err := result.RowsAffected()
 	return count > 0, err
-}
-
-func openUnmeasuredWakeTurn(r records, id core.IdentityID, now uint64) error {
-	// With no consented start sample, the native baseline is NULL.
-	if _, err := r.exec(`UPDATE wake_turns SET ended_ms=MAX(?2,started_ms),measured=0
-		WHERE identity_id=?1 AND ended_ms IS NULL`, id, now); err != nil {
-		return err
-	}
-	_, err := r.exec(`INSERT INTO wake_turns(identity_id,started_ms) VALUES(?,?) ON CONFLICT DO NOTHING`, id, now)
-	return err
 }
 
 func attachPromptInputs(r records, id core.IdentityID, batch string, now uint64) error {

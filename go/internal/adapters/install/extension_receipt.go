@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -140,7 +141,7 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 		minimum, _ := parseExtensionMinimum(requirement)
 		version, valid := parseExtensionVersion(running)
 		result.CLI = &ExtensionCLICompatibility{Requires: requirement, Running: running,
-			Compatible: valid && version.compareMinimum(minimum) >= 0}
+			Compatible: valid && version.Precedence(minimum) >= 0}
 	}
 	for _, use := range receipt.declaration.Uses {
 		result.Uses = append(result.Uses, installedExtensionUse(prefix, use))
@@ -508,8 +509,9 @@ func decodeExtensionReceipt(body []byte, prefix, id string) (extensionReceiptMet
 		}
 		pinned = &pin
 	}
-	if (channel == "stable" && len(version.pre) != 0) ||
-		(channel == "alpha" && (len(version.pre) == 0 || version.pre[0] != "alpha")) ||
+	// A PR channel takes any version (native Channel::accepts).
+	published := release.NativeChannel(channel)
+	if ((published == release.NativeStable || published == release.NativeAlpha) && !published.Accepts(version)) ||
 		(pinned != nil && *pinned != versionText) {
 		return receipt, errors.New("Installed version, channel and pin disagree.")
 	}
