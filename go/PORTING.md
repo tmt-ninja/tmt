@@ -28,13 +28,38 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   isolated build still requires 0700 for the parent. Go creates a missing
   Codex parent at 0700 in every flavor. This applies to direct Codex readers
   and writers.
-- [ ] Channel inspect and pane evidence can refuse a native-created 0755
-  parent before reaching the Codex reader. Go checks the Claude directory
-  first in `InspectEnrollments` and `CheckPaneEvidence`. Native's Claude
-  inspect and pane scan can report absence under that parent
-  (`drivers/claude/channel/recovery.rs:23–30,95–112`,
-  `drivers/claude/channel.rs:734–760,1094–1116`). Keep the separate
-  exact private-directory requirements for Claude and Pi enrollments.
+- [ ] Channel inspect and pane evidence read under a native-created 0755
+  parent (go-2, `adapters/channel`; found by go-1). Native's readers ask
+  nothing of the `channels` directory's mode: inspect opens the record by
+  path (`drivers/claude/channel/recovery.rs:23–30,95–112`,
+  `channel.rs` read_record :1094–1116; Pi's is the same call on
+  `channels/pi`, `pi/channel.rs:114–120`) and the pane scan lists the
+  directory (`channel.rs` pane_enrolled :734–760). Go's Claude reader
+  refused any parent that was not 0700 and was asked first, so on an
+  installation native made: `channel inspect` named a Claude record that
+  did not exist as invalid, with the advice to remove it, and never asked
+  Codex or Pi (`InspectEnrollments`); and the pane evidence was
+  unverifiable, which refuses every paste to that pane
+  (`CheckPaneEvidence`); and the driver of a Codex-enrolled binding was
+  never selected, which denied Digest delivery and its checklist
+  (`EnrolledDriver`; native `enrolled`, `channel.rs:299–301`, is the same
+  read by path). In the native-compatible build the three readers now
+  take the parent as native makes it (`openChannelDirForRead`,
+  `enrollmentPlace.read`, the scan's closing path check): readable and
+  searchable by others, never writable, with the owner, real-directory and
+  same-inode checks unchanged; `channels/pi` itself stays owner-only. The
+  isolated build still requires 0700. Unit
+  `TestChannelReadersAcceptTheNativeChannelsParent` (0755 and 0750 with and
+  without a Claude record, red first on all four in nativecompat; 0775,
+  0757 and a linked parent still refuse; the default build refuses 0755).
+  Native's half is its lines; no pair. Kept strict: Claude's and Pi's
+  enrollment (native requires a private `channels/` there,
+  `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
+  server, and `channel recover` (native's recover body,
+  `recovery.rs:32–90`, checks no directory mode before its lock either;
+  read, not ported). Not affected, read: Pi's send and receipt window
+  read their record by path and check `channels/pi` alone. Open until a
+  run is green.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
