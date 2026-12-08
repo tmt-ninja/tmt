@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,7 +89,7 @@ type discoveryReport struct {
 }
 
 func (s discoverySource) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
+	return output.Marshal(struct {
 		Host   *string `json:"host"`
 		Socket *string `json:"socket"`
 		Status string  `json:"status"`
@@ -104,7 +103,7 @@ func (r discoveryReport) HumanStream() output.Stream { return output.Stdout }
 
 func (r discoveryReport) Human(w io.Writer) error {
 	for _, source := range r.Sources {
-		socket, _ := json.Marshal(source.Socket)
+		socket, _ := output.Marshal(source.Socket)
 		if _, err := fmt.Fprintf(w, "%q on %s: %s\n", source.Host, socket, source.Status); err != nil {
 			return err
 		}
@@ -335,7 +334,7 @@ func finishDiscovery(report discoveryReport, candidates []discoveryCandidate, pa
 		if readErr != nil {
 			row.Reason, row.Adoptable, row.Expect = discoveryOptional("storage_unknown"), false, nil
 		}
-		encoded, _ := json.Marshal(row)
+		encoded, _ := output.Marshal(row)
 		bytes += len(encoded) + 1
 		if bytes > 1024*1024 {
 			report.Truncated = true

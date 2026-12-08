@@ -378,7 +378,7 @@ func upgradeRowWithReleaseURL(data json.RawMessage) json.RawMessage {
 	if url == "" {
 		return data
 	}
-	link, _ := json.Marshal(url)
+	link, _ := output.Marshal(url)
 	decoder := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
 	var out bytes.Buffer
 	if token, err := decoder.ReadToken(); err != nil || token.Kind() != '{' {
