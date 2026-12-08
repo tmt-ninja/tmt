@@ -7397,9 +7397,17 @@ both runtimes after receiving sync was added.
     run. OPEN proof: one hosted pair row with two settings directories of
     one driver (".claude" and ".claude-work") in one guided setup would
     settle it.
-  - OPEN, not read: the two other target sorts, `native_uninstall_skills.go`
-    (the retired bundle's targets) and `guidance.go` (the skill intent's),
-    still sort as text; their native peers were not compared.
+  - The skill registry and uninstall's path sets, read against native on
+    the lead's order and ported with the same helper: native keeps them as
+    `BTreeSet<PathBuf>` (`skill_installation/registry.rs` read :27-54,
+    remember :57-85; `uninstall.rs` candidates :23-42, retained_targets
+    :45-74). Go sorted five of them as text: the registry as read and as
+    merged and written (`guidance.go`), uninstall's roots, candidates and
+    retained targets (`native_uninstall_skills.go`). All five go through
+    `sortedPathSet`, so `skill-installations.json` lists its targets in
+    native's order. Unit `TestSkillPathSetsKeepNativePathOrder`. The same
+    proof statement holds: native's half is its lines and the documented
+    ordering, not a run.
   - OPEN, tampered or hand-edited records only, not claimed: a record with
     a repeated member name is read by native (the last wins) and refused by
     Go; native sorts and deduplicates what it reads, Go only under the
