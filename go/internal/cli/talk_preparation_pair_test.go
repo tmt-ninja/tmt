@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -118,9 +120,11 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			}
 			// Names no sentence contains, and the same pane ID for the two
 			// members whose documents are compared with each other.
-			bind(remote, "Able")
+			able := bind(remote, "Able")
 			gone := bind(remote, "Quill")
 			recorded := bind(remote, "Vale")
+			// Two members whose pane stays but stops being theirs.
+			unmarked, foreign := bind(remote, "Moss"), bind(remote, "Fern")
 			newPane(dead)
 			if stale := bind(dead, "Rook"); stale != gone {
 				t.Fatalf("fixture needs the same pane ID for Quill and Rook: %q, %q", gone, stale)
@@ -304,6 +308,74 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			// recovery and the second status read have something to check.
 			ready("ready, recorded runtime", "Vale")
 
+			// A pane that is there but not the member's any more. Native
+			// reconciles resolution's snapshot whatever it shows
+			// (target.rs resolve_identity :135-168): the binding is detached
+			// and the name refused before anything is stored. The row
+			// carries what the refusal wrote: the row counts of every table
+			// that changed, and whether the member still has a binding.
+			tables := func() map[string]string {
+				t.Helper()
+				counts := map[string]string{}
+				names, err := db.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var listed []string
+				for names.Next() {
+					var name string
+					if err := names.Scan(&name); err != nil {
+						t.Fatal(err)
+					}
+					listed = append(listed, name)
+				}
+				if err := names.Close(); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range listed {
+					counts[name] = scalar("SELECT COUNT(*) FROM \"" + name + "\"")
+				}
+				return counts
+			}
+			notActive := func(row, name, pane string, change func()) {
+				t.Helper()
+				change()
+				before := tables()
+				begin()
+				result := run(implementation.path, home, caller, "talk", name, "not active row", "--detach", "--json")
+				// Logged, not held to the read-only list: whether a detach
+				// also clears a marker on either arm is what this shows.
+				data, err := os.ReadFile(trace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lists[implementation.name][row] = strings.Join(tmuxtest.TraceCommands(data), " ")
+				var changed []string
+				after := tables()
+				for _, table := range slices.Sorted(maps.Keys(after)) {
+					if after[table] != before[table] {
+						changed = append(changed, fmt.Sprintf("%s %s->%s", table, before[table], after[table]))
+					}
+				}
+				bound := scalar(`SELECT COUNT(*) FROM bindings WHERE identity_id=(SELECT id FROM identities WHERE canonical_name=?)`, strings.ToLower(name))
+				known := scalar("SELECT COUNT(*) FROM identities WHERE canonical_name=?", strings.ToLower(name))
+				marker := strings.TrimSpace(remote.Run("show-options", "-p", "-v", "-q", "-t", pane, tmux.AgentOption)) != ""
+				rows[row] = fmt.Sprintf("%s | stored: bindings of the member=%s identity rows=%s pane keeps a marker=%t",
+					document(result.ExitCode, result.Stdout, result.Stderr), bound, known, marker)
+				// Every table whose row count moved, per arm: logged beside
+				// the compared row, since an arm may record more than the
+				// binding (an event, a server row) and that is read, not
+				// assumed equal.
+				t.Logf("%s %s: tables changed %v; tmux commands: %s", implementation.name, row, changed, lists[implementation.name][row])
+			}
+			notActive("marker unset", "Moss", unmarked, func() {
+				remote.Run("set-option", "-p", "-u", "-t", unmarked, tmux.AgentOption)
+			})
+			notActive("another binding's marker", "Fern", foreign, func() {
+				remote.Run("set-option", "-p", "-t", foreign, tmux.AgentOption,
+					strings.TrimSpace(remote.Run("show-options", "-p", "-v", "-t", able, tmux.AgentOption)))
+			})
+
 			// Pane gone: only this member's pane, on this test's own server.
 			remote.Run("kill-pane", "-t", gone)
 			rows["pane gone"] = talk("pane gone", "Quill", "gone row", "--detach", "--json")
@@ -396,7 +468,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 					t.Errorf("Go dead server (stored %t):\n%s\nwant\n%s", stored, rows["dead server, stale socket"], want)
 				}
 			}
-			for _, row := range []string{"ready", "ready, recorded runtime", "pane gone", "server unreachable", "unknown sender, server unreachable",
+			for _, row := range []string{"ready", "ready, recorded runtime", "marker unset", "another binding's marker", "pane gone", "server unreachable", "unknown sender, server unreachable",
 				"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
 				t.Logf("%s %s: %s\nreads: %s", implementation.name, row, rows[row], lists[implementation.name][row])
 			}
@@ -433,7 +505,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	if !ok {
 		return
 	}
-	for _, row := range []string{"ready", "ready, recorded runtime", "pane gone", "server unreachable", "unknown sender, server unreachable",
+	for _, row := range []string{"ready", "ready, recorded runtime", "marker unset", "another binding's marker", "pane gone", "server unreachable", "unknown sender, server unreachable",
 		"not a room member, server unreachable", "unknown sender, healthy recipient"} {
 		if documents["Go"][row] != oracle[row] {
 			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])

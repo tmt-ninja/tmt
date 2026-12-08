@@ -11,7 +11,10 @@ func (r bindingRows) RecoverRuntime(identity core.Identity, expected core.Bindin
 	old := expected.Session
 	// Native session.admit(Started, Alive) admits over no key or a plain
 	// program (clearing it), never the recorded incarnation itself.
-	if expected.Server.Host != "tmux" || identity.ID != expected.IdentityID || expected.PaneIncarnation == nil ||
+	// The recorded runtime is a process on this machine whatever host shows
+	// its pane: native's recover has no host condition (delivery.rs
+	// :274-334).
+	if identity.ID != expected.IdentityID || expected.PaneIncarnation == nil ||
 		old.Runtime != nil && replacement == *old.Runtime ||
 		replacement.PID == 0 || !safeTime(replacement.PID) || !validStart(replacement.StartIdentity) || !safeTime(observedAtMs) ||
 		replacement.PID == expected.PanePID && replacement.StartIdentity != *expected.PaneIncarnation {
@@ -54,7 +57,7 @@ func (r bindingRows) RecoverRuntime(identity core.Identity, expected core.Bindin
 // runtime gone. An already-ended row still has to pass the same comparison.
 func (r bindingRows) RecordRuntimeLost(identity core.Identity, expected core.Binding, observedAtMs uint64) (*core.Binding, error) {
 	key := expected.Session.Runtime
-	if identity.ID != expected.IdentityID || expected.Server.Host != "tmux" || expected.PaneIncarnation == nil ||
+	if identity.ID != expected.IdentityID || expected.PaneIncarnation == nil ||
 		key == nil || !safeTime(key.PID) || !validStart(key.StartIdentity) || !safeTime(observedAtMs) {
 		return nil, nil
 	}

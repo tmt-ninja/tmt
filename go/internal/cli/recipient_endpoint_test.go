@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -48,6 +49,17 @@ func TestRecipientEndpointFailureIsNativeRecipientFailure(t *testing.T) {
 		{"tmux deadline", server, probeError(ports.Bounded{}, context.DeadlineExceeded),
 			&output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 				Message: "Could not execute tmux operation (ETIMEDOUT).", Suggestion: restore}},
+		// An error that is not a tmux command's own: the read of the pane
+		// processes after the listing. Native builds it as
+		// TmuxError::command(Evidence, error) (tmux/binding.rs :288-291),
+		// so it prints the operation sentence with the cause's class, never
+		// a sentence of Go's.
+		{"process read past its deadline", server, context.DeadlineExceeded, &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+			Message: "Could not execute tmux operation (ETIMEDOUT).", Suggestion: restore}},
+		{"process read over its bound", server, process.ErrOutputLimit, &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+			Message: "Could not execute tmux operation (ENOBUFS).", Suggestion: restore}},
+		{"process read failed", server, errors.New("fixture process read"), &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+			Message: "Could not execute tmux operation.", Suggestion: restore}},
 		{"external endpoint", external, errors.New("driver failed"), &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message:    "Could not verify the recipient's tmux endpoint.",
 			Suggestion: "Restore access to the fixture server at '/private/tmp/fixture.sock' and retry this command."}},
