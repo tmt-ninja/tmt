@@ -2147,21 +2147,46 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native (`Client.ObserveBindings`, the commands and count of
   `ProbeBindings`): a failed command is the error whatever became of the
   socket or the recorded server process, so the no-socket rows with the
-  process alive and gone both print native's text. Open, owner go-2
-  (core-codex reads the row parser): rows that cannot be read still answer
-  Unknown (server process alive) or Dead (gone) without an error and keep
-  Go's fixed sentence with no suggestion, where native `evidence.rs`
-  parse_snapshot returns a sentence of its own, printed with the same
-  suggestion: "tmux endpoint snapshot contains inconsistent server
-  evidence." (a row under 13 fields :114-117, server fields that disagree
-  :77), "tmux endpoint snapshot contains incomplete pane evidence." (pane
-  pid, pane id or window index :119-127), "tmux server evidence is empty."
-  (:75); `:153-198` are not mapped. Open too: `talk <name>` resolves its
-  recipient through `ProbeBindings` (`talk_recovery.go` resolveTalkRecipient),
-  so a failed listing with no socket and a gone server process, and rows
-  that cannot be read, are not an error there and talk goes on with the
-  recorded binding, where native's resolve_identity refuses with the same
-  recipient failure; and the both-arm hidden-socket pair has had no run.
+  process alive and gone both print native's text. Rows that cannot be
+  read are an `*tmux.EvidenceError` from that observation, with native's
+  sentence (`evidence.rs` server :71-97, parse_snapshot :105-160) and the
+  same suggestion, whatever became of the server process: "tmux server
+  evidence is empty." (a first row under four fields), "tmux endpoint
+  snapshot contains inconsistent server evidence." (server id, PID or start
+  not valid, rows that disagree on the server, a row short of its fields),
+  "… incomplete pane evidence." (pane id or pane PID), "… conflicting pane
+  evidence." (one pane listed twice with different fields); checked in
+  native's order, server first. `talk <name>` takes the same observation
+  for its resolution (`talk_recovery.go` talkRecipientObservation; the
+  status reads keep the probe, as native `delivery::status`), so a
+  recipient whose rows cannot be read while its server lives is refused
+  before anything is stored, as `resolve_identity` :147-153; Go used to go
+  on, store the request, claim its wake and then, by the recipient's
+  session, fail at the send with its own sentence, hand the paste to the
+  binding's own re-proof, or (a reading, not proven) deliver through a
+  Codex or Claude channel that does not observe the pane. Units:
+  `TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative`,
+  `TestTalkResolutionRefusesWhatItCannotObserve`. Open, owner go-2: (a)
+  refusals of Go's parser that native's does not make keep Go's fixed
+  sentence in `check` and are no error in talk's resolution: a row of
+  another socket or outside the scope (native compares after parsing),
+  a server start that is not a number (native asks only that it is not
+  empty, :79-83), more fields than the format has, bytes that are not
+  UTF-8, and Go's own row escapes; the sentence is chosen from the decoded
+  fields by what native accepts, never by Go's own admission (core-codex's
+  read); (b) Go only: with no
+  tmux client talk's resolution proves nothing and goes on
+  (`TestTalkResolutionWithoutATmuxClientProvesNothing`); native has no such
+  state; (c) native's window-index refusal (:125-127) has no counterpart
+  on this path, whose listing does not read the window; (d) native routes
+  a marked unbound raw pane as unbound up to the stored request
+  (`target.rs` resolve :94-112, pane_presence `observation.rs` :217-257,
+  `preparation.rs` :265); Go refuses first with its own sentence
+  (`talk_direct.go` resolveDirectTalkPane, five places, two of them a
+  marker without a binding row and a binding that is not active after the
+  reconcile); the paste for the Pane route is unread; a native-arm pair
+  decides;
+  (e) the both-arm hidden-socket pair has had no run.
   The message is native's host error text (`binding_error.rs`
   endpoint_failure :35-40; for tmux `tmux/mod.rs` Display :228-266,
   "Could not execute tmux operation (tmux exit N | ETIMEDOUT | …)."), in
