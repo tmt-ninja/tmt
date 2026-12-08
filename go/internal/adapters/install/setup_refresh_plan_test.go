@@ -54,6 +54,10 @@ func TestRecordedIntegrationPreflightPreservesFilesAndLegacyUsageChoice(t *testi
 	}
 }
 
+// The row "parent link" (a Codex entry under a linked directory, skipped as
+// settings_unavailable) left this table with Ben's decision on question
+// 1a0fa066: that state is planned now, as native, and is held by
+// TestRecordedIntegrationIsPlannedThroughALinkedDirectoryForEveryProviderAsNative.
 func TestRecordedIntegrationPreflightRefusesUnapprovedSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
@@ -65,7 +69,6 @@ func TestRecordedIntegrationPreflightRefusesUnapprovedSettings(t *testing.T) {
 		{"edited hook", "edited_hook", integrationNeedsApproval},
 		{"malformed", "invalid_settings", integrationNeedsApproval},
 		{"leaf link", "settings_unavailable", integrationSkipped},
-		{"parent link", "settings_unavailable", integrationSkipped},
 		{"other basename", "settings_unavailable", integrationSkipped},
 		{"unsupported driver", "unsupported_driver", integrationSkipped},
 	} {
@@ -96,7 +99,7 @@ func TestRecordedIntegrationPreflightRefusesUnapprovedSettings(t *testing.T) {
 				}
 			case "malformed":
 				before = []byte("{invalid")
-			case "leaf link", "parent link":
+			case "leaf link":
 				path = filepath.Join(world, "outside", "hooks.json")
 				before = []byte("linked file sentinel")
 			case "other basename":
@@ -115,10 +118,6 @@ func TestRecordedIntegrationPreflightRefusesUnapprovedSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(path, entry.Settings); err != nil {
-					t.Fatal(err)
-				}
-			case "parent link":
-				if err := os.Symlink(filepath.Dir(path), filepath.Dir(entry.Settings)); err != nil {
 					t.Fatal(err)
 				}
 			}

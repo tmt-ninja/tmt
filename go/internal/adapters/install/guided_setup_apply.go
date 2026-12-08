@@ -105,7 +105,7 @@ func (a GuidedSetupAllowance) apply() (done, note string, err error) {
 	}
 	if a.Step == GuidedAllowanceRemove {
 		if state == modCurrent || state == modStale {
-			err = mod.removeClaudeSetup(true)
+			err = mod.removeClaudeSetup()
 		}
 		return "Removed the claude mod", "", err
 	}
