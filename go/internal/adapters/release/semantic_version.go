@@ -122,7 +122,10 @@ func (v SemanticVersion) Compare(other SemanticVersion) int {
 }
 
 // Accepts is native Channel::accepts for the two published channels
-// (tmt-core native_install.rs :72-80).
+// (tmt-core native_install.rs :72-80). It answers for stable and alpha
+// only: native's accepts admits ANY version on a PR channel, and this
+// answers false for one, so a caller that can hold a PR channel must decide
+// that case itself before asking.
 func (c NativeChannel) Accepts(version SemanticVersion) bool {
 	if c == NativeStable {
 		return len(version.pre) == 0
