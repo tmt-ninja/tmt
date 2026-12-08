@@ -258,10 +258,53 @@ func (s *CodexLaunchLease) stop(withdraw bool) error {
 	} else if err != nil {
 		_ = s.process.Release()
 	}
-	if err != nil || status != 0 {
-		return errors.Join(errCodexCleanup, requestErr, err)
+	return codexSupervisorStopError(status, err, requestErr)
+}
+
+// CodexSupervisorError is the error of the launcher's side of a supervisor
+// teardown, with native Supervisor::stop's text (drivers/codex/supervisor.rs
+// :208-232), which native prints after "Codex supervisor: " (:272, :279) or
+// "Codex supervisor startup cleanup: " (:187).
+type CodexSupervisorError struct {
+	text  string
+	cause error
+}
+
+func (e *CodexSupervisorError) Error() string { return e.text }
+func (e *CodexSupervisorError) Unwrap() error { return e.cause }
+
+// codexSupervisorStopError is native stop's three outcomes after the control
+// socket is closed: a supervisor that did not end in the wait, or whose wait
+// failed, is unconfirmed; one that ended unsuccessfully failed; one that
+// ended well leaves only the withdrawal request's own I/O error, in Rust's
+// io::Error text. A request that timed out is "timed out" here, where
+// native's is the OS's would-block text.
+func codexSupervisorStopError(status int, waitErr, requestErr error) error {
+	switch {
+	case waitErr != nil:
+		return &CodexSupervisorError{text: "Codex supervisor cleanup unconfirmed; enrollment retained",
+			cause: errors.Join(errCodexCleanup, requestErr, waitErr)}
+	case status != 0:
+		return &CodexSupervisorError{text: "Codex supervisor failed; enrollment evidence is retained unless cleanup was confirmed",
+			cause: errors.Join(errCodexCleanup, requestErr)}
+	case requestErr != nil:
+		return &CodexSupervisorError{text: sys.IOErrorText(requestErr), cause: requestErr}
 	}
-	return requestErr
+	return nil
+}
+
+// CodexSupervisorLine is the stderr line native prints for err when it holds
+// a supervisor teardown error, and empty otherwise: startup is the teardown
+// after an enrollment that failed before any foreground command escaped.
+func CodexSupervisorLine(err error, startup bool) string {
+	var stop *CodexSupervisorError
+	if !errors.As(err, &stop) {
+		return ""
+	}
+	if startup {
+		return "Codex supervisor startup cleanup: " + stop.Error()
+	}
+	return "Codex supervisor: " + stop.Error()
 }
 
 // ServeCodexSupervisor is the hidden worker, launched with one private socket
