@@ -2936,12 +2936,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   case. The dead server's row keeps its own lists (absent recorded
   server, open). Not changed: recipients on other hosts make the reads
   they made (one presence read for a plain program).
-- [ ] check.go direct-pane tmux error text through
-  `tmux.CommandDiagnostic` (core-opus, folded by decision 12-07): no
-  commit of its own. Goes into the next core-opus commit that touches
-  check.go; only the text source moves (budget and not-started paths),
-  check keeps its gate and its LookPath case; existing units unchanged;
-  go-1 reads.
+- [x] check.go direct-pane tmux error text through the tmux adapter's
+  diagnostic (core-opus). The budget and not-started arms of
+  `paneLookupFailure` print `tmux.OperationDiagnostic(err)`; only the
+  text source moved. check keeps its gates (a tmux command failure with
+  its cleanup confirmed, a spent deadline or output past its bound; a
+  child not started for a permission or a missing file) and its LookPath
+  case, which has no error of the adapter's to word. Existing units
+  unchanged and green: `TestDirectCheckLookupErrorsMatchNativeFailure`,
+  `TestDirectCheckClassifiesTmuxLookupFailure`,
+  `TestDirectCheckReportsSpawnPermissionErrno`,
+  `TestChannelByPaneReportsATmuxLookupErrorAsCheckDoes`. It missed the
+  first commit after the decision that touched check.go and has its own.
 - [x] Named talk settles the recipient before the caller (core-opus).
   Native order (preparation.rs): the implicit caller's host is selected
   (:20-24), then the recipient's status and resolution (:53-97), the
@@ -3075,7 +3081,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     first (`talkRecipientObservation`).
   - [ ] "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
-    38 return sites printed one of them; 35 still do. Ported, each
+    38 return sites printed one of them; 31 still print nothing else,
+    and 4 built-in ones keep it only for Go's own refusals. Ported, each
     with a failing row first: channel by name on tmux
     (`TestChannelByNameReportsATmuxErrorAsNative`; it also read a
     failed listing as a lost pane), a pane target's lookup in channel
@@ -3089,28 +3096,71 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       send time (1). They wait for native's resolve_target, discovery
       and send-now to be read per condition; the unbound marked pane
       among them is core-codex's.
-    - 4 built-in sites that hold no cause (check by name, channel by
-      name, two in talk_direct.go): `adapters/pty` answers every failed
-      inspection with one `ErrTerminalUnverified`, where native says
-      "Built-in host: <io error>" or "Host driver pty: <reason>." with
-      a reason per condition (host/pty.rs :81-640). To port, the
-      adapter has to carry the cause.
-    - 1 with a native sentence not yet ported: the built-in server
-      that cannot be recorded (talk_direct.go; native HostError
-      ::ServerIds, "Could not record the host server: <error>").
-    - 6 where no error is in hand and native has no such outcome (a
-      probe that is not Live, or a pane not active, with no error:
-      native's snapshot is Ok or Err). Three of them, after an external
-      probe, cannot be reached as far as the code reads.
-    - 9 Go-only guards: missing wiring (a nil client factory, no
-      capture, a store that cannot record a server), a duplicate
-      built-in row, a pane or a scan other than the one resolved.
-    - 4 Go-only refusals that keep the sentence on purpose: the process
-      proof of a pane target, which native's snapshot does not make
+    - [x] 4 built-in sites (check by name, channel by name, two in
+      talk_direct.go) print the host error's own text (core-opus):
+      `adapters/pty` carries the cause as `pty.HostFailure`, native's
+      reason per condition ("Host driver pty: <reason>.", host/pty.rs
+      decode_state :164-190, verify_pair :382-396, resolve :491-534,
+      snapshot_from :595-642), a failed process read as the command's
+      own failure, a failed look or exchange on the socket as "Built-in
+      host: <io error>". `builtInEndpointFailure` is the cli owner.
+      `TestMemberSnapshotSaysNativesReasonPerCondition`,
+      `TestDirectPaneEvidenceSaysNativesReasonPerCondition`,
+      `TestBuiltInEndpointFailureIsTheHostErrorsText`. Units only: the
+      built-in host has no pair. The four sites keep Go's sentence as
+      the answer to Go's own refusals, next entry.
+      - [ ] Divergence for the final gap review (Ben decides), stricter
+        than native: refusals of the built-in adapter that native does
+        not make and that therefore have no native sentence: the socket
+        entry's type and mode and the peer's user and process
+        (`dialVerifiedPTY`; native `connection` :75-90 asks only for a
+        private directory), a supervisor that is not the connection's
+        peer, a relaunched launcher for a pane named directly (native's
+        resolve does not ask), a recorded binding whose fields do not
+        name a member (`inspectMember`'s first test). They print "Could
+        not verify the recipient's built-in terminal endpoint.".
+        One of them shows under native's prefix: check's capture
+        prints `pty.HostErrorText`, which for such a bare refusal is
+        "Built-in host: could not verify the built-in terminal
+        binding", a sentence native never prints (go-2's read). A
+        caller's own spent deadline during an exchange reads as the
+        host's io timeout, "Built-in host: timed out"; native's
+        connection has one deadline, so it is taken as the same class.
+      - [ ] Port still open, what it needs: a pane whose process is gone
+        when its parent is asked answers "the supervisor is not the pane
+        process owner" where native says "the pane ancestry is
+        unverified" (`runtime.Observer.IsProcessParent` returns no error
+        for a ps that found nothing; it needs to tell the two apart).
+        Native lets the launcher itself observe its own relaunching
+        pane (`snapshot_from` :599); Go refuses every reader.
+    - [ ] Port still open, what it needs: the built-in server that
+      cannot be recorded (talk_direct.go `unboundPTYPane`). Native:
+      HostError::ServerIds, "Could not record the host server: <error>"
+      (host.rs :433), and "Host driver pty: the server UUID is invalid."
+      (pty.rs :526). It needs native's storage error Display read and a
+      recorder fixture that fails for the row.
+    - [ ] Divergence for the final gap review (Ben decides): 6 sites
+      where no error is in hand. Go answers its sentence for a probe
+      that is not Live, or a pane that is not active, with no error;
+      native's snapshot is Ok or Err (target.rs resolve_identity
+      :135-168, current_snapshot), so it has no such outcome and no
+      sentence. Three of them, after an external probe, cannot be
+      reached as far as the code reads.
+    - [ ] Divergence for the final gap review (Ben decides): 9 Go-only
+      guards, none of which native has a line for: missing wiring (a
+      nil client factory, no capture, a store that cannot record a
+      server), a duplicate built-in row (binding_commands.go; native's
+      schema allows one binding per pane), a pane or a scan other than
+      the one resolved.
+    - [ ] Divergence for the final gap review (Ben decides): 4 Go-only
+      refusals that keep the sentence on purpose: the process proof of
+      a pane target, which native's snapshot does not make
       (tmux/binding.rs :279-299); an external error that is not a
-      driver's (a pane outside the requested scope); a tmux client
-      that cannot be built for a reason with no errno, in check and in
-      channel.
+      driver's (a pane outside the requested scope; native
+      host/external/session.rs observe :504-536 returns what the driver
+      listed); a tmux client that cannot be built for a reason with no
+      errno, in check and in channel (native builds no client: it runs
+      tmux and words the spawn error).
 - [ ] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its

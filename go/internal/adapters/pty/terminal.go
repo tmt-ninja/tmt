@@ -151,7 +151,14 @@ func inspectMember(ctx context.Context, root home.Root, binding core.Binding, ru
 		}
 		state = TerminalState{Paused: answer.Paused, Ended: answer.Ended, Shell: answer.Shell, Probe: probe}
 		return nil
-	}); err != nil || socket.SetDeadline(time.Time{}) != nil {
+	}); err != nil {
+		// A reason of the host's own is kept; so is Go's bare refusal (a
+		// kept terminal where a running one was asked for, a frame the
+		// protocol does not allow). Anything else failed on the
+		// connection: HostError::Pty.
+		return nil, TerminalState{}, exchangeFailure(err)
+	}
+	if socket.SetDeadline(time.Time{}) != nil {
 		return nil, TerminalState{}, ErrTerminalUnverified
 	}
 	accepted = true
@@ -161,24 +168,56 @@ func inspectMember(ctx context.Context, root home.Root, binding core.Binding, ru
 // dialMember pins a verified peer on the selected root socket.
 func dialMember(ctx context.Context, path string, supervisorPID uint64) (*TerminalConnection, error) {
 	client, err := dialVerifiedPTY(ctx, path, supervisorPID)
-	if err != nil {
+	switch {
+	case err == nil:
+		return client, nil
+	case errors.Is(err, errSocketDirectoryNotPrivate):
+		// Native connection (host/pty.rs :75-90).
+		return nil, hostEvidence("the socket directory is not private")
+	case errors.Is(err, ErrTerminalUnverified), errors.Is(err, errMemberNotSocket):
+		// Go's own refusals: the entry's type and mode, the peer's user
+		// and process. Native asks none of them and has no reason for one.
 		return nil, ErrTerminalUnverified
+	default:
+		// The look at the socket or the connection failed: HostError::Pty.
+		return nil, &HostFailure{IO: err}
 	}
-	return client, nil
 }
+
+// exchangeFailure classes what an exchange with a supervisor returned: a
+// reason of the host's own is kept, Go's bare refusal and a frame the
+// protocol does not allow are the unverified terminal, and anything else
+// failed on the connection (HostError::Pty).
+func exchangeFailure(err error) error {
+	var failure *HostFailure
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &failure):
+		return failure
+	case errors.Is(err, ErrTerminalUnverified), errors.Is(err, errTerminalProtocol):
+		return ErrTerminalUnverified
+	}
+	return &HostFailure{IO: err}
+}
+
+var (
+	errSocketDirectoryNotPrivate = errors.New("the socket directory is not private")
+	errMemberNotSocket           = errors.New("the member path is not a socket")
+)
 
 // dialVerifiedPTY retains the connection failure so auxiliary terminal
 // submission can distinguish an absent endpoint from unconfirmed admission.
 func dialVerifiedPTY(ctx context.Context, path string, supervisorPID uint64) (*TerminalConnection, error) {
 	if !privateTerminalPath(filepath.Dir(path), os.ModeDir) {
-		return nil, errors.New("the socket directory is not private")
+		return nil, errSocketDirectoryNotPrivate
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if info.Mode().Type() != os.ModeSocket {
-		return nil, errors.New("the member path is not a socket")
+		return nil, errMemberNotSocket
 	}
 	if !privateMemberEntry(info, os.ModeSocket) {
 		return nil, ErrTerminalUnverified
@@ -254,32 +293,52 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 // carries its live incarnation (none for a kept terminal) and the marker
 // as the supervisor reports it.
 func snapshotFromState(ctx context.Context, binding core.Binding, state ptyprotocol.ControlReply, runner ports.Process) (core.EndpointProbe, error) {
-	if state.Tag != ptyprotocol.ReplyState || state.Relaunching || uint64(state.SupervisorPID) != binding.Server.PID {
-		return core.EndpointProbe{}, ErrTerminalUnverified
+	// The conditions and their reasons are native's, in its order
+	// (host/pty.rs decode_state :164-190, snapshot_from :595-642).
+	if state.Tag != ptyprotocol.ReplyState {
+		return core.EndpointProbe{}, hostEvidence("the supervisor did not return state")
 	}
 	marker, err := terminalMarker(state.Marker)
 	if err != nil {
-		return core.EndpointProbe{}, err
+		return core.EndpointProbe{}, hostEvidence("the supervisor returned an invalid marker")
+	}
+	// Native lets the launcher itself, the pane process, observe its own
+	// pane to bind; no reader here is that process.
+	if state.Relaunching {
+		return core.EndpointProbe{}, hostEvidence("a relaunched launcher has not bound yet")
 	}
 	pids := []int{int(state.SupervisorPID)}
 	running := state.Ended == nil && !state.Shell
 	observer := runtime.Observer{Process: runner}
 	if running {
+		// verify_pair (:382-396).
 		ok, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
-		if err != nil || !ok {
-			return core.EndpointProbe{}, ErrTerminalUnverified
+		if err != nil {
+			return core.EndpointProbe{}, hostEvidence("the pane ancestry is unverified")
+		}
+		if !ok {
+			return core.EndpointProbe{}, hostEvidence("the supervisor is not the pane process owner")
 		}
 		pids = append(pids, int(state.PanePID))
 	}
 	starts, err := observer.ObserveStarts(ctx, pids)
-	if err != nil || starts[pids[0]].Start == "" || starts[pids[0]].Start != binding.Server.StartTime {
+	if err != nil {
+		// HostError::Process: the command's own failure. An error that
+		// is not the runner's has no native form.
+		if failure := process.RunFailure(err); failure != nil {
+			return core.EndpointProbe{}, &HostFailure{Process: failure}
+		}
 		return core.EndpointProbe{}, ErrTerminalUnverified
+	}
+	if uint64(state.SupervisorPID) != binding.Server.PID || starts[pids[0]].Start == "" ||
+		starts[pids[0]].Start != binding.Server.StartTime {
+		return core.EndpointProbe{}, hostEvidence("the supervisor incarnation changed")
 	}
 	var paneStart *string
 	if running {
 		start := starts[pids[1]].Start
 		if start == "" {
-			return core.EndpointProbe{}, ErrTerminalUnverified
+			return core.EndpointProbe{}, hostEvidence("the pane process is unverified")
 		}
 		paneStart = &start
 	}
