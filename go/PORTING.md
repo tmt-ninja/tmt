@@ -9199,6 +9199,43 @@ paired row or a port closes it.
   (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
   file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
   `lib.rs` :151-158, :214 the same modes).
+- [ ] Exit status and signals of install, upgrade, extension install and
+  tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
+  exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
+  lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
+  the same sentence for the archive install, the refresh after an upgrade,
+  the extension upgrade and its whole plan, guided setup's interrupted row.
+  - [x] An upgrade interrupted before activation said the context's text
+    ("context canceled") as message and cause; native's checkpoint says
+    "Native update interrupted." for both (`native_upgrade_command.rs`
+    :86-95, :149-156, :694-703). Unit
+    `TestUpgradeInterruptedSaysNativeSentence`.
+  - [x] `extension install` subscribed no signal, so Ctrl-C ended the
+    process without a report; native installs its interrupt
+    (`extension_install_command.rs` :248-256) and says "Extension
+    installation interrupted before activation." (repair: "Extension
+    repair interrupted before activation.") with the inspection advice
+    and 130. Go now subscribes and says the sentence, also for the
+    missing-extension offer and guided setup, which use the same
+    installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
+    holds the text; the subscription itself is not run on a seat's host.
+  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
+    second SIGINT in an installer. Native's install, handoff worker,
+    upgrade, extension install and whole extension upgrade call
+    `Interrupt::install()` (`native_install_command.rs` :39, :133,
+    `native_upgrade_command.rs` :53, `extension_install_command.rs` :249,
+    `upgrade_all/complete.rs` :899), which subscribes SIGINT only and
+    keeps a second SIGINT as the default action (`interrupt.rs` :53-58;
+    signal-hook 0.4.4 `flag::register_conditional_default`); the upgrade
+    removes that for its activation part alone (`complete.rs` :20-22). So
+    a `kill` or a second Ctrl-C ends native at once with the signal's
+    status and no report. Go's `interrupt.NotifyTermination`
+    (`native_offline_install_merged.go` :35, `native_handoff_entry.go`
+    :103, `upgrade_entry.go` :96, `extension_install_entry.go`,
+    `extension_upgrade_complete.go` :786, `extension_upgrade_plan.go` :90)
+    cancels on SIGINT and SIGTERM and swallows later ones: it finishes
+    its checkpoint, cleans up, reports and exits 130. Go the more
+    careful side.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.

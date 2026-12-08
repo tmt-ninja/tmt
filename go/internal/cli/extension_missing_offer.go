@@ -202,7 +202,7 @@ func (app application) installOfferedExtension(ctx context.Context, product, tar
 		func(event release.NativeProgress) { view.observeProduct(product, verb, event) })
 	if err != nil {
 		complete(true, false)
-		return extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err)
+		return extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err, false)
 	}
 	publication, err := settleOfferedExtensionSkills(offer.prefix, product, ui.userHome, installed)
 	if err != nil {
