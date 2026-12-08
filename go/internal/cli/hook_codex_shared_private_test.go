@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -303,23 +304,23 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{"+tmux.BadgeOption+"}"))
 	}
 	type result struct {
-		Stdout, Stderr, Badge, Document, Session string
+		Stdout, Stderr, Badge, Document, Session, Refusal string
 	}
 	read := func() result {
 		t.Helper()
 		var row result
 		// Normalise generated timestamps and process starts to their roles.
 		// Keep the remaining binding and preference documents in the comparison.
-		err := db.QueryRowContext(ctx, `SELECT b.observed_provider_session_id,json_array(b.runtime_state,b.last_transition,
+		err := db.QueryRowContext(ctx, `SELECT b.observed_provider_session_id,
+			COALESCE(json_remove(b.runtime_start_refusal,'$.atMs'),'null'),json_array(b.runtime_state,b.last_transition,
 			CASE WHEN b.runtime_pid=? AND b.runtime_start_identity=? THEN 'old'
 				WHEN b.runtime_pid=? AND b.runtime_start_identity=? THEN 'app-server' ELSE 'unexpected' END,
 			b.observed_provider_session_id,b.launch_owner_pid,b.launch_owner_start_identity,b.plain_program,
-			json(json_remove(b.runtime_start_refusal,'$.atMs')),
 			p.preferred_harness,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.channel,
 			p.stale_at_ms,p.resume_pending_at_ms,p.driver_state_version,
 			json(json_remove(p.driver_state,'$.observed.observedAtMs')))
 			FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id WHERE b.identity_id=?`,
-			old.Incarnation.PID, old.Incarnation.Start, appPID, appProcess.Incarnation.Start, identity).Scan(&row.Session, &row.Document)
+			old.Incarnation.PID, old.Incarnation.Start, appPID, appProcess.Incarnation.Start, identity).Scan(&row.Session, &row.Refusal, &row.Document)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +370,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		if row.Session != session || row.Stdout != "" || row.Badge != before.Badge ||
 			!strings.Contains(row.Stderr, "lifecycle context unavailable; continuing without context.") ||
 			!strings.Contains(row.Document, `"old","`+session+`"`) ||
-			!strings.Contains(row.Document, `"reason":"`+reason+`"`) ||
+			!strings.Contains(row.Refusal, `"reason":"`+reason+`"`) ||
 			!strings.Contains(row.Document, `"`+mode+`","`+session+`",null,null,null,1,{"model":"old-model"}`) {
 			t.Fatalf("expected a fenced %s refusal: %+v", reason, row)
 		}
@@ -384,22 +385,33 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	setMode("shared")
 	refused(step("resume", session, "live-model"), "shared_runtime", "shared")
 
-	// Both runtimes refuse different-incarnation Compact with a warning.
-	// The preceding Resume seeded the refusal that native records again.
-	// The persisted diagnostic difference is tracked in PORTING.
+	compactRefused := func(reason string) {
+		t.Helper()
+		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE identity_id=?", identity)
+		before := read()
+		if before.Refusal != "null" {
+			t.Fatalf("expected an empty refusal before Compact: %+v", before)
+		}
+		row := step("compact", session, "foreign-model")
+		wantWarning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
+		if row.Stderr != wantWarning {
+			t.Fatalf("different-incarnation Compact warning = %q, want %q", row.Stderr, wantWarning)
+		}
+		var refusal map[string]string
+		want := map[string]string{"driver": "codex", "session": session, "reason": reason}
+		if err := json.Unmarshal([]byte(row.Refusal), &refusal); err != nil || !maps.Equal(refusal, want) {
+			t.Fatalf("fresh Compact refusal = %s, want %v: %v", row.Refusal, want, err)
+		}
+		got := row
+		got.Refusal, got.Stderr = "null", ""
+		if got != before {
+			t.Fatalf("different-incarnation Compact changed the stored thread: got %+v, before %+v", got, before)
+		}
+		row.Stderr = strings.TrimPrefix(wantWarning, filepath.Base(executable))
+		results[len(results)-1] = row
+	}
 	write("UPDATE bindings SET runtime_state='running',last_transition='started' WHERE identity_id=?", identity)
-	beforeCompact := read()
-	compact := step("compact", session, "foreign-model")
-	wantWarning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
-	if compact.Stderr != wantWarning {
-		t.Fatalf("different-incarnation Compact warning = %q, want %q", compact.Stderr, wantWarning)
-	}
-	compact.Stderr = ""
-	if compact != beforeCompact {
-		t.Fatalf("different-incarnation Compact = %+v, want unchanged %+v", compact, beforeCompact)
-	}
-	compact.Stderr = strings.TrimPrefix(wantWarning, filepath.Base(executable))
-	results[len(results)-1] = compact
+	compactRefused("shared_runtime")
 	write("UPDATE bindings SET runtime_state='unknown',last_transition='ended' WHERE identity_id=?", identity)
 	setMode("embedded")
 	stopped, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: "/bin/kill", Env: env, Dir: world,
@@ -416,6 +428,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	}
 	setMode("shared")
 	refused(step("resume", session, "stopped-model"), "shared_runtime", "shared")
+	compactRefused("shared_runtime")
 	if err := incumbent.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -424,6 +437,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		t.Fatalf("incumbent was not reaped: %+v, %v", current, err)
 	}
 	refused(step("clear", session, "gone-model"), "admission_refused", "shared")
+	compactRefused("admission_refused")
 	for _, source := range []string{"resume", "compact"} {
 		row := step(source, session, "shared-model")
 		transition := map[string]string{"resume": "resumed", "compact": "compacted"}[source]
@@ -467,7 +481,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 		ended := step(source, session, "")
 		if ended.Session != session || ended.Stdout != "" || ended.Badge != beforeEnded.Badge ||
 			!strings.Contains(ended.Stderr, "lifecycle context unavailable; continuing without context.") ||
-			!strings.Contains(ended.Document, `"reason":"admission_refused"`) ||
+			!strings.Contains(ended.Refusal, `"reason":"admission_refused"`) ||
 			!strings.Contains(ended.Document, `["ended","ended","app-server","`+session+`"`) ||
 			!strings.Contains(ended.Document, `"shared","`+session+`",null,null,null,1,{"model":"shared-model"}`) {
 			t.Fatalf("same-process %s changed an ended runtime: %+v", source, ended)
