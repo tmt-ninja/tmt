@@ -2472,30 +2472,38 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     server.
     Not read: what `main.rs` does around every command (the post-output
     caller-session step) and Go's equivalent.
-  - [ ] Open, owner go-2: counted both-arm rows. The table above is a
-    source reading for native and units for Go; no run has traced either
-    arm, and `performance-baseline.e2e` cannot show it (its `check` series
-    reads reachable panes). To do when `tmuxtest.TraceWrapper` is on
-    poc/go: the cases above in TestCheckOfAGonePaneMatchesNative with each
-    arm's own list asserted and any excess or shortfall labelled.
+  - [ ] Counted on both arms (go-2), open until a run is green: the
+    gone-pane pair TestCheckOfAGonePaneMatchesNative now carries the tmux
+    commands the check itself issued on each arm (through
+    `tmuxtest.TraceWrapper`, the check alone on the traced PATH), with
+    Go's pinned to `list-panes display-message` and the two arms compared
+    whole; TestCheckOfADeadServerMatchesNative does the same for a server
+    that has ended, Go pinned to one `list-panes`. Still by source reading
+    and units only, with why: a listed live pane (its capture commands
+    are outside this table), a hidden socket with a live server and a
+    denied socket (no pair makes either state on a private server yet;
+    `talk`'s preparation pair has the hidden-socket fixture to copy).
   - [ ] Divergence for the final gap review (Ben decides): for a listed
     pane Go also reads the pane process's start (ObserveStarts: kernel
     evidence in-process, 0 process spawns with the production runner; ps
     only as the fallback) and refuses when it cannot be read; native's
     snapshot on this path reads no process start (its start-reading
     branch, `tmux/binding.rs` :286, runs only with a discovery fence).
-  - [ ] Open, owner go-2: the three failure documents differ. Native
-    prints the classified tmux error ("Could not execute tmux operation
-    (…)", `tmux/mod.rs` :228-266) with the Restore-access suggestion, or
-    the socket-denied form (`target.rs` :171-197); Go prints the fixed
-    endpoint sentence. The diagnostic commit waits for
-    `recipientEndpointFailure` on poc/go.
-  - [ ] Open, owner go-2 (go-1's read of e60e1c7512): for a dead server
-    `ProbeBindings` returns Dead and drops the tmux command error
-    (`adapters/tmux/binding.go` :195-203, missing socket and ESRCH), so
-    `check` cannot render native's classified tmux failure there from the
-    error alone. To settle with the diagnostic commit that follows
-    `recipientEndpointFailure`.
+  - [x] The failure documents (go-2). A failed listing is native's
+    classified tmux error with the Restore-access suggestion, or the
+    socket-denied form: `checkTmuxMember` sends the listing's error to
+    `recipientEndpointFailure` (`cli/check.go`, `cli/recipient_endpoint.go`;
+    native `target.rs` recipient_failure :167-196). Rows in
+    `check_pane_gone_test.go` (the classified sentences with their
+    suggestion) and `check_test.go`.
+  - [ ] A dead server (go-2; go-1's read of e60e1c7512). The check reads
+    through `tmux.ObserveBindings`, which has native's shape on this path:
+    no death probe, so a command that fails is the error whatever became
+    of the socket or the server process (`adapters/tmux/binding.go`;
+    native `tmux/binding.rs` :279-285), and the check renders the
+    classified failure and writes nothing. `ProbeBindings`, which the
+    other readers keep, still answers Dead there. Pair
+    TestCheckOfADeadServerMatchesNative; open until a run is green.
 - [x] GO2-12 focus, the caller-descendant guard. Decided (Ben, 2026-12-07,
   Colab question): per native, guard removed (go-2, branch
   go-2/focus-native-order). Nothing else is removed under this decision.
@@ -2900,13 +2908,24 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
   the two unstopped rows): it needs an approved external host whose
   read cannot be stopped.
-- [ ] Message of an unstopped host choice (open, low, older than the
-  order port). Native: CLEANUP_ERROR "Could not tell which host this
-  command runs in: a process started to look for the caller's pane
-  could not be stopped. ..." (caller_context.rs :66-73). Go:
-  CLEANUP_ERROR "Could not clean up the host driver. Inspect it before
-  retrying." (`externalFocusFailure`). Same code and status, different
-  text; every command that selects the caller's host shares it.
+- [ ] Message of an unstopped host choice (go-2). Native: CLEANUP_ERROR
+  "Could not tell which host this command runs in: a process started to
+  look for the caller's pane could not be stopped. Nothing was changed;
+  run the command again." (`caller_context.rs` selection_failed :66-73,
+  used by every host selection: :33, :42, :52, `binding_command.rs`
+  :1070). Go said "Could not clean up the host driver. Inspect it before
+  retrying.", a sentence native does not have. Now `hostSelectionFailure`
+  at the selection's two reads (`cli/focus_external.go`
+  selectExternalFocus). Row
+  `TestHostSelectionCleanupFailureSaysNativeSentence`, red first in its
+  own commit. Left as it was, with why: the same Go sentence for a
+  cleanup that fails AFTER the selection, in the caller's observation and
+  in the focus operations (`externalFocusFailure`'s other six sites):
+  native's text for those is the host error's own and is unread. Two
+  tests pass a failure with the old sentence through fakes as a fixture
+  value (`caller_split_test.go`, `talk_live_test.go`); they assert the
+  pass-through, not the text, and are unchanged. Open until a run is
+  green.
 - [ ] Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the

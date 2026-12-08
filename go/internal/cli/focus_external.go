@@ -159,9 +159,14 @@ func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
 	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)
 }
 
-// hostSelectionFailure is the failure of choosing the caller's host. This
-// stub keeps the old sentence so the row can be seen red.
+// hostSelectionFailure is the failure of choosing the caller's host: native
+// caller_context.rs selection_failed (:66-73) for a read that could not
+// clean up, whose sentence every command that selects the caller's host
+// shares. Any other failure of the selection keeps its own document.
 func hostSelectionFailure(err error) *output.Failure {
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return bindingFailure("CLEANUP_ERROR", "Could not tell which host this command runs in: a process started to look for the caller's pane could not be stopped. Nothing was changed; run the command again.", 1)
+	}
 	return externalFocusFailure(err)
 }
 
