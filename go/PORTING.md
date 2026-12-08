@@ -7489,9 +7489,12 @@ both runtimes after receiving sync was added.
   `file_lock.rs`). Open until a run is green.
   - A lock another process holds is refused in native's words with the
     errno text (`file_lock.rs::exclusive` :25-29): "Cannot acquire
-    publication lock; another installer may be running: EAGAIN: Resource
-    temporarily unavailable" on macOS and "EAGAIN: Try again" on Linux, as
-    nix prints it there. Go ended at "running." for `.tmt-setup.lock`,
+    publication lock; another installer may be running: EAGAIN: Try again"
+    on every platform: nix's Display is "{:?}: {}" with desc(), whose one
+    EAGAIN arm is "Try again" (nix 0.31.3 `errno.rs` :178-182, :212). The
+    first version said libc's "Resource temporarily unavailable" on macOS,
+    from reasoning and never from a native line (native pairs run on Linux
+    only); go-2 found it reading nix. Go ended at "running." for `.tmt-setup.lock`,
     `setup-record.lock` and `install.lock`; all three and the skill lock
     now share `publicationLockHeld`.
   - Uninstall takes `.tmt-setup.lock` before unlinking it, as `remove_lock`
