@@ -216,7 +216,7 @@ func externalBoundDocument(bound boundIdentityDocument, names guardedAgentNaming
 	}
 	return struct {
 		boundIdentityDocument
-		AgentName map[string]string    `json:"agentName,omitempty"`
+		AgentName *agentNameDocument   `json:"agentName,omitempty"`
 		Session   bindingCallerSession `json:"session"`
 		Warnings  []any                `json:"warnings,omitempty"`
 	}{bound, names.agentName, completion.document(), warnings}

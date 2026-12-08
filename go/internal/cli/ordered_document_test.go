@@ -61,13 +61,13 @@ func TestOrderedDocumentsFollowNativeSource(t *testing.T) {
 		// binding_command.rs Bound json :953-972 on an external host pane:
 		// warnings stands before session only when the agent name put it
 		// there; a session warning alone starts the array after session.
-		{"external bind, member and session warning", externalBoundDocument(bound, guardedAgentNaming{agentName: map[string]string{"status": "not_linked"}},
+		{"external bind, member and session warning", externalBoundDocument(bound, guardedAgentNaming{agentName: agentNameMember("not_linked", "", "")},
 			bindCompletion{warning: &bindCompletionWarning{"r", "f"}}),
 			`{"bound":true,"pane":"%4","agentName":{"status":"not_linked"},"session":{"unbound":null},"warnings":[{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}]}`},
 		{"external bind, agent-name warning and session warning", externalBoundDocument(bound, guardedAgentNaming{warnings: []map[string]string{{"code": "AGENT_NAME_NOT_READY", "message": "m"}}},
 			bindCompletion{warning: &bindCompletionWarning{"r", "f"}}),
 			`{"bound":true,"pane":"%4","warnings":[{"code":"AGENT_NAME_NOT_READY","message":"m"},{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}],"session":{"unbound":null}}`},
-		{"external bind, member only", externalBoundDocument(bound, guardedAgentNaming{agentName: map[string]string{"status": "not_linked"}}, bindCompletion{}),
+		{"external bind, member only", externalBoundDocument(bound, guardedAgentNaming{agentName: agentNameMember("not_linked", "", "")}, bindCompletion{}),
 			`{"bound":true,"pane":"%4","agentName":{"status":"not_linked"},"session":{"unbound":null}}`},
 		// talk_command/presentation.rs json_document: a reply body is
 		// written as serde_json writes it, '<' and '&' included.
