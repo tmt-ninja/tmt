@@ -21,6 +21,53 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
+- [x] Codex enrollment accepts an existing native `channels` parent in the
+  native-compatible build. Native `drivers/codex/record.rs:239–254` can
+  create it at 0755. Go requires an owned real parent without group or
+  other write access and keeps the exact private Codex child. The
+  isolated build still requires 0700 for the parent. Go creates a missing
+  Codex parent at 0700 in every flavor. This applies to direct Codex readers
+  and writers.
+- [ ] Channel inspect and pane evidence can refuse a native-created 0755
+  parent before reaching the Codex reader. Go checks the Claude directory
+  first in `InspectEnrollments` and `CheckPaneEvidence`. Native's Claude
+  inspect and pane scan can report absence under that parent
+  (`drivers/claude/channel/recovery.rs:23–30,95–112`,
+  `drivers/claude/channel.rs:734–760,1094–1116`). Keep the separate
+  exact private-directory requirements for Claude and Pi enrollments.
+- [x] Hook flusher startup logs record an error kind after claim or spawn
+  failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
+- [ ] Codex channel admission warns on a start with both locators set and an
+  empty binding, as native `drivers/codex/channel_hooks.rs:108–137` does.
+- [ ] Move Codex settings and Core callers that need native HOME behavior
+  to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
+  account home on Unix, with the private test guard intact.
+- [ ] Divergence for the final gap review (Ben decides): Go requires 0600
+  on existing Codex records. Native can publish and read 0400 after a
+  later invocation changes to umask 0200 under a previously private
+  directory and lock (`private_file.rs:25–54` and
+  `drivers/codex/record.rs:275–307`).
+- [ ] Divergence for the final gap review (Ben decides): Go refuses linked
+  main SQLite entries before open, while native's post-open chmod follows
+  links. Native normal storage creates regular files. Go continues to
+  accept regular files with older modes and applies 0600 before open.
+- [ ] Divergence for the final gap review (Ben decides): Go checks the
+  owner and exact 0600 on existing hook queue and Codex locks; native's
+  shared lock opener checks no-follow and regular type. Native requests
+  0600 on creation. A umask cannot add permissions, and removing owner
+  read or write prevents ordinary users from reopening the lock.
+- [ ] Divergence for the final gap review (Ben decides): Go requires an
+  exact 0700 Codex child and generation and exact 0600 capability on read.
+  Native accepts owner-private modes and requests 0700/0600 at creation.
+  A stricter umask can remove owner bits from the fresh entries. Removing
+  those bits prevents the required write, traverse, sync or capability-read
+  step on a normal non-root launch with that same umask.
+- [ ] Divergence for the final gap review (Ben decides): the native Codex
+  resolver tests cwd for a bare name with explicitly empty PATH. Go's
+  standard lookup uses no search entries for unset or empty PATH.
+- [ ] Divergence for the final gap review (Ben decides): native ignores an
+  invalid UTF-8 CODEX_SQLITE_HOME. Go can use its raw bytes as a path.
+
 - [x] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
   - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
     preserves legacy capture defaults and checks the new constraints, cursor
@@ -3617,7 +3664,15 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   previous key also confirms its continuation.
   `TestManagedAgyAwaitingContinuationMatchesNative` compares the paired
   callback paths and `TestAgyContinuationFencesScopeAndRemembersWithoutSelecting`
-  pins the writer. Ordinary managed Stop also continues the exact session
+  pins the writer. Approved external Agy callbacks accept a NULL recorded
+  pane start after the live ancestry, pane PID and marker proof
+  (`binding/observation.rs:61-85`). The provider at the pane PID still has
+  to match the observed start. `TestAgyWritersAcceptLegacyExternalBinding`
+  pins startup, start refusal, prompt, tool activity, continuation and
+  Stop, with an exact-binding drift refusal in each writer.
+  `TestRunAgyInHerdrPaneMatchesNative` pins callback admission with NULL
+  and refusal when the known start conflicts with the live pane.
+  Ordinary managed Stop also continues the exact session
   before capture. `TestManagedAgyAwaitingStopMatchesNative` compares same
   and changed keys, interrupt, installed-observer refusal and publication
   failure after continuation, including the definite-unpublished failure
@@ -4568,6 +4623,50 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite`
   (capture-meter.ts's meter through `api workspace.capture`: one list-panes,
   no ps, recovery bytes, inodes and mtimes kept, then the publish control).
+  Ready if seen again (go-3, 12-08; lead's word): its native arm once
+  answered `{attempted:1, published:0, skipped:0, reasons:{deadline:1}}`
+  on a slow runner (run 47980066356; native's own 200 ms, no Go fault;
+  one rerun per sighting, recorded on #7431). At a second deadline loss on
+  either arm: when an arm's report is exactly that one, repeat that arm's
+  capture on the same unchanged world at most twice more, require one
+  published report, log each loss; any other reason or three losses still
+  fail, and the cost assertions stay on the attempt that published.
+  Before it observes the host a capture reads what native's
+  `read_previous` reads (workspace.rs :477-509): `latest.json`, the index
+  and the latest generation. The stat of every retained generation and
+  the read of a protected generation that is not the latest happen in
+  `commitCapture`, for a changed snapshot only, as native `publish_with`
+  does (generations.rs :203-211) (go-3, 12-08, from core-codex's read: Go
+  did both before the observation on every capture, inside the same
+  200 ms). One behaviour moved with it, native's by construction, and it
+  is exactly these two checks (core-codex's read): a retained generation
+  whose file is missing or is not a private regular file, and a protected
+  generation, not the latest, whose bytes, digest or index entry do not
+  read back, refuse a changed capture and no longer an unchanged one,
+  which now observes the host and publishes nothing. Unchanged by the
+  move: a damaged latest generation still refuses every capture
+  (`previous` always reads it), and an older generation that is not
+  protected, private but with corrupt bytes, passes on both paths as
+  before and as on native, since only its file is stat-checked. It holds for the event, refresh, hook and
+  recorded captures, which share `previous` and `commitCapture`. Go's own
+  guards are where they were. Row:
+  `TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`
+  (by the refusal, not by counting opens: a healthy file that is read
+  without need would not turn it red). The built-in store has the same order (go-3, 12-08; it
+  shares native `read_previous` and `publish_with`, workspace.rs :186-188):
+  `builtinPrevious` is the three reads, and `builtinBaseline` (the stat
+  of every retained file; the read of a protected generation that is not
+  the latest) runs in `commitBuiltin` after the unchanged answer. Its
+  only gate, the hook capture's `admitPeriod`, reads the attempt stamp
+  and runs before the previous read on both sides, so nothing before the
+  capture needed the baseline. The same two checks moved to the changed
+  path there. Row:
+  `TestWorkspaceBuiltinUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations`.
+  Go-stricter, as before and not budget-bound: an explicit stop
+  (`forgetBuiltinMember`) still reads latest.json, the latest generation
+  and every retained file's stat before the protected generation;
+  native's `forget_builtin_member` reads the index and the protected
+  generation only (workspace.rs :215-223).
   :448 tests the TS harness's StageBudget, not tmt: harness-only, no Go row.
   Case 891 (run, resume and hook capture) is paired by
   `TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations`
@@ -4774,7 +4873,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`__hook --worker` does not capture), it runs under the 200 ms
     `CaptureBudget` and its result is dropped, on both arms, so a spent
     budget leaves the earlier snapshot; unproven, the report carries no
-    diff. Still open: `:285`, `:388`, `:447`, `:784`.
+    diff. `:285` is `TestWorkspaceDisabledFromTheStartObservesNothingAndCreatesNoStore`
+    and `internal/cli`
+    `TestConfigSetKeepsOpaqueMembersAndTheOtherWorkspaceSetting` (the
+    mutation shown takes the other workspace setting away; the opaque
+    member has no mutation of its own); `:388` is
+    `TestWorkspaceFailedDueRefreshKeepsTheBytesAndASmallIntervalIsHonoured`.
+    `:447` is `adapters/tmux`
+    `TestWorkspaceRestoreStaleSocketNeedsAKernelRefusalInsideTheDeadline`
+    (a private unix socket; the spent deadline is guarded three times and
+    has no single mutation). `:784` is
+    `TestWorkspaceRestoreLiveSessionsAreToldApartByWhatIsInThem` (red
+    when any one of the four fresh conditions is dropped; the two
+    divergences labelled below keep no row). No P or G gap of this table
+    is left without a row or a label.
     `workspace_restore/tests.rs`: `:212` Y (both halves: a replaced server
     reaches no write, and a refusal inside the queued `if-shell` with pid
     and start time). `:404`, `:423` Y (`TestSettleDirectory…`, on the pure

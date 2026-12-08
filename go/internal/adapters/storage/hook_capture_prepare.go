@@ -251,8 +251,7 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		ptyScope := binding.Server.Host == "pty" && (unowned || p.Runtime.PID != p.Owner.PID)
 		externalScope := unowned && externalAgyBinding(binding)
 		if (binding.Server.Host != "tmux" && !ptyScope && !externalScope) || session.PlainProgram != nil ||
-			p.Runtime.PID == binding.PanePID && (!unowned ||
-				binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity) {
+			p.Runtime.PID == binding.PanePID && (!unowned || !binding.MatchesPaneProcessStart(p.Runtime.StartIdentity)) {
 			return nil, nil
 		}
 	}

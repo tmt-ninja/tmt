@@ -45,13 +45,24 @@ type Binding struct {
 	Session         BindingSessionState
 }
 
+// MatchesPaneProcessStart compares a proved pane process to its recorded
+// start. A legacy external binding can lack the start when its caller has
+// already proved the live pane and marker.
+func (b Binding) MatchesPaneProcessStart(start string) bool {
+	if b.PaneIncarnation != nil {
+		return *b.PaneIncarnation == start
+	}
+	host := b.Server.Host
+	return start != "" && host != "" && host != "tmux" && host != "pty"
+}
+
 // MatchesSessionlessPlainRuntime matches a recorded plain program that execed
-// in place. A pane process also has to match the recorded pane incarnation.
+// in place. A pane process also has to pass the recorded pane-start check.
 func (b Binding) MatchesSessionlessPlainRuntime(runtime ProcessIncarnation) bool {
 	s := b.Session
 	return s.PlainProgram != nil && s.ProviderSessionID == nil &&
 		s.Runtime != nil && *s.Runtime == runtime &&
-		(runtime.PID != b.PanePID || b.PaneIncarnation != nil && *b.PaneIncarnation == runtime.StartIdentity)
+		(runtime.PID != b.PanePID || b.MatchesPaneProcessStart(runtime.StartIdentity))
 }
 
 func (b Binding) EndpointKey() EndpointKey {

@@ -1,12 +1,34 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import { patchArgs, createPage, revokeMachine, freePort, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+/** For the report of a failed case (#7402): what the page's frame holds where its images should
+ * be. Only the labels of its image placeholders and the size of its body: no URL, no page text. A
+ * refused image leaves a labelled placeholder; a frame without its images leaves none. */
+async function reportFrame(page: Page) {
+  const frame = page.frames().find((child) => child.parentFrame() === page.mainFrame());
+  const body = JSON.stringify(
+    await Promise.race([
+      frame?.evaluate(() => ({
+        placeholders: [...document.querySelectorAll('[data-colab-image]')].map((node) =>
+          node.getAttribute('aria-label'),
+        ),
+        images: document.querySelectorAll('img').length,
+        bodyLength: document.body?.innerHTML.length ?? 0,
+      })) ?? 'no frame',
+      new Promise((resolve) => setTimeout(() => resolve('unreadable'), 2000)),
+    ]).catch(() => 'unreadable'),
+  );
+  console.log(`colab-document-images-frame ${body}`);
+  await test
+    .info()
+    .attach('colab-document-images-frame', { body, contentType: 'application/json' });
+}
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
   'base64',
@@ -304,7 +326,13 @@ test('page images keep their attachment references after a key change and the se
     const check = async () => {
       for (const id of ['full', 'short']) {
         const image = page.frameLocator('iframe').locator(`#${id}`);
-        await expect(image).toHaveAttribute('src', /^data:image\/png;base64,/, { timeout: 30_000 });
+        await expect(image)
+          .toHaveAttribute('src', /^data:image\/png;base64,/, { timeout: 30_000 })
+          .catch(async (error: unknown) => {
+            // Missing evidence must not replace the test failure.
+            await reportFrame(page).catch(() => {});
+            throw error;
+          });
         const url = (await image.getAttribute('src'))!;
         expect(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')).toEqual(PNG);
         await expect
