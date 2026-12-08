@@ -1,10 +1,13 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -253,4 +256,141 @@ func TestDirectUsageOnlyHookSampleKeepsReceiptAndWakeUntouched(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Native adopts a real batch for a committed provisional direct Stop only
+// while the fresh activity is the exact Idle observation it just wrote.
+func TestProvisionalDirectHookUsageAdoptsOnlyTheExactIdleBatch(t *testing.T) {
+	for _, row := range []struct {
+		name                    string
+		beforeRead, beforeWrite string
+		unpublished             bool
+	}{
+		{name: "real batch and receipt replay"},
+		{name: "stale idle turn", beforeRead: "UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.turn','older-turn')"},
+		{name: "newer idle before read", beforeRead: "UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.lastActivityMs',3100)"},
+		{name: "newer idle after read", beforeWrite: "UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.lastActivityMs',3100)"},
+		{name: "batch closed after read", beforeWrite: "UPDATE capture_batches SET closed_ms=3100 WHERE closed_ms IS NULL"},
+		{name: "unpublished diagnostic", unpublished: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			store, event, stop := provisionalDirectHookUsageFixture(t)
+			ctx := t.Context()
+			coordinates := event
+			capture := *event.Capture
+			capture.Response = nil
+			coordinates.Capture = &capture
+			if row.unpublished {
+				deadline, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				if err := store.RecordUnpublishedCapture(deadline, event,
+					core.HookPublication{Status: core.HookPublicationUnpublished}, errors.New("unpublished")); err != nil {
+					t.Fatal(err)
+				}
+				if target, err := store.ReadHookUsageTarget(ctx, coordinates); target != nil || !errors.Is(err, errQueuedHookReceipt) {
+					t.Fatalf("unpublished event authorized usage: %+v (%v)", target, err)
+				}
+				return
+			}
+			receipt, err := store.CommitIndependentDirectCapture(ctx, event, stop)
+			if err != nil || receipt.Outcome != core.HookCaptureCommitted || receipt.BatchID != nil {
+				t.Fatalf("original direct receipt = %+v (%v)", receipt, err)
+			}
+			if row.beforeRead != "" {
+				editResumeFixture(t, store, row.beforeRead)
+			}
+			target, err := store.ReadHookUsageTarget(ctx, coordinates)
+			if row.beforeRead != "" {
+				if target != nil || err != nil {
+					t.Fatalf("stale activity authorized usage: %+v (%v)", target, err)
+				}
+				return
+			}
+			if err != nil || target == nil || target.Batch != nil || target.AdoptedBatch == nil ||
+				*target.AdoptedBatch == *event.Capture.Batch || target.Provisional ||
+				target.WakeEndedAtMs == nil || *target.WakeEndedAtMs != stop.ObservedAtMs {
+				t.Fatalf("direct usage target = %+v (%v)", target, err)
+			}
+			var realBatch string
+			if err := store.db.QueryRowContext(ctx, "SELECT id FROM capture_batches WHERE closed_ms IS NULL").
+				Scan(&realBatch); err != nil || realBatch != *target.AdoptedBatch {
+				t.Fatalf("real batch = %q (%v), adopted %q", realBatch, err, *target.AdoptedBatch)
+			}
+			wake := hookUsageWakeRows(t, store)
+			if !strings.HasPrefix(wake, "[[2500,null,") {
+				t.Fatalf("direct capture already closed its wake: %s", wake)
+			}
+			if row.beforeWrite != "" {
+				editResumeFixture(t, store, row.beforeWrite)
+			}
+			before := runtimeUsageRows(t, store)
+			sample := core.RuntimeUsageObservation{Expected: target.Usage, ObservedAtMs: 3200,
+				Reading: hookUsageReading(1, 3200, core.UsageTokens{InputTokens: 10}), Locator: new("project/session.jsonl")}
+			ok, err := store.CommitHookUsage(ctx, *target, &sample)
+			if err != nil || ok != (row.beforeWrite == "") {
+				t.Fatalf("adopted usage commit = %t (%v)", ok, err)
+			}
+			if after := runtimeUsageRows(t, store); (after != before) != ok {
+				t.Fatalf("unexpected usage writes after commit=%t: %s", ok, after)
+			}
+			if !ok {
+				if got := hookUsageWakeRows(t, store); got != wake {
+					t.Fatalf("stale usage closed the wake: %s", got)
+				}
+				return
+			}
+			if got := hookUsageWakeRows(t, store); !strings.HasPrefix(got, "[[2500,3000,") {
+				t.Fatalf("usage did not close the old wake at the Stop: %s", got)
+			}
+			replayed, err := store.CommitIndependentDirectCapture(ctx, event, stop)
+			if err != nil || !reflect.DeepEqual(replayed, receipt) {
+				t.Fatalf("replayed direct receipt = %+v (%v), want %+v", replayed, err, receipt)
+			}
+			var receipts, finals, open int
+			if err := store.db.QueryRowContext(ctx, `SELECT
+				(SELECT count(*) FROM hook_capture_receipts),
+				(SELECT count(*) FROM recent_responses),
+				(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&receipts, &finals, &open); err != nil || receipts != 1 || finals != 1 || open != 1 {
+				t.Fatalf("replayed capture has %d receipts, %d finals and %d open batches (%v)", receipts, finals, open, err)
+			}
+		})
+	}
+}
+
+func provisionalDirectHookUsageFixture(t *testing.T) (*Storage, core.HookCaptureEvent, ports.HookCapturePreparation) {
+	t.Helper()
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	adoption := initialSessionTestInput(resumeFixtureSnapshot(t, store, binding.IdentityID), core.DriverClaude)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().AdoptInitialSession(adoption)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	binding = *resumeFixtureSnapshot(t, store, binding.IdentityID).PriorBinding
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().ObserveDigestPrompt(ports.DigestPromptObservation{
+			Expected: binding, Runtime: adoption.Runtime, ProviderSession: adoption.ProviderSession, ObservedAtMs: 2600,
+		})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	// Simulate a pre-existing Working turn without a current batch.
+	editResumeFixture(t, store, "UPDATE capture_batches SET closed_ms=created_ms")
+	editResumeFixture(t, store, "INSERT INTO wake_turns(identity_id,started_ms,baseline) VALUES(?,2500,NULL)", binding.IdentityID)
+	var fingerprint string
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) (err error) {
+		fingerprint, err = tx.Bindings().ReadCaptureSelectionFingerprint(binding.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := ports.HookCapturePreparation{Expected: binding, Runtime: adoption.Runtime, Driver: core.DriverClaude,
+		ProviderSession: adoption.ProviderSession, CaptureSelectionFingerprint: fingerprint, ObservedAtMs: 3000,
+		Final: &core.HookFinalText{Text: "answer", OriginalBytes: 6}, FollowUp: core.HookCaptureFollowUp{Usage: true}}
+	event, err := store.PrepareHookCapture(t.Context(), stop)
+	if err != nil || event == nil || event.Capture == nil || !event.Capture.Provisional || event.Capture.Batch == nil {
+		t.Fatalf("prepared provisional Stop = %+v (%v)", event, err)
+	}
+	return store, *event, stop
 }

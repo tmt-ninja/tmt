@@ -3812,16 +3812,16 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`cli/hook_callback.go`, the spent check after dispatch); the queued
     path does this work in the flusher, outside the hook. No guard added
     that native lacks (go-2's read).
-  - [ ] An independent direct capture that has to CREATE its batch (a
-    provisional or absent batch at preparation) still gets no usage: its
-    receipt records no batch while the capture now has one, so the usage
-    read finds no target. Native adopts the new batch from a fresh snapshot
-    (`adopt_direct_batch`, `hook_queue/capture.rs:250-289`). go-1's design:
-    a direct-specific branch of the usage reader that proves the original
-    event, identity and receipt, adopts under native's fresh-snapshot fence,
-    and carries the receipt batch and the adopted batch as separate
-    coordinates rechecked in `CommitHookUsage`. That capture closes its wake
-    turn unmeasured meanwhile.
+  - [x] The independent direct Stop adopts its real batch after a committed
+    provisional capture and an exact fresh Idle observation, as native
+    `adopt_direct_batch` does (`hook_queue/capture.rs:250–289`). The original
+    receipt keeps its nil batch. `ReadHookUsageTarget` proves the real batch
+    against the original binding fingerprint, runtime, session, turn and
+    Stop timestamp; `CommitHookUsage` rechecks the receipt, adopted batch
+    and sampled snapshot before recording telemetry and closing the wake.
+    `TestProvisionalDirectHookUsageAdoptsOnlyTheExactIdleBatch` pins the real
+    batch, stale and newer Idle, closed-batch drift, unpublished diagnostic
+    and replay controls.
   - [x] Route of a turn end with no follow-up (go-3, 12-08 review: read,
     equal; the premise of this line was wrong). It said native commits such
     an event directly and queues nothing (`provider_hook_command.rs:586-600`).
@@ -8718,6 +8718,12 @@ both runtimes after receiving sync was added.
     forms.answer or a skills.remove result as text
     (`TestAPIValidInputAnswersMatchNativeBytes` reaches the first only as
     a refusal); a both-arm row for each.
+  Ported (go-1): `storage/orchestration_job_write.go`
+  `encodeJobWriteSchedule` writes kind, zone and the variant members in
+  native `orchestration/jobs.rs:14–56` order, with explicit null from/on
+  and the supplied cron expression. `TestStoredJobScheduleUsesNativeOrderAndReadsOldRows`
+  pins stored bytes on create/edit, reads legacy sorted rows unchanged,
+  and keeps a no-op save from rewriting the legacy document.
   Unread, wires and stored state only a program reads: the api request
   wire, exthooks collector, runtime usage state, resume state, the Codex
   hook and model cache, skills inventory, the tmux publication option, the

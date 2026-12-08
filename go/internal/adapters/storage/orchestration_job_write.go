@@ -295,25 +295,37 @@ func validJobLabel(value string, limit int) bool {
 
 func jobWriteTime(ms int64) bool { return ms >= -core.MaxJSSafeInteger && ms <= core.MaxJSSafeInteger }
 
+// encodeJobWriteSchedule writes native JobScheduleDocument's field order.
+// Store the supplied rule: parsing it for validation can normalize the cron
+// expression, while native's persisted definition copies that text verbatim.
 func encodeJobWriteSchedule(schedule core.OrchJobSchedule) (string, error) {
-	doc := map[string]any{"kind": string(schedule.Kind), "zone": schedule.Zone}
+	type scheduleTag struct {
+		Kind core.OrchJobScheduleKind `json:"kind"`
+		Zone string                   `json:"zone"`
+	}
+	tag := scheduleTag{Kind: schedule.Kind, Zone: schedule.Zone}
+	var doc any
 	switch schedule.Kind {
 	case core.OrchJobEvery:
-		doc["seconds"], doc["anchorMs"] = schedule.Seconds, schedule.AnchorMs
-		if schedule.From != nil {
-			doc["from"] = *schedule.From
-		} else {
-			doc["from"] = nil
-		}
+		doc = struct {
+			scheduleTag
+			Seconds  int64   `json:"seconds"`
+			AnchorMs int64   `json:"anchorMs"`
+			From     *string `json:"from"`
+		}{tag, schedule.Seconds, schedule.AnchorMs, schedule.From}
 	case core.OrchJobAt:
-		doc["at"] = schedule.At
-		if schedule.On != nil {
-			doc["on"] = *schedule.On
-		} else {
-			doc["on"] = nil
-		}
+		doc = struct {
+			scheduleTag
+			At string  `json:"at"`
+			On *string `json:"on"`
+		}{tag, schedule.At, schedule.On}
 	case core.OrchJobCron:
-		doc["expression"] = schedule.Expression
+		doc = struct {
+			scheduleTag
+			Expression string `json:"expression"`
+		}{tag, schedule.Expression}
+	default:
+		return "", invalidJobWrite()
 	}
 	encoded, err := output.Marshal(doc)
 	if err != nil {
@@ -322,7 +334,8 @@ func encodeJobWriteSchedule(schedule core.OrchJobSchedule) (string, error) {
 	if len(encoded) > 4096 {
 		return "", jobWriteLimit()
 	}
-	if _, err := jobcalendar.FromDocument(doc); err != nil {
+	var calendar jobcalendar.Schedule
+	if err := calendar.UnmarshalJSON(encoded); err != nil {
 		return "", invalidJobWrite()
 	}
 	return string(encoded), nil
