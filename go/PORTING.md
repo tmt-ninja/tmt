@@ -5336,52 +5336,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and the four known-blocked it.each templates. skill-refresh's 'over
   occupied entries' and setup's stalled probe have their own record under
   the install-area sweep.
-  - [ ] Direct ownerless embedded Codex hook replacement of a different
-    recorded process remains open. Native can admit after proven loss or
-    a permitted end (`drivers/codex.rs:227–242`); Go's existing-key
-    lifecycle path requires the same incarnation
-    (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
-    turnover scenario sends both starts from the same provider process
-    and does not exercise process replacement.
-  - [x] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` use
-    the exact same running process and remembered key
-    (`drivers/codex.rs:199–242`). Clear or Resume can name the successor
-    before End; Fork admits only the current thread and records an
-    admission refusal for another. `TestIndependentCodexRunningKeyTransitionsMatchNative`
-    pins caller proof, remembered model, batch ownership and End on the
-    successor; `TestCommitIndependentSessionKeepsRunningCodexTransitionModel`
-    pins model carry and the preference CAS. The exact remembered Codex
-    embedded key qualifies even if the preferred driver is unset or differs:
-    native checks the remembered harness first and uses the preferred one
-    only when there is no remembered harness
-    (`provider_hook_command.rs:2115–2130`).
-  Landed: poc/go is 8219a1b3c0 (12-05 ~08:40 JST). It holds the CLI-30 batch
-  2 API pairs; the Digest claim, flush and wake.step pairs, offline and
-  live; the orch pairs and why producers and the live 'orch job send' pair,
-  with a job run waking its owner through the API dispatch wake like native
-  dispatch::wake_direct (CLI-33); the install matrix (CLI-37); upgrade's
-  human refusals (CLI-38); native Digest paste closing; uninstall of hooks,
-  the Claude mod, the Pi extension, the Herdr key, skill links and official
-  extensions, the applied guided setup and extension lifecycle human pairs,
-  deterministic indented release receipts and native skill lines
-  (CLI-39/36/41); the install-area gaps (install --dir usage errors, hidden
-  subcommand suggestions, the refresh worker's operand refusal, the
-  former-name Core database #2292, the linked Claude settings refusal, the
-  extension exec failure line); and the TypeScript parity allowlist at 243
-  cases on both runtimes (132 the night before).
-  Next Go items: extension-context's two e2e rows (the ctxfix-calls fixture
-  file is never written on Go), then the remaining TS audit groups. Held
-  with reasons in PORTING: extension-install.test.ts, setup-guided.test.ts
-  and setup's 32-backup case until the parity image builds tmt-colab and
-  tmt-digest (e2e issue draft, ~/dev/enotempty-issue-draft.md); four
-  known-blocked it.each templates. Not ported, with reasons: skill-refresh's
-  'over occupied entries' (native deletes a user-owned target without a
-  backup; Go keeps it as a conflict, stricter than native; tmt-go-lead
-  raises it with Core and Ben) and setup's stalled probe (native's PATH-tmux
-  caller probe when TMUX is unset; in go-2's handoff).
-  On any red pair row, fix toward native; a Digest row goes to go-1.
-  CLI-34's case 891 landed in poc/go (98d328dd34); go-3/cli34-891-wip is
-  superseded and can be deleted.
   For go-1 (Digest): the paste closing is native now
   (output.RequestWithReply, one SharedClosingGuidance after the last
   replyable item, the line counted in the fitting budget).
@@ -5407,12 +5361,18 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (`hook_codex_activity.go:116–135`). The `hand-resume.e2e.test.ts`
   turnover scenario sends both starts from the same provider process
   and does not exercise process replacement.
-- [ ] [`CLI-30`] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` on
-  an already-running key remain open in the independent callback route.
-  Go routes independent startup, end, exact-key compaction, and first-key
-  or post-End resume (`hook_codex.go:148–174`,
-  `hook_context.go::independentResumedFirstKey`); the native running-key
-  switch continues through `drivers/codex.rs:199–242`.
+- [x] [`CLI-30`] Ownerless embedded Codex `Cleared`, `Forked`, and `Resumed` use
+  the exact same running process and remembered key
+  (`drivers/codex.rs:199–242`). Clear or Resume can name the successor
+  before End; Fork admits only the current thread and records an
+  admission refusal for another. `TestIndependentCodexRunningKeyTransitionsMatchNative`
+  pins caller proof, remembered model, batch ownership and End on the
+  successor; `TestCommitIndependentSessionKeepsRunningCodexTransitionModel`
+  pins model carry and the preference CAS. The exact remembered Codex
+  embedded key qualifies even if the preferred driver is unset or differs:
+  native checks the remembered harness first and uses the preferred one
+  only when there is no remembered harness
+  (`provider_hook_command.rs:2115–2130`).
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
   Every native orch command is dispatched in Go. Native pairs:
