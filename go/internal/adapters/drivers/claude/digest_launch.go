@@ -145,9 +145,17 @@ func (plan *digestLaunchSettings) configRoot() (string, error) {
 	return filepath.Join(home, ".claude"), nil
 }
 
-// home is the prepared environment's HOME. (Red-row stage: no fallback yet.)
+// home is native ProviderEnvironment's home: the prepared environment's HOME
+// when it is not empty (with_child_overrides, providers.rs :74), else the
+// process home. Go-only: it must be absolute.
 func (plan *digestLaunchSettings) home() (string, error) {
 	home, _ := invoke.EnvValue(plan.env, "HOME")
+	if home == "" {
+		var err error
+		if home, err = claudeProcessHome(); err != nil {
+			return "", errClaudeSettings
+		}
+	}
 	if !filepath.IsAbs(home) {
 		return "", errClaudeSettings
 	}
