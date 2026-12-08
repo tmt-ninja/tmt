@@ -395,10 +395,13 @@ func settleUsageOnlyPublication(ctx context.Context, event core.HookCaptureEvent
 	publish func(context.Context, core.HookCaptureEvent) (core.HookPublication, error),
 	direct func(context.Context, core.HookCaptureEvent),
 ) {
-	_, err := publish(ctx, event)
+	publication, err := publish(ctx, event)
 	switch {
 	case err == nil:
-	case errors.Is(err, storage.ErrHookQueueUnavailable):
+	// Only a definitely unpublished event on an unavailable queue: an
+	// append of unknown outcome never authorizes a direct read, as
+	// settlePreparedProviderCapture.
+	case publication.Status == core.HookPublicationUnpublished && errors.Is(err, storage.ErrHookQueueUnavailable):
 		direct(ctx, event)
 	default:
 		noteHookFailure(ctx)
