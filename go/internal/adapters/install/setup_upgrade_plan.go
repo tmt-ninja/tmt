@@ -247,7 +247,7 @@ func readUpgradeHookScope(root home.Root, provider guidanceProvider, launcher st
 		return nil, nil, err
 	}
 	saved := slices.IndexFunc(recorded, func(entry usage.SetupHookConsent) bool {
-		return entry.Driver == provider.agent && entry.Settings == provider.settings
+		return entry.For(provider.agent, provider.settings)
 	})
 	keep := saved >= 0 && recorded[saved].Usage == nil
 	file, err := prepareSetupFileFrom(provider, launcher, false, keep, before, target)
