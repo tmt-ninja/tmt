@@ -52,6 +52,19 @@ func sameFile(a, b string) bool {
 // Start creates a detached session "t" on a private socket; Cleanup kills it.
 func Start(t *testing.T) *Server {
 	t.Helper()
+	return start(t, false)
+}
+
+// StartDefault owns a server at the default socket of a new private
+// namespace. Test clients reach it without -S by setting TMUX_TMPDIR to
+// the socket's grandparent and removing both caller variables.
+func StartDefault(t *testing.T) *Server {
+	t.Helper()
+	return start(t, true)
+}
+
+func start(t *testing.T, privateDefault bool) *Server {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
@@ -60,7 +73,15 @@ func Start(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	s := &Server{Socket: filepath.Join(dir, "s"), t: t}
+	socket := filepath.Join(dir, "s")
+	if privateDefault {
+		parent := filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()))
+		if err := os.Mkdir(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		socket = filepath.Join(parent, "default")
+	}
+	s := &Server{Socket: socket, t: t}
 	if sameFile(s.Socket, HostDefaultSocket()) || sameFile(s.Socket, "/private/tmp/tmux-"+strconv.Itoa(os.Getuid())+"/default") {
 		t.Fatalf("refusing host default socket %s", s.Socket)
 	}

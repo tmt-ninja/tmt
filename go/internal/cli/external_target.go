@@ -106,7 +106,9 @@ func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Stor
 	if entry.identity == nil || entry.binding == nil {
 		return presence, nil
 	}
-	probe, err := host.ProbeExternalBinding(ctx, root, runner, *entry.binding)
+	// Native's snapshot keeps a returned pane whose process start could not
+	// be sampled, so the reconcile never takes it for a lost one.
+	probe, err := host.SnapshotExternalBinding(ctx, root, runner, *entry.binding)
 	if err != nil {
 		return presence, externalEndpointFailure(err, nil)
 	}

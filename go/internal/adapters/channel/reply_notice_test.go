@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -45,7 +47,17 @@ func TestReplyNoticeEnrollmentUsesPassiveClaudeEvidence(t *testing.T) {
 	if found, err := ReplyNoticeEnrollment(t.Context(), runner, in.Root, address, otherBinding); found || err != nil || calls != 1 {
 		t.Fatalf("prior record on replaced pane: enrolled=%t err=%v process reads=%d", found, err, calls)
 	}
-	if _, err := ClaudePaneEvidence(t.Context(), runner, in.Root, address, otherBinding); err == nil {
-		t.Fatal("generic channel evidence accepted the read-only notice directory modes")
+	// The generic evidence is stricter than the notice's passive read. In
+	// the isolated build it refuses the 0755 directory. The native-compatible
+	// build takes that directory as native makes it, and what is left of the
+	// strictness is the record: at 0644 it is not read, only reported as
+	// skipped, for a pane it is not about.
+	generic, err := ClaudePaneEvidence(t.Context(), runner, in.Root, address, otherBinding)
+	if !flavor.NativeCompatible {
+		if err == nil {
+			t.Fatal("generic channel evidence accepted the read-only notice directory modes")
+		}
+	} else if err != nil || generic.Enrolled || !slices.Equal(generic.Skipped, []string{path}) {
+		t.Fatalf("generic channel evidence = %+v, %v, want the directory read and the 0644 record skipped", generic, err)
 	}
 }

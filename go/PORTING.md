@@ -28,13 +28,38 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   isolated build still requires 0700 for the parent. Go creates a missing
   Codex parent at 0700 in every flavor. This applies to direct Codex readers
   and writers.
-- [ ] Channel inspect and pane evidence can refuse a native-created 0755
-  parent before reaching the Codex reader. Go checks the Claude directory
-  first in `InspectEnrollments` and `CheckPaneEvidence`. Native's Claude
-  inspect and pane scan can report absence under that parent
-  (`drivers/claude/channel/recovery.rs:23–30,95–112`,
-  `drivers/claude/channel.rs:734–760,1094–1116`). Keep the separate
-  exact private-directory requirements for Claude and Pi enrollments.
+- [ ] Channel inspect and pane evidence read under a native-created 0755
+  parent (go-2, `adapters/channel`; found by go-1). Native's readers ask
+  nothing of the `channels` directory's mode: inspect opens the record by
+  path (`drivers/claude/channel/recovery.rs:23–30,95–112`,
+  `channel.rs` read_record :1094–1116; Pi's is the same call on
+  `channels/pi`, `pi/channel.rs:114–120`) and the pane scan lists the
+  directory (`channel.rs` pane_enrolled :734–760). Go's Claude reader
+  refused any parent that was not 0700 and was asked first, so on an
+  installation native made: `channel inspect` named a Claude record that
+  did not exist as invalid, with the advice to remove it, and never asked
+  Codex or Pi (`InspectEnrollments`); and the pane evidence was
+  unverifiable, which refuses every paste to that pane
+  (`CheckPaneEvidence`); and the driver of a Codex-enrolled binding was
+  never selected, which denied Digest delivery and its checklist
+  (`EnrolledDriver`; native `enrolled`, `channel.rs:299–301`, is the same
+  read by path). In the native-compatible build the three readers now
+  take the parent as native makes it (`openChannelDirForRead`,
+  `enrollmentPlace.read`, the scan's closing path check): readable and
+  searchable by others, never writable, with the owner, real-directory and
+  same-inode checks unchanged; `channels/pi` itself stays owner-only. The
+  isolated build still requires 0700. Unit
+  `TestChannelReadersAcceptTheNativeChannelsParent` (0755 and 0750 with and
+  without a Claude record, red first on all four in nativecompat; 0775,
+  0757 and a linked parent still refuse; the default build refuses 0755).
+  Native's half is its lines; no pair. Kept strict: Claude's and Pi's
+  enrollment (native requires a private `channels/` there,
+  `claude/channel.rs:436`, `pi/channel.rs:71–73`), the Claude send and
+  server, and `channel recover` (native's recover body,
+  `recovery.rs:32–90`, checks no directory mode before its lock either;
+  read, not ported). Not affected, read: Pi's send and receipt window
+  read their record by path and check `channels/pi` alone. Open until a
+  run is green.
 - [x] Hook flusher startup logs record an error kind after claim or spawn
   failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
 - [ ] Codex channel admission warns on a start with both locators set and an
@@ -2885,6 +2910,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native's lines are the proof. The handoff recheck has no command-line
   surface (the driver switch sets it) and is unit only. In the room row
   of the pair the sender is not a member either.
+- [ ] Claude background no-pane hint through native `identity_context::optional` (`identity_context.rs:102–142`) remains open for room dispatch (`room_command/dispatch.rs:111`), orchestration jobs (`orch_command/jobs.rs:188–192`), orchestration writes (`orch_command/write.rs:88–93`), and resume (`resume_command.rs:98`).
 - [x] The caller's host choice comes before the recipient (core-opus).
   Native talk chooses which host an implicit sender runs in before the
   room and any recipient work (preparation.rs :21-25,
@@ -2933,13 +2959,49 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   longer Go's endpoint sentence. Go only: native reads the pane
   processes in that snapshot only under a discovery fence, so for a
   recorded server it cannot fail there; Go reads them always and can.
-  - [ ] `host.ProbeExternalBinding` and `host.ProbeExternalServer` drop a
-    returned pane whose process start could not be sampled and still
-    answer Live, where native keeps the row with no start. Their other
-    readers reconcile on that answer too (check, channel, the external
-    target, the binding list): a pane that is there can read as lost.
-    Talk reads with the two keeping forms; the rest are not changed
-    (their fences read the start without a check).
+  - [x] A pane an external driver returned whose process start could
+    not be sampled is not a lost pane. `host.ProbeExternalBinding` and
+    `host.ProbeExternalServer` drop such a pane and still answer Live,
+    where native keeps the row with no start (host/external/session.rs
+    observe :524-534) and core decides by PID and marker; the readers
+    that write on the answer detached a saved binding or retired a
+    temporary identity that were there. They read with the keeping
+    forms now (`host.SnapshotExternalBinding`,
+    `host.ProbeExternalServerPanes`): check, channel by name and by
+    target, the binding list, the API's lifecycle evidence (remove left
+    the driver's marker on a live pane, stop reported the pane gone) and
+    guarded add (a saved name was bound to another pane).
+    `TestExternalPaneWithNoSampledStartIsNotLostMatchesNative` runs each
+    command on both arms with what it left stored, beside the snapshot
+    that really has no pane. Still on the dropping form, because they
+    fail closed and write no binding: the usage sample
+    (cli/consumption_sample.go, skipped), digest's idle proof
+    (adapters/digest/transport.go, nothing sent) and the Ops auxiliary
+    terminal (adapters/api/ops_terminal_auxiliary.go, refused); and
+    every reader that fences on the start itself (focus, delivery,
+    adoption, discovery, the agent name).
+  - [ ] Divergence for the final gap review (Ben decides), Go stricter,
+    not changed: native's remove and guarded bind observe an external
+    binding with the PROBE (core binding/operations.rs remove_entry
+    :1361, bind_guarded :908, through ExternalDriver::probe), so a
+    recorded server whose process is gone is Dead and the command goes
+    on. Go's two callers read the snapshot form and turn its error into
+    unknown: the API remove refuses with AGENT_RUNNING (the host could
+    not be observed) and guarded add is unverified.
+  - [ ] An installed external driver whose capabilities declare no
+    capture op: Go's check never starts the driver and answers "Failed
+    to capture pane fixture_1 on host fixture: Host driver fixture is not
+    installed.", a wrong sentence; native starts it and reports the
+    driver's own failure, "Failed to capture pane fixture_1 on host
+    fixture: Driver fixture: External command failed: Exit { code:
+    Some(93), signal: None }" (run 47989332150, both arms). To port
+    with a both-arm row on a fixture without the op, after native's
+    capture path and `captureExternalCheck` are read.
+  - [ ] Go stops one step earlier than native could: an external check
+    of an Active pane with no sampled start reaches the idle flush as
+    in native (check_command.rs :53-66), but Go's flush proves idleness
+    through `NonTmuxLaunchGuard` (adapters/digest/transport.go), which
+    still drops such a pane, so nothing is typed. No write.
   - [ ] The built-in host is not read at resolution: a built-in member
     whose supervisor shows another marker is still stored and refused
     at send time, where native reconciles the supervisor's snapshot
@@ -9266,6 +9328,32 @@ paired row or a port closes it.
   written by `encoding/json/v2` (`orderedDocument`, mcp), not probed for
   these two characters; and JSON built with `json.Marshal` outside these
   encoders. No pair holds such text; open until a run is green.
+- [ ] The child's TMT_HOME in the native-compatible build (go-4, by the
+  lead's mandate in `internal/home`). `home.CompanionEnv` gave every child
+  `TMT_HOME=<root>`; native gives an extension command only TMT_EXECUTABLE
+  (`extension_command.rs` :69-78), a hook TMT_HOOK_DELIVERY and
+  TMT_EXECUTABLE (`extension_hooks.rs` :299-303) and tick's `api` child and
+  Digest the caller's environment unchanged (`tick/port.rs` :86-97,
+  `clock.rs` :25-32). `home.ChildEnv` now hands those three the caller's
+  environment in the native-compatible build, so TMT_HOME is the caller's
+  or absent; the isolated build still pins its own root. Units
+  `TestChildEnvIsTheCallersAsNative`, `TestChildEnvPinsTheIsolatedRoot`,
+  `TestChildKeepsTheCallersHomeAsNative` (extcmd, exthooks, tick). A
+  fourth child follows through `extcmd.Environment`: the release's status
+  and restart child (`install/extension_remote_status.go` :190), which
+  native runs as `/usr/bin/env -u GH_TOKEN -u GITHUB_TOKEN
+  TMT_EXECUTABLE=<core> <release>` on the caller's environment
+  (`native_install/post_upgrade.rs` invoke :193-220); the strip of
+  TMT_HOME at :194-204 now removes only an EMPTY value the caller set
+  (native hands that on; an empty TMT_HOME is no root on either side) and
+  can go once this has landed. Three existing assertions on the pin are
+  stated by flavor, the isolated text unchanged:
+  `TestCompleteForwardsLiteralWordsAndIsolatesCompanion` (extcmd),
+  `TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease` and
+  `TestCompleteRemoteUpgradeRunsOnlyExactPrivateReplacement` (install). Not
+  traced and still on `CompanionEnv`: a host driver's call
+  (`host/external_driver.go` :553) and the trial build's activated
+  workers (`cli/upgrade_entry.go` :426). Open until a run is green.
 - [ ] Native lines outside its report (go-4; the 13 `eprintln!` sites of
   tmt-adapters and tmt-cli). Four are test output. `config/paths.rs` :121,
   the default-root move, is ported on its own line. `tick/lease.rs`
@@ -9279,25 +9367,43 @@ paired row or a port closes it.
   the hook budget and unavailable-context lines, `observer_pid=`), each
   with the same sentence in Go; one is a descriptor duplicate and one a
   test.
-- [ ] Codex cleanup lines (open; go-2 ports, go-1 reads; found by go-4).
-  Native tells a failed cleanup on stderr in seven places and Go has none
-  of the sentences. In the launcher (`drivers/codex/supervisor.rs`):
-  "Codex supervisor startup cleanup: <error>" (:187, enrollment failed
-  and retiring failed), "Codex supervisor: <error>" (:272 withdraw, :279
-  Drop), where <error> is "Codex supervisor failed; enrollment evidence
-  is retained unless cleanup was confirmed", "Codex supervisor cleanup
-  unconfirmed; enrollment retained" (:224-231) or an I/O error. In the
-  hidden supervisor process: "Codex enrollment cleanup failed: <error>"
-  (`lease.rs` :171), "Codex channel cleanup failed: <error>"
-  (`server.rs` :197), "Codex process cleanup failed: <error>" (:234),
-  "Codex file cleanup failed: <error>" (:305). Go's two sites: the
-  launcher's deferred cleanup warns "could not clean up the Codex message
-  channel; inspect before retrying" (`cli/run_foreground.go` :128-136),
-  and the hidden supervisor returns a joined error
-  (`channel/codex_supervisor.go` :341-345). Untraced: what Go's hidden
-  supervisor entry prints for that returned error, and whether an
-  enrollment failure reaches the launcher's deferred warning. All seven
-  fire only when a cleanup fails; no pair reaches one.
+- [ ] Codex cleanup lines (go-2; go-1 reads; found by go-4). Native tells
+  a failed cleanup on stderr in seven places.
+  - Launcher, ported (`drivers/codex/supervisor.rs`): "Codex supervisor:
+    <error>" on withdraw (:272) and Drop (:279), and "Codex supervisor
+    startup cleanup: <error>" (:187) when an enrollment failed and its
+    retirement failed too, where <error> is `stop`'s (:208-232): "Codex
+    supervisor failed; enrollment evidence is retained unless cleanup was
+    confirmed" (the supervisor ended unsuccessfully), "Codex supervisor
+    cleanup unconfirmed; enrollment retained" (it did not end in the wait,
+    or the wait failed), or the withdrawal request's own I/O error. Go had
+    the same three outcomes in `CodexLaunchLease.stop` and told them as
+    one sentence of its own, "could not clean up the Codex message
+    channel; inspect before retrying", through `warn`; an enrollment
+    failure returned before that warning was registered and told nothing.
+    Now `channel.CodexSupervisorError` carries native's text and
+    `channel.CodexSupervisorLine` the line, printed bare as native's
+    eprintln (`cli/run_foreground.go`, both sites). Unit
+    `TestCodexSupervisorTeardownSaysNativeLines` on the mapping. Limits: a
+    withdrawal request that timed out is "timed out" where native's is the
+    OS's would-block text; no row forces a failing supervisor, so the two
+    cli sites are held by the unit on the function they call, not by a
+    run.
+  - Hidden supervisor process, NOT ported, labelled for the final gap
+    review: native prints "Codex enrollment cleanup failed: <error>"
+    (`lease.rs` :171), "Codex channel cleanup failed: <error>"
+    (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
+    "Codex file cleanup failed: <error>" (:305), each from the Drop of its
+    own owner. Go's hidden entry answers a failed teardown with status 1
+    and no text (`cli/run_codex_channel.go` runChannelServer), and its
+    teardown is not owner by owner: one `ownedCodexServer.stop` covers the
+    process and its files, and `codexLease.withdraw` runs it and then the
+    record's retirement and stops at the first error. A native prefix
+    with a Go cause would be a line native never prints. The launcher's
+    line above is what tells the user. Not read: where native connects
+    the hidden process's stderr.
+  All seven fire only when a cleanup fails; no pair reaches one. Open
+  until a run is green.
 - [ ] Modes of what the install, skills and setup code creates (go-4; 30
   native sites that create or set a mode, against Go's). Equal under umask
   022: every publication lock 0600; published files, provider mod files and
@@ -9388,6 +9494,52 @@ paired row or a port closes it.
     child) and for a child that reads TMT_HOME itself.
   Not compared: a PATH that is not UTF-8 at timer installation (native
   refuses with its PATH sentence, `tick/timer.rs` :103).
+- [ ] Exit status and signals of install, upgrade, extension install and
+  tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
+  exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
+  lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
+  the same sentence for the archive install, the refresh after an upgrade,
+  the extension upgrade and its whole plan, guided setup's interrupted row.
+  - [x] An upgrade interrupted before activation said the context's text
+    ("context canceled") as message and cause; native's checkpoint says
+    "Native update interrupted." for both (`native_upgrade_command.rs`
+    :86-95, :149-156, :694-703). Unit
+    `TestUpgradeInterruptedSaysNativeSentence`.
+  - [x] `extension install` subscribed no signal, so Ctrl-C ended the
+    process without a report; native installs its interrupt
+    (`extension_install_command.rs` :248-256) and says "Extension
+    installation interrupted before activation." (repair: "Extension
+    repair interrupted before activation.") with the inspection advice
+    and 130. Go now subscribes and says the sentence, also for the
+    missing-extension offer and guided setup, which use the same
+    installer. Unit `TestExtensionInstallInterruptedSaysNativeSentence`
+    holds the text; the subscription itself is not run on a seat's host.
+    "Before activation" is true wherever Go can say it: the installer
+    reads its context for the last time just before the rename that
+    activates (`install/native_activation.go` :449, :458), as native's
+    last checkpoint precedes its rename (`native_install/publication.rs`
+    :447, :450); after it only a finalization error is returned
+    (`nativeActivatedError`, never a cancel), and the Remote step returns a
+    hint, not an error. Read for the local, the published, the upgrade of
+    an installed one and the repair paths. Not traced: guided setup's and
+    the missing-extension offer's own signal subscription.
+  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
+    second SIGINT in an installer. Native's install, handoff worker,
+    upgrade, extension install and whole extension upgrade call
+    `Interrupt::install()` (`native_install_command.rs` :39, :133,
+    `native_upgrade_command.rs` :53, `extension_install_command.rs` :249,
+    `upgrade_all/complete.rs` :899), which subscribes SIGINT only and
+    keeps a second SIGINT as the default action (`interrupt.rs` :53-58;
+    signal-hook 0.4.4 `flag::register_conditional_default`); the upgrade
+    removes that for its activation part alone (`complete.rs` :20-22). So
+    a `kill` or a second Ctrl-C ends native at once with the signal's
+    status and no report. Go's `interrupt.NotifyTermination`
+    (`native_offline_install_merged.go` :35, `native_handoff_entry.go`
+    :103, `upgrade_entry.go` :96, `extension_install_entry.go`,
+    `extension_upgrade_complete.go` :786, `extension_upgrade_plan.go` :90)
+    cancels on SIGINT and SIGTERM and swallows later ones: it finishes
+    its checkpoint, cleans up, reports and exits 130. Go the more
+    careful side.
 - [ ] Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.

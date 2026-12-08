@@ -329,6 +329,16 @@ func ProbeExternalServer(ctx context.Context, root home.Root, runner ports.Proce
 	return probeExternalServer(ctx, root, runner, server, panes, dropUnsampled)
 }
 
+// ProbeExternalServerPanes is the same probe for a reader that reconciles
+// the bindings it lists: a pane the driver returned stays in the answer,
+// with its display row, when its process start could not be sampled, as in
+// native (host/external/session.rs observe :524-534), so a binding that is
+// there is never reconciled as lost.
+func ProbeExternalServerPanes(ctx context.Context, root home.Root, runner ports.Process, server core.ServerEvidence, panes []string,
+) (core.EndpointProbe, []ExternalPane, error) {
+	return probeExternalServer(ctx, root, runner, server, panes, keepUnsampled)
+}
+
 // ProbeExternalRecipient is the same probe of one bound pane for a reader
 // that decides on its absence (talk's status): a pane the driver returned
 // stays in the answer when its process start could not be sampled, as in
@@ -444,6 +454,9 @@ func (d *externalDriver) observeScopedPanes(ctx context.Context, server core.Ser
 			case refuseUnsampled:
 				return core.EndpointProbe{}, ErrExternalFocusChanged
 			case keepUnsampled:
+				if display != nil {
+					display(pane)
+				}
 				result.Panes = append(result.Panes, core.PaneObservation{ID: pane.ID, PID: pane.PanePID, Marker: externalMarker(pane.Marker)})
 			}
 			continue

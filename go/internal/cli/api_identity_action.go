@@ -153,7 +153,11 @@ func lifecycleBindingEvidence(ctx context.Context, root home.Root, binder bindin
 	case "tmux":
 		probe = binder.recordedProbe(ctx, binding)
 	default:
-		probe, _ = host.ProbeExternalBinding(ctx, root, process.Runner{}, binding)
+		// A returned pane whose process start could not be sampled is kept,
+		// as native's observation keeps it: read as lost, remove would leave
+		// the driver's marker on a live pane and stop would report the pane
+		// gone.
+		probe, _ = host.SnapshotExternalBinding(ctx, root, process.Runner{}, binding)
 	}
 	evidence, _ := core.EvaluateBinding(identity, &binding, probe)
 	return evidence
