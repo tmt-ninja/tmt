@@ -21,6 +21,53 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
+- [x] Codex enrollment accepts an existing native `channels` parent in the
+  native-compatible build. Native `drivers/codex/record.rs:239–254` can
+  create it at 0755. Go requires an owned real parent without group or
+  other write access and keeps the exact private Codex child. The
+  isolated build still requires 0700 for the parent. Go creates a missing
+  Codex parent at 0700 in every flavor. This applies to direct Codex readers
+  and writers.
+- [ ] Channel inspect and pane evidence can refuse a native-created 0755
+  parent before reaching the Codex reader. Go checks the Claude directory
+  first in `InspectEnrollments` and `CheckPaneEvidence`. Native's Claude
+  inspect and pane scan can report absence under that parent
+  (`drivers/claude/channel/recovery.rs:23–30,95–112`,
+  `drivers/claude/channel.rs:734–760,1094–1116`). Keep the separate
+  exact private-directory requirements for Claude and Pi enrollments.
+- [x] Hook flusher startup logs record an error kind after claim or spawn
+  failure, matching the field in native `storage/hook_queue/worker.rs:66–101`.
+- [ ] Codex channel admission warns on a start with both locators set and an
+  empty binding, as native `drivers/codex/channel_hooks.rs:108–137` does.
+- [ ] Move Codex settings and Core callers that need native HOME behavior
+  to the existing `invoke.HomeDir` helper. Unset or empty HOME uses the
+  account home on Unix, with the private test guard intact.
+- [ ] Divergence for the final gap review (Ben decides): Go requires 0600
+  on existing Codex records. Native can publish and read 0400 after a
+  later invocation changes to umask 0200 under a previously private
+  directory and lock (`private_file.rs:25–54` and
+  `drivers/codex/record.rs:275–307`).
+- [ ] Divergence for the final gap review (Ben decides): Go refuses linked
+  main SQLite entries before open, while native's post-open chmod follows
+  links. Native normal storage creates regular files. Go continues to
+  accept regular files with older modes and applies 0600 before open.
+- [ ] Divergence for the final gap review (Ben decides): Go checks the
+  owner and exact 0600 on existing hook queue and Codex locks; native's
+  shared lock opener checks no-follow and regular type. Native requests
+  0600 on creation. A umask cannot add permissions, and removing owner
+  read or write prevents ordinary users from reopening the lock.
+- [ ] Divergence for the final gap review (Ben decides): Go requires an
+  exact 0700 Codex child and generation and exact 0600 capability on read.
+  Native accepts owner-private modes and requests 0700/0600 at creation.
+  A stricter umask can remove owner bits from the fresh entries. Removing
+  those bits prevents the required write, traverse, sync or capability-read
+  step on a normal non-root launch with that same umask.
+- [ ] Divergence for the final gap review (Ben decides): the native Codex
+  resolver tests cwd for a bare name with explicitly empty PATH. Go's
+  standard lookup uses no search entries for unset or empty PATH.
+- [ ] Divergence for the final gap review (Ben decides): native ignores an
+  invalid UTF-8 CODEX_SQLITE_HOME. Go can use its raw bytes as a path.
+
 - [x] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
   - Go embeds the exact native DDL and migration names. The 101-to-103 fixture
     preserves legacy capture defaults and checks the new constraints, cursor
