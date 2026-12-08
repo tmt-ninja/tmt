@@ -60,11 +60,43 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	if !consented {
 		return nil, nil
 	}
-	locator := usage.RelativeLocator(location.projects, sourcePath)
-	input, project := location.input(ctx, target, locator, observedAtMs)
+	return location.collect(ctx, target, usage.RelativeLocator(location.projects, sourcePath), observedAtMs)
+}
+
+func (loc claudeUsageLocation) collect(ctx context.Context, target core.RuntimeUsageTarget, locator *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	input, project := loc.input(ctx, target, locator, observedAtMs)
 	observation, err := runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, input)
 	project(observation)
 	return observation, err
+}
+
+// CollectStoredUsage reads the source the target's stored locator names,
+// for a prompt whose payload carries no path (native
+// provider_hook_command.rs :2847-2859). As sampling::located
+// (runtime/sampling.rs :49-57), the path is the projects root joined with
+// the locator and is taken only when it gives that same locator back; any
+// other locator, or none, reads nothing. Consent is checked as for the
+// payload's own path.
+func CollectStoredUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Locator == nil || target.Driver != core.DriverClaude || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	location, consented := consentedClaudeUsage(root)
+	if !consented {
+		return nil, nil
+	}
+	path := filepath.Join(location.projects, *target.Locator)
+	locator := usage.RelativeLocator(location.projects, &path)
+	if locator == nil || *locator != *target.Locator {
+		return nil, nil
+	}
+	return location.collect(ctx, target, locator, observedAtMs)
 }
 
 // StartupUsageLocator projects only the consented lexical source coordinate

@@ -17,14 +17,20 @@ import (
 type promptUsageCollector func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, source *string,
 	observedAtMs uint64) (*core.RuntimeUsageObservation, error)
 
+// storedUsageCollector is a driver's consent-checked reading of the source
+// the target's stored locator names (claude.CollectStoredUsage). A driver
+// without one passes nil.
+type storedUsageCollector func(ctx context.Context, root home.Root, target core.RuntimeUsageTarget,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error)
+
 // promptUsageSample is native's reading at the prompt of a launched session
 // (provider_hook_command.rs commit_main_event_turn_with :2836-2884): taken
 // before the prompt's write and committed in it, so the sampler's next tick
 // records what the turn added. Native's condition has four terms: a payload,
 // a launch owner, no consumption remembered yet or a woken turn starting,
-// and usage consent (the collector's own check). Not ported: the stored
-// locator native falls back to for a woken turn whose payload has no path
-// (:2847-2859); such a prompt takes no reading here. The source is the payload's own path, and a source
+// and usage consent (the collector's own check). A woken turn whose payload
+// has no path is read from the stored locator (:2847-2859) by the driver's
+// stored collector; a driver without one takes no reading there. The source is the payload's own path, and a source
 // the collector does not locate gives no reading, as native's sampling_turn
 // (drivers/claude.rs :643-655; codex.rs :835-847 for a given locator).
 //
@@ -32,9 +38,16 @@ type promptUsageCollector func(ctx context.Context, root home.Root, target core.
 // spent bound, like every other refusal, returns nil and the prompt commits
 // as it would without a reading.
 func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, binding core.Binding, driver core.DriverName,
-	session string, source *string, prompted bool, collect promptUsageCollector,
+	session string, source *string, prompted bool, collect promptUsageCollector, stored storedUsageCollector,
 ) *core.PromptUsageSample {
-	if source == nil || *source == "" || binding.Session.LaunchOwner == nil {
+	if binding.Session.LaunchOwner == nil {
+		return nil
+	}
+	// Without a path only a woken turn start reads, from the stored
+	// locator (:2847-2859); that needs a prompt with text and a driver
+	// that can read one.
+	havePath := source != nil && *source != ""
+	if !havePath && (!prompted || stored == nil) {
 		return nil
 	}
 	usageStore, ok := store.(ports.RuntimeUsageStore)
@@ -57,7 +70,7 @@ func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, b
 	}
 	// first_sample || woken_turn_start (:2836-2839): woken_turn_start is a
 	// handover no turn has accompanied yet and a prompt that carries text.
-	if usage.Previous(usage.Document(target.State)["consumption"]) != nil {
+	if usage.Previous(usage.Document(target.State)["consumption"]) != nil || !havePath {
 		if !prompted {
 			return nil
 		}
@@ -65,7 +78,12 @@ func promptUsageSample(ctx context.Context, root home.Root, store ports.Store, b
 			return nil
 		}
 	}
-	observation, err := collect(work, root, *target, source, hookNowMs())
+	var observation *core.RuntimeUsageObservation
+	if havePath {
+		observation, err = collect(work, root, *target, source, hookNowMs())
+	} else if target.Locator != nil {
+		observation, err = stored(work, root, *target, hookNowMs())
+	}
 	if err != nil || observation == nil || work.Err() != nil ||
 		observation.NextState == nil && observation.Reading == nil {
 		return nil

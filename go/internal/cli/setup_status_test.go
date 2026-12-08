@@ -549,15 +549,10 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Remove(allowance); err != nil {
 				t.Fatal(err)
 			}
-			if native != "" {
-				return snapshots
-			}
-			// Go only from here. A configuration directory that is a link is
-			// followed, as native follows it by reading
-			// (setup/publication.rs apply :139). It cannot be held against
-			// native through this harness: clitest refuses to start a
-			// command whose CLAUDE_CONFIG_DIR crosses a link ("temporary
-			// path crosses a symlink or non-directory", run 48009438653).
+			// A configuration directory that is a link (a dotfiles-managed
+			// ~/.claude) is followed, on both arms: native by
+			// setup/publication.rs apply :139. clitest admits this one
+			// variable through a link that stays inside the test's world.
 			config := filepath.Dir(settings)
 			dotfiles := filepath.Join(world, "dotfiles-claude")
 			if err := os.Rename(config, dotfiles); err != nil {
@@ -591,6 +586,10 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			if err := os.Rename(dotfiles, config); err != nil {
 				t.Fatal(err)
 			}
+			if native != "" {
+				return snapshots
+			}
+			// Go only from here.
 			// A linked or unowned entry INSIDE TMT's own
 			// copy is still an error (labelled in PORTING).
 			before := read(record)

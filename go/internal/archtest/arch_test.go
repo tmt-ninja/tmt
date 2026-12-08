@@ -864,3 +864,51 @@ func TestDefaultRootWorldHasOneCaller(t *testing.T) {
 		})
 	}
 }
+
+// TestNoBuildSetsThePureGoUserLookup keeps every build off the build tag
+// that selects os/user's pure-Go reader. invoke.HomeDir answers the
+// account's home when HOME is unset or empty, as Rust's home_dir does. On
+// macOS a build without cgo still asks libSystem (getpwuid_r) and finds it;
+// with that tag os/user reads /etc/passwd alone, where macOS keeps no
+// ordinary account, and the lookup fails for every user ("unknown userid").
+func TestNoBuildSetsThePureGoUserLookup(t *testing.T) {
+	tag := "osuser" + "go"
+	repository := filepath.Dir(moduleRoot(t))
+	for _, tree := range []string{moduleRoot(t), filepath.Join(repository, ".github"), filepath.Join(repository, "scripts")} {
+		if _, err := os.Stat(tree); err != nil {
+			if tree == moduleRoot(t) {
+				t.Fatal(err)
+			}
+			// A source tree without the repository's own build files has
+			// no build line of theirs to read.
+			t.Logf("%s is not present: %v", tree, err)
+			continue
+		}
+		err := filepath.WalkDir(tree, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if name := d.Name(); name == ".git" || name == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			// Prose may name the tag; a build line may not set it.
+			if !d.Type().IsRegular() || strings.HasSuffix(path, ".md") {
+				return nil
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(source), tag) {
+				t.Errorf("%s names the %s build tag; the account's home would not be found on macOS", path, tag)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
