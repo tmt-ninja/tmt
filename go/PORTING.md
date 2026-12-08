@@ -3412,13 +3412,6 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
         `adapters/pty/member_caller.go`), which admits a relaunching pane
         only to the pane process itself with no marker; used by
         `cli/run_pty.go`.
-    - [ ] Port still open, what it needs: the built-in server that
-      cannot be recorded (talk_direct.go `unboundPTYPane`). Native:
-      HostError::ServerIds, "Could not record the host server: <error>"
-      (host.rs :433), and "Host driver pty: the server UUID is invalid."
-      (pty.rs :526). It needs native's storage error Display read and a
-      recorder fixture that fails for the row.
-        pane (`snapshot_from` :599); Go refuses every reader.
     - [x] An unbound built-in Talk pane reports server-record errors as
       "Could not record the host server: <operation>" (`host.rs` :433,
       `storage/host_servers.rs` :20-58, `storage/identities.rs` :222-254),
@@ -11136,9 +11129,6 @@ each holds a commit that is not on `poc/go` by patch id.
   (go-2, 2026-12-08): the Claude session-refresh read that tells the two
   apart; the citation now lands on the usage-locator fallback, and two greps
   by name found no single function. Not compared further.
-
-## Found after the freeze (final gap review, not ported)
-
 - (go-4) `skills.available` when the release's skills cannot be read at
   a refresh. Native: tmt-cli `extension_install_command/skills.rs`
   :149-150, `json!({"status": "current", "available": [], "published":
