@@ -4539,6 +4539,23 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     start a shell. Go explicitly filters separators in cwd before parsing
     to prevent a shifted row from naming another directory, and rejects
     conflicting cwd values across linked appearances.
+  - [x] The tmux restore's two documents are native's bytes (go-3, 12-08;
+    found by go-4's member-order read; `workspace_restore_command.rs:572-584`
+    and `write_report` `:30-48`). `cli/workspace_restore.go` `settle` writes
+    the report file from the document before `report` is assigned, so the
+    file has no `report` member (Go wrote `"report":null`) and always has
+    `revival`; what is printed ends with `report` and loses `revival` only
+    when a layout-only restore revived nothing (Go dropped an empty
+    `revival` from every restore). A document over 1 MiB loses `windows`,
+    `panes` and `revival` and gains `truncated`, in the file and in print,
+    since native prints the document it wrote (Go truncated the file only,
+    with sorted members and no `truncated`). The failed restore's file is
+    `version`, `status`, `error` (Go wrote a sorted map). Rows:
+    `TestWorkspaceRestoreDocumentsAreNativeBytes` (pure, on the bytes,
+    one through the real writer). Open: a truncated document that is still
+    over the limit is written by native as it is; Go's writer then applies
+    its own summary or refuses (`adapters/workspace` `writeRestoreReport`).
+    The built-in restore's documents are not part of this.
   - [ ] Divergence for the final gap review: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
   - [x] Decided (Ben, 2026-12-07, Colab question): per native. Go's window-size release (`tmux/workspace_restore.go` `ReleaseWindowSize`) no longer requires the window's `window-size` to still be `manual`; the condition was removed because the decided behaviour is impossible with it (lead reading, reported to Ben): it is evaluated at the created pane, and once that pane sits in another window the release would still be refused. The release is native `release_window_size` (`tmux/workspace_restore.rs:983-998`): one unset with no condition of its own, so a release of an override that is gone unsets again and changes nothing. `TestWorkspaceRestoreReleasesOnlyTheWindowsOwnManualSize` pins the exact words, the unset, the repeat and the untouched global option.
   - [x] Window-size release follows native (go-5, 12-07; `tmux/workspace_restore.rs:860-864`, `:983-998`): `adapters/workspace/restore.go` `releaseHeldWindowSize` reports only the build's own failure when the release fails too (Go joined both), fails a clean restore whose release fails, and releases under the later of the restore deadline and now plus the 2 s grace (Go always took 2 s). Native rows `tests.rs:658`, `:696`, `:712`, `:741`, `:752` are `TestRestoreReleasesTheWindowSizeOverrideOnEveryExitPath` and `TestRestoreReleaseRunsAfterTheRestoreDeadlineHasPassed`. Native rows with a ported behaviour and no Go row until now: `tests.rs:833` is `TestRestoreDirectoryFallsBackToTheNearestExistingParent`, `workspace_restore_command/builtin.rs:790` is `TestWorkspaceBuiltinFailedStartKeepsOnlyTheEndOfItsOutput`, `workspace_restore_command.rs:1125` is `TestRestoreGivesALargeWorkspaceMoreTimeButNeverMoreThanTwoMinutes`, `builtin.rs:646` is `TestWorkspaceBuiltinRestoreReportsMembersNotReachedInTimeWithTheirRetry`, and `core/src/workspace/generations.rs:160`, `:179`, `:190`, `:206`, `:237` are the five `TestGenerations*` rows in `adapters/workspace/generations_test.go`.

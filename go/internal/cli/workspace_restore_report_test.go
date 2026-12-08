@@ -3,10 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -23,9 +25,10 @@ func TestWorkspaceRestoreDocumentsAreNativeBytes(t *testing.T) {
 		report := workspaceRestoreReport{Version: 1, Socket: "/tmp/s", Digest: "d", LayoutOnly: layoutOnly,
 			Status: "completed", LayoutRestoreResult: result}
 		report.settle(func(document any) (string, error) {
-			data, err := json.Marshal(document)
-			if err != nil {
-				t.Fatal(err)
+			// The bytes handed to the writer are the file's bytes.
+			data, ok := document.(json.RawMessage)
+			if !ok {
+				t.Fatalf("the report file is written from %T, want the document's own bytes", document)
 			}
 			file = string(data)
 			if fail {
@@ -33,7 +36,8 @@ func TestWorkspaceRestoreDocumentsAreNativeBytes(t *testing.T) {
 			}
 			return "/state/restore-last.json", nil
 		})
-		data, err := json.Marshal(report.JSON())
+		// As output prints it: no HTML escaping.
+		data, err := restoreJSON(report.JSON())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,6 +71,16 @@ func TestWorkspaceRestoreDocumentsAreNativeBytes(t *testing.T) {
 			}
 		})
 	}
+	// serde_json escapes none of `<`, `>` and `&`.
+	t.Run("a failure text keeps its angle brackets and ampersand", func(t *testing.T) {
+		marked := empty
+		marked.Failures = []string{"Session <a&b>: stopped"}
+		const failures = `"failures":["Session <a&b>: stopped"]`
+		file, printed := settle(false, false, marked)
+		if !strings.Contains(file, failures) || !strings.Contains(printed, failures) {
+			t.Errorf("file %s\nprinted %s\nwant both to hold %s", file, printed, failures)
+		}
+	})
 	// Native write_report (:30-48): a document over 1 MiB loses windows,
 	// panes and revival and gains truncated, in the file and in what is
 	// printed, since native prints the document it wrote.
@@ -82,9 +96,26 @@ func TestWorkspaceRestoreDocumentsAreNativeBytes(t *testing.T) {
 			t.Errorf("printed\n got %.300s\nwant %s", printed, want)
 		}
 	})
+	// The real writer keeps the document's bytes.
+	t.Run("the written file is the document", func(t *testing.T) {
+		root := home.Root{Dir: t.TempDir()}
+		marked := empty
+		marked.Failures = []string{"Session <a&b>: stopped"}
+		report := workspaceRestoreReport{Version: 1, Socket: "/tmp/s", Digest: "d", Status: "partial", LayoutRestoreResult: marked}
+		report.settle(func(document any) (string, error) { return workspace.WriteRestoreReport(root, document) })
+		if report.Report == nil {
+			t.Fatal("the report was not written")
+		}
+		data, err := os.ReadFile(*report.Report)
+		const want = head + `false,"status":"partial","sessions":[],"windows":[],"panes":[],"fallbacks":[],` +
+			`"failures":["Session <a&b>: stopped"],"revival":[]}`
+		if err != nil || string(data) != want {
+			t.Errorf("file\n got %s (%v)\nwant %s", data, err, want)
+		}
+	})
 	// Native's failed document (:558-559): version, status, error.
 	t.Run("a failed restore's file", func(t *testing.T) {
-		data, err := json.Marshal(failedRestoreDocument(&output.Failure{Code: "WORKSPACE_RESTORE_UNAVAILABLE", Message: "stopped"}))
+		data, err := restoreJSON(failedRestoreDocument(&output.Failure{Code: "WORKSPACE_RESTORE_UNAVAILABLE", Message: "stopped"}))
 		const want = `{"version":1,"status":"failed","error":{"code":"WORKSPACE_RESTORE_UNAVAILABLE","message":"stopped"}}`
 		if err != nil || string(data) != want {
 			t.Errorf("failed file\n got %s (%v)\nwant %s", data, err, want)
