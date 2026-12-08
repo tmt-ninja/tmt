@@ -25,7 +25,7 @@ func TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate(t *testing.T) {
 	for _, tc := range []struct {
 		name, exact, message string
 		channel              release.NativeChannel
-		pinned, unpin        bool
+		pinned, unpin, given bool
 		skip                 bool
 		pin                  ExtensionPinAction
 	}{
@@ -38,6 +38,12 @@ func TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate(t *testing.T) {
 		{name: "channel change while pinned", pinned: true, channel: release.NativeStable, message: "The installation is pinned; explicitly select a version or unpin it."},
 		{name: "pin and unpin conflict", exact: installed, unpin: true, message: "Select a valid exact version or unpin, not both."},
 		{name: "malformed version", exact: "not-semver", message: "Select a valid exact version or unpin, not both."},
+		// Native native_install.rs select_upgrade (:170-185): an empty --to is
+		// a version that was given, so it is refused like any other that is
+		// not one, with unpin and on a pinned installation too.
+		{name: "empty version", given: true, message: "Select a valid exact version or unpin, not both."},
+		{name: "empty version with unpin", given: true, unpin: true, message: "Select a valid exact version or unpin, not both."},
+		{name: "empty version while pinned", given: true, pinned: true, message: "Select a valid exact version or unpin, not both."},
 		{name: "wrong channel", exact: "1.2.4", message: "The selected version does not belong to the selected channel."},
 		{name: "lower precedence", exact: "1.2.3-alpha.99", message: "Native installation does not permit a version downgrade."},
 		{name: "different build at equal precedence", exact: installed + "+different", message: "Build metadata alone cannot select a different installed release."},
@@ -48,7 +54,11 @@ func TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate(t *testing.T) {
 				pin := installed
 				receipt.pinned = &pin
 			}
-			plan, err := selectPublishedExtensionVersion(receipt, tc.channel, tc.exact, tc.unpin)
+			var exact *string
+			if tc.exact != "" || tc.given {
+				exact = &tc.exact
+			}
+			plan, err := selectPublishedExtensionVersion(receipt, tc.channel, exact, tc.unpin)
 			if tc.message != "" {
 				if err == nil || err.Error() != tc.message {
 					t.Fatalf("selection = %+v (%v), want %q", plan, err, tc.message)

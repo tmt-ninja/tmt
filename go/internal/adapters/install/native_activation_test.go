@@ -149,7 +149,10 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	}
 	conflict := evidence
 	conflict.Version = older
-	if _, err := activateNativeRelease(t.Context(), current, selection, conflict, candidate, nil); err == nil || !strings.Contains(err.Error(), "release archive differs") {
+	// Native's one text for other bytes at the installed version
+	// (native_install/mod.rs :373-386).
+	if _, err := activateNativeRelease(t.Context(), current, selection, conflict, candidate, nil); err == nil ||
+		err.Error() != "Installed target or equal-version artifact integrity does not match." {
 		t.Fatalf("different archive at the installed version = %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -219,7 +222,10 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if _, err := os.Lstat(history); (flavor.Trial && err != nil) || (!flavor.Trial && !os.IsNotExist(err)) {
 		t.Fatalf("historical CLI release after activation (trial=%t): %v", flavor.Trial, err)
 	}
-	if _, err := handoff.currentInstallation(); err != errNativeReleaseChanged {
+	// Native's text for a superseded expected release (native_install/mod.rs
+	// :352-356), still a changed release to errors.Is.
+	if _, err := handoff.currentInstallation(); !errors.Is(err, errNativeReleaseChanged) ||
+		err.Error() != "The installed release or pin changed while downloading. Retry from the active executable." {
 		t.Fatalf("handoff admitted a superseded receipt: %v", err)
 	}
 	refreshRoot := filepath.Join(t.TempDir(), "refresh-state")

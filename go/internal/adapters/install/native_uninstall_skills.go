@@ -30,8 +30,7 @@ func skillUninstallRoots(userHome, cwd string, getenv func(string) string) []str
 	for _, provider := range providers {
 		roots = append(roots, provider.directory)
 	}
-	slices.Sort(roots)
-	return slices.Compact(roots)
+	return sortedPathSet(roots)
 }
 
 func skillPathPresent(path string) (bool, error) {
@@ -67,8 +66,7 @@ func retainedSkillTargets(roots []string, global string, intent []string, owners
 			targets = append(targets, record.Targets...)
 		}
 	}
-	slices.Sort(targets)
-	return slices.Compact(targets), nil
+	return sortedPathSet(targets), nil
 }
 
 // retainedSkillInstallation is native retained_installation: historical
@@ -116,8 +114,7 @@ func skillUninstallCandidates(roots, intent []string) []string {
 			candidates = append(candidates, filepath.Join(root, name))
 		}
 	}
-	slices.Sort(candidates)
-	return slices.Compact(candidates)
+	return sortedPathSet(candidates)
 }
 
 // managedSkillLink is native managed_link: a symlink whose resolved source

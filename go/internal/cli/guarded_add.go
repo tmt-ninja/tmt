@@ -135,7 +135,7 @@ func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv in
 		Version int    `json:"version"`
 		Status  string `json:"status"`
 		boundIdentityDocument
-		AgentName map[string]string   `json:"agentName,omitempty"`
+		AgentName *agentNameDocument  `json:"agentName,omitempty"`
 		Warnings  []map[string]string `json:"warnings,omitempty"`
 	}{1, status, boundIdentityJSON(bound.identity, pane), names.agentName, names.warnings}, render: func(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "Bound %q on %s\n", bound.identity.Name, pane)

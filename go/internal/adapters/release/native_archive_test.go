@@ -7,11 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,9 +98,16 @@ func nativeArchiveFixture(t *testing.T, binary []byte, extra string) (NativeUpgr
 
 func TestNativeArchiveChecksInventoryBeforeExecutableAdmission(t *testing.T) {
 	metadata, body := nativeArchiveFixture(t, []byte("not an executable"), "")
-	decoded, err := decodeNativeCLIArchive(metadata, body)
+	decoded, executable, err := decodeNativeCLIArchive(metadata, body)
 	if err != nil || string(decoded["tmt"]) != "not an executable" {
 		t.Fatalf("archive decode: %v (%v)", decoded, err)
+	}
+	// The executable set is the archive's own mode bits (native
+	// Artifact.executable_files), which the handoff parent stages 0700.
+	for name := range decoded {
+		if executable[name] != (name == "tmt") {
+			t.Fatalf("executable set = %v for files %v", executable, slices.Collect(maps.Keys(decoded)))
+		}
 	}
 	changed := metadata
 	changed.Version = "1.2.3-alpha.5"
@@ -106,11 +115,11 @@ func TestNativeArchiveChecksInventoryBeforeExecutableAdmission(t *testing.T) {
 		t.Fatalf("changed preview version admitted: %v", err)
 	}
 	bad, traversal := nativeArchiveFixture(t, []byte("not an executable"), "../escape")
-	if _, err := decodeNativeCLIArchive(bad, traversal); err == nil || !strings.Contains(err.Error(), "Unexpected native archive path") {
+	if _, _, err := decodeNativeCLIArchive(bad, traversal); err == nil || !strings.Contains(err.Error(), "Unexpected native archive path") {
 		t.Fatalf("archive traversal admitted: %v", err)
 	}
 	bad.manifest = bytes.ReplaceAll(bad.manifest, []byte("NATIVE-INSTALL.md"), []byte("skills"))
-	if _, err := decodeNativeCLIArchive(bad, traversal); err == nil || !strings.Contains(err.Error(), "carries no agent skills") {
+	if _, _, err := decodeNativeCLIArchive(bad, traversal); err == nil || !strings.Contains(err.Error(), "carries no agent skills") {
 		t.Fatalf("unexpected archive inventory admitted: %v", err)
 	}
 	source := &NativeSource{get: nativeLoopbackGet(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

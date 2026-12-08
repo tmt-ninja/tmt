@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -60,14 +62,16 @@ func readExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, ac
 		out, err = run(progress)
 	}
 	if err != nil {
-		return extensionUpgradeChildPlan{}, err
+		return extensionUpgradeChildPlan{}, legacyExtensionChildError(err)
 	}
-	switch out.ExitCode {
-	case 0:
-	case 1:
+	switch {
+	case out.Signal != 0:
+		return extensionUpgradeChildPlan{}, process.ExitFailure(out)
+	case out.ExitCode == 0:
+	case out.ExitCode == 1:
 		return extensionUpgradeChildPlan{}, errInvalidExtensionUpgradeReport
 	default:
-		return extensionUpgradeChildPlan{}, fmt.Errorf("Extension planning worker exited with status %d.", out.ExitCode)
+		return extensionUpgradeChildPlan{}, process.ExitFailure(out)
 	}
 	wantStderr := ""
 	if progress {
@@ -147,6 +151,18 @@ func revalidateCompleteExtensionChildPlan(ctx context.Context, runner ports.Proc
 	return result, nil
 }
 
+// legacyExtensionChildError words the runner's own failures as native's
+// extensions.rs does on the installed-only path, where the error's text is
+// shown inside EXTENSION_UPGRADE_FAILED (io::Error::other(CommandError),
+// process.rs :122-131). Any other error, such as a cancelled caller or an
+// installation that is no longer active, keeps its own text.
+func legacyExtensionChildError(err error) error {
+	if failure := process.RunFailure(err); failure != nil {
+		return failure
+	}
+	return err
+}
+
 func extensionUpgradeBudget(pending []extensionUpgradePlanPending) time.Duration {
 	for _, row := range pending {
 		if row.Product == "remote" {
@@ -176,7 +192,7 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	if len(pending) == 0 {
 		return []byte("{\"products\":[]}\n"), nil
 	}
-	input, err := json.Marshal(extensionUpgradePlan{Products: []extensionUpgradePlanRow{}, Pending: pending})
+	input, err := output.Marshal(extensionUpgradePlan{Products: []extensionUpgradePlanRow{}, Pending: pending})
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +210,10 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	}
 	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, spec)
 	if err != nil {
-		return nil, err
+		return nil, legacyExtensionChildError(err)
+	}
+	if out.Signal != 0 || out.ExitCode != 0 && out.ExitCode != 1 {
+		return nil, process.ExitFailure(out)
 	}
 	// The successful runner joins the stderr reader before returning.
 	if revalidated.progress && (!progress.complete() || progress.received != len(out.Stderr)) ||
@@ -437,6 +456,14 @@ func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active 
 	return out, nil
 }
 
+func pendingExtensionProducts(pending []extensionUpgradePlanPending) []string {
+	products := make([]string, 0, len(pending))
+	for _, row := range pending {
+		products = append(products, row.Product)
+	}
+	return products
+}
+
 // finishCompleteExtensionUpgrade owns the post-activation phase. Only the
 // read-only protocol probe may select the installed-only path.
 func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable, prefix string,
@@ -465,7 +492,15 @@ func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, e
 	if revalidated.legacy != nil || revalidated.legacyErr != nil {
 		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, revalidated.legacy, revalidated.legacyErr, stdout, stderr, asJSON)
 	}
-	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
+	// Blocks keep the plan's order, as the child applies it: installed
+	// products, then missing (complete.rs :146-158).
+	order := pendingExtensionProducts(approved.installed.Pending)
+	for _, row := range approved.missing {
+		if product, ok := row["product"].(string); ok {
+			order = append(order, product)
+		}
+	}
+	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON).planned(order))
 	if err != nil {
 		message := errCompleteApplyUnconfirmed.Error()
 		for _, outcome := range []error{errCompleteApplyProgress, errCompleteApplyReport} {
@@ -508,7 +543,8 @@ func finishCompleteUpgradeLegacy(ctx context.Context, runner ports.Process, env 
 		input, err := jsonv2.Marshal(approved.installedDocument())
 		if err == nil {
 			var body []byte
-			body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, *legacy, newExtensionUpgradeProgress(stdout, asJSON))
+			body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, *legacy,
+				newExtensionUpgradeProgress(stdout, asJSON).planned(pendingExtensionProducts(legacy.plan.Pending)))
 			if err == nil {
 				products = append(products, extensionUpgradeProductRows(body)...)
 			}
@@ -583,7 +619,7 @@ func extensionUpgradeProductRows(document []byte) []json.RawMessage {
 
 func extensionUpgradePhaseFailure(product string, err error) json.RawMessage {
 	command := flavor.Binary + " upgrade"
-	body, _ := json.Marshal(extensionUpgradePlanRow{
+	body, _ := output.Marshal(extensionUpgradePlanRow{
 		Product: product, Status: "failed", Hint: command,
 		Error: &extensionUpgradePlanError{
 			Code:    "EXTENSION_UPGRADE_FAILED",

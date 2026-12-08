@@ -8,7 +8,7 @@ import (
 )
 
 func TestProgressSnapshot(t *testing.T) {
-	progress := NewProgress("Installing example 0.1.0-alpha.2", false)
+	progress := NewProgress("Installing example 0.1.0-alpha.2")
 	progress.Update(StepProgress{
 		Step: StepDownload, State: ProgressDone,
 		Transfer: &Transfer{ReceivedBytes: 6_400_000, TotalBytes: 6_400_000, Elapsed: 2 * time.Second},
@@ -26,7 +26,7 @@ func TestProgressSnapshot(t *testing.T) {
 }
 
 func TestProgressReportsOnlyObservedTransferCounts(t *testing.T) {
-	progress := NewProgress("Installing example", false)
+	progress := NewProgress("Installing example")
 	progress.SetFrame(11)
 	var out strings.Builder
 	for _, tc := range []struct {
@@ -49,7 +49,7 @@ func TestProgressReportsOnlyObservedTransferCounts(t *testing.T) {
 }
 
 func TestProgressFitsEscapedDataOnNarrowOutput(t *testing.T) {
-	progress := NewProgress("Installing\x1b[2J", false)
+	progress := NewProgress("Installing\x1b[2J")
 	progress.Update(StepProgress{Step: StepActivate, State: ProgressWarning, Detail: "skills warning\nretry"})
 	width := 26
 	var out strings.Builder
@@ -67,8 +67,14 @@ func TestProgressFitsEscapedDataOnNarrowOutput(t *testing.T) {
 	}
 }
 
-func TestLiveProgressRepaintsAndFlushesItsOwnRows(t *testing.T) {
-	progress := NewProgress("Installing example", true)
+// The live repaint belongs to the region (native tmt-cli-style progress.rs
+// Live::redraw :451-493): the first frame moves nowhere, a changed frame
+// moves up exactly the lines drawn, an unchanged one writes nothing, and
+// every frame is flushed.
+func TestLiveRegionRepaintsAndFlushesItsOwnRows(t *testing.T) {
+	region := &ProgressRegion{Live: true}
+	region.SetHeight(24)
+	progress := region.Add("Installing example")
 	var out strings.Builder
 	buffer := bufio.NewWriter(&out)
 	if err := HideCursor(buffer); err != nil {
@@ -78,7 +84,7 @@ func TestLiveProgressRepaintsAndFlushesItsOwnRows(t *testing.T) {
 		t.Fatalf("hide sequence = %q", out.String())
 	}
 	out.Reset()
-	if err := progress.Write(buffer, Terminal{}); err != nil {
+	if err := region.Write(buffer, Terminal{}); err != nil {
 		t.Fatal(err)
 	}
 	initial := out.String()
@@ -86,11 +92,18 @@ func TestLiveProgressRepaintsAndFlushesItsOwnRows(t *testing.T) {
 		t.Fatalf("initial progress = %q", initial)
 	}
 	out.Reset()
-	if err := progress.Write(buffer, Terminal{}); err != nil {
+	if err := region.Write(buffer, Terminal{}); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "\x1b[4A"+initial {
-		t.Fatalf("repaint = %q", out.String())
+	if out.Len() != 0 {
+		t.Fatalf("an unchanged frame was written: %q", out.String())
+	}
+	progress.Update(StepProgress{Step: StepDownload, State: ProgressRunning})
+	if err := region.Write(buffer, Terminal{}); err != nil {
+		t.Fatal(err)
+	}
+	if repaint := out.String(); !strings.HasPrefix(repaint, "\x1b[?2026h\x1b[4A\x1b[?7l") || strings.Count(repaint, "\r\x1b[2K") != 4 {
+		t.Fatalf("repaint = %q", repaint)
 	}
 	out.Reset()
 	if err := ShowCursor(buffer); err != nil {

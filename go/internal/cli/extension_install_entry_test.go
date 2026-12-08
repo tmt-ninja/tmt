@@ -171,6 +171,18 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 		strings.Contains(stdout.String(), "Inspect with:") {
 		t.Fatalf("install over damage = %d %s %s", code, &stdout, &stderr)
 	}
+	// Removal reads the same receipt (native_install/remove.rs :91-93 through
+	// Receipt::read_product) and goes through the same failure(): it names
+	// the repair, not the inspection advice, and removes nothing.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.run(t.Context(), []string{"extension", "rm", "ops", "--prefix", prefix, "--yes", "--json"}, &stdout, &stderr); code != 1 ||
+		!strings.Contains(stdout.String(), `"EXTENSION_REPAIR_REQUIRED"`) ||
+		!strings.Contains(stdout.String(), "Managed ops release "+version+" failed verification: ") ||
+		!strings.Contains(stdout.String(), "No files were changed. Repair this release with: ") ||
+		strings.Contains(stdout.String(), "Inspect with:") {
+		t.Fatalf("removal over damage = %d %s %s", code, &stdout, &stderr)
+	}
 	if old, err := os.ReadFile(oldBinary); err != nil || string(old) != "damaged fixture" {
 		t.Fatalf("refused install changed old payload %q (%v)", old, err)
 	}
@@ -803,7 +815,7 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 				verifies++
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}
-			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, version, release.NativeAlpha, "1000.0.0", source, nil); err != nil {
+			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, new(string(version)), release.NativeAlpha, "1000.0.0", source, nil); err != nil {
 				t.Fatal(err)
 			}
 			calls, verifies = 0, 0

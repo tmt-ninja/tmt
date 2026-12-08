@@ -1,7 +1,6 @@
 package driverprotocol
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
@@ -202,7 +201,7 @@ func serveDispatch(args []string, input io.Reader, output io.Writer, driver disp
 }
 
 func encodeError(derr *DriverError) []byte {
-	b, err := json.Marshal(Response[Empty]{Error: derr})
+	b, err := marshalJSON(Response[Empty]{Error: derr})
 	if err != nil {
 		panic(fmt.Sprintf("driver error serialization failed: %v", err))
 	}
@@ -258,7 +257,7 @@ func boundedResponse[U any](op Op, val *U, derr *DriverError) []byte {
 	} else {
 		resp.Ok = val
 	}
-	b, err := json.Marshal(resp)
+	b, err := marshalJSON(resp)
 	if err != nil {
 		panic(fmt.Sprintf("driver response serialization failed: %v", err))
 	}

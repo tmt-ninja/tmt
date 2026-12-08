@@ -52,6 +52,22 @@ type nativeInstallSource struct {
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
 
+// decodeNativeReleaseSource reads a receipt's published-release provenance.
+// The repository is native official_repository (native_install/mod.rs
+// :111-125): the current name, the previous one, and the older organization
+// name that historical receipts still carry. Reading only: every new receipt
+// is written with the current name. PR provenance admits the first two only
+// (native current_or_previous_repository) and has its own readers.
+func decodeNativeReleaseSource(raw []byte) (nativeInstallSource, bool) {
+	var source nativeInstallSource
+	if err := json.Unmarshal(raw, &source, json.RejectUnknownMembers(true)); err != nil || source.Kind != "github-release" ||
+		(source.Repository != "tmt-ninja/tmt" && source.Repository != "pj-tmt/tmt" && source.Repository != "wkh237/tmt") ||
+		source.ReleaseID == 0 || !nativeInstallDigest(source.ManifestSHA256) {
+		return nativeInstallSource{}, false
+	}
+	return source, true
+}
+
 type NativeInstallation struct {
 	executable string
 	root       string
@@ -367,10 +383,7 @@ func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInst
 			return receipt, err
 		}
 	}
-	var source nativeInstallSource
-	if err := json.Unmarshal(receipt.Source, &source, json.RejectUnknownMembers(true)); err != nil ||
-		source.Kind != "github-release" || (source.Repository != "tmt-ninja/tmt" && source.Repository != "pj-tmt/tmt") ||
-		source.ReleaseID == 0 || !nativeInstallDigest(source.ManifestSHA256) {
+	if _, valid := decodeNativeReleaseSource(receipt.Source); !valid {
 		return receipt, errors.New("Invalid native release provenance.")
 	}
 	return receipt, nil

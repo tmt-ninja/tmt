@@ -4,7 +4,6 @@ package channel
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -209,7 +209,7 @@ func claudeCommand(root home.Root, command ports.ProcessSpec, executable, bindin
 	if slices.Contains(command.Args, claudeChannelFlag) {
 		return ports.ProcessSpec{}, errors.New("Claude command already passes " + claudeChannelFlag)
 	}
-	config, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+	config, err := output.Marshal(map[string]any{"mcpServers": map[string]any{
 		claudeServerName: map[string]any{
 			"command": executable,
 			"args":    []string{"__channel-server", "claude", bindingID, generation, filepath.Join(root.Dir, channelDirectory)},

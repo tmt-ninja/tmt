@@ -70,8 +70,25 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 			return result, err
 		}
 	}
+	// Native remove_product: the retained former installation is validated
+	// before the current one is touched, and reverified under its own lock
+	// when its removal runs (remove.rs :156-158, :178).
+	if p.former != nil {
+		if _, err := readNativeInstallation(filepath.Join(p.former.root, "current", flavor.Binary), nativeRetainedInstallation); err != nil {
+			return result, err
+		}
+	}
 	if p.installation != nil {
 		if err := p.removeInstallation(ctx, &result); err != nil {
+			return result, err
+		}
+	} else if len(p.launchers) != 0 {
+		if err := p.removeLaunchers(&result); err != nil {
+			return result, err
+		}
+	}
+	if p.former != nil {
+		if err := p.removeFormerInstallation(ctx, &result); err != nil {
 			return result, err
 		}
 	}
@@ -159,7 +176,7 @@ func (p NativeUninstallPlan) removeInstallation(ctx context.Context, result *Nat
 		link := filepath.Join("bin", planned.name)
 		entry, err := prefix.Lstat(link)
 		target, readErr := prefix.Readlink(link)
-		if err != nil || readErr != nil || !os.SameFile(entry, planned.info) || target != nativeManagedLinkTarget() {
+		if err != nil || readErr != nil || !os.SameFile(entry, planned.info) || target != planned.target {
 			return errors.New("The managed command changed after planning.")
 		}
 	}
@@ -180,6 +197,74 @@ func (p NativeUninstallPlan) removeInstallation(ctx context.Context, result *Nat
 	}
 	result.Removed = append(result.Removed, current.root)
 	return syncNativeDirectory(prefix, "lib")
+}
+
+// removeLaunchers removes TMT's command links when no current installation
+// stands behind them (remove.rs :169-171): each is still the entry and the
+// target the plan saw.
+func (p NativeUninstallPlan) removeLaunchers(result *NativeUninstallResult) error {
+	prefix, err := os.OpenRoot(p.prefix)
+	if err != nil {
+		return err
+	}
+	defer prefix.Close()
+	for _, planned := range p.launchers {
+		link := filepath.Join("bin", planned.name)
+		entry, err := prefix.Lstat(link)
+		target, readErr := prefix.Readlink(link)
+		if err != nil || readErr != nil || !os.SameFile(entry, planned.info) || target != planned.target {
+			return errors.New("The managed command changed after planning.")
+		}
+	}
+	for _, planned := range p.launchers {
+		link := filepath.Join("bin", planned.name)
+		if err := prefix.Remove(link); err != nil {
+			return err
+		}
+		result.Removed = append(result.Removed, filepath.Join(p.prefix, link))
+	}
+	return syncNativeDirectory(prefix, "bin")
+}
+
+// removeFormerInstallation is native former_product_removal with remove
+// (remove.rs :22-57): under the former namespace's install lock the
+// activation is verified again, then the whole directory goes and lib is
+// synced. Its command links are the current product's and are gone already.
+func (p NativeUninstallPlan) removeFormerInstallation(ctx context.Context, result *NativeUninstallResult) error {
+	former := p.former.root
+	directory, lock, err := lockNativeNamespace(former)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	defer lock.Close()
+	verified, err := readNativeInstallation(filepath.Join(former, "current", flavor.Binary), nativeRetainedInstallation)
+	if err != nil {
+		return err
+	}
+	if verified.root != former || verified.receipt.ReleaseID != p.former.receipt.ReleaseID {
+		return errors.New("The managed release directory changed after planning.")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lib, err := os.OpenRoot(filepath.Dir(former))
+	if err != nil {
+		return err
+	}
+	defer lib.Close()
+	info, err := directory.Stat()
+	if err != nil {
+		return err
+	}
+	if !sameNativeStageEntry(lib, filepath.Base(former), info) || confirmNativeDirectory(directory, former) != nil {
+		return errNativeReleaseChanged
+	}
+	if err := lib.RemoveAll(filepath.Base(former)); err != nil {
+		return err
+	}
+	result.Removed = append(result.Removed, former)
+	return syncNativeDirectory(lib, ".")
 }
 
 func verifyNativeUninstallInventory(ctx context.Context, layout *os.Root, prefix string) error {

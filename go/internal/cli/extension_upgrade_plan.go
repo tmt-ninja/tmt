@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 var extensionUpgradePlanOption = optionSpec{name: "plan"}
@@ -77,8 +77,6 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		}
 	}
 	input, err := app.readExtensionUpgradeWorkerInput()
-	encoder := json.NewEncoder(stdout)
-	encoder.SetEscapeHTML(false)
 	// Native planning can reuse bytes read before an input error. Apply
 	// refuses a read failure before interpreting even a complete document.
 	if inv.has("yes") {
@@ -92,7 +90,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		ctx, stop := interrupt.NotifyTermination(ctx)
 		defer stop()
 		report, status := app.applyExtensionUpgradePlan(ctx, current.Prefix(), plan.Pending, progress)
-		if err := encoder.Encode(report); err != nil {
+		if err := output.EncodeJSON(stdout, report, ""); err != nil {
 			return fail("EXTENSION_UPGRADE_FAILED", err.Error())
 		}
 		return status
@@ -104,7 +102,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		latest = release.NewNativeSource().LatestExtensionVersion
 	}
 	plan := planInstalledExtensionUpgrades(ctx, current.Prefix(), latest)
-	if err := encoder.Encode(plan); err != nil {
+	if err := output.EncodeJSON(stdout, plan, ""); err != nil {
 		return publish(stdout, stderr, bindingFailure("EXTENSION_UPGRADE_FAILED", err.Error(), 1), false)
 	}
 	return 0
@@ -486,6 +484,15 @@ func extensionUpgradeApplyError(product string, err error, restartHint string) *
 	return failure
 }
 
+// extensionUpdateInterrupted is native's upgrade checkpoint
+// (list_upgrade.rs :148, extension_install_command.rs interruptible) as its
+// failure() publishes it (:211-219): the sentence with the Inspect suffix.
+// The command name is the caller's family: the worker documents name "tmt"
+// throughout, the entry names flavor.Binary.
+func extensionUpdateInterrupted(binary string) string {
+	return "Extension update interrupted before activation. Inspect with: " + binary + " extension ls"
+}
+
 func describeExtensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
 	const inspect = " Inspect with: tmt extension ls"
 	var conflict *install.LocalExtensionSlotConflict
@@ -496,6 +503,8 @@ func describeExtensionUpgradeApplyError(product string, err error) *extensionUpg
 		return &extensionUpgradePlanError{Code: repair.Code, Message: repair.Message}
 	}
 	switch {
+	case errors.Is(err, context.Canceled):
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: extensionUpdateInterrupted("tmt")}
 	case errors.Is(err, install.ErrExtensionUpgradePlanChanged):
 		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_PLAN_INVALID", Message: fmt.Sprintf(
 			"The %s installation changed after the upgrade preview. No new release was activated; run tmt upgrade again.", product)}

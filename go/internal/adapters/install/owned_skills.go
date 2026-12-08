@@ -506,7 +506,7 @@ func publishOwnedSkill(item ownedTarget, source, assets string, policy ownedSkil
 		out.Changed, err = publishGuide(destination, out.Name, source, replaceGuideLeaf)
 	}
 	if err != nil {
-		message := fmt.Sprintf("Could not publish skill at %s: %v", out.Target, err)
+		message := fmt.Sprintf("Could not publish skill at %s: %v", out.Target, skillCause(err))
 		if out.Backup != nil {
 			message += "; recoverable backup: " + *out.Backup
 		}
@@ -583,7 +583,7 @@ func writeSkillOwners(state *os.Root, global string, owners map[string]skills.Ow
 		return err
 	}
 	if err := replaceSkillRecord(state, skills.OwnersFile, body); err != nil {
-		return fmt.Errorf("Could not write skill file %s: %w", filepath.Join(global, skills.OwnersFile), err)
+		return fmt.Errorf("Could not write skill file %s: %w", filepath.Join(global, skills.OwnersFile), skillCause(err))
 	}
 	return nil
 }
