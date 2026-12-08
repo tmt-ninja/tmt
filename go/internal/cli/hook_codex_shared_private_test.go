@@ -187,15 +187,15 @@ func TestOwnerlessSharedCodexLifecycleMatchesNative(t *testing.T) {
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
-	got := ownerlessSharedCodexLifecycle(t, ctx, launcher, fake, false)
+	got := ownerlessSharedCodexLifecycle(t, ctx, launcher, fake)
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		if want := ownerlessSharedCodexLifecycle(t, ctx, native, fake, true); want != got {
+		if want := ownerlessSharedCodexLifecycle(t, ctx, native, fake); want != got {
 			t.Fatalf("ownerless shared Codex lifecycle\nGo:     %s\nNative: %s", got, want)
 		}
 	}
 }
 
-func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable, fake string, native bool) string {
+func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable, fake string) string {
 	t.Helper()
 	const session = "11111111-1111-4111-8111-111111111111"
 	const foreign = "22222222-2222-4222-8222-222222222222"
@@ -384,16 +384,13 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	setMode("shared")
 	refused(step("resume", session, "live-model"), "shared_runtime", "shared")
 
-	// A different-incarnation Compact cannot change the running key. The
-	// preceding Resume already seeded the exact refusal native records again
-	// here. The warning is still an open diagnostic difference in PORTING.
+	// Both runtimes refuse different-incarnation Compact with a warning.
+	// The preceding Resume seeded the refusal that native records again.
+	// The persisted diagnostic difference is tracked in PORTING.
 	write("UPDATE bindings SET runtime_state='running',last_transition='started' WHERE identity_id=?", identity)
 	beforeCompact := read()
 	compact := step("compact", session, "foreign-model")
-	wantWarning := ""
-	if native {
-		wantWarning = "tmt: lifecycle context unavailable; continuing without context.\n"
-	}
+	wantWarning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
 	if compact.Stderr != wantWarning {
 		t.Fatalf("different-incarnation Compact warning = %q, want %q", compact.Stderr, wantWarning)
 	}
@@ -401,6 +398,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	if compact != beforeCompact {
 		t.Fatalf("different-incarnation Compact = %+v, want unchanged %+v", compact, beforeCompact)
 	}
+	compact.Stderr = strings.TrimPrefix(wantWarning, filepath.Base(executable))
 	results[len(results)-1] = compact
 	write("UPDATE bindings SET runtime_state='unknown',last_transition='ended' WHERE identity_id=?", identity)
 	setMode("embedded")
