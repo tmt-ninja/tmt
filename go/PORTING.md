@@ -1868,6 +1868,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     pane proofs for project directories. The native `runtime/skills.rs`
     stat recipe returns unchanged without reading any skill front matter.
     Unknown and unsupported drivers see only TMT's published sources.
+    An identity with no current entry (unknown or retired) answers
+    TMT-only roots with a null driver even when a driver is remembered
+    for it, as native `api/agent_skills.rs` roots :64-71: go-1 confirms
+    `ReadSkillTarget` returns a nil driver there (`storage/identities.go`
+    :68-69 excludes retired rows, `storage/resume.go` :139-147 returns
+    before the remembered harness is read).
     Run `go/internal/adapters/api/testdata/native_skills_inventory_wire.py`
     with the main-derived Rust and nativecompat Go binaries. It compares
     exact stamps and ordered roots, owner fallback, no-follow behavior,
