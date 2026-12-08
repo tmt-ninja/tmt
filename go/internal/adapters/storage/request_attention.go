@@ -223,7 +223,8 @@ func projectAttention(delivery *deliveryProjector, key attentionKey) (core.XItem
 		return core.XItem{}, nil, err
 	}
 	item := core.XItem{
-		RequestID: key.id, RoomID: attempt.RoomID, Kind: core.XKind(attempt.Kind), Sender: attempt.Originator.IdentityID,
+		RequestID: key.id, RoomID: attempt.RoomID, ThreadRootRequestID: attempt.ThreadRootRequestID,
+		Kind: core.XKind(attempt.Kind), Sender: attempt.Originator.IdentityID,
 		Recipient: attempt.Recipient, PreparedAtMs: attempt.PreparedAtMs, Delivery: attempt.Status,
 		MessageState: view, Final: final, Revision: key.revision, Acknowledged: key.acknowledged,
 		Settled: attempt.Withdrawal != nil || (key.acknowledged &&
@@ -307,6 +308,12 @@ func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, di
 		}
 		if err := readRetainedFinalBody(r, id, &detail.Exchange.Final); err != nil {
 			return err
+		}
+		if item.ThreadRootRequestID != nil {
+			detail.ThreadRoot, err = readRequestThreadRoot(r, id, now)
+			if err != nil {
+				return err
+			}
 		}
 		if direction == core.XIncoming && item.Final.Status != core.FinalNotRequired && item.Final.Status != core.FinalWithdrawn {
 			receipt := core.EncodeReceipt(id, attempt.AttemptID, attempt.Route)

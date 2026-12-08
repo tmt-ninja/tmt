@@ -377,6 +377,107 @@ func TestAgyExternalStartupAdmitsOnlyIndependentStarted(t *testing.T) {
 	})
 }
 
+func TestAgyWritersAcceptLegacyExternalBinding(t *testing.T) {
+	for _, family := range []string{"startup", "start refusal", "prompt", "tool", "continuation", "stop"} {
+		t.Run(family, func(t *testing.T) {
+			for _, conflict := range []bool{false, true} {
+				name := "missing recorded start"
+				if conflict {
+					name = "known conflicting start"
+				}
+				t.Run(name, func(t *testing.T) {
+					var store *Storage
+					var key core.EndpointKey
+					var capture ports.HookCapturePreparation
+					if family == "startup" {
+						store, key = piHookFixture(t)
+					} else {
+						store, key, capture = agyActiveCaptureFixture(t)
+					}
+					key.Host = "fixture"
+					var start *string
+					if conflict {
+						start = new("old-pane-start")
+					}
+					editResumeFixture(t, store, "UPDATE bindings SET transport=?,pane_incarnation=?", key.Host, start)
+					switch family {
+					case "prompt", "tool", "stop":
+						// A provider that execed at the pane PID still
+						// has the exact stored runtime incarnation.
+						editResumeFixture(t, store, "UPDATE bindings SET pane_pid=runtime_pid")
+					case "continuation":
+						editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='cleared',
+							launch_owner_pid=42,launch_owner_start_identity='agy-owner'`)
+					}
+					var target *ports.AgyHookTarget
+					err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+						var err error
+						target, err = tx.Bindings().ReadAgyHookTarget(key)
+						return err
+					})
+					if err != nil || target == nil {
+						t.Fatalf("external hook target = %+v, %v", target, err)
+					}
+					if conflict {
+						// The same PID and marker now have another
+						// known start after the caller froze its binding.
+						editResumeFixture(t, store, "UPDATE bindings SET pane_incarnation='new-pane-start'")
+					}
+					before := noticeChanges(t, store)
+					runtime, session := capture.Runtime, capture.ProviderSession
+					if family == "startup" {
+						runtime = core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"}
+						session = "fixture-session"
+					}
+					var changed bool
+					if family == "stop" {
+						capture.Expected, capture.CaptureSelectionFingerprint = target.Binding, target.CaptureSelectionFingerprint
+						event, err := store.PrepareHookCapture(t.Context(), capture)
+						if err != nil {
+							t.Fatal(err)
+						}
+						changed = event != nil && event.Capture != nil &&
+							event.Capture.Admitted == core.HookCaptureCommitted && event.Capture.Response != nil
+					} else {
+						writeBindingTest(t, store, func(tx ports.StoreTx) error {
+							repo := tx.Bindings()
+							const now = 13_000
+							var err error
+							switch family {
+							case "startup":
+								changed, err = repo.ObserveAgyStartup(ports.AgyStartupObservation{
+									Target: *target, Runtime: runtime, Session: session, ObservedAtMs: now})
+							case "start refusal":
+								changed, err = repo.RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
+									Target: *target, Session: "refused", Reason: ports.StartRefusalPreviousLive, ObservedAtMs: now})
+							case "prompt":
+								changed, err = repo.ObserveAgyPreInvocation(ports.AgyPreInvocationObservation{
+									Target: *target, Runtime: runtime, Session: session, Invocation: 1, ObservedAtMs: now})
+							case "tool":
+								var period *uint64
+								period, err = repo.ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+									Target: *target, Runtime: runtime, Session: session, Kind: ports.AgyApprovalPrompt, ObservedAtMs: now})
+								changed = period != nil && *period == now
+							case "continuation":
+								changed, err = repo.ContinueAgySession(ports.AgySessionContinuation{
+									Target: *target, Runtime: runtime, Owner: *target.Binding.Session.LaunchOwner,
+									Session: "continued-session", ObservedAtMs: now})
+							}
+							return err
+						})
+					}
+					if changed == conflict {
+						t.Fatalf("admitted = %t, want %t", changed, !conflict)
+					}
+					if conflict || family == "stop" {
+						requireNoNoticeWrites(t, store, before)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, host := range []string{"pty", "fixture"} {

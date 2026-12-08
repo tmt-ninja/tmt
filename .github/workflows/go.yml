@@ -1819,15 +1819,92 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Name exact native E2E dependencies
+        id: e2e-dependency-key
+        working-directory: .
+        run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
+      - name: Restore main's native E2E dependency archive
+        id: e2e-dependencies
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: ${{ runner.temp }}/tmt-e2e-dependencies
+          key: ${{ steps.e2e-dependency-key.outputs.key }}
+      - name: Admit restored native E2E dependencies
+        id: e2e-admission
+        if: steps.e2e-dependencies.outcome == 'success' && steps.e2e-dependencies.outputs.cache-hit == 'true'
+        working-directory: .
+        env:
+          DEPENDENCY_KEY: ${{ steps.e2e-dependency-key.outputs.key }}
+          DEPENDENCY_ROOT: ${{ runner.temp }}/tmt-e2e-dependencies
+        run: node typescript/scripts/e2e-dependency-cache.mjs admit "$DEPENDENCY_ROOT" "$DEPENDENCY_KEY" >> "$GITHUB_OUTPUT"
       - name: Configure the hosted Docker mirror
         uses: ./.github/actions/setup-docker-mirror
+      - name: Set up Buildx only for an admitted archive
+        id: e2e-mirror-builder
+        continue-on-error: true
+        if: steps.e2e-admission.outputs.usable == 'true'
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        with:
+          version: v0.29.1
+          cache-binary: false
+          cleanup: false
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build the existing native E2E images once
         working-directory: .
+        env:
+          DEPENDENCY_HIT: ${{ steps.e2e-dependencies.outputs.cache-hit }}
+          DEPENDENCY_RESTORE: ${{ steps.e2e-dependencies.outcome }}
+          DEPENDENCY_USABLE: ${{ steps.e2e-admission.outputs.usable }}
+          BUILDX_SETUP: ${{ steps.e2e-mirror-builder.outcome }}
         run: |
+          set -euo pipefail
           start=$(date +%s)
           trap 'echo "compile and fixture (native E2E images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          docker build --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
-          docker build --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          dockerfile=typescript/test/e2e/Dockerfile
+          build=(docker build)
+          cache=miss
+          if [ "$DEPENDENCY_USABLE" = true ]; then
+            cache=admitted
+          elif [ "$DEPENDENCY_HIT" = true ] || [ "$DEPENDENCY_RESTORE" != success ]; then
+            cache=refused
+          fi
+          printf 'TypeScript native dependency cache: %s\n' "$cache" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          reason=
+          if [ "$cache" = admitted ]; then
+            rendered="$RUNNER_TEMP/typescript-parity-cache.Dockerfile"
+            if [ "$BUILDX_SETUP" != success ]; then
+              reason='Buildx setup failed'
+            elif node --input-type=module - "$dockerfile" "$rendered" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { renderDependencyDockerfile } from './typescript/scripts/e2e-dependency-cache.mjs';
+
+          const [source, destination] = process.argv.slice(2);
+          writeFileSync(destination, renderDependencyDockerfile(readFileSync(source, 'utf8')));
+          JS
+            then
+              dockerfile="$rendered"
+              build=(docker buildx build --load --build-context "tmtdeps=$RUNNER_TEMP/tmt-e2e-dependencies")
+            else
+              reason='Dependency Dockerfile could not be rendered'
+            fi
+          fi
+          if [ -n "$reason" ]; then
+            printf 'TypeScript native dependency cache cold fallback: %s\n' "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          # Buildx uses the same exit status for build and infrastructure errors.
+          # Once a build starts, propagate its failure without a cold retry.
+          "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
+          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
           docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the native peer for mixed SQLite
         working-directory: .
@@ -1915,9 +1992,6 @@ jobs:
               cp target/debug/tmt-driver-herdr /fixtures/native-release-fixture/
               cp target/debug/examples/recording-cli-fixture /fixtures/
             '
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
       - name: Prepare the pinned fixture toolchain
         working-directory: .
         run: |

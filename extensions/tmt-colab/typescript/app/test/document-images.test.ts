@@ -163,3 +163,31 @@ it('reads again at the new revision when the page moves before a read is admitte
   ).resolve([`colab-attachment:${id}`], () => {});
   expect(denied).toHaveBeenCalledTimes(1);
 });
+it('answers a request made before the page can read its attachments once it can (#7402)', async () => {
+  display();
+  let verified = false;
+  // As the page's own service does: a read before its binding is verified fails outright.
+  const open = vi.fn<AttachmentBinding['open']>(async () => {
+    if (!verified) throw new Error('Unavailable');
+    return PNG.slice();
+  });
+  const source = binding(open);
+  const descriptors = [descriptor()];
+  const images = new DocumentImages({ binding: source, descriptors, ready: false }, () => true);
+  const result: DocumentImage[] = [];
+  await images.resolve([`colab-attachment:${id}`], (image) => result.push(image));
+  // Not ready is not an answer: nothing was read and nothing was refused.
+  expect(open).not.toHaveBeenCalled();
+  expect(result).toEqual([]);
+  // Another list is another request; this one keeps waiting.
+  expect(images.follow({ binding: source, descriptors: [descriptor()], ready: true })).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  verified = true;
+  expect(images.follow({ binding: source, descriptors, ready: true })).toBe(true);
+  await vi.waitFor(() =>
+    expect(result).toEqual([
+      { reference: `colab-attachment:${id}`, url: 'data:image/png;base64,verified' },
+    ]),
+  );
+  expect(open).toHaveBeenCalledExactlyOnceWith({ kind: 'document' }, descriptor());
+});

@@ -135,7 +135,7 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := publisher.commitBuiltin(observed, nil, nil, nil)
+	published, err := publisher.commitBuiltin(observed, nil, nil)
 	publisher.close()
 	if err != nil || !published {
 		t.Fatalf("Go built-in publication: %v (%v)", published, err)
