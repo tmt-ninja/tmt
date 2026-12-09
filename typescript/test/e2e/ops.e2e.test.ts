@@ -1962,72 +1962,146 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it('folds a long LF-separated bracketed paste in Talk to one chip and delivers every line', async () => {
-    await withE2EFixture(async (fixture) => {
-      await squadWithMember(fixture);
-      await fixture.attachSessionClient('e2e');
-      const shell = fixture.createShellPane('paste-board');
-      fixture.tmux(['select-window', '-t', shell.pane]);
-      fixture.tmux([
-        'send-keys',
-        '-t',
-        shell.pane,
-        'tmt ops ui --squad product; echo PASTE_BOARD_EXIT=$?',
-        'Enter',
-      ]);
-      await fixture.waitForCapture(
-        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
-        shell.pane
-      );
-      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
-      await searchMember(fixture, shell.pane, 'auth-fix');
-      await fixture.waitForCapture(
-        (screen) => screen.includes('⏎ to message auth-fix'),
-        shell.pane
-      );
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+  // tmux `paste-buffer` sends CR line breaks, as xterm-style terminals do, unless `-r` keeps LF.
+  it.each([
+    ['LF', '\n', ['-r']],
+    ['CR', '\r', []],
+  ] as const)(
+    'folds a long %s-separated bracketed paste in Talk to one chip and delivers every line',
+    async (_name, separator, flags) => {
+      await withE2EFixture(async (fixture) => {
+        await squadWithMember(fixture);
+        await fixture.attachSessionClient('e2e');
+        const shell = fixture.createShellPane('paste-board');
+        fixture.tmux(['select-window', '-t', shell.pane]);
+        fixture.tmux([
+          'send-keys',
+          '-t',
+          shell.pane,
+          'tmt ops ui --squad product; echo PASTE_BOARD_EXIT=$?',
+          'Enter',
+        ]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+        await searchMember(fixture, shell.pane, 'auth-fix');
+        await fixture.waitForCapture(
+          (screen) => screen.includes('⏎ to message auth-fix'),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
 
-      // `paste-buffer -p` brackets the text only while the board asks for bracketed paste;
-      // `-r` keeps LF line breaks (CR line breaks are #7446).
-      const lines = Array.from({ length: 12 }, (_, index) => `pasted line ${index + 1}`);
-      fixture.tmux(['set-buffer', '-b', 'talk-paste', '--', lines.join('\n')]);
-      fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'talk-paste', '-t', shell.pane]);
-      await fixture.waitForCapture((screen) => screen.includes('⧉ Pasted · 12 lines'), shell.pane);
-      expect(
-        fixture.capture(100, shell.pane),
-        'the folded lines stay out of the draft'
-      ).not.toContain('pasted line 7');
+        // `paste-buffer -p` brackets the text only while the board asks for bracketed paste.
+        const lines = Array.from({ length: 12 }, (_, index) => `pasted line ${index + 1}`);
+        fixture.tmux(['set-buffer', '-b', 'talk-paste', '--', lines.join('\n')]);
+        fixture.tmux(['paste-buffer', '-p', ...flags, '-d', '-b', 'talk-paste', '-t', shell.pane]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('⧉ Pasted · 12 lines'),
+          shell.pane
+        );
+        expect(
+          fixture.capture(100, shell.pane),
+          'the folded lines stay out of the draft'
+        ).not.toContain('pasted line 7');
 
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-      await fixture.waitForCapture((screen) => screen.includes('auth-fix: '), shell.pane);
-      await fixture.waitFor(
-        () =>
-          requestAttempts(fixture).some((attempt) =>
-            attempt.message_text?.includes(lines.join('\n'))
-          ),
-        10_000,
-        'the stored message carries every pasted line'
-      );
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        await fixture.waitForCapture((screen) => screen.includes('auth-fix: '), shell.pane);
+        await fixture.waitFor(
+          () =>
+            requestAttempts(fixture).some((attempt) =>
+              // A message keeps the pasted bytes exactly, CR included (#7446).
+              attempt.message_text?.includes(lines.join(separator))
+            ),
+          10_000,
+          'the stored message carries every pasted line'
+        );
 
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
-      await fixture.waitForCapture((screen) => screen.includes('PASTE_BOARD_EXIT=0'), shell.pane);
-    });
-  });
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+        await fixture.waitForCapture((screen) => screen.includes('PASTE_BOARD_EXIT=0'), shell.pane);
+      });
+    }
+  );
 
-  it('runs a pasted LF-separated full-width shell script from Talk in the member directory and sends its output', async () => {
+  it.each([
+    ['LF', ['-r']],
+    ['CR', []],
+  ] as const)(
+    'runs a pasted %s-separated full-width shell script from Talk in the member directory and sends its output',
+    async (_name, flags) => {
+      await withE2EFixture(async (fixture) => {
+        const member = await squadWithMember(fixture);
+        await fixture.attachSessionClient('e2e');
+        const shell = fixture.createShellPane('shell-paste-board');
+        fixture.tmux(['select-window', '-t', shell.pane]);
+        fixture.tmux([
+          'send-keys',
+          '-t',
+          shell.pane,
+          'tmt ops ui --squad product; echo SHELL_PASTE_EXIT=$?',
+          'Enter',
+        ]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+        await searchMember(fixture, shell.pane, 'auth-fix');
+        await fixture.waitForCapture(
+          (screen) => screen.includes('⏎ to message auth-fix'),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+
+        const directory = fs.realpathSync(
+          fixture.tmux(['display-message', '-p', '-t', member, '#{pane_current_path}']).trim()
+        );
+        // A Talk shell paste edits the script without a fold, full-width marker included.
+        const script = ['！ echo shell-paste-one', 'pwd -P', 'echo shell-paste-two'];
+        fixture.tmux(['set-buffer', '-b', 'shell-paste', '--', script.join('\n')]);
+        // A script's CR line breaks are LF once pasted (#7446).
+        fixture.tmux(['paste-buffer', '-p', ...flags, '-d', '-b', 'shell-paste', '-t', shell.pane]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('echo shell-paste-two'),
+          shell.pane
+        );
+        expect(fixture.capture(100, shell.pane), 'a script paste is not folded').not.toContain(
+          '⧉ Pasted'
+        );
+
+        // A public ！ run sends its result to the member: the stored message is the record.
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        const output = `shell-paste-one\n${directory}\nshell-paste-two`;
+        await fixture.waitFor(
+          () => requestAttempts(fixture).some((attempt) => attempt.message_text?.includes(output)),
+          30_000,
+          'the run result reached auth-fix with the member directory'
+        );
+
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+        await fixture.waitForCapture((screen) => screen.includes('SHELL_PASTE_EXIT=0'), shell.pane);
+      });
+    }
+  );
+
+  it('runs a command pasted into the Run form and keeps its result', async () => {
     await withE2EFixture(async (fixture) => {
       const member = await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
-      const shell = fixture.createShellPane('shell-paste-board');
+      const shell = fixture.createShellPane('run-form-board');
       fixture.tmux(['select-window', '-t', shell.pane]);
       fixture.tmux([
         'send-keys',
         '-t',
         shell.pane,
-        'tmt ops ui --squad product; echo SHELL_PASTE_EXIT=$?',
+        'tmt ops ui --squad product; echo RUN_FORM_EXIT=$?',
         'Enter',
       ]);
       await fixture.waitForCapture(
@@ -2036,38 +2110,44 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
       await searchMember(fixture, shell.pane, 'auth-fix');
-      await fixture.waitForCapture(
-        (screen) => screen.includes('⏎ to message auth-fix'),
-        shell.pane
-      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '!']);
+      await fixture.waitForCapture((screen) => screen.includes('Run command'), shell.pane);
+
+      // A bracketed paste fills the form as typing does (#7444).
+      fixture.tmux(['set-buffer', '-b', 'run-form', '--', 'echo run-form-ok']);
+      fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'run-form', '-t', shell.pane]);
+      await fixture.waitForCapture((screen) => screen.includes('echo run-form-ok'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      await fixture.waitForCapture((screen) => screen.includes('exited 0'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'K']);
 
-      const directory = fs.realpathSync(
-        fixture.tmux(['display-message', '-p', '-t', member, '#{pane_current_path}']).trim()
-      );
-      // A Talk shell paste edits the script without a fold, full-width marker included.
-      const script = ['！ echo shell-paste-one', 'pwd -P', 'echo shell-paste-two'];
-      fixture.tmux(['set-buffer', '-b', 'shell-paste', '--', script.join('\n')]);
-      fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'shell-paste', '-t', shell.pane]);
-      await fixture.waitForCapture((screen) => screen.includes('echo shell-paste-two'), shell.pane);
-      expect(fixture.capture(100, shell.pane), 'a script paste is not folded').not.toContain(
-        '⧉ Pasted'
-      );
+      // The kept result is the record: command, the member directory, status and output.
+      const directory = fixture
+        .tmux(['display-message', '-p', '-t', member, '#{pane_current_path}'])
+        .trim();
+      type Kept = { command: string; cwd: string; exit_code: number | null; stdout: Buffer };
+      const kept = () => {
+        const database = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
+        try {
+          return database
+            .prepare('SELECT command, cwd, exit_code, stdout FROM saved_terminals')
+            .all() as Kept[];
+        } finally {
+          database.close();
+        }
+      };
+      await fixture.waitFor(() => kept().length > 0, 10_000, 'the result was kept');
+      const [row] = kept();
+      expect({ ...row, stdout: row.stdout.toString('utf8') }).toEqual({
+        command: 'echo run-form-ok',
+        cwd: directory,
+        exit_code: 0,
+        stdout: 'run-form-ok\n',
+      });
 
-      // A public ！ run sends its result to the member: the stored message is the record.
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-      const output = `shell-paste-one\n${directory}\nshell-paste-two`;
-      await fixture.waitFor(
-        () => requestAttempts(fixture).some((attempt) => attempt.message_text?.includes(output)),
-        30_000,
-        'the run result reached auth-fix with the member directory'
-      );
-
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
-      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
-      await fixture.waitForCapture((screen) => screen.includes('SHELL_PASTE_EXIT=0'), shell.pane);
+      // Ctrl-C quits from the open result as from anywhere on the board.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'C-c']);
+      await fixture.waitForCapture((screen) => screen.includes('RUN_FORM_EXIT=0'), shell.pane);
     });
   });
 
@@ -2203,6 +2283,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         table().some((row) => row.pid === pid && row.stat.startsWith('Z'));
       const lines = () => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n') : []);
 
+      // The first failure is the one reported; ending the member must not replace it.
+      let first: unknown;
       try {
         expect(supervisor, 'the member runs under its own supervisor').toBeDefined();
         await initProduct(fixture);
@@ -2271,24 +2353,60 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
         fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
         await fixture.waitForCapture((screen) => screen.includes('PTY_BOARD_EXIT=0'), shell.pane);
-      } finally {
-        // The supervisor is detached from the tmux world, so this case ends it. Without one,
-        // the assertion above already failed; nothing here may hide it.
-        if (supervisor !== undefined) {
-          const row = table().find((candidate) => candidate.pid === supervisor);
-          if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
-          await fixture.waitFor(
-            () => owned.every(exited),
-            10_000,
-            `member processes gone: ${owned.filter((pid) => !exited(pid)).join(' ')}`
-          );
+      } catch (error) {
+        first = error;
+      }
+      // The member is outside the tmux world, so this case ends it as a user would:
+      // identity.stop with close. Without a supervisor the assertion above already failed,
+      // and nothing here may hide it.
+      if (supervisor !== undefined) {
+        try {
+          const identityId = durableIdentity(fixture, 'worker')?.id;
+          let answer = 'no identity';
+          if (identityId) {
+            const stopped = spawnSync(
+              fixture.executables.cli.executable,
+              [...fixture.executables.cli.args, 'api'],
+              {
+                env: {
+                  ...process.env,
+                  HOME: path.join(fixture.root, 'ops-ui-home'),
+                  TMT_HOME: fixture.globalDir,
+                  TMUX: '',
+                  TMUX_PANE: '',
+                },
+                input: JSON.stringify({
+                  version: 1,
+                  operation: 'identity.stop',
+                  input: { identityId, expectedName: 'worker', close: true },
+                }),
+                encoding: 'utf8',
+                timeout: 10_000,
+              }
+            );
+            answer = `${stopped.status} ${stopped.stdout}${stopped.stderr}`;
+          }
+          try {
+            await fixture.waitFor(
+              () => owned.every(exited),
+              10_000,
+              `member processes gone after identity.stop (${answer}): ${owned.filter((pid) => !exited(pid)).join(' ')}`
+            );
+          } catch (error) {
+            const row = table().find((candidate) => candidate.pid === supervisor);
+            if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
+            throw error;
+          }
           const directory = path.join(fixture.globalDir, 'pty');
           const left = (fs.existsSync(directory) ? fs.readdirSync(directory) : []).filter(
             (name) => name.endsWith('.sock') || name.endsWith('.lock')
           );
           expect(left, 'the supervisor removed its socket and lock').toEqual([]);
+        } catch (error) {
+          first ??= error;
         }
       }
+      if (first !== undefined) throw first;
     });
   });
 
