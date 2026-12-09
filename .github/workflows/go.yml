@@ -2,7 +2,8 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. The race detector and parity jobs run only on workflow_dispatch. The
+# head. The race detector runs only on a dispatch with race=true (nightly and
+# before the merge into main); parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
 # heads; member branches dispatch without it.
@@ -30,6 +31,12 @@ on:
         type: choice
         options: [auto, 'yes', 'no']
         default: auto
+      race:
+        description: >-
+          Run the race detector jobs (Ben 12-10: not on every run; nightly on
+          poc/go and before the merge into main)
+        type: boolean
+        default: false
       keep_running:
         description: Keep this run when a newer dispatch starts on the same branch
         type: boolean
@@ -188,7 +195,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race-shard:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -233,7 +240,7 @@ jobs:
           overwrite: true
 
   race-nativecompat:
-    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
     needs: race-shard
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -266,7 +273,7 @@ jobs:
           overwrite: true
 
   race:
-    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
     needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
