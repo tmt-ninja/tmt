@@ -2426,16 +2426,22 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         'tmt ops ui --squad product; echo PICK_BOARD_EXIT=$?',
         'Enter',
       ]);
-      // Agent rows are tree lines: `├ auth-fix`, `└ docs-fix`.
-      const agentRow = (name: string) => new RegExp(`^[ \\t]*[├└] ${name}\\b`, 'm');
       await fixture.waitForCapture(
-        (screen) =>
-          screen.includes('Scope: product') &&
-          agentRow('auth-fix').test(screen) &&
-          agentRow('docs-fix').test(screen),
+        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+      // The squad starts collapsed; a filter matching both members shows their rows,
+      // tree lines `├ auth-fix` and `└ docs-fix`, and End selects the last.
+      await searchMember(fixture, shell.pane, '-fix');
+      const agentRow = (name: string) => new RegExp(`^[ \\t]*[├└] ${name}\\b`, 'm');
+      await fixture.waitForCapture(
+        (screen) =>
+          agentRow('auth-fix').test(screen) &&
+          agentRow('docs-fix').test(screen) &&
+          screen.includes('⏎ to message docs-fix'),
+        shell.pane
+      );
 
       // Each request is one Core record; its attempts share the recipient and text.
       const sent = () => {
@@ -2469,24 +2475,19 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
       };
 
-      // Arrow keys walk the list to the second member.
-      await selectRow(
-        fixture,
-        shell.pane,
-        'docs-fix',
-        (screen) => /⏎ to message (\S+)/.exec(screen)?.[1] ?? '(no member)'
-      );
-      await talk('docs-fix', 'picked by arrow keys');
+      // An arrow key moves the selection from docs-fix to auth-fix.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Up']);
+      await talk('auth-fix', 'picked by arrow keys');
 
-      // A left click on the first member's row selects it, as the drag cases send it.
+      // A left click on the docs-fix row selects it, as the drag cases send it.
       const rows = fixture.tmux(['capture-pane', '-p', '-t', shell.pane]).split('\n');
-      const y = rows.findIndex((row) => agentRow('auth-fix').test(row));
-      expect(y, `auth-fix row on screen:\n${rows.join('\n')}`).toBeGreaterThanOrEqual(0);
-      const x = [...rows[y]!.slice(0, rows[y]!.indexOf('auth-fix'))].length;
+      const y = rows.findIndex((row) => agentRow('docs-fix').test(row));
+      expect(y, `docs-fix row on screen:\n${rows.join('\n')}`).toBeGreaterThanOrEqual(0);
+      const x = [...rows[y]!.slice(0, rows[y]!.indexOf('docs-fix'))].length;
       for (const final of ['M', 'm']) {
         fixture.tmux(['send-keys', '-t', shell.pane, '-l', `\u001b[<0;${x + 1};${y + 1}${final}`]);
       }
-      await talk('auth-fix', 'picked by a mouse click');
+      await talk('docs-fix', 'picked by a mouse click');
 
       // Each member received its own message and nothing else.
       const to = (name: string) =>
@@ -2494,9 +2495,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           .filter((request) => request.recipient === String(durableIdentity(fixture, name).id))
           .map((request) => request.text);
       expect(sent(), 'exactly two requests').toHaveLength(2);
-      expect(to('docs-fix')).toEqual([expect.stringContaining('picked by arrow keys')]);
-      expect(to('auth-fix')).toEqual([expect.stringContaining('picked by a mouse click')]);
+      expect(to('auth-fix')).toEqual([expect.stringContaining('picked by arrow keys')]);
+      expect(to('docs-fix')).toEqual([expect.stringContaining('picked by a mouse click')]);
 
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('PICK_BOARD_EXIT=0'), shell.pane);
     });
