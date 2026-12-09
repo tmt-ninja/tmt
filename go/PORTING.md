@@ -58,7 +58,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   server. Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Green in the
   integration run 47999367593 (macOS included); on poc/go.
-- [ ] The parent check tells an unreadable child from another parent
+- [x] The parent check tells an unreadable child from another parent
   (go-2, `adapters/runtime`; handed over by core-opus from its endpoint
   sentence item). Native's built-in host says "the pane ancestry is
   unverified" when the pane's chain cannot be built, which includes a
@@ -92,15 +92,25 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   process is a zombie; the supervisor's row cannot be read; the supervisor
   started after its child; the ancestry is a cycle), red first in their
   own commit; no pair (it needs a zombie or a reused pid), so it rests on
-  native's lines. Open until a run is green.
-  - [ ] Open, the next port (go-2, its own scope line): the start order
-    of two links is compared to the SECOND in `PinnedCallerAncestry` (the
-    ps-v1 text parsed), at all its callers. Native's StartOrder
-    (`process/ancestry.rs` :590-611) is precise (seconds and micros) from
-    the native read (`process_info.rs` :93) and whole seconds from ps
-    (:804), and later_than compares micros only when both are precise. So
-    a parent that started later within the same second, both read
-    natively, is refused by native and accepted by Go.
+  native's lines. Green in run 48258038054 (`go-2/pinned-chain`
+  5ba109098d) and landed with integration 48262121936 (poc/go
+  3cc3dd2ac8). The same head moved the #7400 readiness wait of
+  `TestPTYCallerContextMatchesNative` before the fixture's own database
+  reads (5ba109098d, after d0efc1f586): the faster chain read had put
+  those reads inside the launcher's one no-wait close checkpoint.
+  - [x] Ported (go-2): the start order of two links. `PinnedCallerAncestry`
+    compared them to the SECOND (the ps-v1 text parsed). Native's
+    StartOrder (`process/ancestry.rs` :590-611) is precise (seconds and
+    micros) from the native read (`process_info.rs` :93) and whole seconds
+    from ps (:804), and later_than compares micros only when both are
+    precise. `observeCallerLink` now returns the link's start order and
+    `callerLink.laterThan` is that one rule for both walks (the other
+    walk's links are always precise, so it is unchanged). Row
+    `TestPinnedCallerAncestryOrdersStartsAsNative`, red first in its own
+    commit (same second, both native, the parent's micros later: refused);
+    no pair (it needs two processes started within one second in the
+    wrong order), so it rests on native's lines. Green in run 48245829615
+    (`go-2/start-order` 65f2c85bba), landed in 3cc3dd2ac8.
 - [x] A host driver's environment (go-2). Native starts a driver through
   `/usr/bin/env`, which "only adds the guard to core's environment"
   (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the
@@ -123,7 +133,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     other caller and is gone.
     `TestRecoverReadsTheNativeChannelsParent`, red first on four rows in
     nativecompat.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: with a Claude record present, native's recover removes it
     whatever the directory's mode (`recovery.rs:55–90`: the lock, the
     re-read, the unlinks). Go's `recoverAt` requires the directory to be
@@ -149,7 +159,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `channel_hooks.rs:108–134` do. Parent hook tests pin start and prompt
   warnings, silent terminal failures, and valid uppercase, simple, braced
   and URN forms.
-- [ ] Divergence for the final gap review (Ben decides): Codex lease lookup
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Codex lease lookup
   requires canonical binding locators in Go. Native reads the literal valid
   UUID spelling as the record filename (`codex/record.rs:263–276,300–304`).
   Normal native operation creates canonical binding IDs
@@ -206,30 +216,30 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   flush, the cutover) are held by the scan alone. Not changed: the text
   when neither HOME nor the account gives a home (Go passes its own
   error where native says "Cannot determine the home directory").
-- [ ] Divergence for the final gap review (Ben decides): Go requires 0600
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go requires 0600
   on existing Codex records. Native can publish and read 0400 after a
   later invocation changes to umask 0200 under a previously private
   directory and lock (`private_file.rs:25–54` and
   `drivers/codex/record.rs:275–307`).
-- [ ] Divergence for the final gap review (Ben decides): Go refuses linked
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go refuses linked
   main SQLite entries before open, while native's post-open chmod follows
   links. Native normal storage creates regular files. Go continues to
   accept regular files with older modes and applies 0600 before open.
-- [ ] Divergence for the final gap review (Ben decides): Go checks the
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go checks the
   owner and exact 0600 on existing hook queue and Codex locks; native's
   shared lock opener checks no-follow and regular type. Native requests
   0600 on creation. A umask cannot add permissions, and removing owner
   read or write prevents ordinary users from reopening the lock.
-- [ ] Divergence for the final gap review (Ben decides): Go requires an
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go requires an
   exact 0700 Codex child and generation and exact 0600 capability on read.
   Native accepts owner-private modes and requests 0700/0600 at creation.
   A stricter umask can remove owner bits from the fresh entries. Removing
   those bits prevents the required write, traverse, sync or capability-read
   step on a normal non-root launch with that same umask.
-- [ ] Divergence for the final gap review (Ben decides): the native Codex
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the native Codex
   resolver tests cwd for a bare name with explicitly empty PATH. Go's
   standard lookup uses no search entries for unset or empty PATH.
-- [ ] Divergence for the final gap review (Ben decides): native ignores an
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): native ignores an
   invalid UTF-8 CODEX_SQLITE_HOME. Go can use its raw bytes as a path.
 
 - [x] Phase 2 schemas 102 (#7128) and 103 (#7302), storage owned by go-1.
@@ -303,7 +313,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     databases, so the tests exercise trial admission without provisioning.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
-- [ ] GO1-03: Registered external host target grammars.
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): GO1-03: Registered external host target grammars.
   `name X -s` promotion order (checked 2026-12-07 against native): native
   binding_command.rs:583-593 tries name_auto_identity (its own snapshot and
   target_pane, no creation) and then bind_with_origin, whose preflight
@@ -333,7 +343,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     queues to the exact existing identity. `TestRunCommandSelectionMatchesNative`
     pins reserved-name refusal after host preflight and before launch.
   Wired so far: channel, talk, check and `binding list <target>` (approved targets for pane detection; a host-syntax target lists native Report::Pane through the shared resolver, with native pane_document key order). channel's name lookup also reads with the approved set. focus already selects with the verified approved set (`ExternalFocusSelection.Targets`); `focus_external.go` and guarded add test only for tmux or pty shapes on purpose. Plain `add <host-syntax target> <name>` resolves the target (native preflight resolve_target) and binds through `bindExternal`, the one external bind owner shared with guarded add (guarded rechecks its digest, plain add the observed fence); `TestAddExternalHostTargetMatchesNative` pairs bind, ls, PANE_ALREADY_BOUND, PANE_NOT_FOUND and a repeat add on a conditional-publish fixture driver. The agent is named afterwards like guarded add (native reports agentName). Native Bind renames an automatic identity (core name_auto_identity) only without a pane selector (binding_command.rs:584-590), Go's `name` on the caller's pane, through reuseAutomatic; an add naming a pane held by an automatic identity refuses PANE_ALREADY_BOUND on tmux and external hosts alike (TestAddExternalHostTargetMatchesNative 'add auto'; tmux 'bare-add' in TestRunCommandSelectionMatchesNative, CI-only). Native bind_with_origin commits the named identity's creation before observe_for_binding and abandon_creation (operations.rs:1025-1060) retires a temporary one on a deterministic refusal (PaneAlreadyBound, NameAlreadyActive, PaneNotFound, TargetChanged). Go's bind checks first, so settleCreation (binding_mutation.go) gives a failure past the pane preflight the same durable outcome: for a name with no identity, the creation is kept on an uncertain failure and created and retired in one transaction on a deterministic refusal; name_auto_identity and the automatic-legacy preflight create nothing. The pairs compare the full identity table with equality ('renamed' retired in bare-add; 'other' and 'renamed' in the external add pair), and e2e binding-reconciliation:409 and :143 are allowlisted. Ordinary external add reuses `reconcileTemporaryNameBinding` before destination ownership. `TestAddExternalHostTargetMatchesNative` pins promotion of the same temporary identity on an occupied `--save` refusal (native operations.rs:208–250 and identity.rs:150–161), with its binding still absent and the occupied binding and marker unchanged. Without `--save` or when the target cannot resolve, the identity stays temporary. After a Bound or Renamed report (add, name, mv) on an external host, Go runs native's Bound/Renamed cosmetics (host.rs update_binding_cosmetics -> driver.rs refresh_marker_name) through the one updatePaneBadge owner: host.RefreshExternalMarkerName republishes this binding's marker when it names the old name, and only a cleanup failure is an error. `mv` of an external member reports native's pane refresh ({id, updated}, omitted when no marker of this binding is found) and then names the agent like an external bind (name_bound_agent, agentName and warnings). The fixture driver follows wire.rs's compare-and-swap rule, and TestAddExternalHostTargetMatchesNative 'mv' shows the marker renamed in both arms. A plain external add reconciles the named identity first like native reconcile_before_bind through the one reconcileNamedBeforeBind owner shared with tmux (a MarkerMismatch detaches and the same identity binds again, a lost temporary is retired and a new one binds, Unknown evidence refuses; TestAddExternalHostTargetMatchesNative 'add unmarked', 'add lost', 'add unknown'). A plain external add claims an orphan marker (its binding gone) like native observe_for_binding through the orphanRecovery owner shared with tmux and host PublishBindingReplacingOrphan (publish_if expecting that binding); a marker whose binding still exists refuses (TestAddExternalHostTargetMatchesNative 'add owned marker', 'add orphan'). Native has no external legacy marker (host.rs legacy_marker is tmux-only). External hosts have marker names only, as native host.rs:1376–1410 specifies. The shared refresh uses one second across driver admission, snapshot and publication, reports absent on unknown evidence, and retains the stricter Go requirement to observe the pane process start before republishing.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than native: native host.rs update_binding_cosmetics -> driver.rs refresh_marker_name republishes an external marker naming the old name from the scoped snapshot alone; Go's host.RefreshExternalMarkerName also requires the pane process start to be observed and skips the republish when it is not. Ordinary add refreshes before name-agent, and an admitted external foreground launch refreshes before spawn without naming the agent. TestAddExternalHostTargetMatchesNative and TestRunInHerdrPaneMatchesNative pin the wire order, exact marker and durable outcome. Delivery-triggered replacement recovery remains separate.
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than native: native host.rs update_binding_cosmetics -> driver.rs refresh_marker_name republishes an external marker naming the old name from the scoped snapshot alone; Go's host.RefreshExternalMarkerName also requires the pane process start to be observed and skips the republish when it is not. Ordinary add refreshes before name-agent, and an admitted external foreground launch refreshes before spawn without naming the agent. TestAddExternalHostTargetMatchesNative and TestRunInHerdrPaneMatchesNative pin the wire order, exact marker and durable outcome. Delivery-triggered replacement recovery remains separate.
 - [x] GO1-04: Remote routes, peer finals and withdrawal. Native
   `storage/requests/service_tests/remote_route.rs` maps to
   `TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute`,
@@ -1658,7 +1668,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. `TestDigestClosingAndQueuedWakeBoundaryMatchesNative` pairs one shared closing after two replyable items, no closing for a result-only checklist, the full 2,048-byte UTF-8 wake and the scoped pointer at 2,049 bytes (hosted runs 47705564059 and 47706050888).
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
-- [ ] Divergence for the final gap review (Ben decides): Go's generic channel
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go's generic channel
   reads and writers require owner-only 0700 directories and 0600 records
   (`adapters/channel/record.go`), and its generic pane evidence requires a
   canonical process-start token before observing the recorded PID
@@ -1911,7 +1921,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     binary cross-built on Linux takes the same path by how Go links
     darwin; that half is not measured. Under the private test guard the
     account's home is never read.
-  - [ ] Divergence for the final gap review (Ben decides): Linux static
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Linux static
     build, `HOME` unset or empty, an account that exists only through
     NSS (LDAP, sssd, systemd-homed). Go's `os/user` without cgo reads
     `/etc/passwd` alone and refuses with native's sentence; native's
@@ -2448,13 +2458,13 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   binding whose server is alive but whose PID this process cannot see
   (another PID namespace, a container) from being detached or retired
   while its socket is still there.
-- [ ] Divergence for the final gap review (Ben decides): a raw focus
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): a raw focus
   target carrying a marker with no stored binding returns
   `FOCUS_CHANGED` in Go. Native resolves it as an unbound pane and takes
   plain focus (`target.rs` :95-113, `binding/observation.rs` :235-255,
   `focus_command.rs` :168-187). The raw-pane rows of
   `TestFocusTmuxCommandsAgainstNative` use unmarked panes.
-- [ ] Divergence for the final gap review (Ben decides): plain focus by
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): plain focus by
   name in Go rereads the binding by endpoint after the first probe
   (`cli/focus.go` `plainFocusTarget`) and refuses if the stored entry
   changed. Native reconciles during identity presence
@@ -2584,7 +2594,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     now leaves `TMT_HOME` to the caller for that probe and its restart
     (`install/extension_remote_status.go` `remoteUpgradeEnvironment`); the
     row records what the child received. The isolated flavor is unchanged.
-  - [ ] [proof] An upgrade's skill refresh while the default root waits for its
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): [proof] An upgrade's skill refresh while the default root waits for its
     move has no both-arm row: an upgrade needs a published release. Go's
     discovery there is by reading native (`skills.rs` :166) only.
   - [x] Native reads the release's skills before it discovers the root in
@@ -2639,7 +2649,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   keep the endpoint failure. Pinned by
   TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative and the pair
   TestCheckOfAGonePaneMatchesNative.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: a pane that is still listed but whose process Go cannot observe
     as alive. Native's read path does not observe the process (`tmux/
     evidence.rs` parse_snapshot :138-139 leaves the incarnation unset, and
@@ -2676,7 +2686,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     server.
     Not read: what `main.rs` does around every command (the post-output
     caller-session step) and Go's equivalent.
-  - [ ] Counted on both arms (go-2), green on both arms in run 48015013977
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Counted on both arms (go-2), green on both arms in run 48015013977
     (rows read in its pair-evidence log), one case still by reading: the
     gone-pane pair TestCheckOfAGonePaneMatchesNative now carries the tmux
     commands the check itself issued on each arm (through
@@ -2702,7 +2712,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     listing. Still by source reading and
     units only, with why: a listed live pane (its capture commands are
     outside this table).
-  - [ ] Divergence for the final gap review (Ben decides): for a listed
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): for a listed
     pane Go also reads the pane process's start (ObserveStarts: kernel
     evidence in-process, 0 process spawns with the production runner; ps
     only as the fallback) and refuses when it cannot be read; native's
@@ -2769,12 +2779,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     - [x] Final client re-read, ported by Ben's decision 12-08 for plain
       focus: report the prior view once the switch command succeeds
       (`tmux/focus.rs:189–209`).
-    - [ ] Divergence for the final gap review (Ben decides): Go's
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go's
       `readClient` observes the selected client process alive, requires
       an absolute TTY for a terminal client, and checks a control client's
       PID-derived name. Native selects using the session, activity, name
       and pane (`tmux/focus.rs:140–169`). This costs no extra tmux command.
-    - [ ] Divergence for the final gap review (Ben decides): `--into`
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): `--into`
       retains the Go swap-specific target, geometry, and exact-client
       rechecks and its conditional action. Native verifies the caller
       before resolving the target (`focus_command.rs:99–109`), reads the
@@ -2823,7 +2833,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Ordinary bind and rename load badge settings after host preflight and before
   opening the writable store, matching native `binding_command.rs:357–385`.
   Unbind uses the ended badge effect without loading those settings.
-  - [ ] Divergence for the final gap review (Ben decides): the unchanged
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the unchanged
     `pane-badge.e2e.test.ts:137` and `:497` cases (titles 'keeps the
     committed binding successful when border publication is denied' and
     'preserves successful binding and unbinding when badge writes are
@@ -3158,7 +3168,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Unit only (`TestTalkReportsTheRecipientBeforeTheCallerAndTheHandoff`,
   the two unstopped rows): it needs an approved external host whose
   read cannot be stopped.
-- [ ] `tmt rm --force` of a built-in member whose marker is not active
+- [x] Accepted (Ben 12-09, final gap review, #6938): `tmt rm --force` of a built-in member whose marker is not active
   (go-2). Divergence for the final gap review (Ben decides). Native closes
   a removed member's kept terminal only for a binding observed Active:
   core `binding/operations.rs` remove_entry :1373-1378 returns the binding
@@ -3173,7 +3183,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   to close: Go differs from native and from its own API. No row holds
   either answer on rm: TestRemoveKeptBuiltinMemberMatchesNative has no
   marker-cleared mode.
-- [ ] What a removal leaves running without saying so, same on both arms
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): What a removal leaves running without saying so, same on both arms
   (go-2, read after run 48027610191's hung race shard; no port). (1) The
   kept terminal's close is advisory: a supervisor that cannot be reached,
   lacks the close capability or loses the Close reply is sent nothing
@@ -3185,7 +3195,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   terminalsLeft (native `pty/terminal.rs` list_owned :293-323 feeding
   close_all :801-837; Go `scanAuxiliaries`). A test that starts a real
   supervisor must end it itself.
-  - [ ] Divergence for the final gap review (Ben decides): inside the 3 s
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): inside the 3 s
     wait native returns at once when the process cannot be observed
     (`host/pty.rs` wait_for_supervisor_end :784-785); Go's loop polls to
     the 3 s. The result is dropped by every production caller, so no
@@ -3225,7 +3235,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     focus_external_pane through endpoint_failure); the row holds the
     function, not the two call sites, which no unit can drive without a
     driver; green in run 48038955820.
-    - [ ] Divergence for the final gap review (Ben decides): the caller's
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the caller's
       observation before an identity focus
       (`host.ObserveExternalFocusCaller`) is a Go-only check and STAYS;
       native's focus route asks the caller's pane only for a swap
@@ -3265,7 +3275,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`host/external/session.rs`, `host/driver.rs` focus :346-368), and
     whether the caller's observation at the last site is the selection's
     failure (`caller_context.rs` :33) rather than a focus one.
-- [ ] Thin row: the live inspection for a named recipient's staged
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): Thin row: the live inspection for a named recipient's staged
   transport error (core-opus, open, low). For a named, bound recipient
   whose wake was claimed and whose host input then failed, the
   suggestion (the live form) and the pane in the envelope rest on a Go
@@ -3317,7 +3327,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     terminal (adapters/api/ops_terminal_auxiliary.go, refused); and
     every reader that fences on the start itself (focus, delivery,
     adoption, discovery, the agent name).
-  - [ ] Divergence for the final gap review (Ben decides), Go stricter,
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), Go stricter,
     not changed: native's remove and guarded bind observe an external
     binding with the PROBE (core binding/operations.rs remove_entry
     :1361, bind_guarded :908, through ExternalDriver::probe), so a
@@ -3350,7 +3360,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     final sender gets a fresh start sample. A conflicting start or marker
     refuses before runtime proof. The host input guard still requires its
     own fresh evidence.
-  - [ ] "Could not verify the recipient's tmux endpoint." and its
+  - [x] Closed with its children (Ben 12-09, final gap review, #6938): "Could not verify the recipient's tmux endpoint." and its
     sibling "…built-in terminal endpoint." are in no native source.
     Ported, each
     with a failing row first: channel by name on tmux
@@ -3378,7 +3388,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       :89-95). The red-first fake-command and send result tests pin these
       transitions. A named Talk transport preparation failure keeps
       its prepare stage and cleanup detail (`talk_command.rs` :536-551).
-    - [ ] Divergence for the final gap review (Ben decides): direct Talk
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): direct Talk
       keeps its claimed server PID, exact socket/pane, scoped discovery,
       topology and process start proof, including compatible linked
       panes, truncated or ambiguous discovery, incompatible display
@@ -3407,7 +3417,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       `TestBuiltInEndpointFailureIsTheHostErrorsText`. Units only: the
       built-in host has no pair. The four sites keep Go's sentence as
       the answer to Go's own refusals, next entry.
-      - [ ] Divergence for the final gap review (Ben decides), stricter
+      - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter
         than native: refusals of the built-in adapter that native does
         not make and that therefore have no native sentence: the socket
         entry's type and mode and the peer's user and process
@@ -3424,12 +3434,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
         caller's own spent deadline during an exchange reads as the
         host's io timeout, "Built-in host: timed out"; native's
         connection has one deadline, so it is taken as the same class.
-      - [ ] Port still open, what it needs: a pane whose process is gone
-        when its parent is asked answers "the supervisor is not the pane
-        process owner" where native says "the pane ancestry is
-        unverified" (`runtime.Observer.IsProcessParent` returns no error
-        for a ps that found nothing; it needs to tell the two apart).
-        Native lets the launcher itself observe its own relaunching
+      - [x] Ported (go-2): a pane whose process is gone when its parent
+        is asked answered "the supervisor is not the pane process owner"
+        where native says "the pane ancestry is unverified"; the pair check
+        now builds native's pinned chain (`verifyPanePair`, see the parent
+        check entry near the top), so a gone link is "the pane ancestry is
+        unverified"; landed in 3cc3dd2ac8. Native lets the launcher itself observe its own relaunching
         pane (`snapshot_from` :599): already in Go by its route (go-2,
         2026-12-08). The general snapshot refuses every reader, and the
         launcher does not read through it: it observes its own pane
@@ -3444,20 +3454,20 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       server UUID is invalid." (`host/pty.rs` :518-526).
       `TestDirectTalkBuiltInServerRecordFailureMatchesNative` checks
       both diagnostics and the distinction between read and insert errors.
-    - [ ] Divergence for the final gap review (Ben decides): 6 sites
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): 6 sites
       where no error is in hand. Go answers its sentence for a probe
       that is not Live, or a pane that is not active, with no error;
       native's snapshot is Ok or Err (target.rs resolve_identity
       :135-168, current_snapshot), so it has no such outcome and no
       sentence. Three of them, after an external probe, cannot be
       reached as far as the code reads.
-    - [ ] Divergence for the final gap review (Ben decides): 9 Go-only
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): 9 Go-only
       guards, none of which native has a line for: missing wiring (a
       nil client factory, no capture, a store that cannot record a
       server), a duplicate built-in row (binding_commands.go; native's
       schema allows one binding per pane), a pane or a scan other than
       the one resolved.
-    - [ ] Divergence for the final gap review (Ben decides): 4 Go-only
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): 4 Go-only
       refusals that keep the sentence on purpose: the process proof of
       a pane target, which native's snapshot does not make
       (tmux/binding.rs :279-299); an external error that is not a
@@ -3466,7 +3476,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
       listed); a tmux client that cannot be built for a reason with no
       errno, in check and in channel (native builds no client: it runs
       tmux and words the spawn error).
-- [ ] [proof] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): [proof] Exact tmux command lists in `TestNamedTalkPreparationMatchesNative`
   (core-opus, open). The pair logs both arms' lists and holds them to
   list-panes, display-message and show-options; the commit after its
   first run asserts each arm's exact list, every excess and shortfall
@@ -3513,7 +3523,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] `CLI-19` Complete unchanged notification and batch parity. CLI uses the exact detached worker, fixed window and real typing observation, the worker-owned frame and joined paste admissions, and the final Digest diversion. Native `delivery/notices.rs::full_reply`, short/hostile/limited bodies, Unicode alignment and joined budget map to `TestReplyNoticeFullDigestBytes`, `TestReplyNoticeQuotesExactDisplayLines`, `TestReplyNoticeTransportBounds`, `TestReplyNoticeBatchAlignsUnicodeColumns` and `TestReplyNoticeBatchKeepsLaterRowsAfterBodyBudget`. Native `host/driver.rs::send` unmanaged input and recorded-runtime refusal map to `TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime`. Named Talk keeps the original queued attempt and acknowledges its retained incoming revision through the exact wake generation. Direct pane attempts keep their original path. `TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal` pins the claim, final read and settlement order. The final Digest, denial, uncertainty, and unsupported-channel fallback match `TestNoticeFinalDigestFoldAndChannelOutcomes`. Unchanged detached callback and offline observer crash recovery cases passed on main-native Rust and nativecompat Go. All seven unchanged batching cases passed on main-native Rust and nativecompat Go, covering coalescing, person bypass, zero-window sends, no uncertain replay, binding replacement, serialized typing deferral and quiet-window reset on actual terminal input. Native log-name bounds map to `TestOnlyGeneratedNoticeLogNamesQualifyForPruning`.
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
   Native `talk_command.rs::deliver` settles an offline acceptance as unavailable after claiming its one-shot wake. Go uses the same wake owner as live named Talk and skips transport even if the pane reappears. `TestOfflineTalkSettlesItsClaimWithoutReadingForTransport` pins the exact generation. The unchanged offline timeout in `session-routing.e2e.test.ts` captured the original Go states `not_attempted/not_attempted` (wake/reply) and now matches native `unavailable/not_attempted`. It also verifies the timeout hint, observer cleanup, unread incoming item and no replay after binding. The offline timeout, detached callback and lost-observer cases passed together on main-native Rust and nativecompat Go in private sockets.
-  - [ ] Divergence for the final gap review (Ben decides): the hidden Go reply
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the hidden Go reply
     notice worker validates both UUID arguments before work. Native writes
     the header before retrieving the batch even for a malformed batch ID
     (`reply_notice_command.rs:128–139`), and only checks a malformed log ID
@@ -3562,7 +3572,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   isolated PATH, no tmux process and no capture. Relative paths, unclear
   access and other execution failures retain the existing refusal.
   Handoff. Expand native ordinary fallback for basic drivers and managed Pi without startup-idle support, channel delivery and host/target parity. Bound pane selectors and non-tmux check resolution still need their host adapters.
-  - [ ] Divergence for the final gap review (Ben decides): a direct %id
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): a direct %id
     check with a nonempty TMUX that fails the claim parse. Go refuses
     before any lookup (`cli/check.go` checkDirect: caller pane missing);
     native's tmux client takes the socket from the path before the first
@@ -3636,7 +3646,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [x] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Ported in 679d477f36 (run.go selectRunCommand: native run.rs naming and resume.rs select_command_in; a fresh run has no configured default, LaunchPreset only replays on resume). TestRunCommandSelectionMatchesNative pairs bare, bare-save, remembered, none, collision and dash for Claude on tmux. A bare provider on the built-in host (`run --host pty --save -- codex`, the fake Codex) binds a saved codex-<12 hex> identity and shows native's automatic-name line on the member terminal; native lists that member identically (TestPTYServeReentryConfirmsCommittedRuntime/bare): binding listing observes a built-in member through pty.ProbeMember (native PtyDriver::probe: Dead for a gone or replaced supervisor, Unknown when unobservable, else the Live snapshot with the running program's directory) and the shared reconcile, so ls reports it active with native's built-in pane document. As in native ls, the same reconcile applies to a Dead probe: a built-in member whose supervisor is gone or replaced is detached (a temporary identity retired) when listed, while an unobservable supervisor stays as recorded. Open before ticking: a bare Pi row (fakepi on tmux, CI-only); go-3 added it as `TestRunBarePiMatchesNative` (12-07), green on both arms since 47737122898.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-27`]: a child
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-27`]: a child
   Stopped before admission, for Agy and Pi (go-3, 12-08; shown by both
   sides' lines, not ported by the lead's word: an existing guard with
   rows is Ben's to decide). Native `run_command/admission.rs` :172-186
@@ -3885,7 +3895,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
-- [ ] [proof] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): [proof] `CLI-29` Open (go-1) pending hosted parity: ordinary ownerless Codex app-server lifecycle.
   The unscoped Resume and Compact route attributes the shared host and resolves
   the exact thread before pane lookup (`provider_hook_command.rs:926-1000`).
   Foreign and ambiguous threads stay quiet. An exact thread resumes from a gone
@@ -4451,7 +4461,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and a turn end records nothing there, as native defers it. So the
   failed Claude activity observation of the port reaches it with no new
   code. No row drives a launched Claude activity failure end to end.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: on a replayed
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-29` usage]: on a replayed
   launched Codex prompt (the same turn delivered a second time) whose
   first delivery found no readable source, native takes the reading at
   the replay and Go leaves it to the sampler's next tick (go-1's
@@ -4472,7 +4482,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   no test of the case (searched 12-08: `provider_hook_command/` tests,
   `activity.rs` tests, `consumption_history/tests.rs`). No such replay
   has been observed from Codex.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: the rule that
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-29` usage]: the rule that
   turns a payload's path into a locator differs in two corners, both
   needing a path a provider does not write. Native `sampling::locator`
   (`runtime/sampling.rs` :33-47): absolute, extension `jsonl`, under the
@@ -4498,7 +4508,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   a stored-locator entry in `drivers/codex` beside `CollectQueuedUsage`
   (as Claude's `CollectStoredUsage`), passed as the stored collector at
   `cli/hook_codex_activity.go`, and the discovery by session.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-29` usage]: what
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-29` usage]: what
   counts as "no consumption remembered" for the prompt's first reading
   differs in two stored states, both shown by the two decodes' lines
   (go-3, 12-08; neither is a state the writers are known to leave, and
@@ -4521,7 +4531,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   difference in outcome: Go reads the usage target once more before the
   prompt's write, where native has it in the stored entry it holds; one
   more store read per prompt, no tmux command.
-- [ ] `CLI-29` Divergence for the final gap review (Ben decides): an
+- [x] Accepted (Ben 12-09, final gap review, #6938): `CLI-29` Divergence for the final gap review (Ben decides): an
   independent prompt whose binding another writer changes between its
   adoption and its observation (go-3, read to the end 12-08; no code, no
   row: it needs a second writer inside one hook). Both arms adopt the
@@ -4619,7 +4629,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Idle fence. `TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime`
   pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins drift and rollback.
-- [ ] `CLI-29b`. UNDECIDED at the 12-08 count (go-3): no sentence here says what is missing, and one test it names, `TestAgyPTYStopCaptureRequiresExactOwnedScope`, is not in the tree. Agy built-in PTY and remaining host callbacks.
+- [x] `CLI-29b`. Closed (tmt-go-lead, 12-09): nothing below is missing; every test it names is in the tree and green in integration 48262121936 (poc/go 3cc3dd2ac8). The Stop scope test was renamed `TestAgyPTYStopCaptureRequiresExactScope` in 5d60cc2bf4. Agy built-in PTY and remaining host callbacks.
   Fresh managed plain Agy SessionStart now uses the verified PTY member
   and exact launch owner, following native `observed_hook_pane`,
   `host/pty.rs::caller` and `Learning::defer`. The callback requires a
@@ -4643,7 +4653,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   capture preparation. `TestManagedAgyPTYStopMatchesNative` compares
   supplied, duplicate and continued finals, activity-only and interrupt,
   setup observer authority, and awaiting continuation through a failed
-  queue write. `TestAgyPTYStopCaptureRequiresExactOwnedScope` pins an
+  queue write. `TestAgyPTYStopCaptureRequiresExactScope` pins an
   ownerless or changed binding, owner, runtime, session or selection
   and refuses other drivers using the Agy scope.
   Independent SessionStart now learns a named child on an already bound
@@ -5447,7 +5457,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   typescript/test/support (it hit the native arm too); the issue draft for
   the e2e squad is with tmt-go-lead. Core issue #7245 (/clear defer) is
   mirrored as native.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-30`] (#7163): native serde admits an
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-30`] (#7163): native serde admits an
   empty JSON array as the input of `forms.list`, `references.resolve` and
   `terminal.saved.list`; Go refuses it with API_INPUT_INVALID until Core
   says positional arrays are intended. The admission test pins both answers.
@@ -5982,9 +5992,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     workspace and schema parity fixture reads. Pi retains its bounded
     retry for busy recovery that bypasses the SQLite busy handler.
     Production workspace reads keep native's zero wait.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: a live session whose
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-34`]: Go's restore guard (`tmux/workspace_restore.go` `guardAt`) is stricter than native `guard`; besides the server it observes the target pane's process and adds `pane_id`, `pane_pid` and `window_id` to the `if-shell` condition, where native checks only the server `pid` and `start_time` (plus the caller's extra conditions).
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-34`]: one malformed row in tmux's session list refuses the restore on Go. Native skips a row without its fields and refuses only when every row is shapeless (`tmux/workspace_restore.rs:744-752`, `:771-773`), so it restores from the valid rows; Go refuses at the first such row (`adapters/tmux/workspace_restore.go` `RestoreSessions`), with native's sentence (`ErrWorkspaceSessionListUnexpected`). Native needs the skip because a session name with a line break reaches it as fragments; Go's field encoding escapes the break into one row (`tmux/evidence.go` `fields`), so that name restores on both. No real server was found that shows the difference; the row `TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause` pins it.
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-34`]: a live session whose
   name holds a control character. Only the restore marker is affected:
   both sides refuse a saved name with a control character before any host
   read (native `prepare_layout`, core `workspace/layout.rs:293-295`; Go
@@ -5999,7 +6009,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   (`:771`), Go's every session. Not ported; the Go case `a session name
   with a line break` stays. Reachability is unverified: whether a current
   tmux lets a session name hold a raw control character at all.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`], beside the `guardAt`
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-34`], beside the `guardAt`
   line above: Go takes a server's lone untouched session as the fresh
   default only when its single pane's process is observed alive
   (`tmux/workspace_restore.go` RestoreSessions); native asks nothing of
@@ -6010,7 +6020,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `<name>-restored` beside it and reports `created` with `restoredAs`.
   Nothing is lost on either side; Go leaves one extra, nearly empty
   session.
-- [ ] Divergence for the final gap review (Ben decides) [`CLI-34`]: a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides) [`CLI-34`]: a pane replaced during a restore fails the restore on Go and not on native. (The user-visible instance of the general `guardAt` line above, which is for the reviewer of the code.) Native fences the layout read on the server and `window_id` only (`tmux/workspace_restore/tests.rs:568-570`); Go also fences it on the created pane (`pane_id`, `pane_pid` and its live process, `adapters/tmux/workspace_restore.go` `guardAt`). User-visible effect: when the first pane's process is replaced while the window is being rebuilt, native reads the layout, applies it and the restore succeeds, while Go refuses the read, applies nothing and reports the session part restored (the window size is released either way). A pane moved to another window is refused by both. Not changed under the release decision; the fence row's respawned case asserts today's Go result.
 - Note, a sighting and not a port or a label (go-3, 12-08 review; no checkbox by the lead's word; whether #7400 has it is the lead's check) [`CLI-34`]: it
   is tmux and the macOS kernel under load on a hosted runner, the same
   on both arms, so it ends neither as a port nor as a label for Ben; a
@@ -6082,7 +6092,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   'setup --json', in human and JSON form, with Claude, Codex and Pi on
   PATH and the four official extensions pre-installed from local archives
   so nothing is acquired; a loopback-only proxy fences the network).
-- [ ] `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
   Install is dispatched in full: guidance by --dir, by provider, all and
   bare, the picker hint, the Pi extension and the Herdr back key, each with
   a native pair in `install_guidance_test.go` and `install_herdr_test.go`.
@@ -6128,12 +6138,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `TestInstallLockDirectoryAndFileLeavesMatchNative` pairs a directory at
     the lock path and both file leaves; `TestHeldSkillInstallLockMatchesNative`
     (adapters/install) pairs a lock another installer holds.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: Go also refuses a skill installation lock file another user
     owns ("Invalid skill installation lock.", `install/guidance.go`
     `withSkillInstallLock`); native has no owner check. No paired row: a
     test cannot create a file of another user.
-- [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
   Upgrade is dispatched in full (entry, preview, consent, progress,
   integrations, pane and root cutover, extension plans). Native pairs: the
   unmanaged and invalid refusals in JSON
@@ -6220,26 +6230,26 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`extension_install_command/upgrade_all.rs`, `upgrade_all/protocol.rs`,
     `upgrade_all/complete.rs`). The two code findings are the two bullets
     above; the whole-plan apply order is CLI-41f.
-  - [ ] Divergence for the final gap review (Ben decides): Go escapes control
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go escapes control
     characters in a provider hint shown in the upgrade chooser; native prints
     the label as it is (`upgrade_preview.go` `reviewUpgradeOffers`).
-  - [ ] Divergence for the final gap review (Ben decides): Go also stops on
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go also stops on
     an interrupt between preview steps; native checks only at its own
     checkpoints.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: before the whole-plan probe Go inspects the activated executable
     and requires its prefix to be the approved one
     (`extension_upgrade_parent.go` `finishCompleteExtensionUpgrade`).
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: Go confirms the activated release is still the active one after
     the probe and before every child (`ConfirmActive`).
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: every stderr byte of the applying child must belong to a
     progress record; native only requires a complete record stream.
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native: Go bounds the nesting depth of the apply report as it does the
     plan's.
-  - [ ] Divergence for the final gap review (Ben decides): Go ends the
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go ends the
     read-only planning probe on an interrupt; native finishes planning first
     (`extensions.rs:216-219`, `:249` pass no interrupt).
 - [x] `CLI-39` Compose `uninstall` with go-4.
@@ -6480,7 +6490,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   repair and other products. Hook enable, disable and list are covered by
   `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
   hidden updater composition is covered by CLI-48 and CLI-48a.
-- [ ] Divergence for the final gap review (Ben decides): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
   two lines for Ben; no production change was made (go-4, 12-07).
   Native cannot install an extension from a PR. Its installer is shared by
   every product (`extension_install_command/install.rs:13-95`,
@@ -6708,7 +6718,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   and publish the sorted replacement. Go also requires the checked
   declaration's stored JSON bytes to match, so a concurrent
   formatting-only rewrite can refuse a renewal native would accept.
-  - [ ] Divergence for the final gap review (Ben decides): that byte match
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): that byte match
     is stricter than native's typed comparison.
   `TestCommitFirstPartyRenewalKeepsExactApprovalUnderLock` pins removal,
   replacement and contention without a registry write.
@@ -6727,7 +6737,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   then probes again and adopts it through `host/external.rs:67-84` and
   `registry.rs:676-707`. Go also probes once for a widened `driver ls`
   row where native registration and listing can each probe.
-  - [ ] Divergence for the final gap review (Ben decides): Go probes the
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go probes the
     shipped Herdr companion once where native probes twice. Registry bytes,
     output and status are the same, with one fewer driver process, and only
     on a drifted declaration.
@@ -6785,7 +6795,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   completion with private argv fixtures. Generated Bash, Zsh and Fish script
   bytes differ from native: native embeds Clap's static tree, while Go asks
   its existing grammar renderer through `__complete --literal`.
-  - [ ] Divergence for the final gap review (Ben decides): the unchanged
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the unchanged
     `cli.test.ts` case 'generates valid shells without offering rejected or
     unrelated options' reads the script text for option names (`--save`,
     `marked`), which only native's static tree contains, and
@@ -6869,7 +6879,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     removed and kept lists, and the Claude, Codex and Antigravity files
     afterwards): both arms equal in run 47896113021, each leaving the
     user's key and empty TMT event lists.
-  - [ ] Limits of that pair: Antigravity is seeded with two of its four
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Limits of that pair: Antigravity is seeded with two of its four
     events (SessionStart flat, PreToolUse under `ask_question`), not
     PreInvocation or PostToolUse; the Claude allowance mod and the skill
     link are seeded but stay bystanders no arm is shown to remove
@@ -7536,10 +7546,10 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   interruption, and quiet JSON. The handoff branch go-1/cli41b-wip
   (3a277d634e) is an ancestor of poc/go 1de6038097: nothing of it is
   unmerged.
-  - [ ] For the final gap review, stricter than native: the preview's
+  - [x] Accepted (Ben 12-09, final gap review, #6938): For the final gap review, stricter than native: the preview's
     non-creating product lock shows a verified installation without an
     existing lock as needing attention instead of creating one.
-  - [ ] For the final gap review: Core publication keeps Go's existing
+  - [x] Accepted (Ben 12-09, final gap review, #6938): For the final gap review: Core publication keeps Go's existing
     regular-file refusal and rechecks the resolved target.
 - [x] `CLI-48e late occupancy`. Matches native (12-07): nothing to port.
   Native guided setup passes
@@ -8310,7 +8320,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     An exact resume takes only the session driver's file environment.
     `TestRunTakesProviderLaunchDefaultsFromTheFile`,
     `TestExactResumeTakesOnlyTheProviderFileEnvironment`.
-  - [ ] Divergence for the final gap review (Ben decides): the "invalid
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the "invalid
     TOML" location comes from go-toml's decoder position, native's from
     toml_edit's error span; any malformed row that differs in the pair is
     listed here.
@@ -8385,9 +8395,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - Named terminals: `terminal.list` rows carry `name` and `ls` prints it
     ("-" only when unnamed), with `terminal.rename`; pair
     `TestAPITerminalRenameMatchesNativeBytes` (run 47685111771).
-  - [ ] Divergence for the final gap review (Ben decides): Go's dial
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Go's dial
     requires a private socket entry (0600), which native does not check.
-  - [ ] Divergence for the final gap review (Ben decides): an Unavailable
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): an Unavailable
     text from a Go network error may differ from Rust's io::Error text.
 
 - [x] `CLI-56` #7302 an agent asks to type a line into another member's
@@ -8776,7 +8786,7 @@ both runtimes after receiving sync was added.
       at its default disposition through Open (`main.rs`:685–689 and
       `send_now_command.rs`:80–104). The private SQLite barrier pairs
       exercise startup on both arms.
-    - [ ] Divergence for the final gap review (Ben decides): Send Now SIGINT after Open differs deliberately in this slice.
+    - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): Send Now SIGINT after Open differs deliberately in this slice.
       Native still uses default termination through release, claim, capture,
       delivery, settlement and close (`send_now_command.rs`:105–121,
       adapter `send_now.rs`:29–49, `delivery.rs`:206–260). Go retains
@@ -9172,7 +9182,7 @@ both runtimes after receiving sync was added.
   reply removal, the kept replies page and its cursor
   (`storage/requests/kept.rs` :126-147), the digest flush answer
   (`api/digest.rs` :372-394).
-  - [ ] Port still open, what it needs: no pair holds a delivered
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Port still open, what it needs: no pair holds a delivered
     forms.answer or a skills.remove result as text
     (`TestAPIValidInputAnswersMatchNativeBytes` reaches the first only as
     a refusal); a both-arm row for each.
@@ -9294,7 +9304,7 @@ both runtimes after receiving sync was added.
   `roomId` after `preview` (`answer_command.rs:236–249`).
   `TestStoredThreadAndInboxRoomJSONMatchesNative` covers the retained
   preview, expired preview with the ID-only line, and omission controls.
-- [ ] Sweep of the install, setup, upgrade, uninstall, extension and skills
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): Sweep of the install, setup, upgrade, uninstall, extension and skills
   area, findings without work yet (go-4, read only, nothing run).
   One text was listed here as differing and does not (go-4, corrected
   after reading the function to its end and its callers): native
@@ -9338,7 +9348,7 @@ both runtimes after receiving sync was added.
   Landed: on poc/go 09e057a714, whose
   integration run 48046483408 was green (43 jobs).
   No pair writes an old receipt.
-- [ ] Command links on an ordinary upgrade (go-4; found by the install-area
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): Command links on an ordinary upgrade (go-4; found by the install-area
   sweep). Native finalizes EVERY publish with `ensure_links`
   (`native_install/publication.rs` :262-312) and checks the links before
   activating (:234-259): a missing `tmt` or `tmux-team` link is created,
@@ -9452,7 +9462,7 @@ both runtimes after receiving sync was added.
   managed release.", "The data directory overlaps the managed release.",
   "The data directory changed after planning.", "The selected data
   directory is outside the uninstall scope.".
-- [ ] Divergence for the final gap review (Ben decides), the same class
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), the same class
   as the purge one above (go-4; a read, both sides by their lines, nothing
   run): `uninstall` under a prefix whose `lib` is a link to a directory.
   NATIVE plans it and stops half way through the removal. Its plan does
@@ -9634,7 +9644,7 @@ both runtimes after receiving sync was added.
   CLAUDE_CONFIG_DIR that crosses a dangling link (`linkedInsideWorld`:
   "a dangling link is refused"), and what each arm PRINTS for a Forget
   step was not read.
-- [ ] Divergences for the final gap review (Ben decides) left beside that
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergences for the final gap review (Ben decides) left beside that
   port (go-4), each a Go-only guard, unchanged:
   (a) A parent that BECOMES a link, or is swapped, between the plan and
   the publication: native's apply publishes into whatever the path names
@@ -9791,7 +9801,7 @@ both runtimes after receiving sync was added.
   trial period; both read it as a set. Go also requires that file to be
   owned by the user, and refuses only "/" where native also refuses a
   target ending in "..".
-- [ ] Divergence for the final gap review (Ben decides), for its one residue (the `upgrade_all::complete` sentence below; the rest is ported and landed): Order of the hook ownership checks (go-4; sweep of
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), for its one residue (the `upgrade_all::complete` sentence below; the rest is ported and landed): Order of the hook ownership checks (go-4; sweep of
   `setup/shipped_hooks.rs`). Native reads every handler of an entry
   before it counts the candidates (`setup/document.rs` owned :171-190) and
   every entry of an event before it counts the owned ones (:147-153), so
@@ -9826,7 +9836,7 @@ both runtimes after receiving sync was added.
   :392-401), and for the caller's own declaration (:367) a failure is
   only "unavailable", never an offer. Go stops at the same places
   (`ReadExtensionInstallation`: partiallyRemoved before the receipt).
-- [ ] Upgrade's two early exits show no prior version (go-4; sweep of
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Upgrade's two early exits show no prior version (go-4; sweep of
   tmt-cli `native_upgrade_command.rs`), ported. An interrupt after
   activation and before the skill refresh (:183-196) and an activation
   error that carries an activated report (:154-166) leave through
@@ -9837,7 +9847,7 @@ both runtimes after receiving sync was added.
   `TestUpgradeEarlyExitsShowNoPriorVersionAsNative` (both exits, and the
   interrupt during the refresh keeping them); a probe printed Go's former
   line. Open until a run is green.
-  - [ ] OPEN PROOF, not a claim: on an interrupt of an explicit
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): OPEN PROOF, not a claim: on an interrupt of an explicit
     same-version upgrade whose block was shown, native neither settles nor
     fails the block (:205-214 requires `changed`) and Go marks it stopped
     (`finishActivatedUpgrade` settles before it looks at `changed`). No row
@@ -9931,7 +9941,7 @@ both runtimes after receiving sync was added.
   on Go and is followed by native. The system error is formatted into
   the sentence, so its kind is lost to `errors.Is`, where native keeps the
   io kind; no caller asks today. Open until a run is green.
-- [ ] [proof] `extension upgrade <name> --to ""` takes the malformed path (go-4;
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): [proof] `extension upgrade <name> --to ""` takes the malformed path (go-4;
   sweep of tmt-adapters `native_install/upgrade.rs`), ported. Native takes
   any `--to` (`grammar.rs` :391), asks the question, and its selection
   refuses a version that does not parse, the empty one included
@@ -9963,7 +9973,7 @@ both runtimes after receiving sync was added.
   `TestComparePathsOrdersByComponents`,
   `TestSetupRecordOrdersPathsByComponentsAsNative`, and a row in
   `TestExtensionRemoveFollowsNativeFailureAndQuestionShapes`.
-  - [ ] Pair row written, open until its run is green (core-opus): in
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Pair row written, open until its run is green (core-opus): in
     `TestGuidedSetupAppliedMatchesNative` a second guided setup runs with
     `CLAUDE_CONFIG_DIR` at a sibling directory, "<first>-work", and the
     settings paths of `setup-record.json` are a row in the order the
@@ -9991,7 +10001,7 @@ both runtimes after receiving sync was added.
     bytes can differ from what native would have written. Uninstall's
     roots are a set in native too (`candidates` :24-33); where it walks
     them as a list (`retained_targets` :54-58) the result is a set again.
-  - [ ] Ported, proof still open (see its last sentences: two places
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Ported, proof still open (see its last sentences: two places
     have no pure row; `parse_results` is not compared). An INTERRUPT
     during an extension upgrade says native's sentence with
     its suffix, "Extension update interrupted before activation. Inspect
@@ -10006,7 +10016,7 @@ both runtimes after receiving sync was added.
     `upgrade_all/protocol.rs` plan validation is equal to
     `decodeExtensionUpgradePlan` member by member (read whole); open:
     `parse_results` against the parent's reading of the worker's report.
-  - [ ] Ported, proof still open (see its last sentences: the
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Ported, proof still open (see its last sentences: the
     command's own row is a hosted install, unrun; the `--to` conflict's
     native text is not compared). `extension install <name> --to ""` is
     refused where native refuses it:
@@ -10038,7 +10048,7 @@ both runtimes after receiving sync was added.
     Open line: `--to` with `--repair`, `--archive` or `--manifest` is a
     grammar conflict on native (`grammar/installation.rs` :71) and that
     USAGE_ERROR sentence on Go; the conflict's native text is not compared.
-  - [ ] Ported, proof still open (see its last sentences: five of six
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Ported, proof still open (see its last sentences: five of six
     places have no row; two open lines by lines only). Skill failures
     carry native's Inspect suffix. Native builds them with
     `failure()`, which appends " Inspect with: tmt extension ls" to the
@@ -10075,7 +10085,7 @@ both runtimes after receiving sync was added.
     cases of `failure()` first (:200-210): CLI-required with no suffix,
     repair-required with its repair
     (`TestReleaseSkillsFailureKeepsNativeEarlierCases`).
-  - [ ] Divergence for the final gap review (Ben decides), stricter than
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), stricter than
     native, tampered or hand-edited records only (native
     `setup/record.rs`): a record with a repeated member name is read by
     native (the last wins) and refused by Go; Go refuses to write a
@@ -10112,7 +10122,7 @@ both runtimes after receiving sync was added.
     :84-88; `readUpgradeHookScope`). Rows, each red first, on handed
     values: `TestHookRemovalCandidatesAreOrderedAndMatchedByPathComponentsAsNative`,
     `TestUpgradeOfferSkipsARecordedProviderByPathComponentsAsNative`.
-- [ ] Owned skill links (go-4; sweep of tmt-adapters
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Owned skill links (go-4; sweep of tmt-adapters
   `skill_installation/owned.rs`), ported. (A) The owner of a link is found
   as `owned_source` (:226-262) finds it, by RESOLVED paths: the directory
   above the owner's against the store's owners directory, and the source
@@ -10134,7 +10144,7 @@ both runtimes after receiving sync was added.
   Go `InspectLocalDrift`), held by
   `TestOwnedDriftThroughASymlinkedHomeIsNotDriftAsNative` through the
   read-only entry. Open until a run is green.
-  - [ ] OPEN PROOF: (D)'s three texts have no row. They are reached only
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): OPEN PROOF: (D)'s three texts have no row. They are reached only
     from guided setup's publication of recorded skills, a hosted kind, and
     no hosted row provokes an unverifiable recorded source.
   - Label for the final gap review: the top directory of a materialized
@@ -10176,7 +10186,7 @@ both runtimes after receiving sync was added.
   on this head. Not ported: `note()`, which has no production caller on
   native.
   Open until a run is green; no pair exists for the screen.
-- [ ] Divergence, labelled: WHERE the progress screen's height comes from
+- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence, labelled: WHERE the progress screen's height comes from
   (go-4; go-2's read). Native asks `crossterm::terminal::size()`
   (`native_progress.rs` :80), which in crossterm 0.29 (`terminal/sys/unix.rs`
   :61-105) asks the process's CONTROLLING terminal (`/dev/tty`), falls back
@@ -10191,7 +10201,7 @@ both runtimes after receiving sync was added.
   it draws on; and where that ioctl fails Go appends plain rows while
   native may still get a height from `tput`. Go's source is the screen
   being drawn, so this is kept; no row, it needs two terminals.
-- [ ] An extension hook executable is verified before its directory
+- [x] Accepted (Ben 12-09, final gap review, #6938): An extension hook executable is verified before its directory
   (go-4; sweep of tmt-adapters `extension_hooks.rs`), ported:
   `executable_trust.rs::verify_ownership` (:45-66) checks the file, then
   its owner and write bits, then the directory, so a file wrong in itself
@@ -10223,16 +10233,16 @@ both runtimes after receiving sync was added.
   `extensionRepairLayoutSafe` gates the offer the same way. Unit
   `TestALinkedRecordedTreeIsAChangedInventoryAsNative` holds the sentence
   and the layout's answer for the three cases.
-  - [ ] Port still open, what it needs: no hosted row damages a release
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Port still open, what it needs: no hosted row damages a release
     this way (a link or a file where a recorded tree was); one row in a
     hosted install test.
-  - [ ] Structure, not now (core-opus's review; lead), no behaviour: the verifier carries the
+  - [x] Closed on present proof (Ben 12-09, final gap review, #6938): Structure, not now (core-opus's review; lead), no behaviour: the verifier carries the
     directory's path beside its handle only to look at an entry without
     following it. A handle-relative look (fstatat with no-follow beside
     `sys.OpenEntryNoFollow`) would drop the path; the answer is the same
     either way, since admission is the no-follow open and the handle's own
     type.
-- [ ] Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): Lock shapes (go-4; sweep of tmt-adapters `setup/publication.rs` with
   `file_lock.rs`). Open until a run is green.
   - A lock another process holds is refused in native's words with the
     errno text (`file_lock.rs::exclusive` :25-29): "Cannot acquire
@@ -10370,7 +10380,7 @@ both runtimes after receiving sync was added.
 ## gui-7 (GUI area: Remote and Colab through tmt-go)
 
 - [x] `GUI-01` Remote owner-device suites on both parity arms: remote-operations (7) and remote-recovery (both phases) run the native tmt-remote the e2e image ships; it reaches Core through TMT_EXECUTABLE, the selected CLI (`.github/workflows/go.yml` typescript-parity allowlist).
-- [ ] `GUI-02` Colab real-binary acceptance on both arms (`colab-parity` job): Core-heavy subset first, then all specs.
+- [x] `GUI-02` Colab real-binary acceptance on both arms (`colab-parity` job): Core-heavy subset first, then all specs. Closed (tmt-go-lead, 12-09): every acceptance spec file (`listAcceptanceFiles` in `go/scripts/colab-parity-identities.mjs`) runs in six shards on each arm, with one declared skip on both arms (the Ask held-grant case); all twelve legs and the `colab-parity` gate green in integration 48262121936 (poc/go 3cc3dd2ac8).
   - Claimed for this item, by tmt-go-lead's assignment (2026-12-06): `internal/adapters/drivers/codex` (`driver.go` launchCommand, `hooks.go` hook table writer) together with `hook_launch.go`'s call to PrepareManagedLaunch.
   - Fixed: a fresh managed Codex launch put `--add-dir <root>` before `--no-daemon`. launchCommand added `--no-daemon` for a fresh launch, so PrepareManagedLaunch only inserted the root. Now only an exact resume carries `--no-daemon` from the driver (native `CodexRuntime::resume`), and native `prepare_managed_launch` order is kept. The invocation hook table writes Core's entries in native insertion order (`hook_protocol::flat_command_entry`: type, command, timeout; added events after the caller's, in the order Core adds them). `TestFreshManagedCodexArgvMatchesNative` pairs the full fresh managed argv; `TestPlainDriverLaunchArguments` checks the driver and managed steps.
   - A caller's own `-c hooks` tables keep their source event and key order, like native's toml_edit decode with serde_json preserve_order (`digest/settings.rs::launch_settings`): `toml_order.go` reads the key order from the TOML source and orders the decoded values. `TestCallerHookTablesKeepSourceOrder` checks native's override bytes, and the pair's "caller hooks out of sorted order" row compares the whole argv against native.
@@ -10493,7 +10503,7 @@ paired row or a port closes it.
   private prefix: nothing installed, ops installed, its link removed, a
   foreign command), open until green. Thin: an issue row with cli and uses,
   and `--check`, are in the unit only.
-- [ ] Ordered documents pinned to native's source by a Go unit only
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): Ordered documents pinned to native's source by a Go unit only
   (`TestOrderedDocumentsFollowNativeSource`), no both-arm row: `channel
   inspect` with an enrollment, a compacted or refused compaction, `host ls`
   with an ambiguous caller, the guarded add refusal. Each needs a live
@@ -10574,7 +10584,7 @@ paired row or a port closes it.
   (`channel/wire.go` :128-138), so neither cuts a frame there; Claude's
   own MCP stdio reader is outside this tree and is not read. No pair
   holds such text; open until a run is green.
-- [ ] `ls --detected` human line (go-4): native prints the socket with a
+- [x] Closed on present proof (Ben 12-09, final gap review, #6938): `ls --detected` human line (go-4): native prints the socket with a
   serde_json Value's Debug, `"tmux" on String("/path"): ok` and `Null` for
   none (`discovery_command.rs` :331-338; serde_json `value/mod.rs`
   :178-184). Go printed the JSON string. Ported;
@@ -10647,7 +10657,7 @@ paired row or a port closes it.
   the hook budget and unavailable-context lines, `observer_pid=`), each
   with the same sentence in Go; one is a descriptor duplicate and one a
   test.
-- [ ] Codex cleanup lines (go-2; go-1 reads; found by go-4). Native tells
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Codex cleanup lines (go-2; go-1 reads; found by go-4). Native tells
   a failed cleanup on stderr in seven places.
   - Launcher, ported (`drivers/codex/supervisor.rs`): "Codex supervisor:
     <error>" on withdraw (:272) and Drop (:279), and "Codex supervisor
@@ -10669,7 +10679,7 @@ paired row or a port closes it.
     OS's would-block text; no row forces a failing supervisor, so the two
     cli sites are held by the unit on the function they call, not by a
     run.
-  - [ ] Divergence for the final gap review (Ben decides), the hidden
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides), the hidden
     supervisor process: native prints "Codex enrollment cleanup failed: <error>"
     (`lease.rs` :171), "Codex channel cleanup failed: <error>"
     (`server.rs` :197), "Codex process cleanup failed: <error>" (:234) and
@@ -10736,7 +10746,7 @@ paired row or a port closes it.
     driver child is given is `home.ChildEnv` plus the call guard.
   - Not observable in normal operation: a staged file's name (native
     `.<name>.<pid>.tmp` created new, Go a random suffix).
-- [ ] Modes of what the install, skills and setup code creates (go-4; 30
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Modes of what the install, skills and setup code creates (go-4; 30
   native sites that create or set a mode, against Go's). Equal under umask
   022: every publication lock 0600; published files, provider mod files and
   setup backups 0600; backup, release and install directories 0700; release
@@ -10756,7 +10766,7 @@ paired row or a port closes it.
     Mkdir and the open of the prefix. Native syncs each new ancestor and
     its parent (:501-506); Go syncs the parent of each one it makes
     (core-opus's read).
-  - [ ] Divergence for the final gap review (Ben decides): the bundled
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the bundled
     guides. Native creates `skill-assets/<generation>/<skill>/SKILL.md`
     and its directories with the default mode (0755, 0644;
     `skill_installation/assets.rs` :243-252); Go keeps them 0700 and 0600
@@ -10764,7 +10774,7 @@ paired row or a port closes it.
     `TestInstallPublishesPrivateGuidesAndRefusesChanges`). Go is the
     stricter. The tree sits under the global directory, which is 0700, so
     the difference shows only to a pair that records modes.
-  - [ ] Divergence for the final gap review (Ben decides): the global
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the global
     directory when it does not exist yet. Native's skill lock, setup
     record and hook consent create it with `create_dir_all`, default 0755
     (`skill_installation/files.rs` :14, `setup/record.rs` :257,
@@ -10779,7 +10789,7 @@ paired row or a port closes it.
   (`upgrade.go` :77), the hook consent's `document-locks` 0700 and staged
   file 0600 (`exthooks/update.go` :179, :253; native tmt-extension-state
   `lib.rs` :151-158, :214 the same modes).
-- [ ] Exit status and signals of install, upgrade, extension install and
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Exit status and signals of install, upgrade, extension install and
   tick (go-4). Equal: tick's signals (SIGINT and SIGTERM, no emergency
   exit; `tick/clock.rs` :71-72) and statuses (5 for a running clock, a lost
   lease, a changed schema, else 1; 1 for an incomplete minute); 130 with
@@ -10821,7 +10831,7 @@ paired row or a port closes it.
     a seat's host; the row and status it leads to are held by
     `TestExtensionInstallInterruptedSaysNativeSentence` and the guided
     outcome tests.
-  - [ ] Divergence for the final gap review (Ben decides): SIGTERM and a
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): SIGTERM and a
     second SIGINT in an installer. Native's install, handoff worker,
     upgrade, extension install and whole extension upgrade call
     `Interrupt::install()` (`native_install_command.rs` :39, :133,
@@ -10838,7 +10848,7 @@ paired row or a port closes it.
     cancels on SIGINT and SIGTERM and swallows later ones: it finishes
     its checkpoint, cleans up, reports and exits 130. Go the more
     careful side.
-- [ ] The environment native reads in install, release, config, skills and
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): The environment native reads in install, release, config, skills and
   tick (go-4; 21 names read at 32 native sites against Go's). Equal: TMT_HOME
   and XDG_CONFIG_HOME for the root (an empty value is no value on both
   sides), HOME (Rust 1.98.1 home_dir takes the account's home for an empty
@@ -10853,7 +10863,7 @@ paired row or a port closes it.
     and otherwise acquires without one (`tick/lease.rs` :137-139); Go passed
     any non-empty value on and `Acquire` refused it as TICK_INPUT_INVALID.
     Unit `TestLeasePaneDropsAnUnusableValueAsNative`.
-  - [ ] Divergence for the final gap review (Ben decides): PATH set and
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): PATH set and
     empty in provider detection. Native has one entry, the working
     directory: `env::var_os("PATH").map(split_paths)`
     (`skill_installation/providers.rs` :39-41; Rust's `split_paths("")`
@@ -10904,10 +10914,10 @@ paired row or a port closes it.
   `TestDirectConfigUpdateReadBeforeTheLockNeverReportsAChange` (one writer
   renaming 300 times while three readers take that read): red three times
   of three before, green after.
-- [ ] Documents built from maps outside the CLI (mcp, channel, api,
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): Documents built from maps outside the CLI (mcp, channel, api,
   about a hundred literals): protocol requests and replies a client
   parses; their member order against native's is unaudited.
-  - [ ] Divergence for the final gap review (Ben decides): the protocol
+  - [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): the protocol
     messages of mcp and of the Claude channel server, and the requests to
     the Codex app-server, are written with sorted keys
     (`adapters/mcp/protocol.go` `json.Deterministic`, `adapters/channel/
@@ -11130,6 +11140,8 @@ each holds a commit that is not on `poc/go` by patch id.
   for the macOS `fork failed` (ENXIO) note under `CLI-34`. Never for
   `poc/go`; kept for the next real hit.
 ## Found after the freeze (final gap review, not ported)
+
+Accepted as they are (Ben 12-09, final gap review, #6938): these four stay as recorded, not ported.
 
 - (go-4) A FOREIGN `tmt` command link beside a real installation at
   uninstall. Native: `remove.rs` plan_current_product_removal :144,
