@@ -215,7 +215,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	// still apply, as does the independent host fence for ownerless Stops.
 	if p.UsageOnly && (p.Driver != core.DriverCodex || unowned && !codex ||
 		p.Turn != nil || p.Final != nil || p.Interrupted || !p.FollowUp.Usage) {
-		probeDiag("capture.prepare.nil", "line", 218, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != (codex && !p.UsageOnly)) ||
@@ -224,7 +223,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		// provider_hook_command.rs:537-541); it has no launch to learn.
 		independent && (p.Interrupted || p.FollowUp.Learning != nil) ||
 		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
-		probeDiag("capture.prepare.nil", "line", 226, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	binding, err := r.Bindings().FindByIdentity(p.Expected.IdentityID)
@@ -241,7 +239,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
-		probeDiag("capture.prepare.nil", "line", 242, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	// An external pane can have exec'd the verified provider. Its exact
@@ -250,7 +247,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 	if independent && (session.PlainProgram != nil || p.Runtime.PID == binding.PanePID &&
 		(core.IncarnationsDiffer(binding.PaneIncarnation, &p.Runtime.StartIdentity) ||
 			binding.Server.Host == "tmux" && binding.PaneIncarnation == nil)) {
-		probeDiag("capture.prepare.nil", "line", 250, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	if agy {
@@ -258,7 +254,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		externalScope := unowned && externalAgyBinding(binding)
 		if (binding.Server.Host != "tmux" && !ptyScope && !externalScope) || session.PlainProgram != nil ||
 			p.Runtime.PID == binding.PanePID && (!unowned || !binding.MatchesPaneProcessStart(p.Runtime.StartIdentity)) {
-			probeDiag("capture.prepare.nil", "line", 257, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 			return nil, nil
 		}
 	}
@@ -282,20 +277,17 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
 		Scan(&remembered, &providerSession, &mode, &document, &version)
 	if isNoRows(err) {
-		probeDiag("capture.prepare.nil", "line", 280, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if remembered == nil || providerSession == nil || *remembered != string(p.Driver) || *providerSession != p.ProviderSession {
-		probeDiag("capture.prepare.nil", "line", 286, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	// Native Agy Stop fences the observed preference row without requiring
 	// a particular mode. The other fenced drivers keep their mode rules.
 	if fenced && (mode == nil || agy && !validResumeToken(*mode) || !agy && *mode != requiredMode) {
-		probeDiag("capture.prepare.nil", "line", 291, "driver", p.Driver, "session", p.ProviderSession, "interrupted", p.Interrupted)
 		return nil, nil
 	}
 	var activity *launchActivity
@@ -316,10 +308,6 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		return nil, err
 	}
 	admitted := captureAdmission(activity, p, batch != nil)
-	probeDiag("capture.admission", "admitted", admitted, "activity", activity != nil && activity.State != "", "interrupted", p.Interrupted, "batch", batch != nil, "turn", p.Turn)
-	if activity != nil {
-		probeDiag("capture.activity", "state", activity.State, "turn", activity.Turn, "session", activity.Session == p.ProviderSession, "pid", activity.PID == p.Runtime.PID, "start", activity.Start == p.Runtime.StartIdentity, "lastMs", activity.LastActivityMs, "obsMs", p.ObservedAtMs)
-	}
 	provisional := batch == nil && admitted == core.HookCaptureCommitted
 	fingerprint, err := captureBindingFingerprint(r, binding.IdentityID)
 	if err != nil {
