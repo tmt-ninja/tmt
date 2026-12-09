@@ -144,6 +144,45 @@ function fixture(includeHookQueue = true) {
   return { root, record, snapshot, executable, execute, evidence, manifest, input, attach, verify };
 }
 
+const GO_OWNER = 'go/internal/adapters/storage/';
+const GO_OWNERS = [
+  'schema.go',
+  'migration_names.go',
+  'migrations.go',
+  'migration_rebuilds.go',
+  'hook_queue_schema.go',
+  'hook_queue_bootstrap.go',
+];
+
+/** Synthetic Go closure: the six embedded owners, two SQL copies and one unrelated Go file. */
+function goFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-go-closure-fixture-'));
+  roots.push(root);
+  const hashes: Record<string, string> = {};
+  for (const name of [...GO_OWNERS, 'schema/001.sql', 'schema/006_indexes.sql', 'store.go']) {
+    const file = `${GO_OWNER}${name}`;
+    const bytes = `Synthetic Go closure input: ${name}\n`;
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), bytes);
+    hashes[file] = hash(bytes);
+  }
+  const snapshot = { ...fixture().snapshot, hashes };
+  const source = (name: string) => ({
+    path: `${GO_OWNER}${name}`,
+    sha256: hashes[`${GO_OWNER}${name}`],
+  });
+  const record: ApplicationSchema = {
+    schema_version: 1,
+    product: 'cli',
+    source_sha: snapshot.cut,
+    databases: [{ domain: 'tmt-core-db', version: 103 }],
+    source_files: [...GO_OWNERS, 'schema/001.sql', 'schema/006_indexes.sql']
+      .map(source)
+      .sort((a, b) => (a.path < b.path ? -1 : 1)),
+  };
+  return { root, snapshot, record, source };
+}
+
 describe('compiled CLI schema carrier', () => {
   it('admits every source declared by the compiled Rust schema', () => {
     const source = fs.readFileSync(
@@ -200,6 +239,36 @@ describe('compiled CLI schema carrier', () => {
     fs.writeFileSync(path.join(f.root, 'rust/Cargo.lock'), 'Implied lock changes');
     expect(() => assertCompiledSource(f.record, f.snapshot, f.root)).not.toThrow();
     expect(f.record.databases[0].version).toBe(48); // Core output, not a count of the two SQL fixtures.
+  });
+
+  it('admits the fixed Go closure: six named owners and the SQL copies', () => {
+    const f = goFixture();
+    expect(() =>
+      assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, f.root)
+    ).not.toThrow();
+  });
+
+  it.each([
+    ['missing-owner', 'Incomplete or changed compiled source closure'],
+    ['extra-go-file', 'Incomplete or changed compiled source closure'],
+    ['mixed-rust-and-go', 'Mixed or unknown compiled closure'],
+  ])('refuses a Go closure that differs from the fixed table: %s', (kind, message) => {
+    const f = goFixture();
+    const record = structuredClone(f.record);
+    if (kind === 'missing-owner')
+      record.source_files = record.source_files.filter(
+        (entry) => entry.path !== `${GO_OWNER}migration_rebuilds.go`
+      );
+    if (kind === 'extra-go-file') {
+      record.source_files.push(f.source('store.go'));
+      record.source_files.sort((a, b) => (a.path < b.path ? -1 : 1));
+    }
+    if (kind === 'mixed-rust-and-go') {
+      record.source_files.push(fixture().record.source_files[0]);
+    }
+    expect(() =>
+      assertCompiledSource(parseCompiledSchema(`${JSON.stringify(record)}\n`), f.snapshot, f.root)
+    ).toThrow(message);
   });
 
   it.each(['duplicate', 'whitespace', 'extra-record', 'no-newline', 'malformed'])(
