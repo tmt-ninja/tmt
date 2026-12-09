@@ -2,7 +2,8 @@ import { discussionThread } from '../test/comments-region.js';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { backToPageList, workLanding, showAllPages } from '../test/home-list.js';
+import { backToPageList, workLanding, showAllPages, workTabs } from '../test/home-list.js';
+import { openShellMenu } from '../test/shell-menu.js';
 import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
 import {
   openReaderLink,
@@ -189,6 +190,9 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
     await home.goBack();
     await expect(home).toHaveURL(secondPageUrl);
     const row = home.locator(`[data-page-id="${created.pageId}"]`).getByRole('link');
+    const overview = await openPage(door, browser, created);
+    await expect(overview.frameLocator('iframe').locator('#proof')).toHaveText('Recovered page');
+    const workUnavailable = overview.getByRole('alert');
     const waitForOutage = async (tab: Page, route: 'page' | 'home') => {
       const unavailable = tab.getByRole(route === 'page' ? 'status' : 'alert').filter({
         hasText: 'Colab registration unavailable (404)',
@@ -234,6 +238,25 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
       await home.goForward();
       await waitForOutage(home, 'home');
       await expect(home).toHaveURL(homeUrl);
+
+      // A reader who takes the in-app route during the outage reaches Work's retry view.
+      await overview.bringToFront();
+      const menu = await openShellMenu(overview);
+      await menu
+        .getByRole('link', { name: 'Work', exact: true })
+        .and(menu.locator('a.tmt-ui-rail-item[data-id="colab"]'))
+        .click();
+      await expect(overview).toHaveURL(new URL('/colab/', door.origin).href);
+      await expect(
+        workUnavailable.getByRole('heading', { name: 'Page unavailable', exact: true }),
+      ).toBeVisible();
+      await expect(
+        workUnavailable.getByRole('button', { name: 'Try again', exact: true }),
+      ).toBeVisible();
+      await expect(
+        workUnavailable.getByRole('link', { name: 'Return to space', exact: true }),
+      ).toHaveAttribute('href', '/colab/');
+      await expect(workTabs(overview)).toHaveCount(0);
       await page.bringToFront();
     });
     await expect(proof).toHaveText('Recovered page', { timeout: 8_000 });
@@ -241,5 +264,13 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
     await home.bringToFront();
     await expect(row).toBeVisible({ timeout: 8_000 });
     await expect(home).toHaveURL(homeUrl);
+    await overview.bringToFront();
+    await workUnavailable.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(workLanding(overview)).toBeVisible({ timeout: 8_000 });
+    await backToPageList(overview);
+    await expect(overview).toHaveURL(homeUrl);
+    await expect(
+      overview.locator(`[data-page-id="${created.pageId}"]`).getByRole('link'),
+    ).toBeVisible();
   });
 });

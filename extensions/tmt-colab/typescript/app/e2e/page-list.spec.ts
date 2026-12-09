@@ -1238,13 +1238,22 @@ for (const theme of ['light', 'dark'] as const) {
       const fixturePath = '/test/page-list-browser.tsx';
       const { ShortcutStore } = await import(storePath);
       const { pageListSpace } = await import(fixturePath);
-      new ShortcutStore(pageListSpace).save({
+      const store = new ShortcutStore(pageListSpace);
+      store.save({ name: 'All work', search: {} });
+      store.save({
         name: 'Design work',
         search: { project: ['design'] },
       });
     });
     await openModuleNavigation(page);
-    const row = moduleMenu(page).locator('a[data-id^="shortcut:"]');
+    const all = moduleMenu(page).getByRole('link', { name: 'All work · 4 total', exact: true });
+    await expect(all).toBeVisible();
+    await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
+    await expect(all.locator('.tmt-ui-attention-dot')).toHaveCount(0);
+    const row = moduleMenu(page).getByRole('link', {
+      name: 'Design work · 2 total, 1 need you',
+      exact: true,
+    });
     await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('Design work');
     await expect(row.locator('.tmt-ui-shell-count')).toHaveText('2');
     await expect(row.locator('.tmt-ui-attention-dot')).toHaveCount(1);

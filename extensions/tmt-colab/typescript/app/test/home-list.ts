@@ -4,8 +4,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const homeList = (page: Page) => page.locator('section.home');
 
 /** The Work landing, which a bare address opens. */
-export const workLanding = (page: Page) =>
-  page.locator('[data-work-home] :is(.work-landing, .work-landing-empty)');
+export const workLanding = (scope: Page | Locator) =>
+  scope.locator('[data-work-home] :is(.work-landing, .work-landing-empty)');
 
 /** The page list's own address in the preview (#7113): a bare address opens Work. */
 export const listUrl = (base: string) => `${base}#/work/list`;

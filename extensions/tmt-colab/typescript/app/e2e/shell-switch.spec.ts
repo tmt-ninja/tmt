@@ -14,7 +14,16 @@ const fixture = (page: Page, method: string, ...args: unknown[]) =>
 async function mount(page: Page) {
   await page.goto('/');
   // Settings first, so the list's first load is one the router waits on.
-  await fixture(page, 'mountPageList', 'shells', '/settings');
+  await fixture(
+    page,
+    'mountPageList',
+    'shells',
+    '/colab/settings',
+    undefined,
+    true,
+    undefined,
+    true,
+  );
   return page.locator('#list-fixture');
 }
 interface Sample {
@@ -31,10 +40,9 @@ for (const width of [1440, 390])
     const app = await mount(page);
     const rail = app.locator('nav.tmt-ui-rail');
     const open = app.getByRole('button', { name: /^tmt · / });
-    const go = async (name: RegExp) => {
-      if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
-      await rail.getByRole('link', { name }).first().click();
-    };
+    const work = rail
+      .getByRole('link', { name: 'Work', exact: true })
+      .and(rail.locator('a.tmt-ui-rail-item[data-id="colab"]'));
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toBeVisible();
     await page.evaluate(() => {
       const samples: Sample[] = [];
@@ -58,7 +66,8 @@ for (const width of [1440, 390])
     });
     // Work loads slowly: its skeleton and title replace Settings together.
     await fixture(page, 'holdHome');
-    await go(/^Colab$/);
+    await open.click();
+    await work.click();
     await page.waitForTimeout(400);
     await expect(app.getByLabel('Loading pages')).toBeVisible();
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);

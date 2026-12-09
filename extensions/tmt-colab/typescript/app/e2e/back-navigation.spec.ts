@@ -55,7 +55,9 @@ test('Back from a list opened through a page entry keeps the whole trail', async
   await expect(app(page).getByRole('link', { name: 'Page 2' })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/colab\/$/);
-  await expect(workLanding(page).locator('visible=true')).toBeVisible();
+  await expect(page.locator('#root')).toHaveAttribute('hidden', '');
+  await expect(workLanding(app(page))).toHaveCount(1);
+  await expect(workLanding(app(page))).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/p\/c0000001$/);
   await expect(body(page, 1)).toBeVisible();
