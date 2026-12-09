@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { openModuleNavigation } from '../test/home-list.js';
+import { openModuleNavigation, workTabs } from '../test/home-list.js';
 
 async function mount(
   page: Page,
@@ -1092,35 +1092,31 @@ test('a reader gets search, filters and the scope, but no project writes or arch
   await expect(app(page).getByRole('button', { name: 'Project actions' })).toHaveCount(0);
 });
 
-test('the module menu includes Work views, All pages, Templates, Shortcuts and settings', async ({
+test('Work tabs and capsule shortcuts, templates and settings have separate rows', async ({
   page,
 }) => {
   await mount(page);
   // A wide screen's module rows are in the menu floated from the pill (#6997).
   const menu = await openModuleNavigation(page);
-  const all = menu.locator('a[data-id="all"]');
-  await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
-  await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Work', 'ShortcutsManage']);
+  await expect(menu.locator('a[data-id="all"], a[data-id^="work:"]')).toHaveCount(0);
+  await expect(workTabs(page).getByRole('link').allTextContents()).resolves.toEqual([
+    'Overview',
+    'All pages 4',
+    'Team',
+    'To-dos',
+  ]);
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
     await menu
       .locator('.tmt-ui-rail-sub a[data-id]')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
-  ).toEqual([
-    'work-home',
-    'work:team',
-    'work:todos',
-    'work:pages',
-    'all',
-    'templates',
-    'colab-settings',
-  ]);
-  // Templates is a fixed Colab row with All pages, above the Shortcuts heading, never in its group.
+  ).toEqual(['templates', 'colab-settings']);
+  // Templates follows Shortcuts as a standalone Work row.
   const templatesRow = (await menu.locator('a[data-id="templates"]').boundingBox())!;
   const shortcutsHeading = (await menu.getByText('Shortcuts', { exact: true }).boundingBox())!;
-  expect(templatesRow.y + templatesRow.height).toBeLessThanOrEqual(shortcutsHeading.y);
+  expect(templatesRow.y).toBeGreaterThanOrEqual(shortcutsHeading.y + shortcutsHeading.height);
   await expect(
     menu.getByRole('list', { name: 'Shortcuts' }).locator('a[data-id="templates"]'),
   ).toHaveCount(0);
@@ -1130,14 +1126,22 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   await expect(menu).not.toContainText('design');
   await expect(menu).not.toContainText('New project');
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
+  await expect(menu.locator('a[data-id="colab"]')).toHaveAttribute('aria-current', 'page');
+  await expect(workTabs(page).getByRole('link', { name: /^All pages / })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   // A project scope is a filter of All pages, which stays the one selected row. The open menu's
   // scrim takes presses, so Escape closes it before the list's own controls.
   await page.keyboard.press('Escape');
   await scopeTo(page, 'design');
   await openModuleNavigation(page);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
+  await expect(menu.locator('a[data-id="colab"]')).toHaveAttribute('aria-current', 'page');
+  await expect(workTabs(page).getByRole('link', { name: /^All pages / })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await page.keyboard.press('Escape');
   // The ⋯ beside the project filter holds the project commands.
   await fromScopeMenu(page, 'All projects…');
@@ -1146,7 +1150,6 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   await mount(page, 'shells');
   await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
-    'Work',
     'ShortcutsManage',
     'Dashboards',
   ]);
@@ -1157,16 +1160,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
         return id.startsWith('shell:') ? 'shell' : id;
       }),
     ),
-  ).toEqual([
-    'work-home',
-    'work:team',
-    'work:todos',
-    'work:pages',
-    'all',
-    'templates',
-    'shell',
-    'colab-settings',
-  ]);
+  ).toEqual(['templates', 'shell', 'colab-settings']);
   const shell = menu.locator('a[data-id^="shell:"]');
   await expect(shell).toHaveText('Reading shell');
   const dashboardIcon = shell.locator(':scope > svg.tmt-ui-shell-icon');
@@ -1239,11 +1233,18 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
+    await page.evaluate(async () => {
+      const storePath = '/src/shortcut-store.ts';
+      const fixturePath = '/test/page-list-browser.tsx';
+      const { ShortcutStore } = await import(storePath);
+      const { pageListSpace } = await import(fixturePath);
+      new ShortcutStore(pageListSpace).save({ name: 'All work', search: {} });
+    });
     await openModuleNavigation(page);
-    const row = moduleMenu(page).locator('a[data-id="all"]');
-    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
+    const row = moduleMenu(page).locator('a[data-id^="shortcut:"]');
+    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All work');
     await expect(row.locator('.tmt-ui-shell-count')).toHaveText('4');
-    // At rest: open settings so All pages is not the selected row.
+    // At rest: open settings so the shortcut is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
     // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
     // the menu's inner edge.
@@ -1272,7 +1273,7 @@ for (const theme of ['light', 'dark'] as const) {
         waiting: role('waiting'),
       };
     });
-    await expect(row).toHaveAccessibleName('All pages · 4 total, 1 need you');
+    await expect(row).toHaveAccessibleName('All work · 4 total, 1 need you');
     expect(colors.total).toBe(colors.secondary);
     expect(colors.name).toBe(colors.secondary);
     expect(colors.total).toBe(colors.name);

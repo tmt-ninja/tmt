@@ -121,8 +121,9 @@ test('Work keeps its existing addresses and opens the rows a link names', async 
   );
   const names = page.locator('[data-team-tree] .team-work-name > a');
   await expect(names).toHaveText(['tmt-gui', 'gui-4', 'gui-4a', 'gui-4b', longMember, 'tmt-core']);
-  // The pages and To-dos views are still there, chosen explicitly.
-  await showWorkView(page, 'pages');
+  // The Pages-only deep link remains usable after its capsule row is retired.
+  await mount(page, 1440, 'light', '/?view=pages');
+  await expect(page).toHaveURL(/view=pages/);
   await expect(page.locator('[data-team-tree]')).toHaveCount(0);
   await showWorkView(page, 'team');
   await expect(page.locator('[data-team-tree]')).toBeVisible();

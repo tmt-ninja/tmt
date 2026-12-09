@@ -125,7 +125,7 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     await page.goto(`${door.origin}/design/`);
     await page.locator('.tmt-ui-shell-open:visible').click();
     await page
-      .locator('.tmt-ui-rail-leading')
+      .locator('.tmt-ui-rail-current-menu')
       .getByRole('button', { name: 'New design system', exact: true })
       .click();
     const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
@@ -417,7 +417,7 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
     await expect(page.locator('.design-workspace')).toBeVisible();
     await page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open').click();
     await page
-      .locator('.tmt-ui-rail-leading')
+      .locator('.tmt-ui-rail-current-menu')
       .getByRole('button', { name: 'New design system', exact: true })
       .click();
     const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });

@@ -1,3 +1,4 @@
+import { backToPageList } from '../test/home-list.js';
 import { expect, test, type Page } from '@playwright/test';
 import { moreAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
@@ -115,7 +116,7 @@ test('the page actions belong to the route: they appear on a page and leave with
   // The page's actions are the rail's last control (Ben, 12-02); the bar keeps none.
   await expect(page.getByRole('navigation', { name: 'Page actions' })).toBeVisible();
   await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
-  await (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
+  await backToPageList(page);
   await expect(page.locator('.colab-catalog-title')).toHaveText('Work');
   await expect(
     page

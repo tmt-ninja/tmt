@@ -547,9 +547,16 @@ test.describe('the door serving the TMT app', () => {
       );
       expect(items.length).toBeGreaterThan(0);
       expect(await moduleLinks.allTextContents()).toEqual(items);
+      const menu = await openShellMenu(page);
+      await expect(menu.locator('a[data-id="all"]')).toHaveCount(0);
+      await expect(menu.locator('a[data-id="colab"]')).toHaveAttribute('aria-current', 'page');
+      await page.keyboard.press('Escape');
+      await backToPageList(page);
       await expect(
-        (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }),
-      ).toBeVisible();
+        page
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .getByRole('link', { name: /^All pages / }),
+      ).toHaveAttribute('aria-current', 'page');
     });
 
     test('moving between routes never runs out of this device’s sessions', async ({ page }) => {

@@ -552,7 +552,7 @@ test.describe('the app in a browser', () => {
     for (const path of ['/colab', '/colab/p/abc123']) {
       const { page, requests } = await openApp(path);
       await expect(page.locator('.tmt-ui-shell-main[data-route="colab"]')).toContainText(
-        'Pair this browser with Remote to open Colab',
+        'Pair this browser with Remote to open Work',
       );
       await page.waitForTimeout(500);
       // Only the page's own mount and the composed-shell read may be asked; no module under a
@@ -1177,7 +1177,7 @@ test.describe('a module entry', () => {
   ] as const)
     test(`refuses ${name} and loads nothing`, async () => {
       const { page, requests } = await openColab(composed(rail, entry));
-      await expect(page.locator('.tmt-ui-shell-main')).toContainText('Colab');
+      await expect(page.locator('.tmt-ui-shell-main')).toContainText('Work');
       await page.waitForTimeout(500);
       expect(requests.map((request) => request.url()).join('\n')).not.toMatch(
         /evil|colab\.js|\/zzzzzzzzzzzzzzzz\//,
@@ -1246,8 +1246,8 @@ test.describe('a module entry', () => {
       );
     });
     const main = page.locator('.tmt-ui-shell-main');
-    await expect(main).toContainText('Colab could not start here');
-    await expect(page.locator(`.tmt-ui-shell-main a[href$="${MOUNT}"]`)).toHaveText('Open Colab');
+    await expect(main).toContainText('Work could not start here');
+    await expect(page.locator(`.tmt-ui-shell-main a[href$="${MOUNT}"]`)).toHaveText('Open Work');
     // A module's card is not a page head: it keeps the bar's offset, where a head row would
     // start in the pill's row (#7305).
     await expect(main.locator('[data-shell-head-none]')).toHaveCount(1);
@@ -1275,9 +1275,9 @@ test.describe('a module entry', () => {
       );
     });
     const main = page.locator('.tmt-ui-shell-main');
-    await expect(main).toContainText('Colab could not start here');
-    await expect(main.getByRole('status')).toHaveText('Colab is not answering yet. Trying again…');
-    await expect(main.locator(`a[href$="${MOUNT}"]`)).toHaveText('Open Colab');
+    await expect(main).toContainText('Work could not start here');
+    await expect(main.getByRole('status')).toHaveText('Work is not answering yet. Trying again…');
+    await expect(main.locator(`a[href$="${MOUNT}"]`)).toHaveText('Open Work');
     const fetched = () =>
       requests.filter((request) => new URL(request.url()).pathname === entry).length;
     const documents = () => requests.filter((request) => request.isNavigationRequest()).length;
@@ -1305,9 +1305,9 @@ test.describe('a module entry', () => {
     });
     const card = second.page.locator('.tmt-ui-shell-main');
     await expect(card).toContainText(
-      'Colab is not running on your machine. Run tmt colab serve there.',
+      'Work is not running on your machine. Run tmt colab serve there.',
     );
-    await expect(card.getByRole('status')).toHaveText('Waiting for Colab to start. Trying again…');
+    await expect(card.getByRole('status')).toHaveText('Waiting for Work to start. Trying again…');
     answer = composed(MOUNT);
     // An entry this document never tried is imported in place: no reload.
     await expect(card).toContainText('colab stub mounted', { timeout: 20_000 });
@@ -1327,9 +1327,9 @@ test.describe('a module entry', () => {
     const final = broken.page.locator('.tmt-ui-shell-main');
     await expect(final.getByRole('status')).toHaveCount(0, { timeout: 20_000 });
     await expect(final.locator('p').first()).toHaveText(
-      'Colab could not start here, even after this page reloaded once.',
+      'Work could not start here, even after this page reloaded once.',
     );
-    await expect(final.locator(`a[href$="${MOUNT}"]`)).toHaveText('Open Colab');
+    await expect(final.locator(`a[href$="${MOUNT}"]`)).toHaveText('Open Work');
     expect(broken.requests.filter((request) => request.isNavigationRequest())).toHaveLength(2);
     await broken.page.close();
   });

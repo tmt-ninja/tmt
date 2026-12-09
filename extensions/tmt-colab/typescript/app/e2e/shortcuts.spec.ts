@@ -1,6 +1,6 @@
 import { capturePath } from './captures.js';
 import { expect, test, type Page } from '@playwright/test';
-import { openModuleNavigation } from '../test/home-list.js';
+import { backToPageList, openModuleNavigation, workTabs } from '../test/home-list.js';
 
 /** A wide screen's module rows are in the menu the pill floats (#6997); a phone's are in its drawer,
  * which a case opens itself. A dialog or a pick closes the floated menu, so a case opens it again. */
@@ -530,7 +530,7 @@ test('a failed migration write leaves it to retry on the next load', async ({ pa
     await (await import(path)).mountPageList('stages', '/work/list', ['ops']);
   });
   await openWideMenu(page);
-  await expect(rail(page).locator('a[data-id="all"]')).toBeVisible();
+  await expect(rail(page).locator('a[data-id="all"]')).toHaveCount(0);
   await expect(railShortcuts(page)).toHaveCount(0);
   expect(await record(page)).toBeNull();
   await mount(page, 'stages', ['ops']);
@@ -632,12 +632,15 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await expect(page).toHaveURL(/#\/pages\//);
   await expect(selected(page)).toHaveCount(1);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
-  // All pages opens the plain list and is the one selected row.
-  await openWideMenu(page);
-  await rail(page).locator('a[data-id="all"]').click();
+  // The on-page All pages tab opens the plain list; Work is the sole current shell row.
+  await backToPageList(page);
   await expect(page).not.toHaveURL(/shortcut=/);
+  await expect(workTabs(page).getByRole('link', { name: /^All pages / })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await expect(selected(page)).toHaveCount(1);
-  await expect(selected(page)).toHaveAttribute('data-id', 'all');
+  await expect(selected(page)).toHaveAttribute('data-id', 'colab');
   await expect(page.locator('#list-fixture .tmt-ui-topbar-title-current')).toHaveCount(0);
   await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Work');
   // The shortcut row opens the list with it.
