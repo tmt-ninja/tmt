@@ -3051,8 +3051,9 @@ jobs:
               exit 1
             fi
           else
-            otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -v '^/usr/lib/' && {
-              echo "tmt-go links outside /usr/lib." >&2
+            # Go links the system libraries and frameworks on macOS, nothing else.
+            otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/Frameworks/)' && {
+              echo "tmt-go links outside the macOS system libraries." >&2
               exit 1
             }
           fi
@@ -3078,6 +3079,8 @@ jobs:
           set -e
           cat "$root/upgrade.json"
           [ "$status" -ne 0 ]
+          grep -q '"code":"NATIVE_UPGRADE_FAILED"' "$root/upgrade.json"
+          grep -q 'not a managed native installation' "$root/upgrade.json"
           (cd "$root/prefix" && find . | LC_ALL=C sort) | diff "$root/tree.txt" -
           # A foreign bin/tmt-go is refused and left as it was.
           mkdir -p "$root/foreign/bin"
