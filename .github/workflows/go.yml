@@ -2626,12 +2626,37 @@ jobs:
 
           ours = json.load(open(sys.argv[2]))["artifacts"]
           theirs = json.load(open(sys.argv[1])).get("artifacts", {})
-          for name, artifact in ours.items():
-              if artifact.get("kind") in ("executable-zip", "checksum") and theirs.get(name) != artifact:
-                  raise SystemExit(f"cargo-dist and the Go manifest differ for {name}")
+          problems = []
+          for name, artifact in sorted(ours.items()):
+              if artifact.get("kind") not in ("executable-zip", "checksum"):
+                  continue
+              other = theirs.get(name)
+              if other is None:
+                  problems.append(f"{name}: no cargo-dist entry")
+                  continue
+              for key in sorted(set(artifact) | set(other)):
+                  if artifact.get(key) == other.get(key):
+                      continue
+                  problems.append(f"{name}.{key}: Go {artifact.get(key)!r} vs cargo-dist {other.get(key)!r}")
+          for line in problems:
+              print(line)
+          if problems:
+              raise SystemExit("cargo-dist and the Go manifest differ.")
           print("cargo-dist's global manifest agrees with the Go manifest.")
           PY
           fi
+      - name: Keep the manifest comparison inputs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-release-manifest-diagnostics
+          path: |
+            ${{ runner.temp }}/dist-global.json
+            ${{ runner.temp }}/dist-global.log
+            ${{ runner.temp }}/distrib/dist-manifest.json
+            ${{ runner.temp }}/plan.json
+          if-no-files-found: warn
+          retention-days: 3
       - name: Generate and check the installer
         run: |
           set -euo pipefail
