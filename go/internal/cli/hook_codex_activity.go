@@ -284,7 +284,7 @@ func (app application) observeIndependentCodexStop(ctx context.Context, root hom
 		preparation := ports.HookCapturePreparation{
 			Expected: *current.PriorBinding, Runtime: incarnation, Driver: core.DriverCodex, ProviderSession: stop.Session,
 			Turn: &stop.Turn, Model: model, Continuation: stop.Kind == codex.HookContinuationEnded,
-			Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
+			Interrupted: stop.Interrupted, Final: stop.Final, ObservedAtMs: hookNowMs(), CaptureSelectionFingerprint: selection,
 		}
 		// Native observe_turn queues the consented usage follow-up with the
 		// turn end (provider_hook_command.rs:504-507, :537-541).

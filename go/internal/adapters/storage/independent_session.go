@@ -97,9 +97,11 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession ||
 		(runningCodexSwitch || replacedCodex) && readDriverState(selected.State) != nil {
 		previous = selected.State
-	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
-		matchesOld && state.RuntimeState == "unknown" && state.LastTransition != nil &&
-		*state.LastTransition == string(core.LaunchTransitionEnded) {
+	} else if matchesOld && state.RuntimeState == "unknown" && state.LastTransition != nil &&
+		((transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
+			*state.LastTransition == string(core.LaunchTransitionEnded) ||
+			// A clear start after its own clear end (matchesOld is the same process).
+			transition == core.LaunchTransitionCleared && *state.LastTransition == string(core.LaunchTransitionCleared)) {
 		// Native SessionPreferences::remember keeps the prior same-harness state
 		// across a session change. after_start keeps its valid model only.
 		// The exact old key, mode and transition are the caller's turnover
