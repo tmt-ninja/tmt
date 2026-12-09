@@ -2413,6 +2413,258 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
+  it('sends Talk to the member chosen by arrow keys and by a mouse click', async () => {
+    await withE2EFixture(async (fixture) => {
+      await squadWithRoster(fixture, 'cat', ['docs-fix']);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('pick-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        'tmt ops ui --squad product; echo PICK_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      // Agent rows are tree lines: `├ auth-fix`, `└ docs-fix`.
+      const agentRow = (name: string) => new RegExp(`^[ \\t]*[├└] ${name}\\b`, 'm');
+      await fixture.waitForCapture(
+        (screen) =>
+          screen.includes('Scope: product') &&
+          agentRow('auth-fix').test(screen) &&
+          agentRow('docs-fix').test(screen),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+
+      // Each request is one Core record; its attempts share the recipient and text.
+      const sent = () => {
+        const requests = new Map<string, { recipient: string; text: string }>();
+        for (const attempt of requestAttempts(fixture)) {
+          requests.set(attempt.request_id, {
+            recipient: String(attempt.recipient_identity_id),
+            text: attempt.message_text ?? '',
+          });
+        }
+        return [...requests.values()];
+      };
+      const talk = async (name: string, text: string) => {
+        await fixture.waitForCapture(
+          (screen) => screen.includes(`⏎ to message ${name}`),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        fixture.tmux(['send-keys', '-t', shell.pane, '-l', text]);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        await fixture.waitFor(
+          () => sent().some((request) => request.text.includes(text)),
+          10_000,
+          `the message to ${name} was stored`
+        );
+        // Leave the emptied draft for the list.
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        await fixture.waitForCapture(
+          (screen) => screen.includes(`⏎ to message ${name}`),
+          shell.pane
+        );
+      };
+
+      // Arrow keys walk the list to the second member.
+      await selectRow(
+        fixture,
+        shell.pane,
+        'docs-fix',
+        (screen) => /⏎ to message (\S+)/.exec(screen)?.[1] ?? '(no member)'
+      );
+      await talk('docs-fix', 'picked by arrow keys');
+
+      // A left click on the first member's row selects it, as the drag cases send it.
+      const rows = fixture.tmux(['capture-pane', '-p', '-t', shell.pane]).split('\n');
+      const y = rows.findIndex((row) => agentRow('auth-fix').test(row));
+      expect(y, `auth-fix row on screen:\n${rows.join('\n')}`).toBeGreaterThanOrEqual(0);
+      const x = [...rows[y]!.slice(0, rows[y]!.indexOf('auth-fix'))].length;
+      for (const final of ['M', 'm']) {
+        fixture.tmux(['send-keys', '-t', shell.pane, '-l', `\u001b[<0;${x + 1};${y + 1}${final}`]);
+      }
+      await talk('auth-fix', 'picked by a mouse click');
+
+      // Each member received its own message and nothing else.
+      const to = (name: string) =>
+        sent()
+          .filter((request) => request.recipient === String(durableIdentity(fixture, name).id))
+          .map((request) => request.text);
+      expect(sent(), 'exactly two requests').toHaveLength(2);
+      expect(to('docs-fix')).toEqual([expect.stringContaining('picked by arrow keys')]);
+      expect(to('auth-fix')).toEqual([expect.stringContaining('picked by a mouse click')]);
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('PICK_BOARD_EXIT=0'), shell.pane);
+    });
+  });
+
+  it('keeps a Talk draft across a resize and delivers it exactly', async () => {
+    await withE2EFixture(async (fixture) => {
+      await squadWithMember(fixture);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('resize-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        'tmt ops ui --squad product; echo RESIZE_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
+      await fixture.waitForCapture(
+        (screen) => screen.includes('⏎ to message auth-fix'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      const draft = 'kept across a resize';
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', draft]);
+      await fixture.waitForCapture((screen) => screen.includes(draft), shell.pane);
+
+      // Narrow, then wide: each size reaches the pane and the board repaints the draft.
+      const size = () =>
+        fixture
+          .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_width}x#{pane_height}'])
+          .trim();
+      for (const [width, height] of [
+        [60, 20],
+        [160, 40],
+      ] as const) {
+        fixture.tmux([
+          'resize-window',
+          '-t',
+          shell.pane,
+          '-x',
+          String(width),
+          '-y',
+          String(height),
+        ]);
+        await fixture.waitFor(
+          () => size().startsWith(`${width}x`),
+          5_000,
+          `the pane is ${width} wide`
+        );
+        await fixture.waitForCapture((screen) => screen.includes(draft), shell.pane);
+      }
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      await fixture.waitFor(
+        () => requestAttempts(fixture).some((attempt) => attempt.message_text?.includes(draft)),
+        10_000,
+        'the draft was stored'
+      );
+      // The board still answers a key at the new size: Esc leaves the emptied draft.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('⏎ to message auth-fix'),
+        shell.pane
+      );
+
+      const requests = new Map(
+        requestAttempts(fixture).map((attempt) => [attempt.request_id, attempt.message_text ?? ''])
+      );
+      expect(requests.size, 'exactly one stored request').toBe(1);
+      const [text] = [...requests.values()];
+      expect(text.split(draft), 'the draft once, whole').toHaveLength(2);
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('RESIZE_BOARD_EXIT=0'), shell.pane);
+    });
+  });
+
+  it('opens help over a kept Talk draft, keeps its keys from the board, and sends the draft after Esc', async () => {
+    await withE2EFixture(async (fixture) => {
+      await squadWithMember(fixture);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('help-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        'tmt ops ui --squad product; echo HELP_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
+      await fixture.waitForCapture(
+        (screen) => screen.includes('⏎ to message auth-fix'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      const draft = 'kept under help';
+      fixture.tmux(['send-keys', '-t', shell.pane, '-l', draft]);
+      await fixture.waitForCapture((screen) => screen.includes(draft), shell.pane);
+
+      // Esc leaves the composer and keeps the draft; `?` is then a board key, not text.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('Esc clear filter') && screen.includes(draft),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '?']);
+      // The help caption reads `1–27 of 117 · 90 more ↓`.
+      const range = (screen: string) => /(\d+)–\d+ of \d+/.exec(screen)?.[1];
+      let shown = await fixture.waitForCapture(
+        (screen) => screen.includes('effective scoped bindings') && range(screen) !== undefined,
+        shell.pane
+      );
+
+      // Reading keys scroll Help only. Enter would run a settings row and q, ? and Esc
+      // close Help (help.rs), so none of them is a probe here.
+      for (const key of ['Down', 'j', 'k']) {
+        const before = range(shown);
+        fixture.tmux(['send-keys', '-t', shell.pane, key]);
+        shown = await fixture.waitForCapture(
+          (screen) => range(screen) !== undefined && range(screen) !== before,
+          shell.pane
+        );
+        expect(shown, `${key}: Help is still open`).toContain('effective scoped bindings');
+      }
+      expect(requestAttempts(fixture), 'nothing was sent from Help').toEqual([]);
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('effective scoped bindings') && screen.includes(draft),
+        shell.pane
+      );
+      // Enter reopens the kept draft; the next Enter sends it.
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      await fixture.waitFor(
+        () => requestAttempts(fixture).some((attempt) => attempt.message_text?.includes(draft)),
+        10_000,
+        'the kept draft was stored'
+      );
+      const requests = new Map(
+        requestAttempts(fixture).map((attempt) => [attempt.request_id, attempt.message_text ?? ''])
+      );
+      expect(requests.size, 'exactly one stored request').toBe(1);
+      expect([...requests.values()][0]!.split(draft), 'the draft once, whole').toHaveLength(2);
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('HELP_BOARD_EXIT=0'), shell.pane);
+    });
+  });
+
   it('pairs a raw Ops chat with its captured turn and settles only the oldest question', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
