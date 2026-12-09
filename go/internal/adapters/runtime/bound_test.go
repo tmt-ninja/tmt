@@ -81,3 +81,54 @@ func TestBoundLaunchChildRequiresExactOwnerAndForeground(t *testing.T) {
 		})
 	}
 }
+
+// A2. Native process/runtime.rs binding_runtime (:253-297) observes the
+// recorded runtime key: a provider whose session ended (stored Ended, or
+// Unknown after an Ended transition) but whose process is alive inside the
+// pane still runs, and host/driver.rs send (:295-319) delivers to it. A
+// stored Unknown without that end, or a gone launch owner, stays refused.
+func TestBoundMainAdmitsALiveProviderAfterItsSessionEnded(t *testing.T) {
+	const start = "ps-v1:Sun Nov 29 10:30:00 2026"
+	const live = "Sun Nov 29 10:30:00 2026 S"
+	const rows = "10 1 10 20 sh\n15 10 15 20 tmt\n20 10 20 20 /bin/codex"
+	identity := core.Identity{ID: "identity", Name: "Fixture", CanonicalName: "fixture"}
+	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/test/private", PID: 9, StartTime: "1700000000"}
+	ended, started := string(core.LaunchTransitionEnded), string(core.LaunchTransitionStarted)
+	for _, tc := range []struct {
+		name, state string
+		last        *string
+		ownerGone   bool
+		want        string
+	}{
+		{"running", "running", &started, false, "codex"},
+		{"unknown after an end", "unknown", &ended, false, "codex"},
+		{"ended", "ended", &ended, false, "codex"},
+		{"unknown without an end", "unknown", &started, false, ""},
+		{"unknown, no transition", "unknown", nil, false, ""},
+		{"ended with a gone launch owner", "ended", &ended, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: "%1", PanePID: 10,
+				PaneIncarnation: new(start), Session: core.BindingSessionState{RuntimeState: tc.state, LastTransition: tc.last,
+					Runtime:     &core.ProcessIncarnation{PID: 20, StartIdentity: start},
+					LaunchOwner: &core.ProcessIncarnation{PID: 15, StartIdentity: start}}}
+			marker := binding.Marker(identity)
+			probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+				ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
+			}}}
+			observer := Observer{Process: ancestryRunner(func(spec ports.ProcessSpec) ports.Bounded {
+				if spec.Args[0] == "-A" {
+					return ports.Bounded{Stdout: []byte(rows)}
+				}
+				if tc.ownerGone && spec.Args[1] == "15" {
+					return ports.Bounded{Stdout: []byte("Sun Nov 29 10:31:00 2026 S")}
+				}
+				return ports.Bounded{Stdout: []byte(live)}
+			})}
+			got, err := observer.ProveBoundMain(t.Context(), identity, binding, probe)
+			if err != nil || got.Name != tc.want {
+				t.Fatalf("bound main = %+v (%v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}
