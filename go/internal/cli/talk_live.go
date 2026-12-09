@@ -144,9 +144,11 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
 			}
-			return channel.SendCodex(ctx, client.Process, channel.CodexDelivery{
+			result := channel.SendCodex(ctx, client.Process, channel.CodexDelivery{
 				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text, Build: Version,
 			})
+			probeDiag("talk.codexSend", "outcome", result.Outcome, "fault", result.Fault)
+			return result
 		},
 		claudeSend: func(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendResult {
 			client, err := acquire()
@@ -157,9 +159,11 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			if err != nil {
 				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
 			}
-			return channel.SendClaude(ctx, client.Process, channel.ClaudeDelivery{
+			result := channel.SendClaude(ctx, client.Process, channel.ClaudeDelivery{
 				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text,
 			})
+			probeDiag("channel.claudeSend", "outcome", result.Outcome, "fault", result.Fault)
+			return result
 		},
 		checkPaste: func(ctx context.Context, root home.Root, target delivery.PasteTarget) error {
 			client, err := acquire()
@@ -246,6 +250,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 		Code: "DELIVERY_PREPARATION_FAILED", Message: "Recipient readiness could not be verified; the request was not delivered live.", Status: 1,
 	}
 	if app.caller.probe == nil || app.live.driver == nil || classify && app.live.capture == nil || app.live.deliver == nil {
+		probeDiag("talk.liveDriver.unready", "line", 249, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 	// Native host::driver::send observes the recipient's pane through the
@@ -258,6 +263,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	if err != nil || probe.State != core.EndpointProbeLive {
 		// An endpoint/status failure precedes transport: native
 		// send_messages maps NotSent(Evidence) to Delivery::Unavailable.
+		probeDiag("talk.liveDriver.unready", "line", 261, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 	state, observed := core.EvaluateBinding(recipient, &binding, probe)
@@ -269,6 +275,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	driver, err := app.live.driver(ctx, recipient, binding, probe)
 	if err != nil {
+		probeDiag("talk.liveDriver.unready", "line", 272, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 	var owned bool
@@ -277,6 +284,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 		owned = driver != nil
 	}
 	if driver == nil {
+		probeDiag("talk.liveDriver.unready", "line", 280, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 	if !classify {
@@ -284,6 +292,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	screen, err := app.live.capture(ctx, pane, ports.CaptureOpts{})
 	if err != nil || screen.Pane != pane {
+		probeDiag("talk.liveDriver.unready", "line", 287, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 	stateAfterCapture := driver.Classify(screen)
@@ -293,6 +302,7 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	case stateAfterCapture == ports.DriverPrompt:
 		return nil, &output.Failure{Code: "DELIVERY_AWAITING_APPROVAL", Message: "The recipient is waiting on an approval prompt. No message was delivered live.", Status: 1}
 	default:
+		probeDiag("talk.liveDriver.unready", "line", 296, "state", binding.Session.RuntimeState)
 		return nil, unready
 	}
 }
@@ -610,9 +620,11 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		return ports.DeliveryNotStarted, talkChannelFailure(report, result.Fault, nil)
 	}
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
+	probeDiag("talk.codexChannel", "delivered", delivered, "handled", handled, "err", err)
 	var claudeFault channel.SendFault
 	if !handled && target.Binding != nil && app.live.claudeSend != nil {
 		result := app.live.claudeSend(sendCtx, plan.root, target, frame)
+		probeDiag("talk.claudeSend", "outcome", result.Outcome, "fault", result.Fault)
 		switch result.Outcome {
 		case channel.SendUnsupported:
 		case channel.SendQueued:
@@ -632,6 +644,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		if target.Binding != nil {
 			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame, plan.passthrough)
 			if failure != nil {
+				probeDiag("talk.submitPlan.failure", "code", failure.Code)
 				// Native reports the pane's enrollment refusal ahead of any
 				// fallback readiness refusal. No input authority is granted here.
 				if app.live.checkPaste != nil {
@@ -658,6 +671,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		var pasted talkPaste
 		pasted, err = app.live.deliver(sendCtx, plan.root, target, input)
 		stop()
+		probeDiag("talk.deliver", "outcome", pasted.Outcome, "err", err)
 		delivered = pasted.Outcome
 		// Native talk names them at both paste sites (talk_command.rs:342, :441).
 		for _, record := range pasted.Unattributed {
@@ -695,8 +709,10 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		return delivered, talkChannelFailure(report, codexRefusal.fault, nil)
 	}
 	if claudeFault != "" {
+		probeDiag("talk.final.claudeFault", "fault", claudeFault)
 		return delivered, talkChannelFailure(report, claudeFault, nil)
 	}
+	probeDiag("talk.final.unavailable", "delivered", delivered, "handled", handled, "err", err)
 	// Native Delivery::Unavailable: unverified_delivery.
 	return delivered, talkChannelFailure(report, "", nil)
 }

@@ -376,10 +376,12 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 	}
 	current, err := read()
 	if err != nil || current == nil {
+		probeDiag("independent.probe.noSnapshot", "provider", provider, "err", err)
 		return hookReport{}, false
 	}
 	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() || !matchesPID(main.PID) {
+		probeDiag("independent.probe.mainInPane", "provider", provider, "err", err, "valid", main.Valid())
 		return hookReport{}, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
@@ -692,7 +694,9 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 	return func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, runtime core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
+		probeDiag("claude.lifecycle.enter", "starting", lifecycle.Starting, "transition", lifecycle.Transition, "state", current.PriorBinding.Session.RuntimeState, "unadmitted", unadmittedHookKey(current))
 		if lifecycle.Starting && refuseIndependentStart(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
+			probeDiag("claude.lifecycle.refusedStart")
 			return app.hookFailed("claude", body, false)
 		}
 		// Native provider_hook_command.rs:299–334 admits the first proved
@@ -700,6 +704,7 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted && unadmittedHookKey(current) {
 			current = admitIndependentHookKey(ctx, store, current, runtime, core.DriverClaude, lifecycle.Session, read)
 			if current == nil {
+				probeDiag("claude.lifecycle.admitKeyNil")
 				return hookReport{}
 			}
 		}
@@ -720,10 +725,12 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 			return app.hookFailed("claude", body, false)
 		}
 		if lifecycle.Starting && refusedIndependentAdmission(ctx, store, current, core.DriverClaude, runtime, lifecycle.Session) {
+			probeDiag("claude.lifecycle.refusedAdmission")
 			return app.hookFailed("claude", body, false)
 		}
 		if state.PlainProgram != nil || state.Runtime == nil || *state.Runtime != runtime ||
 			state.ProviderSessionID == nil || *state.ProviderSessionID != lifecycle.Session {
+			probeDiag("claude.lifecycle.notCurrent", "state", state.RuntimeState, "plain", state.PlainProgram != nil, "runtime", state.Runtime != nil, "sessionMatch", state.ProviderSessionID != nil && *state.ProviderSessionID == lifecycle.Session)
 			return hookReport{}
 		}
 		next, proposed := claude.ProposeEnd(state, runtime, lifecycle)
@@ -734,6 +741,10 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 			next = state
 			next.LastTransition = new("started")
 			next.StartRefusal = nil
+		}
+		probeDiag("claude.lifecycle.proposed", "proposed", proposed, "starting", lifecycle.Starting, "state", state.RuntimeState, "selected", current.Selected != nil)
+		if current.Selected != nil {
+			probeDiag("claude.lifecycle.selected", "driver", current.Selected.Driver, "mode", current.Selected.Mode, "sessionMatch", current.Selected.ProviderSession == lifecycle.Session)
 		}
 		if !proposed {
 			return app.hookFailed("claude", body, false)
@@ -755,11 +766,13 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 			return err
 		})
 		if err != nil || !committed {
+			probeDiag("claude.lifecycle.commit", "err", err, "committed", committed)
 			return app.hookFailed("claude", body, false)
 		}
 		var context string
 		if lifecycle.Starting {
 			text, available := hookStartContextTextWithSession(ctx, root, binding, lifecycle.Session, probe, false, &next)
+			probeDiag("claude.lifecycle.context", "available", available, "len", len(text))
 			if available {
 				context = encodeHookContext(text)
 			}

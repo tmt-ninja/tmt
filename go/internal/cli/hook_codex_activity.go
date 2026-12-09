@@ -362,6 +362,7 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	event codex.ActivityHook, activityOnly bool,
 ) (bool, error) {
 	if !exactCodexActivitySession(evidence, event.Session) {
+		probeDiag("codex.activity.inexact", "interrupted", event.Interrupted)
 		return false, nil
 	}
 	capture, ok := store.(ports.CaptureStore)
@@ -373,6 +374,7 @@ func (app application) commitCodexActivity(ctx context.Context, root home.Root, 
 	// :537-541).
 	usage := !activityOnly && !event.Interrupted && codex.UsageConsented(root)
 	prepared, err := prepareCodexTerminalCapture(ctx, capture, evidence, event, activityOnly, usage)
+	probeDiag("codex.activity.prepared", "nil", prepared == nil, "err", err, "interrupted", event.Interrupted, "turn", event.Turn)
 	if err != nil || prepared == nil {
 		return false, err
 	}

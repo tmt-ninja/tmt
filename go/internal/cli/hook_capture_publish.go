@@ -74,9 +74,11 @@ func settlePreparedProviderCapture(ctx context.Context, event core.HookCaptureEv
 	recordFailure func(core.HookPublication, error),
 ) (bool, error) {
 	if event.Capture != nil && event.Capture.Interrupted && event.Capture.Admitted != core.HookCaptureCommitted {
+		probeDiag("capture.settle.interrupt.dropped", "admitted", event.Capture.Admitted)
 		return false, nil
 	}
 	publication, err := publish(ctx, event)
+	probeDiag("capture.settle.published", "status", publication.Status, "err", err)
 	switch publication.Status {
 	case core.HookPublicationQueued:
 		return event.Capture != nil && acceptedCaptureOutcome(event.Capture.Admitted), nil

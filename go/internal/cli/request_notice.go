@@ -94,18 +94,21 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 
 	target, err := app.noticeTarget(work, hint.OriginatorID, "")
 	if err != nil || target.Binding == nil {
+		probeDiag("hint.unavailable", "site", 1, "err", err)
 		return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 	}
 	var person bool
 	if hint.Kind == core.HintReply {
 		person, err = app.identityIsPerson(work, hint.RecipientID)
 		if err != nil {
+			probeDiag("hint.unavailable", "site", 2, "err", err)
 			return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 		}
 	}
 	if hint.Kind == core.HintReply && !person && !app.noticeChannelOrUnknown(work, root, target) {
 		window, quiet, err := loadNotificationSettings(root)
 		if err != nil {
+			probeDiag("hint.unavailable", "site", 3, "err", err)
 			return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 		}
 		if window != 0 || quiet != 0 {
@@ -114,6 +117,7 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 				Hint: *hint, BindingID: target.Binding.ID, Text: preview, WindowMs: window, QuietMs: quiet,
 			})
 			if err != nil {
+				probeDiag("hint.unavailable", "site", 4, "err", err)
 				return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 			}
 			if err := scheduleReplyNoticeBatch(work, root, batches, batch); err != nil && stderr != nil {
@@ -133,9 +137,11 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 	// Without an exact matching admission no input is attempted.
 	admitted, err = batches.DivertClaimedHint(work, *hint)
 	if err != nil || admitted != core.ReplyNoticeAdmitted {
+		probeDiag("hint.unavailable", "site", 5, "err", err)
 		return string(core.WakeUnavailable)
 	}
 	outcome := app.sendRegisteredNotice(work, root, target, registered)
+	probeDiag("hint.sendRegistered", "outcome", outcome)
 	var state core.WakeState
 	if outcome == channel.SendUnsupported {
 		state = app.pasteNotice(work, root, target, fallback)
@@ -199,6 +205,7 @@ func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Roo
 
 func (app application) sendRegisteredNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendOutcome {
 	if !app.noticeTargetMatches(ctx, target) {
+		probeDiag("hint.targetMismatch")
 		return channel.SendDenied
 	}
 	for _, send := range []func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult{
