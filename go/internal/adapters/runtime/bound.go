@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -71,23 +72,29 @@ func (o Observer) ProveLaunchChild(ctx context.Context, identity core.Identity, 
 func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, process core.ProcessIncarnation, owner *core.ProcessIncarnation, direct bool,
 ) (BoundProvider, error) {
+	probeDiag("prove.enter", "direct", direct, "session", binding.Session, "panePID", binding.PanePID, "process", process, "owner", owner)
 	if binding.PanePID == 0 || binding.PanePID > math.MaxInt32 || process.PID == 0 || process.PID > math.MaxInt32 {
+		probeDiag("prove.refuse", "branch", "pids")
 		return BoundProvider{}, nil
 	}
 	owned, pane := core.EvaluateBinding(identity, &binding, probe)
 	if owned != core.BindingActive || binding.PaneIncarnation == nil || pane.Incarnation == nil ||
 		*pane.Incarnation != *binding.PaneIncarnation {
+		probeDiag("prove.refuse", "branch", "binding", "owned", owned)
 		return BoundProvider{}, nil
 	}
 	expected := Incarnation{PID: int(process.PID), Start: process.StartIdentity}
 	if !expected.Valid() {
+		probeDiag("prove.refuse", "branch", "expected")
 		return BoundProvider{}, nil
 	}
 	ps, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm=")
 	if err != nil || ps.ExitCode != 0 {
+		probeDiag("prove.refuse", "branch", "ps", "err", err)
 		return BoundProvider{}, err
 	}
 	rows := parseProcessRows(ps.Stdout, true)
+	probeDiag("prove.rows", "process", fmt.Sprintf("%+v", rows[expected.PID]), "pane", fmt.Sprintf("%+v", rows[int(binding.PanePID)]), "ps", string(ps.Stdout))
 	var name string
 	if direct {
 		row, panePID := rows[expected.PID], int(binding.PanePID)
@@ -99,6 +106,7 @@ func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, 
 	} else {
 		name = foregroundProvider(rows, expected.PID, int(binding.PanePID))
 		if name == "" {
+			probeDiag("prove.refuse", "branch", "foregroundProvider", "main", findMain(rows, expected.PID, int(binding.PanePID), rows[expected.PID].command))
 			return BoundProvider{}, nil
 		}
 	}
@@ -109,13 +117,16 @@ func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, 
 		want := Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
 		live, err := o.Observe(ctx, want.PID)
 		if err != nil || live.Match(want) != Alive {
+			probeDiag("prove.refuse", "branch", "owner", "live", fmt.Sprintf("%+v", live), "err", err)
 			return BoundProvider{}, err
 		}
 	}
 	live, err := o.Observe(ctx, expected.PID)
 	if err != nil || live.Match(expected) != Alive {
+		probeDiag("prove.refuse", "branch", "runtime", "live", fmt.Sprintf("%+v", live), "err", err)
 		return BoundProvider{}, err
 	}
+	probeDiag("prove.ok", "name", name)
 	return BoundProvider{Name: name, Incarnation: live.Incarnation}, nil
 }
 
