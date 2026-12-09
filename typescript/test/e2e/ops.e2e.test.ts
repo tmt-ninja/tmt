@@ -2371,41 +2371,24 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       } catch (error) {
         first = error;
       }
-      // The member is outside the tmux world, so this case ends it as a user would:
-      // identity.stop with close. Without a supervisor the assertion above already failed,
-      // and nothing here may hide it.
+      // The member is outside the tmux world, so this case ends it as a user would. Without a
+      // supervisor the assertion above already failed, and nothing here may hide it.
       if (supervisor !== undefined) {
         try {
-          const identityId = durableIdentity(fixture, 'worker')?.id;
-          let answer = 'no identity';
-          if (identityId) {
-            const stopped = spawnSync(
-              fixture.executables.cli.executable,
-              [...fixture.executables.cli.args, 'api'],
-              {
-                env: {
-                  ...process.env,
-                  HOME: path.join(fixture.root, 'ops-ui-home'),
-                  TMT_HOME: fixture.globalDir,
-                  TMUX: '',
-                  TMUX_PANE: '',
-                },
-                input: JSON.stringify({
-                  version: 1,
-                  operation: 'identity.stop',
-                  input: { identityId, expectedName: 'worker', close: true },
-                }),
-                encoding: 'utf8',
-                timeout: 10_000,
-              }
-            );
-            answer = `${stopped.status} ${stopped.stdout}${stopped.stderr}`;
+          // The fixture program ends, as an agent's would; then `tmt rm` removes the member
+          // and closes the terminal its supervisor kept (host/pty.rs close_removed).
+          const program = Number(fs.readFileSync(pidFile, 'utf8'));
+          if (table().some((row) => row.pid === program && row.ppid !== 1)) {
+            process.kill(program, 'SIGTERM');
           }
+          await fixture.waitFor(() => exited(program), 10_000, 'the member program ended');
+          const removed = await fixture.runCli(['rm', 'worker', '--json']);
+          const answer = `${removed.code} ${removed.stdout}${removed.stderr}`;
           try {
             await fixture.waitFor(
               () => owned.every(exited),
               10_000,
-              `member processes gone after identity.stop (${answer}): ${owned.filter((pid) => !exited(pid)).join(' ')}`
+              `member processes gone after tmt rm (${answer}): ${owned.filter((pid) => !exited(pid)).join(' ')}`
             );
           } catch (error) {
             const row = table().find((candidate) => candidate.pid === supervisor);
