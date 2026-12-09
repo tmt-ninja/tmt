@@ -75,7 +75,9 @@ func EnrollClaude(ctx context.Context, runner ports.Process, in ClaudeEnrollment
 	if processState(ctx, observer, record.LaunchOwner) != runtime.Alive {
 		return nil, fmt.Errorf("%w: launch owner is unverified", ErrEnrollment)
 	}
-	old, err := dir.readClaude(record.BindingID)
+	// Native acquire_lease (:444-450) reads the earlier record with
+	// read_record; only the write below stays private.
+	old, err := dir.readClaudeForSend(record.BindingID)
 	if err != nil {
 		return nil, errors.Join(ErrEnrollment, err)
 	}
