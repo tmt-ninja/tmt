@@ -2461,7 +2461,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         fixture.tmux(['send-keys', '-t', shell.pane, '-l', text]);
-        await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
+        const typed = await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
+        // The completion notice awaited below must be new: it is absent before Enter.
+        expect(typed, `no ${name} notice before the send`).not.toContain(`${name}: `);
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         try {
           await fixture.waitFor(
