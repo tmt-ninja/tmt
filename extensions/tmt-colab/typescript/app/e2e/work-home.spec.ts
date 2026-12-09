@@ -19,7 +19,7 @@ for (const width of [1440, 390]) {
     const landing = host.locator('.work-landing');
     await expect(landing).toBeVisible();
     await expect(host.locator('[data-team-tree]')).toHaveCount(0);
-    const pinned = landing.getByRole('region', { name: 'Pinned', exact: true });
+    const pinned = landing.getByRole('list', { name: 'Pinned', exact: true });
     await expect(pinned.getByRole('listitem')).toHaveCount(3);
     await expect(landing.getByRole('region', { name: 'Needs you', exact: true })).toHaveCount(0);
     const progress = landing.getByRole('region', { name: 'In progress', exact: true });
@@ -48,10 +48,24 @@ for (const width of [1440, 390]) {
     );
     expect(barBox.width).toBeGreaterThan(0);
     expect(barBox.height).toBeGreaterThan(0);
+    const pinnedBox = (await pinned.boundingBox())!;
+    expect(left.x).toBe(right.x);
+    expect(left.width).toBe(right.width);
+    expect(pinnedBox.x).toBe(left.x);
+    expect(pinnedBox.y + pinnedBox.height).toBeLessThan(left.y);
+    expect(left.y + left.height).toBeLessThan(right.y);
+    const pinLine = await pinned
+      .getByRole('listitem')
+      .evaluateAll((pins) => pins.map((pin) => pin.getBoundingClientRect().top));
+    expect(new Set(pinLine).size).toBe(1);
     if (width === 390) {
-      expect(left.x).toBe(right.x);
-      expect(left.width).toBe(right.width);
-      expect(left.y + left.height).toBeLessThan(right.y);
+      const pinScroll = landing.locator('.work-landing-pin-bar [data-slot="tabs-bar-scroller"]');
+      expect(await pinScroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      await expect(pinScroll).toHaveAttribute('data-fade-end', 'true');
+      await expect(pinScroll).toHaveCSS('mask-image', /32px/);
+      await pinScroll.evaluate((node) => node.scrollTo(node.scrollWidth, 0));
+      await expect(pinScroll).not.toHaveAttribute('data-fade-end');
+      await expect(pinScroll).toHaveAttribute('data-fade-start', 'true');
       expect(titleBox.y + titleBox.height).toBeLessThan(barBox.y);
       expect(badgeBox.y + badgeBox.height).toBeLessThan(barBox.y);
       expect(barBox.y + barBox.height).toBeLessThan(sectionBox.y);
@@ -67,11 +81,6 @@ for (const width of [1440, 390]) {
       expect(workingTime.x).toBe(workingTitle.x);
       expect(workingTime.y).toBeGreaterThan(workingTitle.y + workingTitle.height);
     } else {
-      const pinnedBox = (await pinned.boundingBox())!;
-      expect(left.y).toBe(pinnedBox.y);
-      expect(left.x + left.width).toBeLessThan(pinnedBox.x);
-      expect(right.x).toBe(pinnedBox.x);
-      expect(right.y).toBeGreaterThan(pinnedBox.y + pinnedBox.height);
       const count = tracker.getByText('4/9', { exact: true });
       await expect(count).toBeVisible();
       const countBox = (await count.boundingBox())!;
@@ -99,13 +108,14 @@ for (const width of [1440, 390]) {
       expect(workingTitle.x + workingTitle.width).toBe(countBox.x + countBox.width);
       expect(workingTitle.x + workingTitle.width).toBeLessThan(workingTime.x);
     }
-    const header = host.locator('.work-home-head');
+    const header = host.locator('.colab-catalog-head');
     await expect(header.getByRole('button', { name: 'Search pages', exact: true })).toBeVisible();
     await expect(header.getByRole('button', { name: 'New page', exact: true })).toBeVisible();
-    await expect(header.getByRole('link', { name: /^All pages \d+$/ })).toHaveAttribute(
-      'href',
-      '/colab/work/list',
-    );
+    await expect(
+      host
+        .getByRole('navigation', { name: 'Work views' })
+        .getByRole('link', { name: /^All pages \d+$/ }),
+    ).toHaveAttribute('href', '/colab/work/list');
     await expect(landing.getByRole('link', { name: 'All pages', exact: true })).toHaveAttribute(
       'href',
       '/colab/work/list',
@@ -187,7 +197,7 @@ test('Work offers New page in a zero-page space and shows recent pages in a quie
   });
   await expect(empty).toHaveCount(0);
   await expect(host.getByRole('region', { name: 'In progress', exact: true })).toHaveCount(0);
-  await expect(host.getByRole('region', { name: 'Pinned', exact: true })).toHaveCount(0);
+  await expect(host.getByRole('list', { name: 'Pinned', exact: true })).toHaveCount(0);
   const recent = host.getByRole('region', { name: 'Recently updated', exact: true });
   await expect(recent.getByRole('listitem')).toHaveCount(2);
   await expect(recent.getByRole('link', { name: 'Gamma notes', exact: true })).toBeVisible();
@@ -547,13 +557,17 @@ for (const width of [1440, 390])
       const home = views.getByRole('link', { name: 'Work', exact: true });
       const list = views.getByRole('link', { name: /^All pages · [1-9]\d* total(?:, .+)?$/ });
       await expect(page).toHaveURL(/\/colab\/work\/list\?/);
-      await expect(branch.getByRole('tablist', { name: 'Work' })).toHaveCount(0);
+      await expect(
+        branch
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .getByRole('link', { name: /^All pages/ }),
+      ).toHaveAttribute('aria-current', 'page');
       await expect(branch.locator('[data-page-list]')).toBeVisible();
       const rail = branch.locator('nav.tmt-ui-rail');
       // The drawer, or a wide screen's menu floated from the pill (#6997).
       await openModuleNavigation(page, branch);
       await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
-      await expect(views).toHaveAttribute('aria-label', 'Colab');
+      await expect(views).toHaveAttribute('aria-label', 'Work');
       await expect(views.locator('.tmt-ui-module-menu-label')).toHaveText([
         'Work',
         'Team',
@@ -614,7 +628,9 @@ for (const width of [1440, 390])
       else {
         expect(head.y - pillBox.y - pillBox.height).toBe(24);
         expect(head.y).toBe(71);
-        const heading = (await catalog.getByRole('heading', { name: 'All pages' }).boundingBox())!;
+        const heading = (await catalog
+          .getByRole('heading', { name: 'Work', exact: true })
+          .boundingBox())!;
         expect(heading.x).toBe(head.x);
       }
       const title = branch.getByText('Mockup toolbar has no spacing', { exact: true });
@@ -691,7 +707,7 @@ test('the same pinned pages appear in List and Work To-dos even with no open to-
   const home = fixture.locator('[data-work-home]');
   await expect(home).toBeVisible();
   await expect(
-    home.getByRole('region', { name: 'Pinned', exact: true }).getByRole('link'),
+    home.getByRole('list', { name: 'Pinned', exact: true }).getByRole('link'),
   ).toHaveText(names);
   await showWorkView(page, 'todos');
   await expect(home.getByText('No to-dos to show for this project selection.')).toBeVisible();
@@ -715,7 +731,7 @@ for (const width of [1440, 390])
       const card = pins.locator('.tmt-page-list-pin').filter({
         has: page.getByRole('link', { name: 'Review 2', exact: true }),
       });
-      const measure = async (head: string) => {
+      const measure = async () => {
         await expect(pins).toBeVisible();
         await expect(card).toBeVisible();
         const style = await card.evaluate((node) => {
@@ -731,7 +747,9 @@ for (const width of [1440, 390])
             projectBorder: project.borderTop,
           };
         });
-        const header = await fixture.locator(head).boundingBox();
+        const header = await fixture
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .boundingBox();
         const stack = await pins.boundingBox();
         expect(header).not.toBeNull();
         expect(stack).not.toBeNull();
@@ -745,7 +763,7 @@ for (const width of [1440, 390])
         .locator('.tmt-page-list-project');
       await expect(projectChip).toHaveText('blog');
       const projectFont = await projectChip.evaluate((node) => getComputedStyle(node).fontFamily);
-      const list = await measure('.colab-catalog-head');
+      const list = await measure();
       expect(list).toMatchObject({
         borderStyle: 'solid',
         borderWidth: '1px',
@@ -758,7 +776,12 @@ for (const width of [1440, 390])
 
       await showWorkView(page, 'pages');
       await expect(fixture.locator('[data-work-home]')).toBeVisible();
-      expect(await measure('.work-home-head')).toEqual(list);
+      expect(await measure()).toEqual(list);
+      const lastPin = await pins.locator('.tmt-page-list-pin').last().boundingBox();
+      const projectFilters = await fixture.locator('.work-home-projects').boundingBox();
+      expect(lastPin).not.toBeNull();
+      expect(projectFilters).not.toBeNull();
+      expect(projectFilters!.y - (lastPin!.y + lastPin!.height)).toBe(12);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
     });
@@ -820,3 +843,82 @@ for (const width of [1440, 390])
       for (const [state, ratio] of Object.entries(ratios))
         expect(ratio, `${state} at ${width} ${theme}`).toBeGreaterThanOrEqual(4.5);
     });
+
+for (const width of [1440, 390]) {
+  test(`Work keeps its title row on all four tabs and preserves a saved shortcut at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixturePath = '/test/page-list-browser.tsx';
+      const storePath = '/src/shortcut-store.ts';
+      const { mountPageList, pageListSpace } = await import(fixturePath);
+      const { ShortcutStore } = await import(storePath);
+      new ShortcutStore(pageListSpace).save({
+        name: 'Colab in progress',
+        search: { project: ['Colab'], state: ['in-progress'] },
+      });
+      await mountPageList('work-needs-you', '/colab/');
+    });
+    const host = page.locator('#list-fixture');
+    const header = host.locator('.work-frame > header');
+    const title = header.getByRole('heading', { name: 'Work', exact: true });
+    const tabs = host.getByRole('navigation', { name: 'Work views' });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const originalTitle = await title.boundingBox();
+    const originalHeader = await header.boundingBox();
+    const node = await header.elementHandle();
+    for (const [name, url] of [
+      ['Team', /[?&]view=team/],
+      ['To-dos', /[?&]view=todos/],
+      [/^All pages/, /\/colab\/work\/list/],
+      ['Overview', /\/colab\/$/],
+    ] as const) {
+      const tab = tabs.getByRole('link', { name, exact: true });
+      await tab.click();
+      await expect(page).toHaveURL(url);
+      await expect(tab).toHaveAttribute('aria-current', 'page');
+      await expect(tabs.locator('[aria-current="page"]')).toHaveCount(1);
+      expect(await header.evaluate((current, initial) => current === initial, node)).toBe(true);
+      expect(await title.boundingBox()).toEqual(originalTitle);
+      expect(await header.boundingBox()).toEqual(originalHeader);
+    }
+    const menu = await openModuleNavigation(page);
+    await menu.getByRole('link', { name: /Colab in progress/ }).click();
+    await expect(tabs.getByRole('link', { name: /^All pages/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    const shortcutRow = host.locator('.page-list-shortcut-chip');
+    await expect(
+      shortcutRow.getByRole('button', { name: 'Remove shortcut Colab in progress', exact: true }),
+    ).toBeVisible();
+    const edit = shortcutRow.getByRole('button', { name: 'Edit shortcut', exact: true });
+    await expect(edit).toBeVisible();
+    await expect(host.locator('.page-list-actions')).toHaveCount(0);
+    const [chip, pencil] = await Promise.all([
+      shortcutRow.locator('.tmt-ui-chip').boundingBox(),
+      edit.boundingBox(),
+    ]);
+    expect(chip).not.toBeNull();
+    expect(pencil).not.toBeNull();
+    expect(pencil!.x - (chip!.x + chip!.width)).toBe(8);
+    expect(
+      Math.abs(pencil!.y + pencil!.height / 2 - (chip!.y + chip!.height / 2)),
+    ).toBeLessThanOrEqual(1);
+    await expect(host.getByRole('button', { name: 'Remove project filter Colab' })).toBeVisible();
+    await expect(host.locator('.page-list-search-box')).toContainText('In progress');
+    await page.goBack();
+    await expect(tabs.getByRole('link', { name: 'Overview', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await page.goForward();
+    await expect(host.getByRole('button', { name: 'Remove project filter Colab' })).toBeVisible();
+    await host.getByRole('button', { name: 'Remove project filter Colab' }).click();
+    await expect(host.getByRole('button', { name: 'Remove project filter Colab' })).toHaveCount(0);
+    await expect(host.locator('.page-list-search-box')).toContainText('In progress');
+  });
+}

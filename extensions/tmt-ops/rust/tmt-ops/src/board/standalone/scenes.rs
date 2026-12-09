@@ -70,9 +70,8 @@ pub(in crate::board) fn capture(scene: &str, look: crate::look::Look) -> App {
             })),
         ));
     }
-    for ch in "make test".chars() {
-        press(&mut app, KeyCode::Char(ch));
-    }
+    // A bracketed paste reaches the open form, as typed keys do (#7444).
+    assert_eq!(app.paste("make test"), Effect::None);
     if scene == "run-command" {
         return app;
     }
@@ -240,6 +239,47 @@ pub(in crate::board) fn run_hits(app: &App) -> Value {
         "buttons": hits.buttons.iter().map(|area|
             area.map(|area| [area.x, area.y, area.width, area.height])).collect::<Vec<_>>(),
     })
+}
+
+#[test]
+fn a_bracketed_paste_fills_the_open_run_form() {
+    let mut app = App::new(None);
+    app.standalone.launch_directory = Some("/work".into());
+    assert_eq!(press(&mut app, KeyCode::Char('！')), Effect::None);
+    let command = |app: &App| match &app.standalone.page {
+        Some(Page::Form(form)) => form.command.as_str().to_owned(),
+        _ => panic!("the Run form should stay open"),
+    };
+
+    assert_eq!(app.paste("printf \x1b[31mok"), Effect::None);
+    assert_eq!(command(&app), "");
+    assert_eq!(
+        app.standalone.notice.as_deref(),
+        Some("Paste one command without control characters.")
+    );
+    assert!(app.input.is_none(), "the paste opens no Talk draft");
+
+    assert_eq!(app.paste("printf ok"), Effect::None);
+    assert_eq!(command(&app), "printf ok");
+    let Effect::Standalone(Task::Run(_, request)) = press(&mut app, KeyCode::Enter) else {
+        panic!("the pasted command should run");
+    };
+    assert_eq!(request["command"], "printf ok");
+}
+
+#[test]
+fn a_cr_separated_talk_script_paste_is_one_lf_script() {
+    // tmux paste-buffer and xterm-style terminals send each line break as CR (#7446).
+    let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 100);
+    app.input.as_mut().unwrap().text.clear();
+    assert_eq!(
+        app.paste("！ echo one\recho two\r\n\techo three\r"),
+        Effect::None
+    );
+    let draft = &app.input.as_ref().unwrap().text;
+    assert_eq!(draft.as_str(), "！ echo one\necho two\n\techo three\n");
+    assert!(draft.folds().is_empty(), "a script paste is not folded");
+    assert_eq!(app.notice, None);
 }
 
 #[test]

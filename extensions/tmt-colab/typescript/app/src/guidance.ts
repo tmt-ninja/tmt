@@ -64,7 +64,7 @@ async function start() {
     if (heading)
       heading.textContent = pairingLost ? 'Pair this browser first' : 'Could not reconnect';
     const title = document.querySelector('.tmt-ui-title');
-    if (title) title.textContent = pairingLost ? 'Pair browser' : 'Open Colab';
+    if (title) title.textContent = pairingLost ? 'Pair browser' : 'Open Work';
     if (status) status.hidden = true;
   };
   // A signal selects one typed SDK attempt, without adding automatic retries.

@@ -51,7 +51,12 @@ for (const width of [1440, 390])
           await expect(frame.locator('.docs-article h1').first()).toBeVisible();
         else {
           await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-          await expect(page.locator('.colab-catalog-title')).toHaveText('All pages');
+          await expect(page.locator('.colab-catalog-title')).toHaveText('Work');
+          await expect(
+            page
+              .getByRole('navigation', { name: 'Work views', exact: true })
+              .getByRole('link', { name: /^All pages/ }),
+          ).toHaveAttribute('aria-current', 'page');
         }
         if (path.endsWith('/brand')) {
           await expect(frame.locator('.docs-article h1').first()).toHaveText('Brand');

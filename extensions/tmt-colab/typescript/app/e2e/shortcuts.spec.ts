@@ -143,7 +143,7 @@ for (const width of [390, 1440])
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
-        'Colab',
+        'Work',
         'Shortcuts',
         'Dashboards',
       ]);
@@ -207,16 +207,18 @@ test('Save current filters, edit the shortcut, retain drafts on failed storage a
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My work');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  const hero = page.locator('.page-list-actions:visible');
+  const shortcutRow = page.locator('.page-list-shortcut-chip');
   await expect(
-    page.locator('#list-fixture').getByRole('heading', { name: 'My work', level: 2, exact: true }),
+    shortcutRow.getByRole('button', { name: 'Remove shortcut My work', exact: true }),
   ).toBeVisible();
   await expect(page.locator('#list-fixture .tmt-ui-topbar')).not.toContainText('My work');
   await expect(page.locator('#list-fixture .page-list-search-box')).toContainText(
     'Include archived',
   );
   await expect(
-    hero.getByRole('button', { name: 'Edit shortcut', exact: true }).locator('svg.lucide-pencil'),
+    shortcutRow
+      .getByRole('button', { name: 'Edit shortcut', exact: true })
+      .locator('svg.lucide-pencil'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Edit shortcut', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit shortcut', exact: true });
@@ -614,10 +616,13 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Mine');
   await save.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(railShortcuts(page).locator('.tmt-ui-module-menu-label')).toHaveText(['Mine']);
-  // The list now shows the shortcut, so its row is selected and the content heading names it.
+  // The list now shows the shortcut, so its row is selected and the applied shortcut chip names it.
   await expect(selected(page)).toHaveCount(1);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Mine');
+  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Work');
+  await expect(
+    page.locator('#list-fixture').getByRole('button', { name: 'Remove shortcut Mine' }),
+  ).toBeVisible();
   await expect(page.locator('#list-fixture .tmt-ui-topbar-title')).not.toContainText('Mine');
   // A page opened from that list keeps the shortcut selected.
   await page
@@ -634,7 +639,7 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await expect(selected(page)).toHaveCount(1);
   await expect(selected(page)).toHaveAttribute('data-id', 'all');
   await expect(page.locator('#list-fixture .tmt-ui-topbar-title-current')).toHaveCount(0);
-  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('All pages');
+  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('Work');
   // The shortcut row opens the list with it.
   await openWideMenu(page);
   await railShortcuts(page).click();
@@ -667,7 +672,7 @@ for (const width of [1440, 901, 390])
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(await surface.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-    const last = rail(page).getByRole('link', { name: 'Colab settings', exact: true });
+    const last = rail(page).getByRole('link', { name: 'Work settings', exact: true });
     await last.scrollIntoViewIfNeeded();
     await last.click();
     await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
@@ -965,7 +970,9 @@ for (const width of [390, 1440])
       await expect(
         hero.getByRole('button', { name: 'Save as shortcut', exact: true }),
       ).toBeVisible();
-      await expect(hero.getByRole('button', { name: /New page/i })).toBeVisible();
+      await expect(
+        page.locator('.colab-catalog-head').getByRole('button', { name: 'New page', exact: true }),
+      ).toBeVisible();
       const filter = page.getByRole('button', { name: 'Filter', exact: true });
       if (width === 390) {
         await expect(page.locator('#list-fixture [data-slot="tabs-list"]')).toHaveCSS(

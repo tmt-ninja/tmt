@@ -11,8 +11,8 @@ import {
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
-  if (count === ACCEPTANCE_SHARDS) return [43, 123, 47, 46];
-  if (count === 6) return [63, 33, 49, 40, 42, 32];
+  if (count === ACCEPTANCE_SHARDS) return [43, 123, 48, 46];
+  if (count === 6) return [63, 34, 49, 40, 42, 32];
   throw new Error('Expected four or six Colab acceptance shards');
 }
 
