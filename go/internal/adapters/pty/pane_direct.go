@@ -140,12 +140,8 @@ func paneEvidenceFromState(ctx context.Context, state ptyprotocol.ControlReply, 
 	observer := runtime.Observer{Process: runner}
 	pids := []int{int(state.SupervisorPID)}
 	if running {
-		owned, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
-		if err != nil {
-			return PaneEvidence{}, hostEvidence("the pane ancestry is unverified")
-		}
-		if !owned {
-			return PaneEvidence{}, hostEvidence("the supervisor is not the pane process owner")
+		if err := verifyPanePair(ctx, observer, state.PanePID, state.SupervisorPID); err != nil {
+			return PaneEvidence{}, err
 		}
 		pids = append(pids, int(state.PanePID))
 	}

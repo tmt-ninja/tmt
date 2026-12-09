@@ -75,11 +75,32 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   read" in `TestMemberSnapshotSaysNativesReasonPerCondition` and
   `TestDirectPaneEvidenceSaysNativesReasonPerCondition` (core-opus's
   file, added with its word; both say "not the pane process owner"
-  without the port). Not ported, with why: Go reads the one
-  link, so a zombie pane, a reused pid (a parent that started after its
-  child) or an unreadable link further up, each of which makes native's
-  whole chain unavailable, still read as a built chain here; that needs
-  native's pinned chain in Go, a larger port. Open until a run is green.
+  without the port). That one-link check is gone since (lead, 12-08):
+  both callers ask `runtime.Observer.PinnedCallerAncestry`, the existing
+  port of native read_pinned_chain, through `adapters/pty` verifyPanePair:
+  a chain that cannot be built (a zombie or gone link, an unreadable row,
+  a parent that started after its child, a cycle, the depth, the deadline)
+  is "the pane ancestry is unverified" whatever the pane's parent is, and
+  a built chain whose second link is not the supervisor is "the supervisor
+  is not the pane process owner". The chain ends at a link whose parent is
+  0 or 1 and never reads PID 1 (#7368); each link is the native read where
+  the runner has one and one ps row otherwise, so a verification costs one
+  read per link (two for a pane under its supervisor) where the old check
+  cost one. `IsProcessParent` and its unit are removed; two cli tests that
+  used it as a safety check ask the same chain (`ownedBySupervisor`).
+  Rows: four states in each of the two adapter tests above (the pane
+  process is a zombie; the supervisor's row cannot be read; the supervisor
+  started after its child; the ancestry is a cycle), red first in their
+  own commit; no pair (it needs a zombie or a reused pid), so it rests on
+  native's lines. Open until a run is green.
+  - [ ] Open, the next port (go-2, its own scope line): the start order
+    of two links is compared to the SECOND in `PinnedCallerAncestry` (the
+    ps-v1 text parsed), at all its callers. Native's StartOrder
+    (`process/ancestry.rs` :590-611) is precise (seconds and micros) from
+    the native read (`process_info.rs` :93) and whole seconds from ps
+    (:804), and later_than compares micros only when both are precise. So
+    a parent that started later within the same second, both read
+    natively, is refused by native and accepted by Go.
 - [x] A host driver's environment (go-2). Native starts a driver through
   `/usr/bin/env`, which "only adds the guard to core's environment"
   (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the

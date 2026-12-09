@@ -311,13 +311,8 @@ func snapshotFromState(ctx context.Context, binding core.Binding, state ptyproto
 	running := state.Ended == nil && !state.Shell
 	observer := runtime.Observer{Process: runner}
 	if running {
-		// verify_pair (:382-396).
-		ok, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
-		if err != nil {
-			return core.EndpointProbe{}, hostEvidence("the pane ancestry is unverified")
-		}
-		if !ok {
-			return core.EndpointProbe{}, hostEvidence("the supervisor is not the pane process owner")
+		if err := verifyPanePair(ctx, observer, state.PanePID, state.SupervisorPID); err != nil {
+			return core.EndpointProbe{}, err
 		}
 		pids = append(pids, int(state.PanePID))
 	}
@@ -419,4 +414,21 @@ func (c *TerminalConnection) Close() error {
 	err := c.socket.Close()
 	c.socket = nil
 	return err
+}
+
+// verifyPanePair is native host/pty.rs verify_pair (:382-396): the pane
+// process's pinned chain must be built (ancestry::pinned_chain, here
+// runtime.Observer.PinnedCallerAncestry: every link alive or stopped, read
+// with its start, no link older than its parent, no cycle, within the depth
+// and the deadline) and its second link must be the supervisor. A chain
+// that cannot be built is unverified, whatever the pane's parent is.
+func verifyPanePair(ctx context.Context, observer runtime.Observer, pane, supervisor uint32) error {
+	chain, err := observer.PinnedCallerAncestry(ctx, int(pane))
+	if err != nil {
+		return hostEvidence("the pane ancestry is unverified")
+	}
+	if len(chain) < 2 || chain[1].PID != int(supervisor) {
+		return hostEvidence("the supervisor is not the pane process owner")
+	}
+	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,6 +26,49 @@ func (f causeRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bou
 // snapshot_from :595-642), as HostError::Evidence: "Host driver pty:
 // <reason>." (host.rs :432). The reason reaches the reader; the error is
 // still the unverified terminal for a caller that only asks that.
+// chainRows answers ps one process at a time from a table of
+// "parent|start|state": the pid and its parent when only those are asked, the
+// whole link (pid, parent, start, state) when the start is asked too, and
+// exit 1 for a process that is not in the table.
+func chainRows(rows map[int]string) causeRunner {
+	return func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		pid, whole := "", false
+		for i, arg := range spec.Args {
+			if arg == "-p" && i+1 < len(spec.Args) {
+				pid = spec.Args[i+1]
+			}
+			whole = whole || arg == "lstart="
+		}
+		number, err := strconv.Atoi(pid)
+		if err != nil {
+			return ports.Bounded{}, errors.New("fixture: one process at a time")
+		}
+		row, ok := rows[number]
+		if !ok {
+			return ports.Bounded{ExitCode: 1}, nil
+		}
+		fields := strings.SplitN(row, "|", 3)
+		if whole {
+			return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d %s %s %s\n", number, fields[0], fields[1], fields[2]))}, nil
+		}
+		return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d %s\n", number, fields[0]))}, nil
+	}
+}
+
+// pinnedCases are the states in which native's chain cannot be built
+// (process/ancestry.rs read_pinned_chain): each is "unverified", never an
+// owner question, although the pane's own parent is the supervisor.
+func pinnedCases(pane, supervisor int) map[string]causeRunner {
+	at := func(second int) string { return fmt.Sprintf("Mon Jan  1 00:00:%02d 2001", second) }
+	owner := strconv.Itoa(supervisor)
+	return map[string]causeRunner{
+		"the pane process is a zombie":           chainRows(map[int]string{pane: owner + "|" + at(2) + "|Z", supervisor: "1|" + at(1) + "|S"}),
+		"the supervisor's row cannot be read":    chainRows(map[int]string{pane: owner + "|" + at(2) + "|S"}),
+		"the supervisor started after its child": chainRows(map[int]string{pane: owner + "|" + at(1) + "|S", supervisor: "1|" + at(5) + "|S"}),
+		"the ancestry is a cycle":                chainRows(map[int]string{pane: owner + "|" + at(2) + "|S", supervisor: strconv.Itoa(pane) + "|" + at(1) + "|S"}),
+	}
+}
+
 func TestMemberSnapshotSaysNativesReasonPerCondition(t *testing.T) {
 	self := uint32(os.Getpid())
 	gone := 99990
@@ -36,9 +80,7 @@ func TestMemberSnapshotSaysNativesReasonPerCondition(t *testing.T) {
 	ended := &ptyprotocol.Exit{}
 	broken := "{not a marker"
 	parentOf := func(parent uint32) causeRunner {
-		return func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			return ports.Bounded{Stdout: []byte(fmt.Sprintf("%d %d\n", gone, parent))}, nil
-		}
+		return chainRows(map[int]string{gone: fmt.Sprintf("%d|Mon Jan  1 00:00:02 2001|S", parent)})
 	}
 	// One ps row per asked process: alive, with a start that is not the
 	// recorded one.
@@ -103,6 +145,15 @@ func TestMemberSnapshotSaysNativesReasonPerCondition(t *testing.T) {
 			}
 		})
 	}
+	for name, runner := range pinnedCases(gone, int(self)) {
+		t.Run(name, func(t *testing.T) {
+			reply := ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: uint32(gone)}
+			_, err := snapshotFromState(t.Context(), binding, reply, runner)
+			if want := "Host driver pty: the pane ancestry is unverified."; err == nil || HostErrorText(err) != want {
+				t.Fatalf("snapshot error = %v, host text %q; want %q", err, HostErrorText(err), want)
+			}
+		})
+	}
 }
 
 // A pane named directly is native resolve (host/pty.rs :491-534): the same
@@ -164,6 +215,15 @@ func TestDirectPaneEvidenceSaysNativesReasonPerCondition(t *testing.T) {
 			}
 			if HostErrorText(err) != tc.want {
 				t.Fatalf("host text %q, want %q", HostErrorText(err), tc.want)
+			}
+		})
+	}
+	for name, runner := range pinnedCases(2, int(self)) {
+		t.Run(name, func(t *testing.T) {
+			reply := ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState, SupervisorPID: self, PanePID: 2}
+			_, err := paneEvidenceFromState(t.Context(), reply, uint64(self), path, pane, runner)
+			if want := "Host driver pty: the pane ancestry is unverified."; HostErrorText(err) != want {
+				t.Fatalf("host text %q, want %q", HostErrorText(err), want)
 			}
 		})
 	}
