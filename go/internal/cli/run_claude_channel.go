@@ -70,9 +70,21 @@ func enrollClaudeLaunch(ctx context.Context, runner ports.Process, root home.Roo
 	})
 }
 
-// claudeEnrollmentFailure is filled in by the next commit.
+// claudeEnrollmentFailure is native run_command/channel.rs enrollment_failure
+// (:149-157) for a Claude lease: CHANNEL_UNAVAILABLE with the ChannelError's
+// own text (runtime/channel.rs Display :359-393). Every other failure of the
+// lease is native's Enrollment, "could not be recorded".
 func claudeEnrollmentFailure(err error) *output.Failure {
-	return channelLaunchFailure(err)
+	message := "The channel enrollment could not be recorded."
+	switch {
+	case errors.Is(err, channel.ErrOccupied):
+		message = "An earlier channel enrollment of this binding may still be in use or cannot be verified."
+	case errors.Is(err, channel.ErrPathTooLong):
+		message = "The channel socket path is too long for a Unix socket."
+	case errors.Is(err, channel.ErrUnattributed):
+		message = "The pane this launch runs in cannot be identified, so its channel enrollment could not be recorded."
+	}
+	return bindingFailure("CHANNEL_UNAVAILABLE", message, 1)
 }
 
 func (app application) serveClaudeChannel(ctx context.Context, root home.Root, operands []string, stdout io.Writer) int {
