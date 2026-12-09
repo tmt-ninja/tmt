@@ -2328,18 +2328,25 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         // 29x100 and the `<key>  Board` header match today's framed layout (terminal_tab/paint.rs).
         fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '30']);
         let asked = 0;
-        await fixture.waitFor(
-          () => {
-            if (lines().includes('size 29 100')) return true;
-            if (Date.now() - asked < 500) return false;
-            asked = Date.now();
-            fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'size']);
-            fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-            return false;
-          },
-          10_000,
-          `the member sized 29x100: ${lines().join(' | ')}`
-        );
+        try {
+          await fixture.waitFor(
+            () => {
+              if (lines().includes('size 29 100')) return true;
+              if (Date.now() - asked < 500) return false;
+              asked = Date.now();
+              fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'size']);
+              fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+              return false;
+            },
+            10_000,
+            'the member sized 29x100'
+          );
+        } catch (error) {
+          throw new Error(
+            `${String(error)}\nmember lines: ${lines().join(' | ')}\n${fixture.capture(40, shell.pane)}`,
+            { cause: error }
+          );
+        }
 
         fixture.tmux(['send-keys', '-t', shell.pane, 'C-g']);
         await fixture.waitForCapture(
