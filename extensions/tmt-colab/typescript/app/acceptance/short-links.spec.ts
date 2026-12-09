@@ -63,8 +63,14 @@ test('real Colab keeps public short entries across admission, reload and history
     ).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/colab/work/list');
     await page.goBack();
+    await expect(workLanding(page)).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/colab/');
+    await page.goBack();
     await expect(proof()).toHaveText('Short route content');
     expect(page.url()).toBe(canonical);
+    await page.goForward();
+    await expect(workLanding(page)).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/colab/');
     await page.goForward();
     await expect(
       page.locator(`[data-page-id="${created.pageId}"]`).getByRole('link'),
@@ -174,6 +180,14 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
 
     const home = await openPage(door, browser, created);
     await expect(home.frameLocator('iframe').locator('#proof')).toHaveText('Recovered page');
+    // Build the Work and list forward entries while its catalog is still reachable.
+    const secondPageUrl = home.url();
+    await backToPageList(home);
+    await expect(home).toHaveURL(homeUrl);
+    await home.goBack();
+    await expect(workLanding(home)).toBeVisible();
+    await home.goBack();
+    await expect(home).toHaveURL(secondPageUrl);
     const row = home.locator(`[data-page-id="${created.pageId}"]`).getByRole('link');
     const waitForOutage = async (tab: Page, route: 'page' | 'home') => {
       const unavailable = tab.getByRole(route === 'page' ? 'status' : 'alert').filter({
@@ -209,11 +223,15 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
     await restartColab(world, door, async () => {
       await page.bringToFront();
       await page.goBack();
+      await expect(page).toHaveURL(new URL('/colab/', door.origin).href);
+      await page.goBack();
       await waitForOutage(page, 'page');
       await expect(page).toHaveURL(pageUrl);
 
       await home.bringToFront();
-      await backToPageList(home);
+      await home.goForward();
+      await expect(home).toHaveURL(new URL('/colab/', door.origin).href);
+      await home.goForward();
       await waitForOutage(home, 'home');
       await expect(home).toHaveURL(homeUrl);
       await page.bringToFront();

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { backToPageList } from '../test/home-list.js';
 
 // #5911: a switch from the Colab side menu draws its header with its own content, frame by frame:
 // one title at a time, and never the next page's title over the previous page's content.
@@ -55,13 +56,16 @@ for (const width of [1440, 390])
       };
       requestAnimationFrame(tick);
     });
-    // The list loads slowly: its skeleton and title replace Settings together.
+    // Work loads slowly: its skeleton and title replace Settings together.
     await fixture(page, 'holdHome');
-    await go(/^All pages/);
+    await go(/^Colab$/);
     await page.waitForTimeout(400);
     await expect(app.getByLabel('Loading pages')).toBeVisible();
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
     await fixture(page, 'releaseHome');
+    await expect(app.getByRole('navigation', { name: 'Work views', exact: true })).toBeVisible();
+    await backToPageList(page);
+    await expect(app.locator('[data-page-list]')).toBeVisible();
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
     await page.waitForTimeout(300);
     const samples = await page.evaluate(() => (window as unknown as { samples: Sample[] }).samples);

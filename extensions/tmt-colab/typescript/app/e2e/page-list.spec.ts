@@ -1238,12 +1238,16 @@ for (const theme of ['light', 'dark'] as const) {
       const fixturePath = '/test/page-list-browser.tsx';
       const { ShortcutStore } = await import(storePath);
       const { pageListSpace } = await import(fixturePath);
-      new ShortcutStore(pageListSpace).save({ name: 'All work', search: {} });
+      new ShortcutStore(pageListSpace).save({
+        name: 'Design work',
+        search: { project: ['design'] },
+      });
     });
     await openModuleNavigation(page);
     const row = moduleMenu(page).locator('a[data-id^="shortcut:"]');
-    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('All work');
-    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('4');
+    await expect(row.locator('.tmt-ui-module-menu-label')).toHaveText('Design work');
+    await expect(row.locator('.tmt-ui-shell-count')).toHaveText('2');
+    await expect(row.locator('.tmt-ui-attention-dot')).toHaveCount(1);
     // At rest: open settings so the shortcut is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
     // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
@@ -1273,7 +1277,7 @@ for (const theme of ['light', 'dark'] as const) {
         waiting: role('waiting'),
       };
     });
-    await expect(row).toHaveAccessibleName('All work · 4 total, 1 need you');
+    await expect(row).toHaveAccessibleName('Design work · 2 total, 1 need you');
     expect(colors.total).toBe(colors.secondary);
     expect(colors.name).toBe(colors.secondary);
     expect(colors.total).toBe(colors.name);

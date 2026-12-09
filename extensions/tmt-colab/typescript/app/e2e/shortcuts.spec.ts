@@ -143,7 +143,6 @@ for (const width of [390, 1440])
       await openWideMenu(page);
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
-        'Work',
         'Shortcuts',
         'Dashboards',
       ]);
@@ -605,7 +604,7 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page);
   await expect(railShortcuts(page)).toHaveCount(0);
-  await expect(selected(page)).toHaveAttribute('data-id', 'all');
+  await expect(selected(page)).toHaveAttribute('data-id', 'colab');
   // Saving starts from the list bookmark; the rail has no add row.
   await expect(rail(page).getByRole('button', { name: 'New shortcut', exact: true })).toHaveCount(
     0,
@@ -656,7 +655,7 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await openWideMenu(page);
   await rail(page).getByRole('button', { name: 'Manage', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Manage shortcuts', exact: true })).toBeVisible();
-  await expect(selected(page)).toHaveAttribute('data-id', 'all');
+  await expect(selected(page)).toHaveAttribute('data-id', 'colab');
 });
 
 // With many saved shortcuts the menu stays inside the window and scrolls inside, wide and on a
