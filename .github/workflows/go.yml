@@ -2726,3 +2726,48 @@ jobs:
           cmp "$bundle/tmt-installer.sh" "$bundle/install.sh"
           VERIFY
           echo "Verified the Go CLI archive and installer on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
+      - *release-version
+      - name: Install the archive with Go's own __native-install into a private prefix
+        # The archived Go executable installs its own archive offline into a
+        # temporary prefix under a fresh private HOME and XDG roots; the
+        # installed tmt then reports its version and its compiled schema, and
+        # no provider directory may appear under the private HOME. No tmux.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/native-install"
+          mkdir -p "$root/home" "$root/config" "$root/data" "$root/state" "$root/cache" "$root/extract"
+          export HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" \
+            XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
+          unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
+          bundle="$RUNNER_TEMP/bundle"
+          prefix="$root/prefix"
+          tar -xzf "$bundle/tmt-cli-$TARGET.tar.gz" -C "$root/extract"
+          "$root/extract/tmt-cli-$TARGET/tmt" __native-install \
+            --archive "$bundle/tmt-cli-$TARGET.tar.gz" --manifest "$bundle/dist-manifest.json" \
+            --prefix "$prefix" --channel alpha --json > "$root/install.json"
+          "$prefix/bin/tmt" --version > "$root/version.txt"
+          "$prefix/bin/tmt" __native-schema --json --source-sha "$GITHUB_SHA" > "$root/schema.json"
+          python3 -I - "$root" "$RELEASE_VERSION" "$GITHUB_SHA" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          root, version, sha = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          report = json.loads((root / "install.json").read_text())
+          assert report.get("changed") is True, report
+          assert report.get("version") == version, (report, version)
+          reported = (root / "version.txt").read_text().split()
+          assert version in reported, (reported, version)
+          schema = json.loads((root / "schema.json").read_text())
+          assert schema["product"] == "cli" and schema["source_sha"] == sha, schema
+          assert schema["databases"][0]["domain"] == "tmt-core-db", schema
+          assert schema["source_files"], schema
+          home = root / "home"
+          found = [name for name in (".claude", ".codex", ".gemini", ".agents", ".pi")
+                   if (home / name).exists() or (home / name).is_symlink()]
+          assert not found, f"provider directories under the private HOME: {found}"
+          print(f"Installed {version}; schema v{schema['databases'][0]['version']}; no provider directory.")
+          PY
+          echo "Installed the Go archive with its own __native-install on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
