@@ -206,6 +206,37 @@ func (dir *channelDir) readClaude(bindingID string) (*claudeRecord, error) {
 	return decodeClaudeRecord(data, bindingID)
 }
 
+// readClaudeForSend is native claude/channel.rs read_record (:1094-1114)
+// for the send path: one no-follow open, a regular file, the bound. The
+// record's own mode and owner are not evidence there; the channels
+// directory, opened owner-only, is (directory_is_private :589-591).
+// Enrollment, takeover and writes keep readClaude's private-file check.
+func (dir *channelDir) readClaudeForSend(bindingID string) (*claudeRecord, error) {
+	file, err := sys.OpenEntryNoFollow(dir.file, bindingID+".json", os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("channel entry must be a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, int64(recordLimit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > recordLimit || !utf8.Valid(data) {
+		return nil, errors.New("invalid channel enrollment record")
+	}
+	return decodeClaudeRecord(data, bindingID)
+}
+
 func (dir *channelDir) readPrivate(name string, limit int) ([]byte, error) {
 	file, err := sys.OpenEntryNoFollow(dir.file, name, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -118,7 +118,7 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 	}
 	defer dir.close()
 	bindingID := string(in.Binding.ID)
-	record, err := dir.readClaude(bindingID)
+	record, err := dir.readClaudeForSend(bindingID)
 	if err != nil {
 		return denied(ChannelInvalidRecord)
 	}
@@ -222,7 +222,7 @@ func awaitClaudeReady(ctx context.Context, dir *channelDir, record claudeRecord,
 			if deadline.Err() != nil {
 				return nil, ChannelNotReady
 			}
-			current, err := dir.readClaude(record.BindingID)
+			current, err := dir.readClaudeForSend(record.BindingID)
 			if err != nil {
 				return nil, ChannelInvalidRecord
 			}
