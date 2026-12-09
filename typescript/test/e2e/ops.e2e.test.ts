@@ -2461,8 +2461,10 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         fixture.tmux(['send-keys', '-t', shell.pane, '-l', text]);
-        await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
+        const typed = await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        // The first repaint after Enter carries any refusal notice before it fades.
+        const answered = await fixture.waitForCapture((screen) => screen !== typed, shell.pane);
         try {
           await fixture.waitFor(
             () => sent().some((request) => request.text.includes(text)),
@@ -2470,7 +2472,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
             `the message to ${name} was stored`
           );
         } catch (error) {
-          const evidence = `\nStored: ${JSON.stringify(sent())}\n${fixture.capture(100, shell.pane)}`;
+          const evidence = `\nStored: ${JSON.stringify(sent())}\nAfter Enter:\n${answered}\nNow:\n${fixture.capture(100, shell.pane)}`;
           throw new Error(`${(error as Error).message}${evidence}`, { cause: error });
         }
         // Leave the emptied draft for the list.
