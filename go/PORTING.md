@@ -11172,3 +11172,9 @@ Accepted as they are (Ben 12-09, final gap review, #6938): these four stay as re
   `install/extension_receipt.go` collects `dist-hosted/` paths with
   `product == "colab"` first; what it answers for that release was not
   read.
+- (go-3) NOT COMPARED: the other users of native `identity_context::required`
+  (notes, room, identity show, exchange, answer, send-now, terminal) with a
+  stale, aliased or foreign caller. Native: `identity_context.rs` :80-89,
+  an unresolved caller pane is IDENTITY_REQUIRED. Go: only `role` takes
+  `selectRequiredIdentity` (the caller-context port, #6938); the others
+  keep `selectIdentity`'s PANE_NOT_FOUND unless they map it themselves.
