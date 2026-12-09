@@ -22,10 +22,25 @@ type BoundProvider struct {
 // This does not establish Idle, permission or channel readiness.
 func (o Observer) ProveBoundMain(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (BoundProvider, error) {
 	session := binding.Session
-	if session.RuntimeState != "running" || session.Runtime == nil || session.PlainProgram != nil {
+	if !mayStillRun(session) || session.Runtime == nil || session.PlainProgram != nil {
 		return BoundProvider{}, nil
 	}
 	return o.provePaneProcess(ctx, identity, binding, probe, *session.Runtime, session.LaunchOwner, false)
+}
+
+// mayStillRun is the stored state native process/runtime.rs
+// binding_runtime (:253-297) lets an observation of the recorded key turn
+// into Running: running itself, or a provider session that ended (stored
+// ended, or unknown after an ended transition) while its process may still
+// accept input in the pane. The pane proof that follows decides.
+func mayStillRun(session core.BindingSessionState) bool {
+	switch session.RuntimeState {
+	case "running", "ended":
+		return true
+	case "unknown":
+		return session.LastTransition != nil && *session.LastTransition == string(core.LaunchTransitionEnded)
+	}
+	return false
 }
 
 // ProveBoundLaunchChild verifies that the recorded runtime is still the
