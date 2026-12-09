@@ -875,7 +875,7 @@ func TestNestedIndependentStartIsRefusedMatchesNative(t *testing.T) {
 }
 
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
-	for _, mode := range []string{"queued", "missing-queue"} {
+	for _, mode := range []string{"queued", "missing-queue", "interrupt"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
 	}
 }
@@ -1564,7 +1564,10 @@ IFS= read -r keep
 			t.Fatalf("prompt after startup = %q, want %q", got, want)
 		}
 		index := 8
-		if stopMode != "" {
+		if stopMode == "interrupt" {
+			checkIndependentCodexInterrupts(t, ctx, root, db, session, send)
+			index += 3
+		} else if stopMode != "" {
 			checkIndependentCodexStops(t, ctx, root, db, stopMode, session, send)
 			index += 3
 		}
@@ -1636,6 +1639,39 @@ func checkIndependentCodexStops(t *testing.T, ctx context.Context, root home.Roo
 				FROM (SELECT outcome,batch_id FROM hook_capture_receipts ORDER BY outcome))) )`).Scan(&got); err != nil ||
 			got != stop.want {
 			t.Fatalf("ownerless Codex capture rows = %s (%v), want %s", got, err, stop.want)
+		}
+	}
+}
+
+// checkIndependentCodexInterrupts: an Interrupt ends only its own turn
+// (#3207). Native observe_turn takes a correlated Interrupt as a turn end and
+// queues its activity update like Stop (hook_protocol.rs:179-181,
+// provider_hook_command.rs:236-240), so a late one leaves the turn working,
+// the matching one turns it idle once the queue flushes, and a repeat is a
+// duplicate. TypeScript activity-hooks 'codex projects prompt activity and
+// queued Stop transitions'.
+func checkIndependentCodexInterrupts(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	session string, send func(int, string) string,
+) {
+	t.Helper()
+	for offset, interrupt := range []struct{ turn, want string }{
+		{"older-turn", "working"},
+		{"fixture-turn", "idle"},
+		{"fixture-turn", "idle"},
+	} {
+		if got := send(8+offset, fmt.Sprintf(`{"hook_event_name":"Interrupt","session_id":%q,"turn_id":%q}`,
+			session, interrupt.turn)); got != "" {
+			t.Fatalf("ownerless Codex Interrupt output = %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		var state string
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none')
+			FROM identity_session_preferences WHERE provider_session_id=?`, session).Scan(&state); err != nil || state != interrupt.want {
+			t.Fatalf("activity after Interrupt of %s = %q (%v), want %s", interrupt.turn, state, err, interrupt.want)
 		}
 	}
 }
