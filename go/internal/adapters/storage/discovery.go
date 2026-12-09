@@ -37,40 +37,63 @@ type HostServerIncarnation struct {
 	ServerStartTime string
 }
 
+// hostServerRecordError retains both the storage cause and the operation
+// shown by native StorageError (storage/host_servers.rs, identities.rs).
+type hostServerRecordError struct {
+	diagnostic string
+	cause      error
+}
+
+func (e *hostServerRecordError) Error() string { return e.cause.Error() }
+func (e *hostServerRecordError) Unwrap() error { return e.cause }
+
+// HostServerRecordDiagnostic is the bounded user-facing StorageError text.
+func HostServerRecordDiagnostic(err error) string {
+	var record *hostServerRecordError
+	if errors.As(err, &record) {
+		return record.diagnostic
+	}
+	return "Record host server failed"
+}
+
 // HostServerID returns the recorded ID for the incarnation, or allocates its
 // UUIDv4 in the same IMMEDIATE transaction as the lookup.
 func (s *Storage) HostServerID(ctx context.Context, server HostServerIncarnation, nowMs uint64) (string, error) {
 	if server.ServerPID > math.MaxInt64 {
-		return "", errors.New("invalid server PID")
+		return "", &hostServerRecordError{diagnostic: "Invalid server PID", cause: errors.New("invalid server PID")}
 	}
 	if nowMs > math.MaxInt64 {
-		return "", errors.New("invalid clock value")
+		return "", &hostServerRecordError{diagnostic: "Invalid clock value", cause: errors.New("invalid clock value")}
 	}
 	var id string
+	diagnostic := "Begin host server transaction failed"
 	err := s.transact(ctx, false, func(r records) error {
+		diagnostic = "Read host server failed"
 		existing, err := r.lookupHostServerID(server)
 		if err != nil {
 			return err
 		}
-		if existing != nil {
+		if existing == nil {
+			diagnostic = "Record host server failed"
+			id, err = newStorageUUID()
+			if err != nil {
+				return err
+			}
+			_, err = r.exec(`INSERT INTO host_servers
+				(server_id, host, socket_path, server_pid, server_start_time, first_seen_at_ms)
+				VALUES (?, ?, ?, ?, ?, ?)`, id, server.Host, server.SocketPath, int64(server.ServerPID),
+				server.ServerStartTime, int64(nowMs))
+			if err != nil {
+				return fmt.Errorf("record host server: %w", err)
+			}
+		} else {
 			id = *existing
-			return nil
 		}
-		id, err = newStorageUUID()
-		if err != nil {
-			return err
-		}
-		_, err = r.exec(`INSERT INTO host_servers
-			(server_id, host, socket_path, server_pid, server_start_time, first_seen_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?)`, id, server.Host, server.SocketPath, int64(server.ServerPID),
-			server.ServerStartTime, int64(nowMs))
-		if err != nil {
-			return fmt.Errorf("record host server: %w", err)
-		}
+		diagnostic = "Commit host server transaction failed"
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", &hostServerRecordError{diagnostic: diagnostic, cause: err}
 	}
 	return id, nil
 }

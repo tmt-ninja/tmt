@@ -33,6 +33,60 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+type unboundPTYServerRecorderFunc func(context.Context, storage.HostServerIncarnation, uint64) (string, error)
+
+func (record unboundPTYServerRecorderFunc) HostServerID(ctx context.Context, server storage.HostServerIncarnation, now uint64) (string, error) {
+	return record(ctx, server, now)
+}
+
+// Native host/pty.rs :518-526 distinguishes failure to record from an
+// invalid UUID returned successfully. StorageError Display exposes the
+// failed operation, not the internal SQLite cause (storage/errors.rs).
+func TestDirectTalkBuiltInServerRecordFailureMatchesNative(t *testing.T) {
+	server := core.ServerEvidence{Host: "pty", Socket: "/fixture.sock", PID: 7, StartTime: "ps-v1:fixture"}
+	for _, tc := range []struct {
+		name, mutation, message string
+	}{
+		{"read", "DROP TABLE host_servers", "Could not record the host server: Read host server failed"},
+		{"insert", "CREATE TRIGGER refuse_test_insert BEFORE INSERT ON host_servers BEGIN SELECT RAISE(ABORT, 'private fixture cause'); END",
+			"Could not record the host server: Record host server failed"},
+		{"invalid UUID", "", "Host driver pty: the server UUID is invalid."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var recorder externalServerRecorder = unboundPTYServerRecorderFunc(func(_ context.Context, incarnation storage.HostServerIncarnation, now uint64) (string, error) {
+				want := storage.HostServerIncarnation{Host: "pty", SocketPath: server.Socket, ServerPID: server.PID, ServerStartTime: server.StartTime}
+				if incarnation != want || now == 0 {
+					t.Fatalf("registration got %+v at %d, want %+v", incarnation, now, want)
+				}
+				return "not-a-uuid", nil
+			})
+			if tc.mutation != "" {
+				root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+				store, err := storage.Open(ctx, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				db, err := sql.Open("sqlite", root.Database)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				if _, err := db.ExecContext(ctx, tc.mutation); err != nil {
+					t.Fatal(err)
+				}
+				recorder = store
+			}
+			id, failure := recordUnboundPTYServer(ctx, recorder, server)
+			if id != "" || failure == nil || failure.Status != 1 || failure.Code != "RECONCILIATION_FAILED" ||
+				failure.Message != tc.message || failure.Suggestion != "" {
+				t.Fatalf("server ID = %q, failure = %+v, want RECONCILIATION_FAILED: %s", id, failure, tc.message)
+			}
+		})
+	}
+}
+
 func TestDirectTalkPinsDefaultPaneLookup(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

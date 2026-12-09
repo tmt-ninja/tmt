@@ -144,18 +144,25 @@ func tmuxIdleProof(probeBinding func(context.Context, ports.PaneRef) (core.Endpo
 	}
 }
 
-// NonTmuxLaunchGuard verifies the host's saved pane and live process starts
+// NonTmuxLaunchGuard verifies the host's saved pane and live runtime
 // before the claim and again before the named check sends its checklist.
 func NonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
 	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration,
 ) LaunchGuard {
-	runner := process.Runner{}
+	return nonTmuxLaunchGuard(root, identity, readLaunch, readTarget, build, delay, process.Runner{})
+}
+
+func nonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error),
+	readTarget func(context.Context) (*core.ResumeSnapshot, error), build string, delay time.Duration, runner ports.Process,
+) LaunchGuard {
 	observer := runtime.Observer{Process: runner}
 	probe := func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
 		if binding.Server.Host == "pty" {
 			return pty.SnapshotMember(ctx, root, binding)
 		}
-		return host.ProbeExternalBinding(ctx, root, runner, binding)
+		// A missing pane start alone does not refute the recorded PID and
+		// marker. The idle proof samples the runtime and owner separately.
+		return host.SnapshotExternalBinding(ctx, root, runner, binding)
 	}
 	return LaunchGuard{
 		ReadLaunch: readLaunch,

@@ -16,6 +16,7 @@ import {
   deleteBlocks,
   duplicateBlock,
   editQuestion,
+  QUESTION_TITLE_POINTS,
   insertBlock,
   indentBlock,
   inverseOps,
@@ -27,6 +28,7 @@ import {
   QUESTION_CHOICE_BYTES,
   QUESTION_CHOICES,
   questionChoice,
+  questionRefusal,
   pasteBlocks,
   retypeBlock,
   splitBlock,
@@ -830,6 +832,64 @@ describe('question authoring (#6194)', () => {
     expect(editQuestion(question({}), { title: 'Ship it?' })).toEqual([]);
     expect(editQuestion(block('p', 'V'), { title: 'x' })).toEqual([]);
   });
+  it('sends a description with its lines, and nothing the validator would refuse (#7436)', () => {
+    expect(editQuestion(question({}), { description: ' CI is green.\nGrid waits. ' })).toEqual([
+      { op: 'props', id: 'q', set: { description: 'CI is green.\nGrid waits.' }, unset: [] },
+    ]);
+    const described = question({ description: 'Why.' });
+    // A description is never blanked or removed, and an unchanged or oversized one is not sent.
+    expect(editQuestion(described, { description: ' \n ' })).toEqual([]);
+    expect(editQuestion(described, { description: 'Why.' })).toEqual([]);
+    expect(editQuestion(described, { description: '題'.repeat(667) })).toEqual([]);
+    expect(editQuestion(described, { description: '題'.repeat(666) })).toHaveLength(1);
+    // A title may not grow past its bound; a longer one from before it can still be shortened.
+    const limit = '題'.repeat(QUESTION_TITLE_POINTS);
+    expect(editQuestion(question({}), { title: `${limit}題` })).toEqual([]);
+    expect(editQuestion(question({}), { title: limit })).toHaveLength(1);
+    expect(editQuestion(question({}, `${limit}題題`), { title: `${limit}題` })).toHaveLength(1);
+  });
+  it('names what the serve would refuse for a question, so the page sends none of it (#7436)', () => {
+    const old = question({ kind: 'single' });
+    const first = editQuestion(old, { description: 'Why.' });
+    const described = applyOps([old], first)[0]!;
+    // ⌘Z of a first description would remove it; ⌘Z of a later edit only puts the earlier one back.
+    const undo = inverseOps(new BlockTree([old]), first);
+    expect(questionRefusal(new BlockTree([described]), undo)).toBe('description-kept');
+    const edit = editQuestion(described, { description: 'Because.' });
+    const edited = new BlockTree(applyOps([described], edit));
+    expect(questionRefusal(edited, inverseOps(new BlockTree([described]), edit))).toBeUndefined();
+    expect(
+      questionRefusal(edited, [{ op: 'props', id: 'q', set: { description: ' ' }, unset: [] }]),
+    ).toBe('description-kept');
+    // A copy asks again: of a question from before descriptions it would ask without one.
+    const copy = (record: typeof old) =>
+      questionRefusal(
+        new BlockTree([record]),
+        duplicateBlock(new BlockTree([record]), 'q', () => 'copy'),
+      );
+    expect(copy(old)).toBe('undescribed');
+    expect(copy(described)).toBeUndefined();
+    expect(copy(question({ kind: 'single' }, ''))).toBeUndefined();
+    // A title may not be made longer past its limit, in a copy or by a step taken back.
+    const limit = '題'.repeat(QUESTION_TITLE_POINTS);
+    const long = question({ description: 'Why.' }, `${limit}題題`);
+    expect(copy(long)).toBe('title-long');
+    const title = (set: string) =>
+      questionRefusal(new BlockTree([described]), [{ op: 'text', id: 'q', set, base: 'Ship it?' }]);
+    expect(title(`${limit}題`)).toBe('title-long');
+    expect(title(limit)).toBeUndefined();
+    expect(
+      questionRefusal(new BlockTree([long]), [
+        { op: 'text', id: 'q', set: `${limit}題`, base: `${limit}題題` },
+      ]),
+    ).toBeUndefined();
+    // Any other block is not a question's business.
+    expect(
+      questionRefusal(new BlockTree([block('p', 'V')]), [
+        { op: 'props', id: 'p', set: {}, unset: ['description'] },
+      ]),
+    ).toBeUndefined();
+  });
   it('keeps choices within the validator: non-empty, inert, bounded', () => {
     const now = question({ choices: ['Yes'] });
     expect(editQuestion(now, { choices: [' Yes ', '', 'No\u0007'] })).toEqual([
@@ -846,7 +906,12 @@ describe('question authoring (#6194)', () => {
   it('undoes an edit back to the props and title it had', () => {
     const was = question({ kind: 'single', other: true, choices: ['A'] });
     const before = new BlockTree([was]);
-    for (const edit of [{ kind: 'short' as const }, { choices: ['A', 'B'] }, { title: 'New' }]) {
+    for (const edit of [
+      { kind: 'short' as const },
+      { choices: ['A', 'B'] },
+      { title: 'New' },
+      { description: 'Why.' },
+    ]) {
       const ops = editQuestion(was, edit);
       expect(ops).toHaveLength(1);
       const back = applyOps(applyOps([was], ops), inverseOps(before, ops))[0]!;

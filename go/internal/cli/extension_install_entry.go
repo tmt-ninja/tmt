@@ -252,24 +252,45 @@ func newExtensionSkillPublication(available []string) *extensionSkillPublication
 }
 
 // refreshExtensionSkills is native skills.rs settle_skills after an upgrade:
-// the activated release's skills are settled against the discovered root
+// the activated release's skills are read first (refreshSkillsInOrder), then
+// settled against the discovered root
 // (settle_publication :166, ConfigPaths::discover), so the default root's
 // managed move happens, or is refused, before the owners are read or
 // written; a refusal is the publication's warning, not the upgrade's failure.
 func (app application) refreshExtensionSkills(prefix, product string, installed install.LocalExtensionInstallation) *extensionSkillPublication {
-	root, failure := app.activatedWorkerRoot(true, "INTERNAL_ERROR")
+	return refreshSkillsInOrder(installed.Skills,
+		func() error { return installed.WithActiveSkills(prefix, product, func([]install.OwnedSkill) {}) },
+		func() (home.Root, *output.Failure) { return app.activatedWorkerRoot(true, "INTERNAL_ERROR") },
+		func(root home.Root) *extensionSkillPublication {
+			userHome, err := processHome()
+			if err != nil {
+				result := newExtensionSkillPublication(installed.Skills)
+				result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
+				return result
+			}
+			return settleExtensionSkills(prefix, product, root, userHome, installed, true)
+		})
+}
+
+// refreshSkillsInOrder is native settle_publication's order (skills.rs
+// :151-152, :166): the release's skills are read first, and a release that
+// cannot be read is the publication's warning before any root is
+// discovered or moved; then the discovery, whose refusal is the warning;
+// then the settlement.
+func refreshSkillsInOrder(available []string, readRelease func() error, discover func() (home.Root, *output.Failure),
+	settle func(home.Root) *extensionSkillPublication) *extensionSkillPublication {
+	if err := readRelease(); err != nil {
+		result := newExtensionSkillPublication(available)
+		result.warning = releaseSkillsFailure(err)
+		return result
+	}
+	root, failure := discover()
 	if failure != nil {
-		result := newExtensionSkillPublication(installed.Skills)
+		result := newExtensionSkillPublication(available)
 		result.warning = failure
 		return result
 	}
-	userHome, err := processHome()
-	if err != nil {
-		result := newExtensionSkillPublication(installed.Skills)
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error()+extensionInspectSuffix(), 1)
-		return result
-	}
-	return settleExtensionSkills(prefix, product, root, userHome, installed, true)
+	return settle(root)
 }
 
 func settleExtensionSkills(prefix, product string, root home.Root, userHome string,

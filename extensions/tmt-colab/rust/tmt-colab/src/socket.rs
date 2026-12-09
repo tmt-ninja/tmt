@@ -985,6 +985,7 @@ fn serve(
                     },
                     readings: Vec::new(),
                     needs: Vec::new(),
+                    waiting_question: None,
                     latest: None,
                     pr_links: Some(Vec::new()),
                     todo_counts: Some((0, 0)),

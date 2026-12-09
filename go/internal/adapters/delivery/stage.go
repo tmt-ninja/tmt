@@ -12,16 +12,22 @@ const (
 	StageSubmit  = "submit"
 )
 
-// StageError records the pane-input stage a delivery failed in. Its text and
-// errors.Is/As reach the cause unchanged.
+// StageError records the input stage, its failure and any subsequent cleanup
+// error. Classification by the original cause uses Err.
 type StageError struct {
-	Stage string
-	Err   error
+	Stage   string
+	Err     error
+	Cleanup error
 }
 
-func (e *StageError) Error() string { return e.Err.Error() }
+func (e *StageError) Error() string { return e.Unwrap().Error() }
 
-func (e *StageError) Unwrap() error { return e.Err }
+func (e *StageError) Unwrap() error {
+	if e.Cleanup == nil {
+		return e.Err
+	}
+	return errors.Join(e.Err, e.Cleanup)
+}
 
 // AtStage wraps err with the stage it failed in; nil stays nil.
 func AtStage(stage string, err error) error {

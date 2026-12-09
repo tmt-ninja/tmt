@@ -1151,14 +1151,23 @@ func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.
 		kind = ports.AgyApprovalPrompt
 	}
 	var waitingSince *uint64
+	var observed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
-		waitingSince, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+		waitingSince, observed, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
 			Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Kind: kind,
 			Model: event.Model, ObservedAtMs: hookNowMs(),
 		})
 		return err
 	})
+	if err == nil && observed {
+		// Native returns the binding's server with every bound main event
+		// that was verified and committed or needed no change
+		// (provider_hook_command.rs :2755-2758, :2910-2937): the hook's
+		// workspace note. A declined write, and a finished tool with no
+		// waiting period (:2484-2507), name none.
+		noteHookWorkspace(ctx, target.Binding.Server)
+	}
 	forms, canRecord := store.(ports.ProviderFormStore)
 	if err != nil || waitingSince == nil || event.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
 		return

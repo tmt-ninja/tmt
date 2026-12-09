@@ -90,6 +90,22 @@
 .work-landing-rows > .tmt-ui-list-row[data-leading] {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
+.work-landing-rows > .tmt-ui-list-row[data-work-waiting-question] {
+  grid-template-areas: 'leading title meta';
+}
+[data-work-waiting-question] :is(.tmt-ui-list-label, .tmt-ui-list-description) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-work-waiting-question] .tmt-ui-list-label {
+  font-weight: 600;
+}
+[data-work-waiting-question] .tmt-ui-list-meta {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+}
 .work-landing-file,
 .work-landing-pin {
   color: var(--tmt-ui-color-secondary);
@@ -166,6 +182,30 @@
   .work-landing {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--tmt-ui-space-m);
+  }
+  .work-landing-rows > .tmt-ui-list-row[data-work-waiting-question] {
+    grid-template-areas:
+      'leading title age'
+      'leading prompt prompt'
+      'leading badge badge';
+  }
+  [data-work-waiting-question] :is(.tmt-ui-list-title, .tmt-ui-list-meta) {
+    display: contents;
+  }
+  [data-work-waiting-question] .tmt-ui-list-label {
+    grid-area: title;
+  }
+  [data-work-waiting-question] .tmt-ui-list-description {
+    grid-area: prompt;
+  }
+  [data-work-waiting-question] .tmt-ui-list-updated {
+    grid-area: age;
+    color: var(--tmt-ui-color-secondary);
+    font-size: var(--tmt-ui-caption-size);
+    white-space: nowrap;
+  }
+  [data-work-waiting-question] .tmt-ui-list-state {
+    grid-area: badge;
   }
   .work-landing-actions .work-landing-search {
     min-inline-size: 0;

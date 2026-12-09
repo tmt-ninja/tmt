@@ -249,6 +249,83 @@ fn props_set_and_unset_by_key_under_the_type_schema() {
     );
 }
 
+#[test]
+fn a_question_is_asked_with_a_description_and_a_one_line_title() {
+    let ask = |text: &str, props: Value| json!([{"op": "insert", "id": bid(1), "type": "question", "text": text, "props": props}]);
+    // A titled question needs a description that says something.
+    for props in [json!({}), json!({"description": " \n "})] {
+        assert_eq!(
+            run(&empty(), ask("Ship it?", props.clone())).unwrap_err(),
+            Refusal::QuestionDescription,
+            "{props}"
+        );
+    }
+    let described = must(
+        &empty(),
+        ask(
+            "Ship it?",
+            json!({"description": "CI is green.\nWaiting moves it to Monday."}),
+        ),
+    )
+    .next;
+    // Once there it cannot be removed or blanked, while other props still change.
+    for change in [
+        json!({"unset": ["description"]}),
+        json!({"set": {"description": ""}}),
+    ] {
+        let mut op = json!({"op": "props", "id": bid(1)});
+        op.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        assert_eq!(
+            run(&described, json!([op])).unwrap_err(),
+            Refusal::QuestionDescription,
+            "{change}"
+        );
+    }
+    must(
+        &described,
+        json!([{"op": "props", "id": bid(1), "set": {"description": "Changed.", "kind": "short"}}]),
+    );
+
+    // The browser's new block has no title yet, and a question made before the prop keeps its
+    // other edits.
+    let untitled = must(&empty(), json!([insert(1, "question")])).next;
+    let old = must(
+        &untitled,
+        json!([{"op": "text", "id": bid(1), "set": "Ship it?", "base": ""}]),
+    )
+    .next;
+    must(
+        &old,
+        json!([{"op": "props", "id": bid(1), "set": {"choices": ["Yes", "No"]}}]),
+    );
+
+    // A title is at most 200 code points when it is written or grows.
+    let limit = "題".repeat(limits::QUESTION_TITLE_POINTS);
+    let over = format!("{limit}題");
+    assert_eq!(
+        run(&empty(), ask(&over, json!({"description": "Why."}))).unwrap_err(),
+        Refusal::QuestionTitle
+    );
+    must(&empty(), ask(&limit, json!({"description": "Why."})));
+    assert_eq!(
+        run(
+            &old,
+            json!([{"op": "text", "id": bid(1), "set": over, "base": "Ship it?"}])
+        )
+        .unwrap_err(),
+        Refusal::QuestionTitle
+    );
+    // A longer title from before the limit can still be shortened.
+    let mut long = old.clone();
+    long[bid(1)]["text"]["s"] = json!(format!("{over}題題"));
+    must(
+        &long,
+        json!([{"op": "text", "id": bid(1), "set": over, "base": format!("{over}題題")}]),
+    );
+}
+
 fn page_with_text(text: &str) -> Value {
     must(
         &empty(),

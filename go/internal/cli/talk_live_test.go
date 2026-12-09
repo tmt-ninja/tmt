@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -636,6 +637,90 @@ func TestNamedTalkReportsTransportPreparationFailure(t *testing.T) {
 		failure.Stage != "prepare" || failure.Request == nil || failure.Request.DeliveryState != "" ||
 		failure.Suggestion != report.inspection() {
 		t.Fatalf("outcome=%v failure=%+v", outcome, failure)
+	}
+}
+
+// Native reports a confirmed tmux connect denial separately only when
+// transport failed before input (talk_command.rs:249–256,536–551,588–590).
+func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "tmt-talk-transport-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(socket, 0); err != nil {
+		t.Fatal(err)
+	}
+	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: allow the socket or use the provider's escalation to inspect the retained request. No message was sent; inspect before retrying."
+	pane := ports.PaneRef{Server: socket, PaneID: "%1"}
+	for _, tc := range []struct {
+		name, deniedPath          string
+		named, paste, cleanupOnly bool
+		code, stage               string
+		outcome                   ports.DeliveryOutcome
+	}{
+		{"named prepare", socket, true, false, false, "TMUX_PERMISSION_DENIED", "", ports.DeliveryNotStarted},
+		{"raw prepare", socket, false, false, false, "TMUX_PERMISSION_DENIED", "", ports.DeliveryNotStarted},
+		{"foreign socket", filepath.Join(dir, "other"), true, false, false, "DELIVERY_PREPARATION_FAILED", "prepare", ports.DeliveryNotStarted},
+		{"cleanup denial is secondary", socket, true, false, true, "DELIVERY_PREPARATION_FAILED", "prepare", ports.DeliveryNotStarted},
+		{"paste was attempted", socket, true, true, false, "DELIVERY_UNCERTAIN", "paste", ports.DeliveryUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var operations []string
+			client := tmux.Client{Path: filepath.Join(dir, "fake-tmux"),
+				Process: checkPaneLookupRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					if len(spec.Args) < 4 || !reflect.DeepEqual(spec.Args[:3], []string{"-u", "-S", socket}) {
+						t.Fatalf("unscoped tmux operation: %q", spec.Args)
+					}
+					op := spec.Args[3]
+					operations = append(operations, op)
+					switch op {
+					case "set-buffer":
+						if tc.cleanupOnly {
+							return ports.Bounded{}, process.ErrChildCleanupUnconfirmed
+						}
+						if tc.paste {
+							return ports.Bounded{}, nil
+						}
+					case "paste-buffer":
+						if !tc.paste {
+							t.Fatal("attempted paste after failed preparation")
+						}
+					case "delete-buffer":
+						if !tc.cleanupOnly {
+							return ports.Bounded{}, process.ErrChildCleanupUnconfirmed
+						}
+					default:
+						t.Fatalf("unexpected operation %s", op)
+					}
+					return ports.Bounded{ExitCode: 1, Stderr: []byte("error connecting to " + tc.deniedPath + " (Permission denied)")}, nil
+				})}
+			app := application{live: liveTalkHost{
+				deliver: func(ctx context.Context, _ home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (talkPaste, error) {
+					outcome, err := client.Deliver(ctx, target.Pane, input)
+					return talkPaste{Outcome: outcome}, err
+				},
+			}}
+			target := delivery.PasteTarget{Pane: pane}
+			if tc.named {
+				target.Binding = &core.Binding{Server: core.ServerEvidence{Host: "tmux"}, Session: core.BindingSessionState{RuntimeState: "unknown"}}
+			}
+			report := talkReport{RequestID: "req_test", Target: "Worker", Pane: pane.PaneID}
+			outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", time.Now().Add(time.Second))
+			if outcome != tc.outcome || failure == nil || failure.Code != tc.code || failure.Status != 1 || failure.Stage != tc.stage {
+				t.Fatalf("outcome=%v failure=%+v after %v", outcome, failure, operations)
+			}
+			if tc.code == "TMUX_PERMISSION_DENIED" &&
+				(failure.Message != message || failure.Suggestion != "" || failure.Request == nil || failure.Request.RequestID != string(report.RequestID)) {
+				t.Fatalf("unexpected socket denial: %+v", failure)
+			}
+		})
 	}
 }
 
