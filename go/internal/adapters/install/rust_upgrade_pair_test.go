@@ -262,9 +262,13 @@ func TestRustReleaseUpgradesToTheGoBuildThroughTheHandOff(t *testing.T) {
 	}
 
 	// (e) The Go build uninstalls with the Rust release retained.
+	// Without --yes a JSON uninstall asks for consent and removes nothing
+	// (seen in run 48271269201: UNINSTALL_CONSENT_REQUIRED, exit 1).
+	before = snapshotNativeInspection(t, main.prefix)
 	preview := run(main, nil, filepath.Join(main.prefix, "bin", "tmt"), "uninstall", "--json")
-	if preview.ExitCode != 0 || len(preview.Stderr) != 0 {
-		t.Fatalf("uninstall preview: exit %d stdout %s stderr %s", preview.ExitCode, preview.Stdout, preview.Stderr)
+	if preview.ExitCode != 1 || len(preview.Stderr) != 0 || !bytes.Contains(preview.Stdout, []byte(`"UNINSTALL_CONSENT_REQUIRED"`)) ||
+		!reflect.DeepEqual(before, snapshotNativeInspection(t, main.prefix)) {
+		t.Fatalf("uninstall without --yes: exit %d stdout %s stderr %s", preview.ExitCode, preview.Stdout, preview.Stderr)
 	}
 	removal := run(main, nil, filepath.Join(main.prefix, "bin", "tmt"), "uninstall", "--yes", "--json")
 	if removal.ExitCode != 0 || len(removal.Stderr) != 0 {
