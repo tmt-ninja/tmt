@@ -89,7 +89,9 @@ listing=$(tar -tzf "$archive" | tr '\n' ' ')
 expected="$name/ $name/LICENSE $name/tmt-go $name/TMT-GO-INSTALL.md $name/THIRD-PARTY-NOTICES.txt "
 [ "$listing" = "$expected" ] || fail "Unexpected archive contents: $listing"
 tar -xzf "$archive" -C "$work"
-[ -f "$work/$name/tmt-go" ] && [ ! -L "$work/$name/tmt-go" ] || fail 'The archive holds no tmt-go executable.'
+if [ -L "$work/$name/tmt-go" ] || [ ! -f "$work/$name/tmt-go" ]; then
+  fail 'The archive holds no tmt-go executable.'
+fi
 
 mkdir -p "$bin" "$lib"
 if [ -e "$dest" ] || [ -L "$dest" ]; then
