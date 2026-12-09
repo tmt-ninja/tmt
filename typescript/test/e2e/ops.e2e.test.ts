@@ -2193,8 +2193,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         }
         pid = row.ppid;
       }
-      expect(supervisor, 'the member runs under its own supervisor').toBeDefined();
-      const owned = [supervisor!];
+      const owned = supervisor === undefined ? [] : [supervisor];
       for (let index = 0; index < owned.length; index++) {
         for (const row of table()) if (row.ppid === owned[index]) owned.push(row.pid);
       }
@@ -2205,6 +2204,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const lines = () => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n') : []);
 
       try {
+        expect(supervisor, 'the member runs under its own supervisor').toBeDefined();
         await initProduct(fixture);
         expectJsonResult(await squadCli(fixture, ['add', 'worker']));
         await fixture.attachSessionClient('e2e');
@@ -2243,6 +2243,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
 
         // The member gets the board's room less the header row; ask again until it has.
+        // 29x100 and the `<key>  Board` header match today's framed layout (terminal_tab/paint.rs).
         fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '30']);
         let asked = 0;
         await fixture.waitFor(
@@ -2271,18 +2272,22 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
         await fixture.waitForCapture((screen) => screen.includes('PTY_BOARD_EXIT=0'), shell.pane);
       } finally {
-        // The supervisor is detached from the tmux world, so this case ends it.
-        const row = table().find((candidate) => candidate.pid === supervisor);
-        if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
-        await fixture.waitFor(
-          () => owned.every(exited),
-          10_000,
-          `member processes gone: ${owned.filter((pid) => !exited(pid)).join(' ')}`
-        );
-        const left = fs
-          .readdirSync(path.join(fixture.globalDir, 'pty'))
-          .filter((name) => name.endsWith('.sock') || name.endsWith('.lock'));
-        expect(left, 'the supervisor removed its socket and lock').toEqual([]);
+        // The supervisor is detached from the tmux world, so this case ends it. Without one,
+        // the assertion above already failed; nothing here may hide it.
+        if (supervisor !== undefined) {
+          const row = table().find((candidate) => candidate.pid === supervisor);
+          if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
+          await fixture.waitFor(
+            () => owned.every(exited),
+            10_000,
+            `member processes gone: ${owned.filter((pid) => !exited(pid)).join(' ')}`
+          );
+          const directory = path.join(fixture.globalDir, 'pty');
+          const left = (fs.existsSync(directory) ? fs.readdirSync(directory) : []).filter(
+            (name) => name.endsWith('.sock') || name.endsWith('.lock')
+          );
+          expect(left, 'the supervisor removed its socket and lock').toEqual([]);
+        }
       }
     });
   });
