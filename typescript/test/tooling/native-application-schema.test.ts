@@ -155,11 +155,11 @@ const GO_OWNERS = [
 ];
 
 /** Synthetic Go closure: the six embedded owners, two SQL copies and one unrelated Go file. */
-function goFixture() {
+function goFixture(owners = GO_OWNERS) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'schema-go-closure-fixture-'));
   roots.push(root);
   const hashes: Record<string, string> = {};
-  for (const name of [...GO_OWNERS, 'schema/001.sql', 'schema/006_indexes.sql', 'store.go']) {
+  for (const name of [...owners, 'schema/001.sql', 'schema/006_indexes.sql', 'store.go']) {
     const file = `${GO_OWNER}${name}`;
     const bytes = `Synthetic Go closure input: ${name}\n`;
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -176,7 +176,7 @@ function goFixture() {
     product: 'cli',
     source_sha: snapshot.cut,
     databases: [{ domain: 'tmt-core-db', version: 103 }],
-    source_files: [...GO_OWNERS, 'schema/001.sql', 'schema/006_indexes.sql']
+    source_files: [...owners, 'schema/001.sql', 'schema/006_indexes.sql']
       .map(source)
       .sort((a, b) => (a.path < b.path ? -1 : 1)),
   };
@@ -243,6 +243,27 @@ describe('compiled CLI schema carrier', () => {
 
   it('admits the fixed Go closure: six named owners and the SQL copies', () => {
     const f = goFixture();
+    expect(() =>
+      assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, f.root)
+    ).not.toThrow();
+  });
+
+  it('admits exactly the owners Go embeds in storage/schema.go', () => {
+    const owner = new URL('../../../go/internal/adapters/storage/', import.meta.url);
+    const source = fs.readFileSync(new URL('schema.go', owner), 'utf8');
+    const embeds = [...source.matchAll(/^\/\/go:embed (.+)$/gm)].map((match) =>
+      match[1].trim().split(/\s+/)
+    );
+    expect(embeds, 'storage/schema.go //go:embed lines must be readable').toHaveLength(2);
+    const sql = embeds.find((names) => names.some((name) => name.startsWith('schema/')));
+    const owners = embeds.find((names) => names !== sql);
+    expect(sql).toEqual(['schema/*.sql']);
+    expect(owners!.length).toBeGreaterThan(0);
+    for (const name of owners!) expect(fs.existsSync(new URL(name, owner)), name).toBe(true);
+    // Admission with exactly the embedded owners proves the script's fixed Go table equals
+    // them: a table name missing here fails its owner check, an extra name here fails the
+    // exact closure comparison.
+    const f = goFixture(owners!);
     expect(() =>
       assertCompiledSource(parseCompiledSchema(`${JSON.stringify(f.record)}\n`), f.snapshot, f.root)
     ).not.toThrow();
