@@ -388,6 +388,7 @@ func (app application) selectResumeIdentity(ctx context.Context, inv invocation)
 	}
 	selection, failure := app.caller.selectIdentity(ctx, inv)
 	if failure != nil && failure.Code == "IDENTITY_REQUIRED" {
+		app.hintMissingCallerPane(failure)
 		return identitySelection{}, nil
 	}
 	return selection, failure
