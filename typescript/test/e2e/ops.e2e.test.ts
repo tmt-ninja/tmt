@@ -2461,19 +2461,26 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         fixture.tmux(['send-keys', '-t', shell.pane, '-l', text]);
-        const typed = await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-        // The first repaint after Enter carries any refusal notice before it fades.
-        const answered = await fixture.waitForCapture((screen) => screen !== typed, shell.pane);
-        try {
-          await fixture.waitFor(
-            () => sent().some((request) => request.text.includes(text)),
-            10_000,
-            `the message to ${name} was stored`
-          );
-        } catch (error) {
-          const evidence = `\nStored: ${JSON.stringify(sent())}\nAfter Enter:\n${answered}\nNow:\n${fixture.capture(100, shell.pane)}`;
-          throw new Error(`${(error as Error).message}${evidence}`, { cause: error });
+        await fixture.waitForCapture((screen) => screen.includes(text), shell.pane);
+        // While an earlier send still runs, Enter keeps the draft and the board asks
+        // for Enter again (app.rs `in_flight`); a user presses it once the notice fades.
+        const busy = 'Still working on the previous request';
+        const stored = () => sent().some((request) => request.text.includes(text));
+        for (let presses = 1; ; presses++) {
+          fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+          try {
+            await fixture.waitFor(
+              () => stored() || fixture.capture(100, shell.pane).includes(busy),
+              10_000,
+              `the message to ${name} was stored or refused as busy`
+            );
+          } catch (error) {
+            const evidence = `\nStored: ${JSON.stringify(sent())}\n${fixture.capture(100, shell.pane)}`;
+            throw new Error(`${(error as Error).message}${evidence}`, { cause: error });
+          }
+          if (stored()) break;
+          expect(presses, 'the earlier send finished within 10 presses').toBeLessThan(10);
+          await fixture.waitForCapture((current) => !current.includes(busy), shell.pane);
         }
         // Leave the emptied draft for the list.
         fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
