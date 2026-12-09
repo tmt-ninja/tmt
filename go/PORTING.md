@@ -2368,8 +2368,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `ProbeBindings` callers keep their error.
   `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule. The
   `multi-server.e2e` 'fails closed with bounded probing…' cases pass their
-  `ls` assertion (:259) with it on the Go arm (run 47787569836) and stop
-  at :291, so they are not selected yet: `check` and `talk` to the member
+  `ls` assertion (:259) with it on the Go arm (run 47787569836) and then
+  stopped at :291; both are selected and pass on the Go arm since run
+  48337357945 (12-10). The record of that stop: `check` and `talk` to the member
   on the unreachable server lack native `target.rs` recipient_failure's
   suggestion (:171-197, "Restore access to the <host> server at '<socket>'
   and retry this command."). Two halves, both needed before the rows are
@@ -8838,9 +8839,11 @@ both runtimes after receiving sync was added.
       - binding-reconciliation:229: `ls` makes 2 list-panes calls, native 1;
         Go's listPaneDetails reads all panes again, native takes details from
         its one scoped query.
-      - caller-context:268 and :325: the error object still differs from
-        native's exact PANE_NOT_FOUND or IDENTITY_REQUIRED shape for a stale,
-        aliased, foreign or outside caller (storage is no longer created).
+      - caller-context:268 and :325: ported 12-10. `role` with a stale,
+        aliased or foreign caller answered PANE_NOT_FOUND where native's
+        `identity_context::required` answers IDENTITY_REQUIRED; it now
+        selects through `selectRequiredIdentity`
+        (`TestRoleWithAnUnresolvedCallerRequiresAnIdentity`). Both selected.
       - transport-safety:122 and :263: the uncertain paste or submit error
         object differs from native's (`{code: 1, json: {error}}` shape).
       - direct-session:146: times out waiting for the output-first provider
