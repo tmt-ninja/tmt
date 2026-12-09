@@ -29,6 +29,10 @@ import (
 )
 
 type talkPlan struct {
+	// directPane: the target addresses a pane, so preparation read no
+	// recipient status (native preparation.rs :38-53); the send's own
+	// status read decides Offline (delivery.rs send_messages :478-490).
+	directPane    bool
 	root          home.Root
 	target        string
 	message       string
@@ -480,6 +484,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	if !directPane && recipient == nil {
 		return identityMissing(plan.target)
 	}
+	plan.directPane = directPane
 	var pane directTalkPane
 	var failure *output.Failure
 	if name := approvals.TargetHost(core.TargetText(plan.target)); directPane && name != "" {
