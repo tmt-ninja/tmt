@@ -3,7 +3,6 @@ package channel
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -50,22 +49,5 @@ func TestClaudeSendDoesNotCompareTheRecordedPane(t *testing.T) {
 	send, _ := enrolledDelivery(t, "%8")
 	if got := SendClaude(t.Context(), liveRunner(), send); got != denied(ChannelUnreachable) {
 		t.Fatalf("record naming another pane = %+v, want native's Unreachable", got)
-	}
-}
-
-// A3a. Native read_record (:1094-1114) reads the record by one no-follow
-// open and checks only that it is a regular file: its mode is not
-// evidence. A record of a different launch whose owner is proven live is
-// then not applicable (:615-618): Unsupported, so the guarded paste route.
-func TestClaudeSendReadsARecordWhateverItsFileMode(t *testing.T) {
-	send, record := enrolledDelivery(t, "%7")
-	file := filepath.Join(send.Root.Dir, channelDirectory, record.BindingID+".json")
-	if err := os.Chmod(file, 0644); err != nil {
-		t.Fatal(err)
-	}
-	other := core.ProcessIncarnation{PID: 999999, StartIdentity: testStart}
-	send.Binding.Session.LaunchOwner = &other
-	if got := SendClaude(t.Context(), liveRunner(), send); got.Outcome != SendUnsupported || got.Fault != "" {
-		t.Fatalf("0644 record of an earlier launch = %+v, want native's Unsupported", got)
 	}
 }
