@@ -2,12 +2,19 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -66,5 +73,51 @@ func TestRoleAndPreambleKeepIndependentIdentityContent(t *testing.T) {
 	}
 	if result := run(0, "role", "rm", "--identity", "Reviewer"); result["role"] != nil {
 		t.Fatalf("role after clear: %v", result)
+	}
+}
+
+// TestRoleWithAnUnresolvedCallerRequiresAnIdentity: native
+// identity_context::required (identity_context.rs:80-89) takes a caller pane
+// the host cannot resolve as no pane, so a role without --identity is
+// IDENTITY_REQUIRED before any storage is opened, for a stale, aliased or
+// foreign caller alike. TypeScript caller-context 'rejects stale, aliased,
+// and foreign caller evidence…' and 'rejects an outside implicit caller…'.
+func TestRoleWithAnUnresolvedCallerRequiresAnIdentity(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	state := filepath.Join(world, "state")
+	t.Setenv(home.EnvHome, state)
+	t.Setenv("PATH", world)
+	socket := filepath.Join(world, "tmux-socket")
+	for _, caller := range []struct{ name, tmux, pane string }{
+		{"stale pane", socket + ",4242,0", "%99999"},
+		{"pane alias", socket + ",4242,0", "e2e:0.0"},
+		{"foreign socket", socket + "-foreign,4242,0", "%1"},
+		{"foreign server pid", socket + ",4243,0", "%1"},
+	} {
+		for _, args := range [][]string{{"role", "show"}, {"role", "set", "should not write"}, {"role", "clear"}} {
+			t.Run(caller.name+" "+args[1], func(t *testing.T) {
+				env := map[string]string{"TMUX": caller.tmux, "TMUX_PANE": caller.pane}
+				app := application{caller: callerSelector{
+					lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+					discover: func(context.Context, string, uint64, string, int) (tmux.PaneSnapshot, error) {
+						return tmux.PaneSnapshot{}, errors.New("no such caller pane")
+					},
+					probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+						return core.EndpointProbe{}, errors.New("no such caller pane")
+					},
+				}}
+				var stdout, stderr bytes.Buffer
+				code := app.run(t.Context(), append(slices.Clone(args), "--json"), &stdout, &stderr)
+				const want = `{"error":{"code":"IDENTITY_REQUIRED","message":"An identity is required; use --identity or run from a verified bound pane."}}` + "\n"
+				if code != 1 || stdout.String() != want || stderr.String() != "" {
+					t.Fatalf("exit=%d stdout=%q stderr=%q, want 1 %q", code, stdout.String(), stderr.String(), want)
+				}
+				if _, err := os.Lstat(filepath.Join(state, "tmt.db")); !os.IsNotExist(err) {
+					t.Fatalf("refused role touched storage: %v", err)
+				}
+			})
+		}
 	}
 }

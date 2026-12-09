@@ -34,6 +34,26 @@ func run() error {
 	if err := publish(dir, "ready", []byte(fmt.Sprint(os.Getpid()))); err != nil {
 		return err
 	}
+	// TMT_HOOK_CALLER_NESTED names a second private directory: this provider
+	// starts another of itself there as its own child, a provider started
+	// inside another provider, and waits for it before it exits.
+	if inner := os.Getenv("TMT_HOOK_CALLER_NESTED"); inner != "" {
+		self, err := os.Executable()
+		if err != nil || !filepath.IsAbs(inner) {
+			return errors.New("a nested hook caller requires a private directory")
+		}
+		nested := exec.Command(self)
+		nested.Env = []string{"TMT_HOOK_CALLER_DIR=" + inner}
+		for _, kv := range os.Environ() {
+			if key, _, _ := strings.Cut(kv, "="); key != "TMT_HOOK_CALLER_NESTED" && key != "TMT_HOOK_CALLER_DIR" {
+				nested.Env = append(nested.Env, kv)
+			}
+		}
+		if err := nested.Start(); err != nil {
+			return err
+		}
+		defer func() { _ = nested.Wait() }()
+	}
 	// A private tmux server can carry its starter's provider variables. A
 	// hand-started provider has no launch scope and only its own session
 	// markers; Claude names itself in CLAUDE_PID.

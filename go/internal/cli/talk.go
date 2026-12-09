@@ -29,6 +29,10 @@ import (
 )
 
 type talkPlan struct {
+	// directPane: the target addresses a pane, so preparation read no
+	// recipient status (native preparation.rs :38-53); the send's own
+	// status read decides Offline (delivery.rs send_messages :478-490).
+	directPane    bool
 	root          home.Root
 	target        string
 	message       string
@@ -161,18 +165,21 @@ type talkReport struct {
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
 	boundOffline        bool
-	unbound             bool    // native Correlation.unbound: no recorded endpoint
-	Offline             bool    `json:"offline,omitempty"`
-	DeliveryState       string  `json:"deliveryState,omitempty"`
-	Notification        string  `json:"notification,omitempty"`
-	Digest              bool    `json:"digest,omitempty"`
-	DigestUntilMs       *uint64 `json:"digestUntilMs,omitempty"`
-	RemainingMs         *uint64 `json:"remainingMs,omitempty"`
-	WaitingFor          string  `json:"waitingFor,omitempty"`
-	Suggestion          string  `json:"suggestion,omitempty"`
-	Response            *string `json:"response,omitempty"`
-	BodyBytes           *uint64 `json:"bodyBytes,omitempty"`
-	SubmittedAtMs       *uint64 `json:"submittedAtMs,omitempty"`
+	// sendOffline: the send's own status read found the recipient
+	// offline (a pane target), so the claimed wake was not typed.
+	sendOffline   bool
+	unbound       bool    // native Correlation.unbound: no recorded endpoint
+	Offline       bool    `json:"offline,omitempty"`
+	DeliveryState string  `json:"deliveryState,omitempty"`
+	Notification  string  `json:"notification,omitempty"`
+	Digest        bool    `json:"digest,omitempty"`
+	DigestUntilMs *uint64 `json:"digestUntilMs,omitempty"`
+	RemainingMs   *uint64 `json:"remainingMs,omitempty"`
+	WaitingFor    string  `json:"waitingFor,omitempty"`
+	Suggestion    string  `json:"suggestion,omitempty"`
+	Response      *string `json:"response,omitempty"`
+	BodyBytes     *uint64 `json:"bodyBytes,omitempty"`
+	SubmittedAtMs *uint64 `json:"submittedAtMs,omitempty"`
 }
 
 func (r talkReport) JSON() any { return r }
@@ -480,6 +487,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	if !directPane && recipient == nil {
 		return identityMissing(plan.target)
 	}
+	plan.directPane = directPane
 	var pane directTalkPane
 	var failure *output.Failure
 	if name := approvals.TargetHost(core.TargetText(plan.target)); directPane && name != "" {

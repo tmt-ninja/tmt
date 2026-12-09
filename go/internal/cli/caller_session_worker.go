@@ -309,7 +309,7 @@ func (app application) withCallerSessionHost(ctx context.Context, root home.Root
 	if failure != nil {
 		return hookReport{}, false
 	}
-	return app.withIndependentProbe(ctx, root, provider, nil, claim, probe, matchesPID, use)
+	return app.withIndependentProbe(ctx, root, provider, nil, claim, probe, matchesPID, use, nil)
 }
 
 // movableMainInPane is native movable_process's observation

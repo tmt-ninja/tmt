@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,7 +90,7 @@ func TestIndependentCodexReplacementRejectsOtherPaneBeforeRead(t *testing.T) {
 		t.Fatal("replacement callback received a different pane")
 		return hookReport{}
 	}
-	if _, handled := app.withIndependentProbe(t.Context(), home.Root{}, "codex", nil, claim, probe, nil, use); handled {
+	if _, handled := app.withIndependentProbe(t.Context(), home.Root{}, "codex", nil, claim, probe, nil, use, nil); handled {
 		t.Fatal("replacement matched another pane")
 	}
 }
@@ -864,8 +865,21 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 	}
 }
 
+func TestIndependentClaudeClearTurnoverMatchesNative(t *testing.T) {
+	checkIndependentContextPair(t, "claude", "clear-turnover")
+}
+
+// TestNestedIndependentStartIsRefusedMatchesNative: TypeScript
+// hand-resume 'nested cannot supply private foreground admission' and
+// claude-hooks 'records only the main provider of a pane'.
+func TestNestedIndependentStartIsRefusedMatchesNative(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "nested-start") })
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
-	for _, mode := range []string{"queued", "missing-queue"} {
+	for _, mode := range []string{"queued", "missing-queue", "interrupt"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
 	}
 }
@@ -1012,8 +1026,18 @@ esac
 			t.Fatal(err)
 		}
 	}
+	// A nested provider is the hand-started provider's own child, so the
+	// pane's main provider is not the one whose hook runs.
+	nestedDir, launchEnv := "", env
+	if stopMode == "nested-start" {
+		nestedDir = filepath.Join(world, "nested")
+		if err := os.Mkdir(nestedDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		launchEnv = append(slices.Clone(env), "TMT_HOOK_CALLER_NESTED="+nestedDir)
+	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "independent-context", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Env: env, Args: []string{"-c", `
+		Command: ports.ProcessSpec{Path: "/bin/sh", Env: launchEnv, Args: []string{"-c", `
 unset TMT_HOOK_DELIVERY
 [ "${TMT_HOOK_DELIVERY+x}" != x ] || exit 91
 if [ -n "$3" ]; then
@@ -1046,6 +1070,9 @@ IFS= read -r keep
 		publishFixtureFile(t, filepath.Join(world, "stop"), nil)
 		if replacementDir != "" {
 			publishFixtureFile(t, filepath.Join(replacementDir, "stop"), nil)
+		}
+		if nestedDir != "" {
+			publishFixtureFile(t, filepath.Join(nestedDir, "stop"), nil)
 		}
 		waitPrivateLaunchSettled(t, filepath.Join(world, "caller-exit"), root)
 	})
@@ -1116,6 +1143,9 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "nested-start" {
+		return checkNestedIndependentStart(t, ctx, root.Database, named.ID, pane.PaneID, baseline, launcher, read, sendResultAt)
 	}
 	if stopMode == "replacement" {
 		const successor = "55555555-5555-4555-8555-555555555555"
@@ -1371,6 +1401,9 @@ IFS= read -r keep
 		check(current, 0, "admission_refused")
 		return strings.Join(outputs, "\n")
 	}
+	if stopMode == "clear-turnover" {
+		return checkIndependentClaudeClear(t, ctx, root.Database, named.ID, pane.PaneID, pid, launcher, session, sendResult)
+	}
 	if stopMode == "compact-turnover" {
 		const successor = "22222222-2222-4222-8222-222222222222"
 		const model = "fixture-model"
@@ -1538,7 +1571,10 @@ IFS= read -r keep
 			t.Fatalf("prompt after startup = %q, want %q", got, want)
 		}
 		index := 8
-		if stopMode != "" {
+		if stopMode == "interrupt" {
+			checkIndependentCodexInterrupts(t, ctx, root, db, session, send)
+			index += 3
+		} else if stopMode != "" {
 			checkIndependentCodexStops(t, ctx, root, db, stopMode, session, send)
 			index += 3
 		}
@@ -1614,6 +1650,39 @@ func checkIndependentCodexStops(t *testing.T, ctx context.Context, root home.Roo
 	}
 }
 
+// checkIndependentCodexInterrupts: an Interrupt ends only its own turn
+// (#3207). Native observe_turn takes a correlated Interrupt as a turn end and
+// queues its activity update like Stop (hook_protocol.rs:179-181,
+// provider_hook_command.rs:236-240), so a late one leaves the turn working,
+// the matching one turns it idle once the queue flushes, and a repeat is a
+// duplicate. TypeScript activity-hooks 'codex projects prompt activity and
+// queued Stop transitions'.
+func checkIndependentCodexInterrupts(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
+	session string, send func(int, string) string,
+) {
+	t.Helper()
+	for offset, interrupt := range []struct{ turn, want string }{
+		{"older-turn", "working"},
+		{"fixture-turn", "idle"},
+		{"fixture-turn", "idle"},
+	} {
+		if got := send(8+offset, fmt.Sprintf(`{"hook_event_name":"Interrupt","session_id":%q,"turn_id":%q}`,
+			session, interrupt.turn)); got != "" {
+			t.Fatalf("ownerless Codex Interrupt output = %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		var state string
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none')
+			FROM identity_session_preferences WHERE provider_session_id=?`, session).Scan(&state); err != nil || state != interrupt.want {
+			t.Fatalf("activity after Interrupt of %s = %q (%v), want %s", interrupt.turn, state, err, interrupt.want)
+		}
+	}
+}
+
 func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Root, db *sql.DB,
 	mode, session, promptContext string, send, prompt func(int, string) string,
 ) {
@@ -1684,6 +1753,131 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
 	rows(wantFinal)
+}
+
+// checkIndependentClaudeClear: /clear in a hand-started, plainly named
+// Claude. Its SessionEnd(clear) is not a terminal end: native
+// ClaudeObservation::propose leaves the key unknown with the cleared
+// transition (drivers/claude.rs:71-81), and the matching SessionStart(clear)
+// of the same process names the new conversation (:111-128), so the hook
+// answers the identity context and the model the start omits is kept. A
+// later end of the old conversation is stale. TypeScript claude-hooks
+// 'injects the bound identity, retains it through clear and fences stale end
+// events'.
+func checkIndependentClaudeClear(t *testing.T, ctx context.Context, database string, identity core.IdentityID, pane string,
+	pid int, launcher, session string, sendResult func(int, string) (string, string),
+) string {
+	t.Helper()
+	const successor = "22222222-2222-4222-8222-222222222222"
+	normalize := strings.NewReplacer(string(identity), "<identity>", filepath.Base(launcher)+":", "<tmt>:")
+	var outputs []string
+	step := func(index int, payload string) (string, string) {
+		t.Helper()
+		out, stderr := sendResult(index, payload)
+		outputs = append(outputs, normalize.Replace(out)+" | "+normalize.Replace(stderr))
+		return out, stderr
+	}
+	if out, stderr := step(2, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":"fixture-model"}`, session)); stderr != "" ||
+		!strings.Contains(out, string(identity)) {
+		t.Fatalf("startup stdout=%q stderr=%q", out, stderr)
+	}
+	started := independentContextRow(t, ctx, database, identity, pane)
+	if out, _ := step(3, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"clear"}`, session)); out != "" {
+		t.Fatalf("clear end stdout=%q", out)
+	}
+	cleared := started
+	cleared.state, cleared.transition = "unknown", "cleared"
+	if got := independentContextRow(t, ctx, database, identity, pane); got != cleared {
+		t.Fatalf("after clear end = %+v, want %+v", got, cleared)
+	}
+	if out, stderr := step(4, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"clear"}`, successor)); stderr != "" ||
+		!strings.Contains(out, string(identity)) {
+		t.Fatalf("clear start stdout=%q stderr=%q, want the identity context", out, stderr)
+	}
+	want := started
+	want.transition, want.observed, want.remembered = "cleared", successor, successor
+	if got := independentContextRow(t, ctx, database, identity, pane); got != want || got.runtime != pid {
+		t.Fatalf("after clear start = %+v, want %+v", got, want)
+	}
+	warning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+	if out, stderr := step(5, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, session)); out != "" || stderr != warning {
+		t.Fatalf("stale end stdout=%q stderr=%q, want only %q", out, stderr, warning)
+	}
+	if got := independentContextRow(t, ctx, database, identity, pane); got != want {
+		t.Fatalf("stale end changed the session: %+v, want %+v", got, want)
+	}
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state string
+	var version uint16
+	if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version FROM identity_session_preferences
+		WHERE identity_id=?`, identity).Scan(&state, &version); err != nil || version != 1 || state != `{"model":"fixture-model"}` {
+		t.Fatalf("cleared session model state = %q, version = %d (%v)", state, version, err)
+	}
+	return strings.Join(append(outputs, state), "\n")
+}
+
+// checkNestedIndependentStart: a provider started inside the hand-started
+// provider of a plainly named pane is not that pane's main provider. Native
+// observe_caller records private_process_unverified for its start and the
+// hook answers only the lifecycle-unavailable line
+// (provider_hook_command.rs:1029-1066), so the seat reads unbound and keeps
+// no session. Both a startup and a resume are refused this way.
+func checkNestedIndependentStart(t *testing.T, ctx context.Context, database string, identity core.IdentityID, pane string,
+	baseline independentPromptRow, launcher string, read func(context.Context, string) string,
+	sendResultAt func(string, int, string) (string, string),
+) string {
+	t.Helper()
+	outer, err := strconv.Atoi(read(ctx, "ready"))
+	if inner, innerErr := strconv.Atoi(read(ctx, "nested/ready")); err != nil || innerErr != nil || inner <= 1 || inner == outer {
+		t.Fatalf("nested private provider PID = %d under %d (%v, %v)", inner, outer, innerErr, err)
+	}
+	warning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+	var outputs []string
+	for i, start := range []struct{ source, session string }{
+		{"startup", "77777777-7777-4777-8777-777777777777"},
+		{"resume", "88888888-8888-4888-8888-888888888888"},
+	} {
+		out, stderr := sendResultAt("nested", i+1,
+			fmt.Sprintf(`{"hook_event_name":"SessionStart","source":%q,"session_id":%q}`, start.source, start.session))
+		if out != "" || stderr != warning {
+			t.Fatalf("nested %s stdout=%q stderr=%q, want only %q", start.source, out, stderr, warning)
+		}
+		if got := independentContextRow(t, ctx, database, identity, pane); got != baseline {
+			t.Fatalf("nested %s changed the binding: %+v, want %+v", start.source, got, baseline)
+		}
+		refusal := startRefusalOf(t, ctx, database, identity)
+		if refusal != "private_process_unverified/"+start.session {
+			t.Fatalf("nested %s refusal = %q, want private_process_unverified/%s", start.source, refusal, start.session)
+		}
+		outputs = append(outputs, start.source+" "+strings.Replace(stderr, filepath.Base(launcher)+":", "<tmt>:", 1)+refusal)
+	}
+	return strings.Join(outputs, "\n")
+}
+
+// startRefusalOf is a binding's stored start refusal as reason/session.
+func startRefusalOf(t *testing.T, ctx context.Context, database string, identity core.IdentityID) string {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var reason, session string
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(runtime_start_refusal,'$.reason'),''),
+		COALESCE(json_extract(runtime_start_refusal,'$.session'),'') FROM bindings WHERE identity_id=?`,
+		identity).Scan(&reason, &session); err != nil {
+		t.Fatal(err)
+	}
+	if reason == "" {
+		return ""
+	}
+	return reason + "/" + session
 }
 
 type independentPromptRow struct {
