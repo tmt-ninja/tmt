@@ -42,7 +42,7 @@ for (const width of [1440, 390])
         const current = page.locator('.tmt-ui-rail [aria-current="page"]');
         await expect(current).toHaveCount(1);
         if (path.startsWith('/design')) await expect(current).toHaveText('Design');
-        else await expect(current).toHaveAttribute('data-id', 'all');
+        else await expect(current).toHaveAttribute('data-id', 'colab');
         const frame = page.locator('.design-workspace iframe').first().contentFrame();
         if (path === '/design/ds/gui')
           // The system's root is its overview (#7113): the cards draw in its frame.

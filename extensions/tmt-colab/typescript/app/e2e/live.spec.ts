@@ -1526,7 +1526,9 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.pairAgain);
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.pairCommand);
   await capture('terminal-refusal');
-  await backToList(page);
+  // Back returns to the same list entry without needing to open the Work overview after revocation.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/colab\/\?work=list$/);
   await expect.poll(() => f.connections).toBe(0);
 });
 

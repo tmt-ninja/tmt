@@ -1181,9 +1181,8 @@ test('the floating menu leaves the outline strip and the page in place', async (
     await head.press('Enter');
     await expect(shell).toHaveAttribute('data-nav-open', '');
     const floated = shell.locator('nav.tmt-ui-rail');
-    await expect(
-      floated.locator('.tmt-ui-module-menu-label', { hasText: 'All pages' }),
-    ).toBeVisible();
+    await expect(floated.locator('a.tmt-ui-rail-item[data-id="colab"]')).toHaveText('Work');
+    await expect(floated.locator('a[data-id="all"]')).toHaveCount(0);
     await expect(
       floated.locator('.tmt-ui-module-menu-label', { hasText: 'Templates' }),
     ).toBeVisible();
@@ -2174,6 +2173,16 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
     await expect(block).toContainText(expected);
     await expect.poll(textNow, { timeout: 30_000 }).toBe(expected);
 
+    // Create a same-document list history entry while the server is reachable.
+    await backToPageList(page);
+    const listAddress = page.url();
+    await showAllPages(page);
+    await page
+      .locator(`[data-page-id="${created.pageId}"]`)
+      .getByRole('link', { name: 'Structured', exact: true })
+      .click();
+    await expect(block).toContainText(expected);
+
     // Keep a draft while the serve is down; a concurrent CLI edit must survive its recovery.
     // The error view also probes the serve on its own and would bring the list back before a press
     // could (#7294). Refuse only that probe (its fetch alone asks for redirect: 'error'), so the
@@ -2192,7 +2201,8 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
     await restartColab(world, door, async () => {
       await page.keyboard.type(' unsent');
       await expect(block).toContainText(`${expected} unsent`);
-      await backToPageList(page);
+      await page.goBack();
+      await expect(page).toHaveURL(listAddress);
       await expect(
         page.getByRole('alert').getByRole('heading', { name: 'Page unavailable', exact: true }),
       ).toBeVisible();

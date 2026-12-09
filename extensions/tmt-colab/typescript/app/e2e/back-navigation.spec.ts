@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { backToPageList } from '../test/home-list.js';
+import { backToPageList, workLanding } from '../test/home-list.js';
 
 const fixture = '/test/back-browser.tsx';
 async function mount(page: Page, start: string, scope?: string) {
@@ -53,6 +53,11 @@ test('Back from a list opened through a page entry keeps the whole trail', async
   await page.goBack();
   await expect(page).toHaveURL(/\/colab\/\?work=list$/);
   await expect(app(page).getByRole('link', { name: 'Page 2' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/colab\/$/);
+  await expect(page.locator('#root')).toHaveAttribute('hidden', '');
+  await expect(workLanding(app(page))).toHaveCount(1);
+  await expect(workLanding(app(page))).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/p\/c0000001$/);
   await expect(body(page, 1)).toBeVisible();

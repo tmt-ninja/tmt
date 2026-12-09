@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { backToPageList } from '../test/home-list.js';
 
 // #5911: a switch from the Colab side menu draws its header with its own content, frame by frame:
 // one title at a time, and never the next page's title over the previous page's content.
@@ -13,7 +14,16 @@ const fixture = (page: Page, method: string, ...args: unknown[]) =>
 async function mount(page: Page) {
   await page.goto('/');
   // Settings first, so the list's first load is one the router waits on.
-  await fixture(page, 'mountPageList', 'shells', '/settings');
+  await fixture(
+    page,
+    'mountPageList',
+    'shells',
+    '/colab/settings',
+    undefined,
+    true,
+    undefined,
+    true,
+  );
   return page.locator('#list-fixture');
 }
 interface Sample {
@@ -30,10 +40,9 @@ for (const width of [1440, 390])
     const app = await mount(page);
     const rail = app.locator('nav.tmt-ui-rail');
     const open = app.getByRole('button', { name: /^tmt · / });
-    const go = async (name: RegExp) => {
-      if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
-      await rail.getByRole('link', { name }).first().click();
-    };
+    const work = rail
+      .getByRole('link', { name: 'Work', exact: true })
+      .and(rail.locator('a.tmt-ui-rail-item[data-id="colab"]'));
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toBeVisible();
     await page.evaluate(() => {
       const samples: Sample[] = [];
@@ -55,13 +64,17 @@ for (const width of [1440, 390])
       };
       requestAnimationFrame(tick);
     });
-    // The list loads slowly: its skeleton and title replace Settings together.
+    // Work loads slowly: its skeleton and title replace Settings together.
     await fixture(page, 'holdHome');
-    await go(/^All pages/);
+    await open.click();
+    await work.click();
     await page.waitForTimeout(400);
     await expect(app.getByLabel('Loading pages')).toBeVisible();
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
     await fixture(page, 'releaseHome');
+    await expect(app.getByRole('navigation', { name: 'Work views', exact: true })).toBeVisible();
+    await backToPageList(page);
+    await expect(app.locator('[data-page-list]')).toBeVisible();
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
     await page.waitForTimeout(300);
     const samples = await page.evaluate(() => (window as unknown as { samples: Sample[] }).samples);

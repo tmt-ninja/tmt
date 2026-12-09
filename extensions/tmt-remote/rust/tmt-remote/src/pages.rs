@@ -28,6 +28,8 @@ const SETTINGS_STYLE: &str = include_str!("../assets/settings.css");
 const STYLE: &str = concat!(
     include_str!("../../../../../design/browser-ui/generated/static.css"),
     "\n",
+    include_str!("../../../../../design/browser-ui/src/shell-current-menu.css"),
+    "\n",
     include_str!("../assets/pages.css"),
     "\n",
     include_str!("../assets/tmt-settings.css"),

@@ -358,8 +358,8 @@ function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad |
     return {
       retry: true,
       text:
-        title === 'Colab'
-          ? 'Colab could not start here. It may have stopped on your machine.'
+        title === 'Work'
+          ? 'Work could not start here. It may have stopped on your machine.'
           : `${title} could not start here. Its extension may have stopped on your machine.`,
       status: `${title} is not answering yet. Trying again…`,
       link,
@@ -371,8 +371,8 @@ function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad |
     return {
       retry: true,
       text:
-        title === 'Colab'
-          ? 'Colab is not running on your machine. Run tmt colab serve there.'
+        title === 'Work'
+          ? 'Work is not running on your machine. Run tmt colab serve there.'
           : `${title} is not available from its extension. Start or update it on your machine.`,
       status: `Waiting for ${title} to start. Trying again…`,
       link: undefined,
@@ -588,7 +588,7 @@ export const routes: ShellRoute[] = [
     rail: 'colab',
     // Colab is kept while another route shows: its session, pages and frames stay (#5954).
     keep: true,
-    load: colabRouteLoad('Colab', colabLoad),
+    load: colabRouteLoad('Work', colabLoad),
   },
 ];
 

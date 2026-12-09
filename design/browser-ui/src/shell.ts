@@ -169,7 +169,13 @@ export interface ShellMenu {
 }
 export interface ShellView {
   /** `paired`: this browser reads the owner's composed answer, so the menu shows it paired. */
-  rail: { main: ShellItem[]; bottom: ShellItem[]; paired?: boolean; machineName?: string };
+  rail: {
+    main: ShellItem[];
+    bottom: ShellItem[];
+    paired?: boolean;
+    machineName?: string;
+    homeOwner?: string;
+  };
   menu?: ShellMenu;
 }
 export interface ShellPlace {
@@ -360,25 +366,33 @@ export function shellRail(
     answer && counts.every((count) => count !== undefined)
       ? counts.reduce<number>((sum, count) => sum + count!, 0)
       : undefined;
-  // A claimed Home opens the claiming module's page and is current there, not the module.
+  // A valid claim makes the owner's module row the single way into Home.
   const home = claimedHome(answer);
+  const homeOwner =
+    home === undefined
+      ? undefined
+      : primaries.find((module) => module.homePage === home)?.extension;
   const atHome = home !== undefined && place.href.split(/[?#]/)[0] === home;
   const main: ShellItem[] = [
-    {
-      id: 'home',
-      label: 'Home',
-      icon: 'house',
-      href: home ?? `${place.origin}/`,
-      count: total ? shellCount(total) : undefined,
-      current: (path === '/' && !active) || atHome,
-    },
+    ...(!homeOwner
+      ? [
+          {
+            id: 'home',
+            label: 'Home',
+            icon: 'house' as const,
+            href: `${place.origin}/`,
+            count: total ? shellCount(total) : undefined,
+            current: path === '/' && !active,
+          },
+        ]
+      : []),
     ...modules.map((module) => ({
       id: module.id,
       label: module.label,
       icon: module.icon,
-      href: module.href,
+      href: module.id === homeOwner ? home! : module.href,
       count: module.needsYou ? shellCount(module.needsYou) : undefined,
-      current: !settings && !atHome && module.id === matched,
+      current: !settings && module.id === (atHome ? homeOwner : matched),
       ...(module.available ? {} : { disabled: true, note: unavailable }),
     })),
   ];
@@ -395,6 +409,7 @@ export function shellRail(
     main,
     bottom,
     paired: answer !== undefined,
+    ...(homeOwner ? { homeOwner } : {}),
     ...(answer?.machineName ? { machineName: answer.machineName } : {}),
   };
 }
@@ -1043,14 +1058,18 @@ export function mountShell(
       }
       next?.focus();
     });
-  const nested = (menuView: ShellMenu, selected: ShellMenuItem | undefined, leading = false) => {
+  const nested = (
+    menuView: ShellMenu,
+    selected: ShellMenuItem | undefined,
+    band: 'nested' | 'leading' | 'all' = 'nested',
+  ) => {
     if (menuView.placeholder) return blankMenu(menuView.placeholder);
     const list = document.createElement('ul');
     list.className = 'tmt-ui-rail-sub';
     list.setAttribute('aria-label', menuView.title);
     walk(list);
     menuView.groups.forEach((group, index) => {
-      if (Boolean(group.leading) !== leading) return;
+      if (band !== 'all' && Boolean(group.leading) !== (band === 'leading')) return;
       const controls =
         group.reorder || group.items.some((item) => item.actions?.length)
           ? interactions(() => latest.menu?.groups[index])
@@ -1119,7 +1138,7 @@ export function mountShell(
         entries.append(row);
       }
     });
-    if (!leading && menuView.settings) {
+    if (band !== 'leading' && menuView.settings) {
       const row = document.createElement('li');
       row.className = 'tmt-ui-rail-settings';
       const anchor = menuEntry(
@@ -1219,15 +1238,20 @@ export function mountShell(
     menuInteractions = [];
     const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
     const selected = current ? visibleCurrent(next.menu) : undefined;
-    const leading = next.menu?.groups.some((group) => group.leading)
-      ? nested(next.menu, selected, true)
-      : undefined;
+    const separateMenu = next.rail.homeOwner !== undefined;
+    const leading =
+      !separateMenu && next.menu?.groups.some((group) => group.leading)
+        ? nested(next.menu, selected, 'leading')
+        : undefined;
     leading?.classList.add('tmt-ui-rail-items', 'tmt-ui-rail-leading');
-    const lists = [
-      ...(leading ? [leading] : []),
-      railList(next.rail.main, current, selected, undefined, next.menu),
-      railList(next.rail.bottom, current, selected, 'tmt-ui-rail-bottom', next.menu),
-    ];
+    const currentMenu =
+      separateMenu && current && next.menu ? nested(next.menu, selected, 'all') : undefined;
+    currentMenu?.classList.add('tmt-ui-rail-items', 'tmt-ui-rail-current-menu');
+    const pages = separateMenu ? undefined : next.menu;
+    const mainList = railList(next.rail.main, current, selected, undefined, pages);
+    const bottomList = railList(next.rail.bottom, current, selected, 'tmt-ui-rail-bottom', pages);
+    const rootLists = [mainList, ...(currentMenu ? [currentMenu] : [])];
+    const lists = [...(leading ? [leading] : []), ...rootLists, bottomList];
     const live = [
       ...rail.querySelectorAll(':scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items'),
     ];
@@ -1252,8 +1276,8 @@ export function mountShell(
     for (const controls of previous) controls.dispose();
     hideTip();
     const railTop = rail.scrollTop;
-    foot.replaceChildren(lists.at(-1)!, themes, pairing);
-    rail.replaceChildren(brand, ...(leading ? [leading] : []), railSearch, lists.at(-2)!, foot);
+    foot.replaceChildren(bottomList, themes, pairing);
+    rail.replaceChildren(brand, ...(leading ? [leading] : []), railSearch, ...rootLists, foot);
     // Keep the same scroll owner across refreshes; shrinking content clamps its position.
     rail.scrollTop = railTop;
     syncRailScroll();

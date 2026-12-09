@@ -66,6 +66,7 @@ const entries: Record<string, string> = {
   './busy-mark': 'Browser entry busy-mark',
   './shell': 'Browser entry shell',
   './shell-host': 'Browser entry shell',
+  './shell-current-menu.css': 'Browser entry shell (resolved current module menu)',
   './menu-host': 'Browser entry menu',
   './chart': 'Browser entry chart',
   './react': 'Browser entries',

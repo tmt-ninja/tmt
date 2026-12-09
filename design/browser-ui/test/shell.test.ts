@@ -64,6 +64,29 @@ it('orders Home, Colab, Design, Remote, Digest, then TMT settings at the bottom'
   ]);
 });
 
+it('replaces Home with the described Work row only when the module claims Home', () => {
+  const work = { ...colab, rail: { ...colab.rail, label: 'Work' }, homePage: colab.rail.path };
+  const described: ShellAnswer = { version: 1, modules: [work, remote] };
+  const atWork = shellRail(described, { origin, href: work.homePage });
+  expect(atWork.homeOwner).toBe('colab');
+  expect(atWork.main.map((item) => item.label)).toEqual(['Work', 'Design', 'Remote', 'Digest']);
+  expect(atWork.main.filter((item) => item.current).map((item) => item.href)).toEqual([
+    work.homePage,
+  ]);
+  for (const without of [undefined, { version: 1 as const, modules: [remote] }]) {
+    const atHome = shellRail(without, { origin, href: `${origin}/` });
+    expect(atHome.homeOwner).toBeUndefined();
+    expect(atHome.main.map((item) => item.label)).toEqual([
+      'Home',
+      'Colab',
+      'Design',
+      'Remote',
+      'Digest',
+    ]);
+    expect(atHome.main.find((item) => item.id === 'colab')?.disabled).toBe(true);
+  }
+});
+
 it('marks the longest matching module, or the host-named one, and settings on /settings', () => {
   const at = (path: string, host?: ShellModule) =>
     shellRail(answer, { origin, href: `${origin}${path}` }, host)
