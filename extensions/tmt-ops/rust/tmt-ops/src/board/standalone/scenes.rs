@@ -70,9 +70,8 @@ pub(in crate::board) fn capture(scene: &str, look: crate::look::Look) -> App {
             })),
         ));
     }
-    for ch in "make test".chars() {
-        press(&mut app, KeyCode::Char(ch));
-    }
+    // A bracketed paste reaches the open form, as typed keys do (#7444).
+    assert_eq!(app.paste("make test"), Effect::None);
     if scene == "run-command" {
         return app;
     }
@@ -240,6 +239,32 @@ pub(in crate::board) fn run_hits(app: &App) -> Value {
         "buttons": hits.buttons.iter().map(|area|
             area.map(|area| [area.x, area.y, area.width, area.height])).collect::<Vec<_>>(),
     })
+}
+
+#[test]
+fn a_bracketed_paste_fills_the_open_run_form() {
+    let mut app = App::new(None);
+    app.standalone.launch_directory = Some("/work".into());
+    assert_eq!(press(&mut app, KeyCode::Char('！')), Effect::None);
+    let command = |app: &App| match &app.standalone.page {
+        Some(Page::Form(form)) => form.command.as_str().to_owned(),
+        _ => panic!("the Run form should stay open"),
+    };
+
+    assert_eq!(app.paste("printf \x1b[31mok"), Effect::None);
+    assert_eq!(command(&app), "");
+    assert_eq!(
+        app.standalone.notice.as_deref(),
+        Some("Paste one command without control characters.")
+    );
+    assert!(app.input.is_none(), "the paste opens no Talk draft");
+
+    assert_eq!(app.paste("printf ok"), Effect::None);
+    assert_eq!(command(&app), "printf ok");
+    let Effect::Standalone(Task::Run(_, request)) = press(&mut app, KeyCode::Enter) else {
+        panic!("the pasted command should run");
+    };
+    assert_eq!(request["command"], "printf ok");
 }
 
 #[test]
