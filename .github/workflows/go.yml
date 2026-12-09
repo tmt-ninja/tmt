@@ -2543,6 +2543,24 @@ jobs:
           go/scripts/go-native-artifact.sh "$TARGET" "$RELEASE_VERSION" "$RUNNER_TEMP/distrib"
           ls -l "$RUNNER_TEMP/distrib"
           echo "Built the Go CLI archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Capture the Go CLI's compiled schema from the built archive
+        # Native's capture on the matching host (native-release-prepare.yml
+        # "Capture compiled CLI schema from the verified target archive"): the
+        # archived Go tmt exports its schema, checked against the injected
+        # version snapshot.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          extract="$RUNNER_TEMP/schema-archive"
+          mkdir "$extract"
+          tar -xzf "$RUNNER_TEMP/distrib/tmt-cli-$TARGET.tar.gz" -C "$extract"
+          scripts/run-native-verification.sh "$TARGET" <<SCHEMA
+          node typescript/scripts/native-application-schema.mjs capture \
+            "$PWD" "$RUNNER_TEMP/release-version-state.json" "$TARGET" \
+            "$extract/tmt-cli-$TARGET/tmt" "$RUNNER_TEMP/distrib/tmt-cli-$TARGET.tar.gz" \
+            "$RUNNER_TEMP/distrib/$TARGET-application-schema.json"
+          SCHEMA
       - &recheck-version
         name: Recheck version-only source after this stage
         uses: ./.github/actions/inject-release-version
@@ -2556,6 +2574,7 @@ jobs:
             ${{ runner.temp }}/distrib/*.tar.gz
             ${{ runner.temp }}/distrib/*.sha256
             ${{ runner.temp }}/distrib/*-notices.txt
+            ${{ runner.temp }}/distrib/*-application-schema.json
           if-no-files-found: error
           retention-days: 3
 
@@ -2668,6 +2687,12 @@ jobs:
             ${{ runner.temp }}/plan.json
           if-no-files-found: warn
           retention-days: 3
+      - name: Attach the compiled schema to the Go manifest
+        # Native's assemble after cargo-dist's merge: the three matching-host
+        # captures must agree, and only tmt_application_schema is added.
+        run: |
+          node typescript/scripts/native-application-schema.mjs assemble \
+            "$PWD" "$RUNNER_TEMP/release-version-state.json" "$RUNNER_TEMP/distrib"
       - name: Generate and check the installer
         run: |
           set -euo pipefail
@@ -2686,6 +2711,7 @@ jobs:
             ${{ runner.temp }}/distrib/*.tar.gz
             ${{ runner.temp }}/distrib/*.sha256
             ${{ runner.temp }}/distrib/*-notices.txt
+            ${{ runner.temp }}/distrib/*-application-schema.json
             ${{ runner.temp }}/distrib/dist-manifest.json
             ${{ runner.temp }}/distrib/sha256.sum
             ${{ runner.temp }}/distrib/tmt-installer.sh
@@ -2756,7 +2782,9 @@ jobs:
             --manifest "$bundle/dist-manifest.json" \
             --archive "$bundle/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
             --skill skills/tmt/SKILL.md --license LICENSE \
-            --notices "$bundle/$TARGET-notices.txt" --source-root "$PWD"
+            --notices "$bundle/$TARGET-notices.txt" --source-root "$PWD" \
+            --schema-snapshot "$RUNNER_TEMP/release-version-state.json" \
+            --schema-evidence "$bundle/$TARGET-application-schema.json"
           node typescript/scripts/verify-native-bootstrap.mjs \
             --manifest "$bundle/dist-manifest.json" \
             --archive "$bundle/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
@@ -2811,3 +2839,81 @@ jobs:
           print(f"Installed {version}; schema v{schema['databases'][0]['version']}; no provider directory.")
           PY
           echo "Installed the Go archive with its own __native-install on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
+      - *recheck-version
+      - name: Capture the matching-host preparation report offline
+        # The existing pr-rc-coordinator report command, run as native's
+        # verify job runs it after its recheck; it reads files only.
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}
+          BUNDLE_DIRECTORY: ${{ runner.temp }}/bundle/distrib
+          SOURCE_SNAPSHOT: ${{ runner.temp }}/release-version-state.json
+          TARGET: ${{ matrix.target }}
+          REPORT_FILE: ${{ runner.temp }}/report.json
+        run: node typescript/scripts/pr-rc-coordinator.mjs report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-pr-rc-verify-cli-${{ matrix.target }}
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: error
+          retention-days: 3
+
+  release-pr-rc-stage:
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release_prepare && needs.release-verify.result == 'success' }}
+    name: Stage the Go PR candidate payloads offline
+    needs: [release-verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-release-cli-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: go-pr-rc-verify-cli-*
+          path: ${{ runner.temp }}/reports
+      - name: Stage the three payloads with the existing coordinator control
+        # stagePRRCPayloads offline: no token, no PR eligibility and no
+        # catalog; those stay with main's pr-rc.yml. The staged members are
+        # read back against the reports.
+        run: |
+          set -euo pipefail
+          node --input-type=module - "$RUNNER_TEMP/bundle/distrib" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/pr-rc-payloads" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { RC_TARGETS, stagePRRCPayloads } from './typescript/scripts/pr-rc-coordinator.mjs';
+
+          const [bundle, reports, output] = process.argv.slice(2);
+          const read = (target) =>
+            JSON.parse(fs.readFileSync(path.join(reports, `go-pr-rc-verify-cli-${target}`, 'report.json'), 'utf8'));
+          const candidates = stagePRRCPayloads({
+            directory: bundle,
+            reports: RC_TARGETS.map(read),
+            output,
+            head: process.env.GITHUB_SHA,
+            runId: Number(process.env.GITHUB_RUN_ID),
+            attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+            toolingSha: process.env.GITHUB_SHA,
+          });
+          const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+          for (const candidate of candidates) {
+            const staged = path.join(output, candidate.target);
+            assert.deepEqual(fs.readdirSync(staged).sort(), ['dist-manifest.json', candidate.archive.name].sort());
+            const archive = fs.readFileSync(path.join(staged, candidate.archive.name));
+            const manifest = fs.readFileSync(path.join(staged, 'dist-manifest.json'));
+            assert.equal(hash(archive), candidate.archive.sha256);
+            assert.equal(hash(manifest), candidate.dist_manifest.sha256);
+            console.log(`${candidate.target}: ${candidate.version} ${candidate.archive.name} ${candidate.archive.sha256}; schema ${JSON.stringify(candidate.application_schema.databases)}`);
+          }
+          NODE
+          echo "Staged the three Go PR candidate payloads offline." | tee -a "$GITHUB_STEP_SUMMARY"
