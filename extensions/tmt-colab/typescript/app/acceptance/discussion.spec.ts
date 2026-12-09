@@ -1082,7 +1082,7 @@ test('changing a block answer records a second comment and updates the registry'
       '--text',
       'Which day?',
       '--props',
-      '{"kind":"short"}',
+      '{"kind":"short","description":"For the review meeting."}',
     );
     await page.goto(new URL(created.path, door.address).href);
     const block = page.locator(`[data-block-id="${blockIds[0]}"]`);

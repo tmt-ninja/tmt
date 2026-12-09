@@ -72,26 +72,23 @@ func (c *digestChecklistRow) validate() error {
 	return nil
 }
 
-func readDigestChecklist(r records, where string, args ...any) (*digestChecklistRow, error) {
+func readDigestChecklist(r records, operation, where string, args ...any) (*digestChecklistRow, error) {
 	var c digestChecklistRow
 	fields := c.fields()
 	err := r.one("SELECT "+digestChecklistColumns+" FROM focus_checklists WHERE "+where, args...).Scan(fields...)
 	if err == nil {
 		err = c.validate()
 	}
-	return optional(&c, err)
-}
-
-// activeDigest is native storage/requests/digest.rs active (:317-323). Its
-// failure is the one a user reads (talk's flush warning prints it), so it
-// carries native's text, classify's "<operation> failed" (storage/errors.rs
-// :130-142), and keeps the driver's error as its cause.
-func activeDigest(r records, id core.IdentityID) (*digestChecklistRow, error) {
-	checklist, err := readDigestChecklist(r, "identity_id=? AND state='claimed'", id)
+	checklist, err := optional(&c, err)
 	if err != nil {
-		return nil, &readFailure{operation: "Read active digest checklist", cause: err}
+		return nil, &readFailure{operation: operation, cause: err}
 	}
 	return checklist, nil
+}
+
+// activeDigest is native storage/requests/digest.rs active (:317-323).
+func activeDigest(r records, id core.IdentityID) (*digestChecklistRow, error) {
+	return readDigestChecklist(r, "Read active digest checklist", "identity_id=? AND state='claimed'", id)
 }
 
 // readFailure names the read that failed as native names it; the cause
@@ -105,7 +102,7 @@ func (e *readFailure) Error() string { return e.operation + " failed" }
 func (e *readFailure) Unwrap() error { return e.cause }
 
 func exactDigest(r records, id core.IdentityID, checklist core.DigestChecklistID) (*digestChecklistRow, error) {
-	c, err := readDigestChecklist(r, "id=?", checklist)
+	c, err := readDigestChecklist(r, "Read digest checklist attempt", "id=?", checklist)
 	if err != nil {
 		return nil, err
 	}

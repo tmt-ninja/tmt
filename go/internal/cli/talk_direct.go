@@ -243,13 +243,26 @@ func (app application) unboundPTYPane(ctx context.Context, root home.Root, selec
 	if !ok {
 		return result, directPTYEvidenceFailure()
 	}
-	id, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: evidence.Socket,
-		ServerPID: evidence.Supervisor.PID, ServerStartTime: evidence.Supervisor.StartIdentity}, uint64(wallClock{}.NowMs()))
-	if err != nil || !core.ValidUUID(id) {
-		return result, directPTYEvidenceFailure()
+	id, failure := recordUnboundPTYServer(ctx, recorder, result.snapshot.Server)
+	if failure != nil {
+		return result, failure
 	}
 	result.snapshot.Server.ID = id
 	return result, nil
+}
+
+func recordUnboundPTYServer(ctx context.Context, recorder externalServerRecorder, server core.ServerEvidence) (string, *output.Failure) {
+	id, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: server.Socket,
+		ServerPID: server.PID, ServerStartTime: server.StartTime}, uint64(wallClock{}.NowMs()))
+	// Native host.rs :433 and host/pty.rs :518-526 distinguish a
+	// StorageError from a successful record that returned an invalid UUID.
+	if err != nil {
+		return "", bindingFailure("RECONCILIATION_FAILED", "Could not record the host server: "+storage.HostServerRecordDiagnostic(err), 1)
+	}
+	if !core.ValidUUID(id) {
+		return "", bindingFailure("RECONCILIATION_FAILED", "Host driver pty: the server UUID is invalid.", 1)
+	}
+	return id, nil
 }
 
 func directPTYEvidenceFailure() *output.Failure {

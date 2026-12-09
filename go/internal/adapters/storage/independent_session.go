@@ -48,10 +48,11 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 	}
 	transition := core.LaunchTransition(*next.LastTransition)
 	selected := current.Selected
-	keepsProcess := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil &&
-		*state.Runtime == *next.Runtime && state.ProviderSessionID != nil
-	matchesOldKey := keepsProcess && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver &&
-		selected != nil && selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	ownerlessKey := state.LaunchOwner == nil && state.PlainProgram == nil && state.Runtime != nil && state.ProviderSessionID != nil
+	keepsProcess := ownerlessKey && *state.Runtime == *next.Runtime
+	matchesRememberedKey := ownerlessKey && selected != nil &&
+		selected.Driver == event.Driver && selected.ProviderSession == *state.ProviderSessionID
+	matchesOldKey := keepsProcess && matchesRememberedKey && current.PreferredDriver != nil && *current.PreferredDriver == event.Driver
 	matchesOld := matchesOldKey && selected.Mode == event.Mode
 	// Shared attribution supplies the new Codex mode. Native keys the
 	// proposal on the thread and incarnation, independent of the saved mode.
@@ -84,8 +85,17 @@ func (r bindingRows) CommitIndependentSession(event ports.IndependentSessionComm
 		}
 	}
 
+	// Native remembers the same harness across a same-process Clear or Resume,
+	// even when a prior prompt admitted the old key without a preference.
+	embeddedCodexKey := matchesRememberedKey && event.Driver == core.DriverCodex &&
+		event.Mode == core.ResumeRuntimeEmbedded && selected.Mode == event.Mode
+	runningCodexSwitch := embeddedCodexKey && keepsProcess && state.RuntimeState == "running" &&
+		(transition == core.LaunchTransitionCleared || transition == core.LaunchTransitionResumed)
+	replacedCodex := embeddedCodexKey && !keepsProcess &&
+		(transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed || transition == core.LaunchTransitionForked)
 	var previous *core.ResumeDriverState
-	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession {
+	if selected != nil && selected.Driver == event.Driver && selected.ProviderSession == event.ProviderSession ||
+		(runningCodexSwitch || replacedCodex) && readDriverState(selected.State) != nil {
 		previous = selected.State
 	} else if (transition == core.LaunchTransitionStarted || transition == core.LaunchTransitionResumed) &&
 		matchesOld && state.RuntimeState == "unknown" && state.LastTransition != nil &&

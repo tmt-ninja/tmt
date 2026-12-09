@@ -171,13 +171,16 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	binary := "tmt-" + product
 	root := filepath.Join(prefix, "lib", binary)
 	var result installedExtensionReceipt
-	for _, path := range []string{root, prefix, filepath.Join(prefix, "lib"), filepath.Join(prefix, "bin"), filepath.Join(root, "releases")} {
+	// Native admits the layout in this order and with these two answers
+	// (native_install/publication.rs existing_identity :91-115, directory
+	// :60-75). The io error keeps its cause: callers ask it for "missing".
+	for _, path := range []string{prefix, filepath.Join(prefix, "lib"), filepath.Join(prefix, "bin"), root, filepath.Join(root, "releases")} {
 		info, err := os.Lstat(path)
 		if err != nil {
-			return result, err
+			return result, osCause{err}
 		}
 		if !info.IsDir() {
-			return result, errExtensionReceipt
+			return result, errors.New("Native installation directory is occupied by another entry.")
 		}
 	}
 	canonical, err := filepath.EvalSymlinks(prefix)

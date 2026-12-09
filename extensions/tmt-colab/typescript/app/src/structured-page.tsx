@@ -269,7 +269,8 @@ export interface StructuredPageProps {
   /** The question block whose editor is open (#6194). */
   authoring?: string;
   /** An edit in the open question editor. */
-  onQuestionEdit?(id: string, edit: QuestionEdit): void;
+  /** Resolves `false` when the serve refused the edit. */
+  onQuestionEdit?(id: string, edit: QuestionEdit): Promise<boolean>;
   /** A question's editor opens, or closes (`undefined`). */
   onAuthor?(id: string | undefined): void;
   /** The H2 whose topic mark waits on its confirm dialog (#7243). */
@@ -2061,6 +2062,7 @@ function ReadOnlyQuestion({ block }: { block: BlockRecord }) {
   return (
     <QuestionBlock
       title={question.title}
+      description={question.description}
       agent={question.agent}
       kind={question.kind === 'long' ? 'short' : question.kind}
       choices={blockAnswerChoices(question)}
@@ -2320,7 +2322,15 @@ function Content({
           />
         );
       return rest.questionPage ? (
-        <StructuredQuestion block={block} page={rest.questionPage} />
+        <StructuredQuestion
+          block={block}
+          page={rest.questionPage}
+          onDescribe={
+            !rest.readonly && rest.onQuestionEdit && rest.onAuthor
+              ? () => rest.onAuthor?.(block.id)
+              : undefined
+          }
+        />
       ) : (
         <ReadOnlyQuestion block={block} />
       );

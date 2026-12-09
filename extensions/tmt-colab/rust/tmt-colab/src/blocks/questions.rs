@@ -6,6 +6,45 @@ use crate::{limits, question_registry};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
+/// Whether a question's `description` prop says something.
+pub fn described(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+/// Whether `op` inserts a titled question with no description (#7436): the batch validator refuses
+/// it, and `page check` reports it for a batch file. An untitled one is the browser's new block.
+pub fn asks_without_description(op: &Value) -> bool {
+    op["op"] == "insert"
+        && op["type"] == "question"
+        && op["text"]
+            .as_str()
+            .is_some_and(|title| !title.trim().is_empty())
+        && !described(op.get("props").and_then(|props| props.get("description")))
+}
+
+/// The live question blocks among `touched` (a batch receipt's `ops`) that have no description
+/// after the batch: what a write tells its caller, since questions made before the prop keep theirs
+/// missing until someone adds it.
+pub fn undescribed(blocks: &Value, touched: &Value) -> Vec<String> {
+    let Some(blocks) = blocks.as_object() else {
+        return Vec::new();
+    };
+    let live = live_questions(blocks);
+    let mut ids: Vec<String> = touched
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|op| op["id"].as_str())
+        .filter(|id| live.contains(id) && !described(blocks[*id]["props"].get("description")))
+        .map(str::to_owned)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 fn live_questions(blocks: &Map<String, Value>) -> BTreeSet<&str> {
     blocks
         .iter()

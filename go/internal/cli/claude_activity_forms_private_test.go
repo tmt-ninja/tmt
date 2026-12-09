@@ -140,16 +140,16 @@ func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
 			if proved[n] {
 				want = []string{command}
 			}
-			if got := issued[i]; len(got) != len(want) || (command != "" && !slices.Equal(got, want)) {
+			if got := issued[i]; !slices.Equal(got, want) {
 				t.Errorf("%s step %d issued %d tmux commands %v, want %d %v", arm, n, len(got), got, len(want), want)
 			}
 		}
 	}
-	// Go's one command may be its scoped list-panes where native's is
-	// display-message (the recorded difference in kind at the same count):
-	// with no command named, check pins its count alone.
+	// Go checks the claim as native does, with one display-message, before
+	// it would list anything (cli/caller.go, the callback route's claim
+	// check): the same command on both arms.
 	goLines, goIssued := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
-	check("go", goLines, goIssued, "")
+	check("go", goLines, goIssued, "display-message")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if !flavor.NativeCompatible || native == "" {
 		return
@@ -304,10 +304,9 @@ IFS= read -r keep
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The arms are compared on whether a hook reached tmux at all. Which
-		// commands the caller observation issues is not this pair's: native
-		// asks display-message and list-panes where Go asks list-panes
-		// (run 47897581687; an open PORTING line), so the list is logged.
+		// The arms are compared on whether a hook reached tmux at all; the
+		// list is logged. For a caller whose claim matches, both arms ask
+		// display-message and then list-panes.
 		commands := "none"
 		list := tmuxtest.TraceCommands(traced)
 		issued = append(issued, list)

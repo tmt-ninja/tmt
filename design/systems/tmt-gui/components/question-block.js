@@ -19,6 +19,7 @@ export default ({ React, ui }) =>
       { ref: host, style: { display: 'contents' } },
       React.createElement(ui.QuestionBlock, {
         title: props.label || 'Question',
+        description: props.description || undefined,
         agent: props.agent || '',
         kind: ['single', 'multiple', 'short'].includes(props.kind) ? props.kind : 'single',
         choices,

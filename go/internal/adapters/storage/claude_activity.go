@@ -26,16 +26,16 @@ import (
 // :2917-2934): the Waiting period this event leaves, or, when nothing was
 // written, the stored document's Waiting period whatever made the
 // transition decline. A tool finish returns none.
-func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, error) {
+func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, bool, error) {
 	independent := event.Owner == (core.ProcessIncarnation{})
 	if event.Kind != ports.ClaudeApprovalPrompt && event.Kind != ports.ClaudeToolFinished ||
 		!safeTime(event.ObservedAtMs) || !independent && (!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity)) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.ProviderSession) {
-		return nil, nil
+		return nil, false, nil
 	}
 	current, err := r.FindByIdentity(event.Expected.IdentityID)
 	if err != nil || !matchBinding(current, &event.Expected, false) {
-		return nil, err
+		return nil, false, err
 	}
 	session := current.Session
 	// An independent caller's host is a tmux pane or an approved external
@@ -45,7 +45,7 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 	if session.RuntimeState != "running" || session.PlainProgram != nil || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != event.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != event.ProviderSession {
-		return nil, nil
+		return nil, false, nil
 	}
 	var old *string
 	var version *uint16
@@ -53,14 +53,18 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=? AND (? OR runtime_mode='default')`,
 		current.IdentityID, core.DriverClaude, event.ProviderSession, !independent).Scan(&old, &version)
 	if isNoRows(err) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	// From here the event is this session's: native names the server
+	// whether a transition is admitted or not. A stored document that
+	// cannot be read is no activity there (driver_state.rs after_activity
+	// :566, Document::read or the default), which admits neither event.
 	document, previous, valid := loadActivityDocument(old, version)
 	if !valid || previous == nil {
-		return nil, nil
+		return nil, true, nil
 	}
 	approval := event.Kind == ports.ClaudeApprovalPrompt
 	// The stored Waiting period, by phase alone.
@@ -76,7 +80,7 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 	now := event.ObservedAtMs
 	if previous.State != from || previous.Turn != nil || previous.Session != event.ProviderSession ||
 		previous.PID != event.Runtime.PID || previous.Start != event.Runtime.StartIdentity || now < previous.LastActivityMs {
-		return fallback, nil
+		return fallback, true, nil
 	}
 	// Native after_activity sets the activity on the decoded document and
 	// writes it (driver_state.rs :558-577): startup-idle suppression and the
@@ -86,15 +90,20 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		SinceMs: now, LastActivityMs: now,
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
 		WHERE identity_id=? AND remembered_harness=? AND provider_session_id=?`,
 		encoded, next, current.IdentityID, core.DriverClaude, event.ProviderSession))
-	if err != nil || !changed || !approval {
-		return nil, err
+	// An admitted transition whose write is not committed fails the hook
+	// on native (provider_hook_command.rs :2957-2959).
+	if err := requiredMutation(changed, err, "Claude preferences changed during activity"); err != nil {
+		return nil, false, err
 	}
-	return &now, nil
+	if !approval {
+		return nil, true, nil
+	}
+	return &now, true, nil
 }
 
 // HasWaitingClaudeToolSession is native's read-only shortcut for a finished

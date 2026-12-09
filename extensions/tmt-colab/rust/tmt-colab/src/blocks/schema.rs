@@ -317,6 +317,12 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
                 Prop::Enum(&["single", "multiple", "short"]),
                 "single",
             ),
+            // Required of a new question by the batch validator (`ops.rs`), not by this shape:
+            // questions made before the prop keep decoding.
+            PropSpec::req(
+                "description",
+                Prop::Custom(description, "text, line feeds allowed (<=2000B)"),
+            ),
             PropSpec::opt("agent", Prop::Text(128)),
             PropSpec::opt("choices", Prop::Custom(choices, "array[string] (<=20)")),
             PropSpec::opt_default("other", Prop::Bool, "false"),
@@ -329,7 +335,9 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             PropSpec::opt("answer", Prop::Text(2000)),
         ],
         example: BlockExample {
-            props: Some(r#"{"kind":"single","choices":["Ship now","Wait"]}"#),
+            props: Some(
+                r#"{"kind":"single","choices":["Ship now","Wait"],"description":"The release notes are ready and CI is green. Waiting moves the release to Monday."}"#,
+            ),
             text: Some("Ready to ship?"),
         },
     },
@@ -642,6 +650,9 @@ fn columns(value: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+fn description(value: &Value) -> Result<()> {
+    multiline(value, limits::QUESTION_DESCRIPTION_BYTES).map(drop)
 }
 fn choices(value: &Value) -> Result<()> {
     list(value, 20)?
