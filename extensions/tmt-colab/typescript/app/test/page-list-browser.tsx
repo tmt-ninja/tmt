@@ -1158,7 +1158,7 @@ export async function mountPageList(
       modules: [
         {
           extension: 'colab',
-          rail: { label: 'Colab', icon: 'file-text', path: mount, order: 100 },
+          rail: { label: 'Work', icon: 'file-text', path: mount, order: 100 },
           menu: [],
           settings: [],
           homePage: `${mount}work`,

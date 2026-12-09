@@ -1685,8 +1685,8 @@ fn serve(
         let html = format!(
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
              <meta name=\"referrer\" content=\"no-referrer\">\
-             <meta http-equiv=\"refresh\" content=\"0;url={target}\"><title>Colab</title></head>\
-             <body><a href=\"{target}\">Open the page in Colab</a></body></html>"
+             <meta http-equiv=\"refresh\" content=\"0;url={target}\"><title>Work</title></head>\
+             <body><a href=\"{target}\">Open the page in Work</a></body></html>"
         );
         let _ = response_with_policy(
             &mut socket,
@@ -1754,9 +1754,9 @@ fn guidance_page(
     let (eyebrow, heading, detail) = match owner {
         Some(name) => (
             "Signed-in space",
-            "Update Colab to open this page",
+            "Update Work to open this page",
             format!(
-                "<p>Colab space {} is running. You are signed in as {}.</p><p>Update Colab on this machine, then restart the serving process.</p><div class=\"tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt extension upgrade colab</code></div>",
+                "<p>Work space {} is running. You are signed in as {}.</p><p>Update Work on this machine, then restart the serving process.</p><div class=\"tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt extension upgrade colab</code></div>",
                 escape(space),
                 escape(name),
             ),
@@ -1764,7 +1764,7 @@ fn guidance_page(
         None => (
             "Private space",
             if recovery {
-                "Opening Colab"
+                "Opening Work"
             } else {
                 "Could not reconnect"
             },
@@ -1775,7 +1775,7 @@ fn guidance_page(
     let screen_title = if owner.is_some() {
         "App unavailable"
     } else {
-        "Open Colab"
+        "Open Work"
     };
     let recovery_status = if recovery {
         "<p id=\"colab-recovery-status\" class=\"guidance-status\" role=\"status\">Opening your paired browser…</p>"
@@ -1804,7 +1804,7 @@ fn guidance_page(
     let brand_mark =
         include_str!("../../../../../design/browser-ui/generated/brand-mark-static.svg").trim();
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Colab</title>{meta}{stylesheet}</head><body class=\"guidance\"><div id=\"root\"><header class=\"tmt-ui-header\"><span class=\"tmt-ui-brand\">{brand_mark}<span class=\"tmt-ui-wordmark\">Colab</span></span><h1 class=\"tmt-ui-title\">{screen_title}</h1><div class=\"tmt-ui-actions\"></div></header><main class=\"guidance-main\"><section class=\"guidance-card tmt-ui-notice\" data-tone=\"{state}\"><div class=\"tmt-ui-notice-eyebrow\">{eyebrow}</div><div class=\"tmt-ui-notice-mark\"><span aria-hidden=\"true\">{mark}</span><span>{state_label}</span></div><h2 class=\"tmt-ui-notice-heading\">{heading}</h2><div class=\"tmt-ui-notice-body\">{recovery_status}<div id=\"colab-guidance\" class=\"guidance-detail\"{hidden}>{detail}</div></div></section></main></div>{script}</body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Work</title>{meta}{stylesheet}</head><body class=\"guidance\"><div id=\"root\"><header class=\"tmt-ui-header\"><span class=\"tmt-ui-brand\">{brand_mark}<span class=\"tmt-ui-wordmark\">Work</span></span><h1 class=\"tmt-ui-title\">{screen_title}</h1><div class=\"tmt-ui-actions\"></div></header><main class=\"guidance-main\"><section class=\"guidance-card tmt-ui-notice\" data-tone=\"{state}\"><div class=\"tmt-ui-notice-eyebrow\">{eyebrow}</div><div class=\"tmt-ui-notice-mark\"><span aria-hidden=\"true\">{mark}</span><span>{state_label}</span></div><h2 class=\"tmt-ui-notice-heading\">{heading}</h2><div class=\"tmt-ui-notice-body\">{recovery_status}<div id=\"colab-guidance\" class=\"guidance-detail\"{hidden}>{detail}</div></div></section></main></div>{script}</body></html>"
     )
 }
 type ActiveTunnels = Arc<Mutex<Vec<(String, Arc<UnixStream>)>>>;

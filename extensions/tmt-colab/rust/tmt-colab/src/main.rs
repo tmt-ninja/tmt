@@ -201,7 +201,7 @@ fn grammar() -> Command {
         examples: &[
             Example {
                 command: "tmt colab open",
-                note: "Open Work in the running space",
+                note: "Open Work Overview in the running space",
             },
             Example {
                 command: "tmt colab open 10000000-0000-4000-8000-000000000001",
@@ -209,11 +209,11 @@ fn grammar() -> Command {
             },
         ],
         outputs: OutputModes::HumanAndJson,
-        details: "Omit PAGE to open Work in the existing space. With PAGE, --block ID opens at an existing block on a page of blocks. This explicit request opens even without a terminal or with the automatic-open setting off, but under an agent (TMT_AGENT set) it only prints the link unless --open is passed. --no-open and --json only print link facts. Uses the running Colab and Remote services; never starts another service, pairs a browser or changes page access. If Colab is stopped, run tmt colab serve. Missing, deleted or ambiguous pages are refused before opening.",
+        details: "Omit PAGE to open the Work Overview in the existing space. Use the tabs under Work to switch to All pages, Team or To-dos. With PAGE, --block ID opens at an existing block on a page of blocks. This explicit request opens even without a terminal or with the automatic-open setting off, but under an agent (TMT_AGENT set) it only prints the link unless --open is passed. --no-open and --json only print link facts. Uses the running Colab and Remote services; never starts another service, pairs a browser or changes page access. If Colab is stopped, run tmt colab serve. Missing, deleted or ambiguous pages are refused before opening.",
     };
     const SETTINGS: CommandSpec = CommandSpec {
         name: "settings",
-        summary: "Show or change Colab settings",
+        summary: "Show or change Work settings",
         examples: &[
             Example {
                 command: "tmt colab settings",

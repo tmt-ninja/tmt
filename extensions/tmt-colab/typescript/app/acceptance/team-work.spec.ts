@@ -141,7 +141,7 @@ test("a team's Work page lists My team, and a sub-lead's page leads back up (#73
           .locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open')
           .boundingBox())!;
         const bar = (await page.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
-        const head = (await page.locator('.work-home-head:visible').boundingBox())!;
+        const head = (await page.locator('.work-frame > header:visible').boundingBox())!;
         if (width === 1440) {
           expect(head.y - (pill.y + pill.height), 'desktop gap below the pill').toBe(24);
         } else {

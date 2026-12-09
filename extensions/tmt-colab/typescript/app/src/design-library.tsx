@@ -440,7 +440,7 @@ export function DesignLibrary({
               data-variant="text"
               href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
             >
-              Open in Colab
+              Open in Work
             </a>
           )}
           {transport.management && !unchanged && (

@@ -337,9 +337,34 @@ describe('retired products', () => {
   });
 });
 
+describe('separate tmt-go channel', () => {
+  it('keeps every go-v prerelease, never deletes it and leaves native candidates unchanged', () => {
+    const releases = [
+      ...catalogue(),
+      release('go-v5.0.0-alpha.211', 1, { age: 300 }),
+      release('go-v5.0.0-alpha.212', 2, { age: 200 }),
+    ];
+    const result = plan(releases);
+    expect(result.deletions.some((row) => row.tag.startsWith('go-v'))).toBe(false);
+    for (const n of [211, 212])
+      expect(reasonsOf(result, `go-v5.0.0-alpha.${n}`)).toEqual(['separate-channel']);
+    expect(result.protected.find((row) => row.tag === 'go-v5.0.0-alpha.211')?.product).toBe(
+      'tmt-go'
+    );
+    expect(result.counts.candidates).toBe(plan(catalogue()).counts.candidates);
+    const tags = (rows: { tag: string }[]) => rows.map((row) => row.tag);
+    expect(tags(result.deletions)).toEqual(tags(plan(catalogue()).deletions));
+  });
+});
+
 describe('unlisted prefixes', () => {
-  it('still refuses a prefix that neither the policy nor the retired list names', () => {
-    for (const tag of ['tmt-studio-v0.1.0-alpha.1', 'tmt-office-x0.1.0-alpha.1'])
+  it('still refuses a prefix that neither the policy nor the kept list names', () => {
+    for (const tag of [
+      'tmt-studio-v0.1.0-alpha.1',
+      'tmt-office-x0.1.0-alpha.1',
+      'go-vnext',
+      'go-5.0.0',
+    ])
       expect(() => plan([...catalogue(), release(tag, 1)])).toThrow(
         `Unknown release product for ${tag}.`
       );
