@@ -1962,6 +1962,187 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
+  it('folds a long bracketed paste in Talk to one chip and delivers every line', async () => {
+    await withE2EFixture(async (fixture) => {
+      await squadWithMember(fixture);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('paste-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        'tmt ops ui --squad product; echo PASTE_BOARD_EXIT=$?',
+        'Enter',
+      ]);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
+      await fixture.waitForCapture(
+        (screen) => screen.includes('⏎ to message auth-fix'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+
+      // `paste-buffer -p` brackets the text only while the board asks for bracketed paste.
+      const lines = Array.from({ length: 12 }, (_, index) => `pasted line ${index + 1}`);
+      fixture.tmux(['set-buffer', '-b', 'talk-paste', '--', lines.join('\n')]);
+      fixture.tmux(['paste-buffer', '-p', '-d', '-b', 'talk-paste', '-t', shell.pane]);
+      await fixture.waitForCapture((screen) => screen.includes('⧉ Pasted · 12 lines'), shell.pane);
+      expect(
+        fixture.capture(100, shell.pane),
+        'the folded lines stay out of the draft'
+      ).not.toContain('pasted line 7');
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      await fixture.waitForCapture((screen) => screen.includes('auth-fix: '), shell.pane);
+      await fixture.waitFor(
+        () =>
+          requestAttempts(fixture).some((attempt) =>
+            attempt.message_text?.includes(lines.join('\n'))
+          ),
+        10_000,
+        'the stored message carries every pasted line'
+      );
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('PASTE_BOARD_EXIT=0'), shell.pane);
+    });
+  });
+
+  it('runs a pasted full-width shell script from Talk in the member directory and shows its output', async () => {
+    await withE2EFixture(async (fixture) => {
+      const member = await squadWithMember(fixture);
+      await fixture.attachSessionClient('e2e');
+      const shell = fixture.createShellPane('shell-paste-board');
+      fixture.tmux(['select-window', '-t', shell.pane]);
+      fixture.tmux([
+        'send-keys',
+        '-t',
+        shell.pane,
+        'tmt ops ui --squad product; echo SHELL_PASTE_EXIT=$?',
+        'Enter',
+      ]);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+      await searchMember(fixture, shell.pane, 'auth-fix');
+      await fixture.waitForCapture(
+        (screen) => screen.includes('⏎ to message auth-fix'),
+        shell.pane
+      );
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+
+      // The member's directory, as a short checksum so a long path cannot wrap on screen.
+      const directory = fs.realpathSync(
+        fixture.tmux(['display-message', '-p', '-t', member, '#{pane_current_path}']).trim()
+      );
+      const sum = execFileSync('sh', ['-c', 'printf "%s\\n" "$1" | cksum', 'sh', directory], {
+        encoding: 'utf8',
+      }).split(' ')[0];
+      // A Talk shell paste edits the script without a fold, full-width marker included.
+      const script = [
+        '！ echo shell-paste-one',
+        "echo dir-$(pwd -P | cksum | cut -d' ' -f1)",
+        'echo shell-paste-two',
+      ];
+      fixture.tmux(['set-buffer', '-b', 'shell-paste', '--', script.join('\n')]);
+      fixture.tmux(['paste-buffer', '-p', '-d', '-b', 'shell-paste', '-t', shell.pane]);
+      await fixture.waitForCapture((screen) => screen.includes('echo shell-paste-two'), shell.pane);
+      expect(fixture.capture(100, shell.pane), 'a script paste is not folded').not.toContain(
+        '⧉ Pasted'
+      );
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+      await fixture.waitForCapture(
+        (screen) =>
+          screen.includes('exited 0') &&
+          /^(?!.*echo ).*shell-paste-one/m.test(screen) &&
+          screen.includes(`dir-${sum}`) &&
+          /^(?!.*echo ).*shell-paste-two/m.test(screen),
+        shell.pane
+      );
+
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('exited 0'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+      await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+      fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+      await fixture.waitForCapture((screen) => screen.includes('SHELL_PASTE_EXIT=0'), shell.pane);
+    });
+  });
+
+  it('restores the terminal when the board quits with q, or with Ctrl-C over help', async () => {
+    await withE2EFixture(async (fixture) => {
+      installSquad(fixture);
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      fs.appendFileSync(path.join(fixture.globalDir, 'ops.toml'), '\n[board]\nrefresh = "off"\n');
+      await fixture.attachSessionClient('e2e');
+      for (const [name, keys] of [
+        ['quit-q', ['q']],
+        ['quit-ctrl-c', ['?', 'C-c']],
+      ] as const) {
+        const shell = fixture.createShellPane(name);
+        fixture.tmux(['select-window', '-t', shell.pane]);
+        // `cat -v` shows any escape the board leaves on, such as bracketed paste.
+        fixture.tmux([
+          'send-keys',
+          '-t',
+          shell.pane,
+          'tmt ops ui; echo QUIT_EXIT=$?; cat -v',
+          'Enter',
+        ]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('OPS / UI') && screen.includes('SQUAD / AGENT'),
+          shell.pane
+        );
+        const modes = () =>
+          fixture
+            .tmux([
+              'display-message',
+              '-p',
+              '-t',
+              shell.pane,
+              '#{alternate_on}#{mouse_any_flag}#{mouse_sgr_flag}',
+            ])
+            .trim();
+        await fixture.waitFor(() => modes() === '111', 5_000, `${name}: board modes on`);
+
+        for (const key of keys) {
+          if (key === 'C-c') {
+            await fixture.waitForCapture(
+              (screen) => screen.includes('effective scoped bindings'),
+              shell.pane
+            );
+          }
+          fixture.tmux(['send-keys', '-t', shell.pane, key]);
+        }
+        await fixture.waitForCapture((screen) => screen.includes('QUIT_EXIT=0'), shell.pane);
+        expect(modes(), `${name}: alternate screen and mouse reports off`).toBe('000');
+
+        const probe = `${name}-paste-probe`;
+        fixture.tmux(['set-buffer', '-b', probe, '--', probe]);
+        fixture.tmux(['paste-buffer', '-p', '-d', '-b', probe, '-t', shell.pane]);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        const echoed = await fixture.waitForCapture(
+          (screen) => screen.split('\n').filter((row) => row.includes(probe)).length >= 2,
+          shell.pane
+        );
+        expect(echoed, `${name}: bracketed paste off`).not.toContain('^[[200~');
+        fixture.tmux(['send-keys', '-t', shell.pane, 'C-d']);
+      }
+    });
+  });
+
   it('pairs a raw Ops chat with its captured turn and settles only the oldest question', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
