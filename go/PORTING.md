@@ -11172,3 +11172,9 @@ Accepted as they are (Ben 12-09, final gap review, #6938): these four stay as re
   `install/extension_receipt.go` collects `dist-hosted/` paths with
   `product == "colab"` first; what it answers for that release was not
   read.
+- (go-2) The Claude channel send's identity check. Native:
+  `drivers/claude/channel.rs` send_within :569-641 checks the record's
+  version and `binding_id` (:593), never its `identity_id`. Go:
+  `channel/send.go` SendClaude, `record.IdentityID != string(in.Identity.ID)`
+  -> `denied(ChannelMismatch)`, kept when A4 removed the pane comparison
+  beside it (#6938).
