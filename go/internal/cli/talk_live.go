@@ -322,11 +322,18 @@ func (app application) provePlainLaunchInput(ctx context.Context, recipient core
 		return nil
 	}
 	var snapshot *core.ResumeSnapshot
-	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		snapshot, err = tx.Bindings().ReadResume(recipient.ID)
 		return err
-	}); err != nil || snapshot == nil || snapshot.Identity != recipient || !reflect.DeepEqual(snapshot.PriorBinding, &binding) ||
+	})
+	if snapshot != nil {
+		probeDiag("plain.snapshot", "err", err, "identityEq", snapshot.Identity == recipient, "priorEq", reflect.DeepEqual(snapshot.PriorBinding, &binding),
+			"prior", snapshot.PriorBinding, "binding", binding, "driver", snapshot.PreferredDriver, "channel", snapshot.PreferredChannel, "marked", channelAnsweredUnsupported(ctx))
+	} else {
+		probeDiag("plain.snapshot", "err", err, "nil", true)
+	}
+	if err != nil || snapshot == nil || snapshot.Identity != recipient || !reflect.DeepEqual(snapshot.PriorBinding, &binding) ||
 		snapshot.PreferredDriver == nil {
 		return nil
 	}
@@ -350,6 +357,7 @@ func (app application) provePlainLaunchInput(ctx context.Context, recipient core
 		return nil
 	}
 	if verified, err := app.live.launchChild(ctx, recipient, binding, probe); err != nil || !verified {
+		probeDiag("plain.launchChild", "verified", verified, "err", err)
 		return nil
 	}
 	return driver
@@ -652,6 +660,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	var claudeFault channel.SendFault
 	if !handled && target.Binding != nil && app.live.claudeSend != nil {
 		result := app.live.claudeSend(sendCtx, plan.root, target, frame)
+		probeDiag("talk.claudeSend", "outcome", result.Outcome, "fault", result.Fault)
 		switch result.Outcome {
 		case channel.SendUnsupported:
 		case channel.SendQueued:
