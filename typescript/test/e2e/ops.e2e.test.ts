@@ -2325,13 +2325,21 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         );
 
         // The member gets the board's room less the header row; ask again until it has.
-        // 29x100 and the `<key>  Board` header match today's framed layout (terminal_tab/paint.rs).
+        // The one header row and the `<key>  Board` hint match today's framed layout (terminal_tab/paint.rs).
         fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '30']);
+        // The pane is the window less tmux's status line; the member gets it less the header.
+        const [paneWidth, paneHeight] = fixture
+          .tmux(['display-message', '-p', '-t', shell.pane, '#{pane_width} #{pane_height}'])
+          .trim()
+          .split(' ')
+          .map(Number);
+        expect(paneWidth, 'the resized pane').toBe(100);
+        const sized = `size ${paneHeight - 1} ${paneWidth}`;
         let asked = 0;
         try {
           await fixture.waitFor(
             () => {
-              if (lines().includes('size 29 100')) return true;
+              if (lines().includes(sized)) return true;
               if (Date.now() - asked < 500) return false;
               asked = Date.now();
               fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'size']);
@@ -2339,7 +2347,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
               return false;
             },
             10_000,
-            'the member sized 29x100'
+            `the member sized as ${sized}`
           );
         } catch (error) {
           throw new Error(
