@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -864,6 +865,15 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 	}
 }
 
+// TestNestedIndependentStartIsRefusedMatchesNative: TypeScript
+// hand-resume 'nested cannot supply private foreground admission' and
+// claude-hooks 'records only the main provider of a pane'.
+func TestNestedIndependentStartIsRefusedMatchesNative(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) { checkIndependentContextPair(t, provider, "nested-start") })
+	}
+}
+
 func TestIndependentCodexStopMatchesNative(t *testing.T) {
 	for _, mode := range []string{"queued", "missing-queue"} {
 		t.Run(mode, func(t *testing.T) { checkIndependentContextPair(t, "codex", mode) })
@@ -1012,8 +1022,18 @@ esac
 			t.Fatal(err)
 		}
 	}
+	// A nested provider is the hand-started provider's own child, so the
+	// pane's main provider is not the one whose hook runs.
+	nestedDir, launchEnv := "", env
+	if stopMode == "nested-start" {
+		nestedDir = filepath.Join(world, "nested")
+		if err := os.Mkdir(nestedDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		launchEnv = append(slices.Clone(env), "TMT_HOOK_CALLER_NESTED="+nestedDir)
+	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "independent-context", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Env: env, Args: []string{"-c", `
+		Command: ports.ProcessSpec{Path: "/bin/sh", Env: launchEnv, Args: []string{"-c", `
 unset TMT_HOOK_DELIVERY
 [ "${TMT_HOOK_DELIVERY+x}" != x ] || exit 91
 if [ -n "$3" ]; then
@@ -1046,6 +1066,9 @@ IFS= read -r keep
 		publishFixtureFile(t, filepath.Join(world, "stop"), nil)
 		if replacementDir != "" {
 			publishFixtureFile(t, filepath.Join(replacementDir, "stop"), nil)
+		}
+		if nestedDir != "" {
+			publishFixtureFile(t, filepath.Join(nestedDir, "stop"), nil)
 		}
 		waitPrivateLaunchSettled(t, filepath.Join(world, "caller-exit"), root)
 	})
@@ -1116,6 +1139,9 @@ IFS= read -r keep
 	if baseline.state != "unknown" || baseline.runtime != 0 || baseline.owner != 0 ||
 		baseline.observed != "" || baseline.remembered != "" {
 		t.Fatalf("plain binding unexpectedly has a session: %+v", baseline)
+	}
+	if stopMode == "nested-start" {
+		return checkNestedIndependentStart(t, ctx, root.Database, named.ID, pane.PaneID, baseline, launcher, read, sendResultAt)
 	}
 	if stopMode == "replacement" {
 		const successor = "55555555-5555-4555-8555-555555555555"
@@ -1684,6 +1710,65 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
 	rows(wantFinal)
+}
+
+// checkNestedIndependentStart: a provider started inside the hand-started
+// provider of a plainly named pane is not that pane's main provider. Native
+// observe_caller records private_process_unverified for its start and the
+// hook answers only the lifecycle-unavailable line
+// (provider_hook_command.rs:1029-1066), so the seat reads unbound and keeps
+// no session. Both a startup and a resume are refused this way.
+func checkNestedIndependentStart(t *testing.T, ctx context.Context, database string, identity core.IdentityID, pane string,
+	baseline independentPromptRow, launcher string, read func(context.Context, string) string,
+	sendResultAt func(string, int, string) (string, string),
+) string {
+	t.Helper()
+	outer, err := strconv.Atoi(read(ctx, "ready"))
+	if inner, innerErr := strconv.Atoi(read(ctx, "nested/ready")); err != nil || innerErr != nil || inner <= 1 || inner == outer {
+		t.Fatalf("nested private provider PID = %d under %d (%v, %v)", inner, outer, innerErr, err)
+	}
+	warning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+	var outputs []string
+	for i, start := range []struct{ source, session string }{
+		{"startup", "77777777-7777-4777-8777-777777777777"},
+		{"resume", "88888888-8888-4888-8888-888888888888"},
+	} {
+		out, stderr := sendResultAt("nested", i+1,
+			fmt.Sprintf(`{"hook_event_name":"SessionStart","source":%q,"session_id":%q}`, start.source, start.session))
+		if out != "" || stderr != warning {
+			t.Fatalf("nested %s stdout=%q stderr=%q, want only %q", start.source, out, stderr, warning)
+		}
+		if got := independentContextRow(t, ctx, database, identity, pane); got != baseline {
+			t.Fatalf("nested %s changed the binding: %+v, want %+v", start.source, got, baseline)
+		}
+		refusal := startRefusalOf(t, ctx, database, identity)
+		if refusal != "private_process_unverified/"+start.session {
+			t.Fatalf("nested %s refusal = %q, want private_process_unverified/%s", start.source, refusal, start.session)
+		}
+		outputs = append(outputs, start.source+" "+strings.Replace(stderr, filepath.Base(launcher)+":", "<tmt>:", 1)+refusal)
+	}
+	return strings.Join(outputs, "\n")
+}
+
+// startRefusalOf is a binding's stored start refusal as reason/session.
+func startRefusalOf(t *testing.T, ctx context.Context, database string, identity core.IdentityID) string {
+	t.Helper()
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var reason, session string
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(runtime_start_refusal,'$.reason'),''),
+		COALESCE(json_extract(runtime_start_refusal,'$.session'),'') FROM bindings WHERE identity_id=?`,
+		identity).Scan(&reason, &session); err != nil {
+		t.Fatal(err)
+	}
+	if reason == "" {
+		return ""
+	}
+	return reason + "/" + session
 }
 
 type independentPromptRow struct {
