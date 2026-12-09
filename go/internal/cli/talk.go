@@ -165,18 +165,21 @@ type talkReport struct {
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
 	boundOffline        bool
-	unbound             bool    // native Correlation.unbound: no recorded endpoint
-	Offline             bool    `json:"offline,omitempty"`
-	DeliveryState       string  `json:"deliveryState,omitempty"`
-	Notification        string  `json:"notification,omitempty"`
-	Digest              bool    `json:"digest,omitempty"`
-	DigestUntilMs       *uint64 `json:"digestUntilMs,omitempty"`
-	RemainingMs         *uint64 `json:"remainingMs,omitempty"`
-	WaitingFor          string  `json:"waitingFor,omitempty"`
-	Suggestion          string  `json:"suggestion,omitempty"`
-	Response            *string `json:"response,omitempty"`
-	BodyBytes           *uint64 `json:"bodyBytes,omitempty"`
-	SubmittedAtMs       *uint64 `json:"submittedAtMs,omitempty"`
+	// sendOffline: the send's own status read found the recipient
+	// offline (a pane target), so the claimed wake was not typed.
+	sendOffline   bool
+	unbound       bool    // native Correlation.unbound: no recorded endpoint
+	Offline       bool    `json:"offline,omitempty"`
+	DeliveryState string  `json:"deliveryState,omitempty"`
+	Notification  string  `json:"notification,omitempty"`
+	Digest        bool    `json:"digest,omitempty"`
+	DigestUntilMs *uint64 `json:"digestUntilMs,omitempty"`
+	RemainingMs   *uint64 `json:"remainingMs,omitempty"`
+	WaitingFor    string  `json:"waitingFor,omitempty"`
+	Suggestion    string  `json:"suggestion,omitempty"`
+	Response      *string `json:"response,omitempty"`
+	BodyBytes     *uint64 `json:"bodyBytes,omitempty"`
+	SubmittedAtMs *uint64 `json:"submittedAtMs,omitempty"`
 }
 
 func (r talkReport) JSON() any { return r }
