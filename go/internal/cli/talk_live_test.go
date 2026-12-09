@@ -819,7 +819,7 @@ func testPlainLaunchInput(t *testing.T, preferred core.DriverName) {
 	for _, tc := range []struct {
 		name, screen, code                      string
 		channel, verified, changed, passthrough bool
-		noChannel                               bool
+		noChannel, channelUnsupported           bool
 	}{
 		{name: "no channel preference", verified: true, noChannel: true, code: map[core.DriverName]string{core.DriverClaude: "DELIVERY_PREPARATION_FAILED"}[preferred]},
 		{name: "verified plain child accepts host input", verified: true},
@@ -831,6 +831,10 @@ func testPlainLaunchInput(t *testing.T, preferred core.DriverName) {
 		{name: "unproved child", code: "DELIVERY_PREPARATION_FAILED"},
 		{name: "changed binding", verified: true, changed: true, code: "DELIVERY_PREPARATION_FAILED"},
 		{name: "channel preferred", verified: true, channel: true, code: "DELIVERY_PREPARATION_FAILED"},
+		// A3b (codex-channel :329): the channel route answered Unsupported for
+		// this delivery (an ended enrollment), so native host input pastes.
+		{name: "channel preferred, channel answered unsupported", verified: true, channel: true, channelUnsupported: true},
+		{name: "channel answered unsupported, unproved child", channel: true, channelUnsupported: true, code: "DELIVERY_PREPARATION_FAILED"},
 		{name: "passthrough requires the existing driver proof", verified: true, passthrough: true, code: "DELIVERY_PREPARATION_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -858,7 +862,11 @@ func testPlainLaunchInput(t *testing.T, preferred core.DriverName) {
 					},
 				},
 			}
-			keys, failure := app.liveSubmitPlan(t.Context(), identity, binding, pane, "fixture", tc.passthrough)
+			ctx := t.Context()
+			if tc.channelUnsupported {
+				ctx = withChannelUnsupported(ctx)
+			}
+			keys, failure := app.liveSubmitPlan(ctx, identity, binding, pane, "fixture", tc.passthrough)
 			if tc.code == "" {
 				if failure != nil || !reflect.DeepEqual(keys, []ports.KeyStep{{Key: "Enter"}}) {
 					t.Fatalf("host input = %+v (%v)", keys, failure)
