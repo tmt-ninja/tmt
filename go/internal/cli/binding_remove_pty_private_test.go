@@ -80,6 +80,44 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	}
 }
 
+// TestRemoveBuiltinMemberRightAfterItsProgramExitsMatchesNative: ops.e2e G3
+// (go-tui5/board-parity) ends a built-in member's program by TERM and runs
+// rm --force as soon as the program's process is gone. Native removes the
+// member and closes its kept terminal there; Go refused with AGENT_RUNNING
+// "host could not be observed" (TUI parity run 48363157615). The same order
+// repeats on fresh members so one lucky interleaving does not decide.
+func TestRemoveBuiltinMemberRightAfterItsProgramExitsMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g3-rx-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	const repeats = 5
+	removed := "rm=0 ✓ Removed identity 'Member'; exchanges are retained identities=0 bindings=0 socket=gone"
+	var failures []string
+	for _, rt := range runtimes {
+		for i := range repeats {
+			got := removeBuiltinOutcome(t, ctx, rt.executable, rt.rootKey, bin, "plain-exit-now")
+			t.Logf("%s #%d: %s", rt.name, i+1, got)
+			if got != removed {
+				failures = append(failures, fmt.Sprintf("%s #%d: %s", rt.name, i+1, got))
+			}
+		}
+	}
+	if len(failures) > 0 {
+		t.Fatalf("rm --force right after the program exited, want %q on every attempt:\n%s", removed, strings.Join(failures, "\n"))
+	}
+}
+
 func removeBuiltinOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, mode string) string {
 	t.Helper()
 	return removeBuiltinOutcomeVia(t, ctx, executable, rootKey, bin, mode, removeByRm)
@@ -257,6 +295,37 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 	if !removeTestExists(readyFile) {
 		t.Fatalf("%s %s: the member's program never ran", filepath.Base(executable), mode)
 	}
+	// "-exit-now": the program is ended by TERM, as ops.e2e G3 ends it, and
+	// rm runs as soon as its process is gone, with no wait for the session row
+	// or the host to report the end.
+	var programExit string
+	if strings.HasSuffix(mode, "-exit-now") && recorded != nil {
+		pane, err := pty.ObservePane(ctx, root, recorded.PaneID)
+		if err != nil || !pane.Running || pane.Pane.PID == 0 {
+			t.Fatalf("%s %s: the running member's pane = %+v (%v)", filepath.Base(executable), mode, pane, err)
+		}
+		program := pane.Pane
+		term := exec.CommandContext(ctx, "/bin/kill", "-TERM", strconv.FormatUint(program.PID, 10))
+		term.Dir, term.Env = world, env
+		if out, err := clitest.CombinedOutput(term); err != nil {
+			t.Fatalf("%s %s: TERM the member's program: %v %s", filepath.Base(executable), mode, err, out)
+		}
+		gone, stop := context.WithTimeout(ctx, 10*time.Second)
+		observer := runtime.Observer{Process: process.Runner{}}
+		for {
+			observed, err := observer.Observe(gone, int(program.PID))
+			if err == nil && observed.Match(runtime.Incarnation{PID: int(program.PID), Start: program.StartIdentity}) == runtime.Gone {
+				break
+			}
+			if gone.Err() != nil {
+				stop()
+				t.Fatalf("%s %s: the member's program %d never ended", filepath.Base(executable), mode, program.PID)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		stop()
+		programExit = "exited"
+	}
 	if strings.HasSuffix(mode, "-ended") {
 		release(ctx)
 		ended, stop := context.WithTimeout(ctx, 15*time.Second)
@@ -298,10 +367,17 @@ func removeBuiltinOutcomeVia(t *testing.T, ctx context.Context, executable, root
 		clearKeptMemberMarker(t, ctx, root, *recorded)
 	}
 	label, status, out := remove(ctx, root, runInput)
+	if programExit != "" && status != 0 && recorded != nil {
+		// What the host answered right after the refusal: which probe step
+		// found the member unobservable.
+		pane, err := pty.ObservePane(ctx, root, recorded.PaneID)
+		t.Logf("%s %s: host after the refusal: running=%t ended-pane-pid=%d err=%v", filepath.Base(executable), mode,
+			pane.Running, pane.ReportedPanePID, err)
+	}
 	if markerCleared && status == 0 {
 		requireKeptMemberWithoutMarker(t, ctx, root, *recorded)
 	}
-	if strings.HasSuffix(mode, "-ended") && !markerCleared {
+	if (strings.HasSuffix(mode, "-ended") || strings.HasSuffix(mode, "-exit-now") && status == 0) && !markerCleared {
 		gone, stop := context.WithTimeout(ctx, 5*time.Second)
 		for !socketGone() && gone.Err() == nil {
 			select {
