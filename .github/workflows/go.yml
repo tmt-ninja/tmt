@@ -2617,45 +2617,31 @@ jobs:
         run: |
           set -euo pipefail
           python3 go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/distrib"
-          if [ "${{ steps.dist-global.outcome }}" = success ]; then
-            # dist build --artifacts global lists only sha256.sum for archives
-            # it did not build: it merges per-target local manifests, which
-            # the Go builds do not produce. The archive entries come from
-            # go-dist-manifest.py, proven equal to a real rehearsal manifest
-            # (run 48083408380). What global does produce must agree exactly:
-            # its only artifact is sha256.sum, byte-equal to ours, listing
-            # exactly the three Go archives.
-            python3 - "$RUNNER_TEMP/dist-global.json" target/distrib/sha256.sum \
-              "$RUNNER_TEMP/distrib/dist-manifest.json" "$RUNNER_TEMP/distrib/sha256.sum" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          theirs = json.load(open(sys.argv[1])).get("artifacts", {})
-          their_sum, ours, our_sum = Path(sys.argv[2]), json.load(open(sys.argv[3]))["artifacts"], Path(sys.argv[4])
-          problems = []
-          kinds = {name: artifact.get("kind") for name, artifact in theirs.items()}
-          if kinds != {"sha256.sum": "unified-checksum"}:
-              problems.append(f"cargo-dist global artifacts: {kinds!r}, expected only sha256.sum")
-          archives = sorted(name for name, artifact in ours.items() if artifact.get("kind") == "executable-zip")
-          if len(archives) != 3:
-              problems.append(f"Go manifest archives: {archives!r}, expected three")
-          if not their_sum.is_file():
-              problems.append(f"cargo-dist wrote no {their_sum}")
-          else:
-              their_bytes, our_bytes = their_sum.read_bytes(), our_sum.read_bytes()
-              if their_bytes != our_bytes:
-                  problems.append(f"sha256.sum: Go {our_bytes!r} vs cargo-dist {their_bytes!r}")
-              listed = sorted(line.split(None, 1)[1].lstrip("*") for line in their_bytes.decode().splitlines() if line)
-              if listed != archives:
-                  problems.append(f"cargo-dist sha256.sum lists {listed!r}, expected {archives!r}")
-          for line in problems:
-              print(line, flush=True)
-          if problems:
-              raise SystemExit("cargo-dist's global output and the Go manifest differ.")
-          print("cargo-dist's global sha256.sum is byte-equal to ours and lists exactly the three Go archives.")
-          PY
+          # The settlement's first choice is kept as a recorded try. dist build
+          # --artifacts global merges per-target local manifests, which the Go
+          # builds do not produce, so it describes no foreign archive: its only
+          # artifact is an empty sha256.sum. The archive entries come from
+          # go-dist-manifest.py, proven equal to a real rehearsal manifest
+          # (run 48083408380); our sha256.sum is checked here on its own.
+          if [ "${{ steps.dist-global.outcome }}" != success ]; then
+            echo "cargo-dist's global build did not exit 0." >&2
+            exit 1
           fi
+          python3 -I -c 'import json, sys; print("cargo-dist global artifacts:", sorted(json.load(open(sys.argv[1])).get("artifacts", {})))' \
+            "$RUNNER_TEMP/dist-global.json"
+          echo "cargo-dist global sha256.sum:"
+          od -c target/distrib/sha256.sum
+          echo "Note: cargo-dist's global build describes no foreign archive; the Go manifest carries them." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          distrib="$RUNNER_TEMP/distrib"
+          grep -v '^$' "$distrib/sha256.sum" > "$RUNNER_TEMP/sha256.lines"
+          listed=$(sed 's/^[0-9a-f]* \*//' "$RUNNER_TEMP/sha256.lines" | sort | tr '\n' ' ')
+          expected="tmt-cli-aarch64-apple-darwin.tar.gz tmt-cli-aarch64-unknown-linux-musl.tar.gz tmt-cli-x86_64-unknown-linux-musl.tar.gz "
+          if [ "$listed" != "$expected" ]; then
+            echo "Go sha256.sum lists '$listed', expected '$expected'." >&2
+            exit 1
+          fi
+          (cd "$distrib" && sha256sum --strict -c "$RUNNER_TEMP/sha256.lines") | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the manifest comparison inputs
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
