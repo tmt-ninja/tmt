@@ -1503,7 +1503,7 @@ jobs:
                   ("test/e2e/ops.e2e.test.ts", "reloads an open board in place when its installed binary is replaced or a reload is requested"),
                   ("test/e2e/ops.e2e.test.ts", "creates from the empty workspace only after exact review and keeps section keys out of fields"),
                   ("test/e2e/ops.e2e.test.ts", "folds a long bracketed paste in Talk to one chip and delivers every line"),
-                  ("test/e2e/ops.e2e.test.ts", "runs a pasted full-width shell script from Talk in the member directory and shows its output"),
+                  ("test/e2e/ops.e2e.test.ts", "runs a pasted full-width shell script from Talk in the member directory and sends its output"),
                   ("test/e2e/ops.e2e.test.ts", "restores the terminal when the board quits with q, or with Ctrl-C over help"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "restarts at the same endpoint with intact grants and keeps calling Core after its old release is pruned"),
                   ("test/e2e/extension-upgrade-notice.e2e.test.ts", "replaces real release bytes, hints once and preserves the door, paired device and held approval"),

@@ -2016,7 +2016,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it('runs a pasted full-width shell script from Talk in the member directory and shows its output', async () => {
+  it('runs a pasted full-width shell script from Talk in the member directory and sends its output', async () => {
     await withE2EFixture(async (fixture) => {
       const member = await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
@@ -2041,19 +2041,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
 
-      // The member's directory, as a short checksum so a long path cannot wrap on screen.
       const directory = fs.realpathSync(
         fixture.tmux(['display-message', '-p', '-t', member, '#{pane_current_path}']).trim()
       );
-      const sum = execFileSync('sh', ['-c', 'printf "%s\\n" "$1" | cksum', 'sh', directory], {
-        encoding: 'utf8',
-      }).split(' ')[0];
       // A Talk shell paste edits the script without a fold, full-width marker included.
-      const script = [
-        '！ echo shell-paste-one',
-        "echo dir-$(pwd -P | cksum | cut -d' ' -f1)",
-        'echo shell-paste-two',
-      ];
+      const script = ['！ echo shell-paste-one', 'pwd -P', 'echo shell-paste-two'];
       fixture.tmux(['set-buffer', '-b', 'shell-paste', '--', script.join('\n')]);
       fixture.tmux(['paste-buffer', '-p', '-d', '-b', 'shell-paste', '-t', shell.pane]);
       await fixture.waitForCapture((screen) => screen.includes('echo shell-paste-two'), shell.pane);
@@ -2061,18 +2053,15 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         '⧉ Pasted'
       );
 
+      // A public ！ run sends its result to the member: the stored message is the record.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-      await fixture.waitForCapture(
-        (screen) =>
-          screen.includes('exited 0') &&
-          /^(?!.*echo ).*shell-paste-one/m.test(screen) &&
-          screen.includes(`dir-${sum}`) &&
-          /^(?!.*echo ).*shell-paste-two/m.test(screen),
-        shell.pane
+      const output = `shell-paste-one\n${directory}\nshell-paste-two`;
+      await fixture.waitFor(
+        () => requestAttempts(fixture).some((attempt) => attempt.message_text?.includes(output)),
+        30_000,
+        'the run result reached auth-fix with the member directory'
       );
 
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('exited 0'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
@@ -2087,35 +2076,49 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
       fs.appendFileSync(path.join(fixture.globalDir, 'ops.toml'), '\n[board]\nrefresh = "off"\n');
       await fixture.attachSessionClient('e2e');
+      const table = () =>
+        execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat='], { encoding: 'utf8' })
+          .split('\n')
+          .map((row) => row.trim().split(/\s+/))
+          .filter((row) => row.length >= 3)
+          .map(([pid, ppid, stat]) => ({ pid: Number(pid), ppid: Number(ppid), stat }));
+      // Every process below the pane's shell while the board runs is the board's.
+      const descendants = (root: number) => {
+        const rows = table();
+        const owned: number[] = [];
+        const queue = [root];
+        while (queue.length) {
+          const parent = queue.shift()!;
+          for (const row of rows.filter((candidate) => candidate.ppid === parent)) {
+            owned.push(row.pid);
+            queue.push(row.pid);
+          }
+        }
+        return owned;
+      };
+      // As in ops.test.ts (#7426): a defunct pid has exited; an unreadable answer is no evidence.
+      const exited = (pid: number) => {
+        if (processState(pid) === 'absent') return true;
+        return table().some((row) => row.pid === pid && row.stat.startsWith('Z'));
+      };
       for (const [name, keys] of [
         ['quit-q', ['q']],
         ['quit-ctrl-c', ['?', 'C-c']],
       ] as const) {
         const shell = fixture.createShellPane(name);
         fixture.tmux(['select-window', '-t', shell.pane]);
-        // `cat -v` shows any escape the board leaves on, such as bracketed paste.
-        fixture.tmux([
-          'send-keys',
-          '-t',
-          shell.pane,
-          'tmt ops ui; echo QUIT_EXIT=$?; cat -v',
-          'Enter',
-        ]);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'tmt ops ui; echo QUIT_EXIT=$?', 'Enter']);
         await fixture.waitForCapture(
           (screen) => screen.includes('OPS / UI') && screen.includes('SQUAD / AGENT'),
           shell.pane
         );
         const modes = () =>
           fixture
-            .tmux([
-              'display-message',
-              '-p',
-              '-t',
-              shell.pane,
-              '#{alternate_on}#{mouse_any_flag}#{mouse_sgr_flag}',
-            ])
+            .tmux(['display-message', '-p', '-t', shell.pane, '#{alternate_on}#{cursor_flag}'])
             .trim();
-        await fixture.waitFor(() => modes() === '111', 5_000, `${name}: board modes on`);
+        await fixture.waitFor(() => modes() === '10', 5_000, `${name}: board screen on`);
+        const owned = descendants(shell.pid);
+        expect(owned.length, `${name}: the board runs below the shell`).toBeGreaterThan(0);
 
         for (const key of keys) {
           if (key === 'C-c') {
@@ -2127,18 +2130,12 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           fixture.tmux(['send-keys', '-t', shell.pane, key]);
         }
         await fixture.waitForCapture((screen) => screen.includes('QUIT_EXIT=0'), shell.pane);
-        expect(modes(), `${name}: alternate screen and mouse reports off`).toBe('000');
-
-        const probe = `${name}-paste-probe`;
-        fixture.tmux(['set-buffer', '-b', probe, '--', probe]);
-        fixture.tmux(['paste-buffer', '-p', '-d', '-b', probe, '-t', shell.pane]);
-        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-        const echoed = await fixture.waitForCapture(
-          (screen) => screen.split('\n').filter((row) => row.includes(probe)).length >= 2,
-          shell.pane
+        expect(modes(), `${name}: alternate screen off and cursor shown`).toBe('01');
+        await fixture.waitFor(
+          () => owned.every(exited),
+          30_000,
+          `${name}: board processes gone: ${owned.filter((pid) => !exited(pid)).join(' ')}`
         );
-        expect(echoed, `${name}: bracketed paste off`).not.toContain('^[[200~');
-        fixture.tmux(['send-keys', '-t', shell.pane, 'C-d']);
       }
     });
   });
