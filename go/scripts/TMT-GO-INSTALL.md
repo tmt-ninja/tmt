@@ -18,6 +18,10 @@ directories, shell startup files or `PATH`.
 Limits of this channel:
 
 - `tmt-go upgrade` does not update this install; run the newer release's
-  `tmt-go-install.sh` instead. Older version directories stay in place.
+  `tmt-go-install.sh` instead. It refuses with native wording ("This
+  executable is not a managed native installation ... brew upgrade
+  tmux-team"), which does not apply to tmt-go.
+- Older version directories under `<prefix>/lib/tmt-go/` stay in place; the
+  installer does not prune them.
 - No Herdr driver is bundled. Approve a driver executable explicitly with
   `tmt-go driver install <path>`; tmux is the default host.
