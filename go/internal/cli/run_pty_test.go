@@ -1145,6 +1145,34 @@ done
 	if err != nil || result.Exited != nil || result.Marker == "" {
 		t.Fatalf("context member launch = %+v: %v, stderr: %s", result, err, diagnostics.String())
 	}
+	// The launcher's close is one no-wait TRUNCATE checkpoint (#7400): any
+	// reader open at that instant makes it give up, and nothing checkpoints
+	// again. So this fixture reads nothing from the database until the WAL
+	// is empty: the stat-only wait below keeps the fixture's own reads that
+	// follow (ReadExternalDiscovery and ReadCallerContext) clear of that
+	// checkpoint, whatever observing the pane costs.
+	walReady, cancelWALReady := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelWALReady()
+	for {
+		walSize := int64(0)
+		info, err := os.Stat(root.Database + "-wal")
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err == nil {
+			walSize = info.Size()
+		}
+		if walSize == 0 {
+			break
+		}
+		select {
+		case <-walReady.Done():
+			t.Fatalf("fixture readiness wait (#7400), not a product fault: the launcher's closing checkpoint did not leave "+
+				"an empty WAL with an admitted foreground within 5 s; WAL size %d bytes, session %s. "+
+				"Look for another reader of %s at the launcher's close; do not rerun.", walSize, "not read (the WAL was not empty)", root.Database)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 
 	observe := func(t *testing.T) pty.PaneEvidence {
 		t.Helper()
@@ -1181,8 +1209,9 @@ done
 	// store stays open from the bind to that close, so its writes keep the
 	// WAL non-empty until then: an empty WAL together with the admitted
 	// foreground is the state the launcher's last close produces. The WAL is
-	// read with stat alone until it is empty, so this wait is never the
-	// reader that makes that zero-wait checkpoint give up.
+	// read with stat alone until it is empty, here and in the wait right
+	// after AwaitMemberLaunch, so neither wait nor the reads between them is
+	// the reader that makes that zero-wait checkpoint give up.
 	// The wait has waitForPrivateFake's bound and pace, with its own failure
 	// text: reaching the bound is a fixture readiness failure, not a product
 	// fault, and the text says what was still missing.
