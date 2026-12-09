@@ -297,6 +297,21 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 }
 
+// channelUnsupportedKey marks a talk delivery whose channel routes all
+// answered Unsupported (never opted in, or the enrollment is not
+// applicable): native then takes the baseline host input
+// (host/driver.rs send :295-319) whatever the seat's channel preference.
+type channelUnsupportedKey struct{}
+
+func withChannelUnsupported(ctx context.Context) context.Context {
+	return context.WithValue(ctx, channelUnsupportedKey{}, true)
+}
+
+func channelAnsweredUnsupported(ctx context.Context) bool {
+	answered, _ := ctx.Value(channelUnsupportedKey{}).(bool)
+	return answered
+}
+
 // Native host input (host/driver.rs send, :293-325) verifies the recorded
 // runtime, never its process name, so an exec that renamed the launched
 // child keeps it. The current plain Claude or Codex preference selects its
