@@ -428,25 +428,13 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 				return err
 			}
 			bound, err = tx.Bindings().FindByIdentity(identity.ID)
-			if err == nil && bound != nil && bound.Session.RuntimeState == "ended" {
-				state = "ended"
-			}
 			return err
 		})
 		if err != nil {
 			return bindingRejected(err)
 		}
-		if bound != nil && bound.Session.RuntimeState == "running" && bound.Session.Runtime != nil && b.process != nil {
-			process := bound.Session.Runtime
-			observed, err := b.process(ctx, int(process.PID))
-			if err == nil {
-				switch observed.Match(runtime.Incarnation{PID: int(process.PID), Start: process.StartIdentity}) {
-				case runtime.Alive:
-					state = "running"
-				case runtime.Gone:
-					state = "ended"
-				}
-			}
+		if bound != nil {
+			state = callerRuntimeState(ctx, *bound, b.process, b.ancestry)
 		}
 	}
 	var session *bindingCallerSession
@@ -1252,4 +1240,27 @@ func paneTargetReport(target string, identity *identityDocument, pane *bindingPa
 
 func bindingShell(command string) bool {
 	return slices.Contains([]string{"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "nu"}, strings.TrimPrefix(command, "-"))
+}
+
+// callerRuntimeState is whoami's sessionState for the caller's binding.
+func callerRuntimeState(ctx context.Context, bound core.Binding,
+	process func(context.Context, int) (runtime.Observation, error), _ func(context.Context, int, int, int) (bool, error),
+) string {
+	state := "unknown"
+	if bound.Session.RuntimeState == "ended" {
+		state = "ended"
+	}
+	if bound.Session.RuntimeState == "running" && bound.Session.Runtime != nil && process != nil {
+		recorded := bound.Session.Runtime
+		observed, err := process(ctx, int(recorded.PID))
+		if err == nil {
+			switch observed.Match(runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity}) {
+			case runtime.Alive:
+				state = "running"
+			case runtime.Gone:
+				state = "ended"
+			}
+		}
+	}
+	return state
 }
