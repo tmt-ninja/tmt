@@ -50,7 +50,7 @@ on:
 # Pushes never cancel each other here (dist has its own group below). A
 # dispatch shares one group per branch, so the newer one cancels the older.
 concurrency:
-  group: go-${{ github.ref }}-${{ (github.event_name != 'workflow_dispatch' || inputs.keep_running) && github.run_id || 'dispatch' }}
+  group: go-${{ github.ref }}-${{ (github.event_name != 'workflow_dispatch' || inputs.keep_running || inputs.publish_go_prerelease) && github.run_id || 'dispatch' }}
   cancel-in-progress: true
 
 permissions:
@@ -3109,6 +3109,8 @@ jobs:
     needs: [go-prerelease-build, go-prerelease-verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The Environment carries Ben as required reviewer and admits poc/go only.
+    environment: go-prerelease
     permissions:
       contents: write
     concurrency:
@@ -3140,8 +3142,24 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           bundle="$RUNNER_TEMP/bundle"
           [[ "$TAG" =~ ^go-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] && [ "$TAG" = "go-v$VERSION" ]
-          if gh api "repos/$repo/git/ref/tags/$TAG" > /dev/null 2>&1; then
+          if gh api "repos/$repo/git/ref/tags/$TAG" > /dev/null 2> "$RUNNER_TEMP/tag-view.log"; then
             echo "Tag $TAG already exists." >&2
+            exit 1
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/tag-view.log"; then
+            cat "$RUNNER_TEMP/tag-view.log" >&2
+            echo "Could not confirm that tag $TAG is absent." >&2
+            exit 1
+          fi
+          # A draft has no git tag yet; any release under this tag, draft or not,
+          # stops the job. This job never deletes a release or a draft: a leftover
+          # draft is reported with its tag, and removing one needs Ben's
+          # authorization for that exact tag.
+          if gh release view "$TAG" --repo "$repo" > /dev/null 2> "$RUNNER_TEMP/release-view.log"; then
+            echo "A release or draft for $TAG already exists; report it with its tag. Nothing was changed." >&2
+            exit 1
+          elif ! grep -q 'release not found' "$RUNNER_TEMP/release-view.log"; then
+            cat "$RUNNER_TEMP/release-view.log" >&2
+            echo "Could not confirm that no release or draft exists for $TAG." >&2
             exit 1
           fi
           latest_before=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
