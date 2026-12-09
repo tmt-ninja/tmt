@@ -865,6 +865,10 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 	}
 }
 
+func TestIndependentClaudeClearTurnoverMatchesNative(t *testing.T) {
+	checkIndependentContextPair(t, "claude", "clear-turnover")
+}
+
 // TestNestedIndependentStartIsRefusedMatchesNative: TypeScript
 // hand-resume 'nested cannot supply private foreground admission' and
 // claude-hooks 'records only the main provider of a pane'.
@@ -1397,6 +1401,9 @@ IFS= read -r keep
 		check(current, 0, "admission_refused")
 		return strings.Join(outputs, "\n")
 	}
+	if stopMode == "clear-turnover" {
+		return checkIndependentClaudeClear(t, ctx, root.Database, named.ID, pane.PaneID, pid, launcher, session, sendResult)
+	}
 	if stopMode == "compact-turnover" {
 		const successor = "22222222-2222-4222-8222-222222222222"
 		const model = "fixture-model"
@@ -1746,6 +1753,72 @@ func checkIndependentClaudeStops(t *testing.T, ctx context.Context, root home.Ro
 	rows(wantFinal)
 	stop(10, "22222222-2222-4222-8222-222222222222", "private foreign final")
 	rows(wantFinal)
+}
+
+// checkIndependentClaudeClear: /clear in a hand-started, plainly named
+// Claude. Its SessionEnd(clear) is not a terminal end: native
+// ClaudeObservation::propose leaves the key unknown with the cleared
+// transition (drivers/claude.rs:71-81), and the matching SessionStart(clear)
+// of the same process names the new conversation (:111-128), so the hook
+// answers the identity context and the model the start omits is kept. A
+// later end of the old conversation is stale. TypeScript claude-hooks
+// 'injects the bound identity, retains it through clear and fences stale end
+// events'.
+func checkIndependentClaudeClear(t *testing.T, ctx context.Context, database string, identity core.IdentityID, pane string,
+	pid int, launcher, session string, sendResult func(int, string) (string, string),
+) string {
+	t.Helper()
+	const successor = "22222222-2222-4222-8222-222222222222"
+	normalize := strings.NewReplacer(string(identity), "<identity>", filepath.Base(launcher)+":", "<tmt>:")
+	var outputs []string
+	step := func(index int, payload string) (string, string) {
+		t.Helper()
+		out, stderr := sendResult(index, payload)
+		outputs = append(outputs, normalize.Replace(out)+" | "+normalize.Replace(stderr))
+		return out, stderr
+	}
+	if out, stderr := step(2, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"startup","model":"fixture-model"}`, session)); stderr != "" ||
+		!strings.Contains(out, string(identity)) {
+		t.Fatalf("startup stdout=%q stderr=%q", out, stderr)
+	}
+	started := independentContextRow(t, ctx, database, identity, pane)
+	if out, _ := step(3, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"clear"}`, session)); out != "" {
+		t.Fatalf("clear end stdout=%q", out)
+	}
+	cleared := started
+	cleared.state, cleared.transition = "unknown", "cleared"
+	if got := independentContextRow(t, ctx, database, identity, pane); got != cleared {
+		t.Fatalf("after clear end = %+v, want %+v", got, cleared)
+	}
+	if out, stderr := step(4, fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":%q,"source":"clear"}`, successor)); stderr != "" ||
+		!strings.Contains(out, string(identity)) {
+		t.Fatalf("clear start stdout=%q stderr=%q, want the identity context", out, stderr)
+	}
+	want := started
+	want.transition, want.observed, want.remembered = "cleared", successor, successor
+	if got := independentContextRow(t, ctx, database, identity, pane); got != want || got.runtime != pid {
+		t.Fatalf("after clear start = %+v, want %+v", got, want)
+	}
+	warning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
+	if out, stderr := step(5, fmt.Sprintf(`{"hook_event_name":"SessionEnd","session_id":%q,"reason":"other"}`, session)); out != "" || stderr != warning {
+		t.Fatalf("stale end stdout=%q stderr=%q, want only %q", out, stderr, warning)
+	}
+	if got := independentContextRow(t, ctx, database, identity, pane); got != want {
+		t.Fatalf("stale end changed the session: %+v, want %+v", got, want)
+	}
+	dsn := url.URL{Scheme: "file", Path: database, RawQuery: "mode=ro&_pragma=busy_timeout%28100%29"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state string
+	var version uint16
+	if err := db.QueryRowContext(ctx, `SELECT driver_state,driver_state_version FROM identity_session_preferences
+		WHERE identity_id=?`, identity).Scan(&state, &version); err != nil || version != 1 || state != `{"model":"fixture-model"}` {
+		t.Fatalf("cleared session model state = %q, version = %d (%v)", state, version, err)
+	}
+	return strings.Join(append(outputs, state), "\n")
 }
 
 // checkNestedIndependentStart: a provider started inside the hand-started
