@@ -4629,7 +4629,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Idle fence. `TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime`
   pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins drift and rollback.
-- [ ] `CLI-29b`. UNDECIDED at the 12-08 count (go-3): no sentence here says what is missing, and one test it names, `TestAgyPTYStopCaptureRequiresExactOwnedScope`, is not in the tree. Agy built-in PTY and remaining host callbacks.
+- [x] `CLI-29b`. Closed (tmt-go-lead, 12-09): nothing below is missing; every test it names is in the tree and green in integration 48262121936 (poc/go 3cc3dd2ac8). The Stop scope test was renamed `TestAgyPTYStopCaptureRequiresExactScope` in 5d60cc2bf4. Agy built-in PTY and remaining host callbacks.
   Fresh managed plain Agy SessionStart now uses the verified PTY member
   and exact launch owner, following native `observed_hook_pane`,
   `host/pty.rs::caller` and `Learning::defer`. The callback requires a
@@ -4653,7 +4653,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   capture preparation. `TestManagedAgyPTYStopMatchesNative` compares
   supplied, duplicate and continued finals, activity-only and interrupt,
   setup observer authority, and awaiting continuation through a failed
-  queue write. `TestAgyPTYStopCaptureRequiresExactOwnedScope` pins an
+  queue write. `TestAgyPTYStopCaptureRequiresExactScope` pins an
   ownerless or changed binding, owner, runtime, session or selection
   and refuses other drivers using the Agy scope.
   Independent SessionStart now learns a named child on an already bound
@@ -10380,7 +10380,7 @@ both runtimes after receiving sync was added.
 ## gui-7 (GUI area: Remote and Colab through tmt-go)
 
 - [x] `GUI-01` Remote owner-device suites on both parity arms: remote-operations (7) and remote-recovery (both phases) run the native tmt-remote the e2e image ships; it reaches Core through TMT_EXECUTABLE, the selected CLI (`.github/workflows/go.yml` typescript-parity allowlist).
-- [ ] `GUI-02` Colab real-binary acceptance on both arms (`colab-parity` job): Core-heavy subset first, then all specs.
+- [x] `GUI-02` Colab real-binary acceptance on both arms (`colab-parity` job): Core-heavy subset first, then all specs. Closed (tmt-go-lead, 12-09): every acceptance spec file (`listAcceptanceFiles` in `go/scripts/colab-parity-identities.mjs`) runs in six shards on each arm, with one declared skip on both arms (the Ask held-grant case); all twelve legs and the `colab-parity` gate green in integration 48262121936 (poc/go 3cc3dd2ac8).
   - Claimed for this item, by tmt-go-lead's assignment (2026-12-06): `internal/adapters/drivers/codex` (`driver.go` launchCommand, `hooks.go` hook table writer) together with `hook_launch.go`'s call to PrepareManagedLaunch.
   - Fixed: a fresh managed Codex launch put `--add-dir <root>` before `--no-daemon`. launchCommand added `--no-daemon` for a fresh launch, so PrepareManagedLaunch only inserted the root. Now only an exact resume carries `--no-daemon` from the driver (native `CodexRuntime::resume`), and native `prepare_managed_launch` order is kept. The invocation hook table writes Core's entries in native insertion order (`hook_protocol::flat_command_entry`: type, command, timeout; added events after the caller's, in the order Core adds them). `TestFreshManagedCodexArgvMatchesNative` pairs the full fresh managed argv; `TestPlainDriverLaunchArguments` checks the driver and managed steps.
   - A caller's own `-c hooks` tables keep their source event and key order, like native's toml_edit decode with serde_json preserve_order (`digest/settings.rs::launch_settings`): `toml_order.go` reads the key order from the TOML source and orders the decoded values. `TestCallerHookTablesKeepSourceOrder` checks native's override bytes, and the pair's "caller hooks out of sorted order" row compares the whole argv against native.
