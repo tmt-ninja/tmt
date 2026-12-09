@@ -2433,7 +2433,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
       // The squad starts collapsed; a filter matching both members shows their rows,
       // tree lines `├ auth-fix` and `└ docs-fix`, and End selects the last.
-      await searchMember(fixture, shell.pane, '-fix');
+      await searchMember(fixture, shell.pane, 'fix');
       const agentRow = (name: string) => new RegExp(`^[ \\t]*[├└] ${name}\\b`, 'm');
       await fixture.waitForCapture(
         (screen) =>
