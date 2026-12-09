@@ -564,6 +564,27 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 		transition), true
 }
 
+// independentClear is native ClaudeObservation::propose for the clear start
+// that follows its own clear end in the same ownerless process: the key left
+// unknown with the cleared transition takes the new conversation
+// (drivers/claude.rs:111-128), remembered in the same transaction.
+func (app application) independentClear(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation, session string, model *string,
+) (output.Report, bool) {
+	state := current.PriorBinding.Session
+	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionCleared) ||
+		!matchesIndependentSession(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault) ||
+		*state.ProviderSessionID == session {
+		return nil, false
+	}
+	next, ok := state.Transition(runtime, state.ProviderSessionID, core.LaunchTransitionCleared, &session)
+	if !ok {
+		return app.hookFailed(string(core.DriverClaude), nil, false), true
+	}
+	return app.commitIndependentStart(ctx, root, store, current, probe, core.DriverClaude, core.ResumeRuntimeDefault,
+		session, model, next), true
+}
+
 // admitIndependentStart commits the admission of a proved start on an
 // ownerless binding with the event's own transition, remembers the session
 // in the same transaction and answers the start context.
@@ -731,6 +752,11 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
 				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model, core.LaunchTransitionStarted); handled {
+				return report
+			}
+		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCleared {
+			if report, handled := app.independentClear(ctx, root, store, current, probe, runtime, lifecycle.Session, model); handled {
 				return report
 			}
 		}

@@ -351,7 +351,13 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			}
 		}
 		session, model := claude.IndependentStartup(body)
-		if session != "" || lifecycle.Transition == core.LaunchTransitionEnded {
+		// Native observes every end, a clear or resume end included, and a
+		// clear start of the same process (drivers/claude.rs:71-81, :111-128).
+		clearStart := lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCleared
+		if clearStart {
+			model = claude.StartupModel(body)
+		}
+		if session != "" || !lifecycle.Starting || clearStart {
 			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
 				return report
 			}
