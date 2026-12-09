@@ -2141,6 +2141,152 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
+  it('frames a built-in host member: typed lines and the board size reach it, and Ctrl-G returns', async () => {
+    await withE2EFixture(async (fixture) => {
+      installSquad(fixture);
+      expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
+      const out = path.join(fixture.root, 'pty-member.out');
+      const pidFile = path.join(fixture.root, 'pty-member.pid');
+      // The member records what reached it, and its terminal size on request.
+      const program = [
+        `printf '%s\\n' "$$" > ${quote(pidFile)}`,
+        "printf 'pty-ready\\n'",
+        'while IFS= read -r line; do',
+        `  case "$line" in size) printf 'size %s\\n' "$(stty size)" >> ${quote(out)};;`,
+        `  *) printf '%s\\n' "$line" >> ${quote(out)}; printf 'got:%s\\n' "$line";; esac`,
+        'done',
+      ].join('\n');
+      const launched = await fixture.runCli([
+        'run',
+        '--host',
+        'pty',
+        '--no-channel',
+        '--save',
+        '--',
+        'worker',
+        '/bin/sh',
+        '-c',
+        program,
+      ]);
+      expect(launched.code, `${launched.stdout}${launched.stderr}`).toBe(0);
+      await fixture.waitFor(() => fs.existsSync(pidFile), 10_000, 'the member program started');
+
+      const table = () =>
+        execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,args='], { encoding: 'utf8' })
+          .split('\n')
+          .map((row) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(row))
+          .filter((match) => match !== null)
+          .map((match) => ({
+            pid: Number(match[1]),
+            ppid: Number(match[2]),
+            stat: match[3],
+            args: match[4],
+          }));
+      // The detached supervisor is the program's nearest `__pty-serve` ancestor.
+      let supervisor: number | undefined;
+      for (let pid = Number(fs.readFileSync(pidFile, 'utf8')), step = 0; step < 6; step++) {
+        const row = table().find((candidate) => candidate.pid === pid);
+        if (!row) break;
+        if (row.args.includes('__pty-serve')) {
+          supervisor = row.pid;
+          break;
+        }
+        pid = row.ppid;
+      }
+      expect(supervisor, 'the member runs under its own supervisor').toBeDefined();
+      const owned = [supervisor!];
+      for (let index = 0; index < owned.length; index++) {
+        for (const row of table()) if (row.ppid === owned[index]) owned.push(row.pid);
+      }
+      // As in ops.test.ts (#7426): a defunct pid has exited.
+      const exited = (pid: number) =>
+        processState(pid) === 'absent' ||
+        table().some((row) => row.pid === pid && row.stat.startsWith('Z'));
+      const lines = () => (fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n') : []);
+
+      try {
+        await initProduct(fixture);
+        expectJsonResult(await squadCli(fixture, ['add', 'worker']));
+        await fixture.attachSessionClient('e2e');
+        const shell = fixture.createShellPane('pty-board');
+        fixture.tmux(['select-window', '-t', shell.pane]);
+        fixture.tmux(['resize-window', '-t', shell.pane, '-x', '160', '-y', '40']);
+        fixture.tmux([
+          'send-keys',
+          '-t',
+          shell.pane,
+          'tmt ops ui --squad product; echo PTY_BOARD_EXIT=$?',
+          'Enter',
+        ]);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
+          shell.pane
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, '1']);
+        await searchMember(fixture, shell.pane, 'worker');
+        fixture.tmux(['send-keys', '-t', shell.pane, 'z']);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('pty-ready') && /\S+ {2}Board\b/.test(screen),
+          shell.pane
+        );
+
+        fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'hello from the board']);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+        await fixture.waitFor(
+          () => lines().includes('hello from the board'),
+          10_000,
+          'the typed line reached the member'
+        );
+        await fixture.waitForCapture(
+          (screen) => screen.includes('got:hello from the board'),
+          shell.pane
+        );
+
+        // The member gets the board's room less the header row; ask again until it has.
+        fixture.tmux(['resize-window', '-t', shell.pane, '-x', '100', '-y', '30']);
+        let asked = 0;
+        await fixture.waitFor(
+          () => {
+            if (lines().includes('size 29 100')) return true;
+            if (Date.now() - asked < 500) return false;
+            asked = Date.now();
+            fixture.tmux(['send-keys', '-t', shell.pane, '-l', 'size']);
+            fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
+            return false;
+          },
+          10_000,
+          `the member sized 29x100: ${lines().join(' | ')}`
+        );
+
+        fixture.tmux(['send-keys', '-t', shell.pane, 'C-g']);
+        await fixture.waitForCapture(
+          (screen) => screen.includes('SQUAD / AGENT') && !screen.includes('pty-ready'),
+          shell.pane
+        );
+        expect(owned.filter(exited), 'returning to the board leaves the member running').toEqual(
+          []
+        );
+        fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
+        await fixture.waitForCapture((screen) => !screen.includes('Esc clear filter'), shell.pane);
+        fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
+        await fixture.waitForCapture((screen) => screen.includes('PTY_BOARD_EXIT=0'), shell.pane);
+      } finally {
+        // The supervisor is detached from the tmux world, so this case ends it.
+        const row = table().find((candidate) => candidate.pid === supervisor);
+        if (row?.args.includes('__pty-serve')) process.kill(row.pid, 'SIGTERM');
+        await fixture.waitFor(
+          () => owned.every(exited),
+          10_000,
+          `member processes gone: ${owned.filter((pid) => !exited(pid)).join(' ')}`
+        );
+        const left = fs
+          .readdirSync(path.join(fixture.globalDir, 'pty'))
+          .filter((name) => name.endsWith('.sock') || name.endsWith('.lock'));
+        expect(left, 'the supervisor removed its socket and lock').toEqual([]);
+      }
+    });
+  });
+
   it('pairs a raw Ops chat with its captured turn and settles only the oldest question', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
