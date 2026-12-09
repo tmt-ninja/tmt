@@ -2,8 +2,9 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. The race detector runs only on a dispatch with race=true (nightly and
-# before the merge into main); parity jobs run only on workflow_dispatch. The
+# head. The full race detector runs only on a dispatch with race=true (nightly
+# and before the merge into main); every other dispatch runs race-concurrent
+# over the small concurrent packages. Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
 # heads; member branches dispatch without it.
@@ -193,6 +194,33 @@ jobs:
           printf '%s\n' "$out"
           printf '%s\n' "$out" | grep -q '^learn' || { echo "fish did not complete learn"; exit 1; }
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
+
+  # Every dispatch: the race detector over the concurrent packages except
+  # internal/cli (archtest goroutine_test.go keeps this list closed; cli's race
+  # run is nightly with race=true). Ben 12-10, #6938.
+  race-concurrent:
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && !inputs.race }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: tmux
+        run: sudo apt-get install -y tmux >/dev/null
+      - name: warm fixture build cache
+        run: go build ./... && go build -tags nativecompat ./...
+      - name: Race detector over the concurrent packages
+        run: |
+          start=$(date +%s)
+          trap 'echo "race-concurrent: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
+            ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
+            ./internal/adapters/tick/... ./internal/adapters/release/...
 
   race-shard:
     if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
