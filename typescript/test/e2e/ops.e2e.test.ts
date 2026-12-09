@@ -1962,7 +1962,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it('folds a long bracketed paste in Talk to one chip and delivers every line', async () => {
+  it('folds a long LF-separated bracketed paste in Talk to one chip and delivers every line', async () => {
     await withE2EFixture(async (fixture) => {
       await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
@@ -2017,7 +2017,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it('runs a pasted full-width shell script from Talk in the member directory and sends its output', async () => {
+  it('runs a pasted LF-separated full-width shell script from Talk in the member directory and sends its output', async () => {
     await withE2EFixture(async (fixture) => {
       const member = await squadWithMember(fixture);
       await fixture.attachSessionClient('e2e');
