@@ -268,6 +268,21 @@ fn a_bracketed_paste_fills_the_open_run_form() {
 }
 
 #[test]
+fn a_cr_separated_talk_script_paste_is_one_lf_script() {
+    // tmux paste-buffer and xterm-style terminals send each line break as CR (#7446).
+    let mut app = capture_talk_run("talk-run-marker", crate::look::Look::default(), 100);
+    app.input.as_mut().unwrap().text.clear();
+    assert_eq!(
+        app.paste("！ echo one\recho two\r\n\techo three\r"),
+        Effect::None
+    );
+    let draft = &app.input.as_ref().unwrap().text;
+    assert_eq!(draft.as_str(), "！ echo one\necho two\n\techo three\n");
+    assert!(draft.folds().is_empty(), "a script paste is not folded");
+    assert_eq!(app.notice, None);
+}
+
+#[test]
 fn talk_shell_paste_and_shift_enter_submit_one_script_without_folds() {
     let dir = crate::test_support::Scratch::new("talk-command-paste");
     let file = dir.join("command.sh");
