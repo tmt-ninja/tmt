@@ -6786,13 +6786,14 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   bytes differ from native: native embeds Clap's static tree, while Go asks
   its existing grammar renderer through `__complete --literal`.
   - [ ] Divergence for the final gap review (Ben decides): the unchanged
-    `cli.test.ts` case 'generates valid shells without offering rejected or
-    unrelated options' reads the script text for option names (`--save`,
-    `marked`), which only native's static tree contains, and
     `retired-commands.e2e.test.ts` 'omits retired names and flags from help
-    and shell completion while retaining neighbors' parses the bash script's
-    `opts="..."` line; both are Go-red in run 47738571212 and stay unselected. Candidates are paired by
-    `TestGeneratedCompletionMatchesNativeShellCandidates`.
+    and shell completion while retaining neighboring commands' parses the
+    bash script's `opts="..."` line; it is Go-red in run 47738571212 and
+    stays unselected. The `cli.test.ts` case 'generates valid shells without
+    offering rejected or unrelated options' (Go-red in 47738571212) is
+    selected now (`.github/workflows/go.yml`, the `cli.test.ts` rows) and
+    passed on the Go arm in run 48262121936 (head 3cc3dd2ac8). Candidates
+    are paired by `TestGeneratedCompletionMatchesNativeShellCandidates`.
   `TestGeneratedCompletionMatchesNativeShellCandidates` sources both scripts
   in private Bash and Zsh and compares ordered Core and extension root words,
   run flags, inline identities, extension tails and file fallback candidates.
