@@ -265,7 +265,17 @@ func (app application) withIndependentClaude(ctx context.Context, root home.Root
 func (app application) withIndependentTmuxHook(ctx context.Context, root home.Root, provider string, selection *string,
 	matchesPID func(int) bool, use independentHookUse,
 ) (output.Report, bool) {
-	return app.withIndependentHostHook(ctx, root, provider, selection, matchesPID, use, nil)
+	return app.withIndependentHostHook(ctx, root, provider, selection, matchesPID, use, nil, nil)
+}
+
+// independentStart is the start event an independent hook observes. When the
+// pane's main provider is not the caller (a provider started inside another),
+// native observe_caller records private_process_unverified for that start and
+// answers the refusal (provider_hook_command.rs:1029-1066).
+type independentStart struct {
+	driver  core.DriverName
+	session string
+	refused output.Report
 }
 
 // independentCallerHasHost reports whether an independent hook's caller names
@@ -302,7 +312,7 @@ func independentHostAdmitted(tmuxEnv, paneEnv string, approved func() (string, b
 // answers that refusal (native execute's Err, the lifecycle-unavailable
 // line); without it the caller stays unhandled.
 func (app application) withIndependentHostHook(ctx context.Context, root home.Root, provider string, selection *string,
-	matchesPID func(int) bool, use independentHookUse, refused output.Report,
+	matchesPID func(int) bool, use independentHookUse, refused output.Report, start *independentStart,
 ) (output.Report, bool) {
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
 	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
@@ -317,20 +327,20 @@ func (app application) withIndependentHostHook(ctx context.Context, root home.Ro
 			}
 			return hookReport{}, false
 		}
-		return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use)
+		return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use, start)
 	}
 	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
 	if failure != nil || probe.Server.Host != "tmux" {
 		return hookReport{}, false
 	}
-	return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use)
+	return app.withIndependentProbe(ctx, root, provider, selection, claim, probe, matchesPID, use, start)
 }
 
 // withIndependentProbe is the shared tail of an independent caller's
 // observation once its host proved the pane: the exact ownerless active
 // binding of that pane and its proved main provider process.
 func (app application) withIndependentProbe(ctx context.Context, root home.Root, provider string, selection *string,
-	claim callerClaim, probe core.EndpointProbe, matchesPID func(int) bool, use independentHookUse,
+	claim callerClaim, probe core.EndpointProbe, matchesPID func(int) bool, use independentHookUse, start *independentStart,
 ) (output.Report, bool) {
 	if probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID ||
 		probe.Panes[0].Marker == nil {
@@ -380,7 +390,11 @@ func (app application) withIndependentProbe(ctx context.Context, root home.Root,
 	}
 	main, err := (runtime.Observer{Process: process.Runner{}}).MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() || !matchesPID(main.PID) {
-		return hookReport{}, true
+		if start == nil {
+			return hookReport{}, true
+		}
+		recordIndependentRefusal(ctx, store, current, start.driver, start.session, ports.StartRefusalProcessUnverified)
+		return start.refused, true
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
 	return use(store, current, probe, incarnation, read), true
@@ -550,6 +564,27 @@ func (app application) independentTurnover(ctx context.Context, root home.Root, 
 		transition), true
 }
 
+// independentClear is native ClaudeObservation::propose for the clear start
+// that follows its own clear end in the same ownerless process: the key left
+// unknown with the cleared transition takes the new conversation
+// (drivers/claude.rs:111-128), remembered in the same transaction.
+func (app application) independentClear(ctx context.Context, root home.Root, store ports.Store,
+	current *core.ResumeSnapshot, probe core.EndpointProbe, runtime core.ProcessIncarnation, session string, model *string,
+) (output.Report, bool) {
+	state := current.PriorBinding.Session
+	if state.RuntimeState != "unknown" || state.LastTransition == nil || *state.LastTransition != string(core.LaunchTransitionCleared) ||
+		!matchesIndependentSession(current, runtime, core.DriverClaude, core.ResumeRuntimeDefault) ||
+		*state.ProviderSessionID == session {
+		return nil, false
+	}
+	next, ok := state.Transition(runtime, state.ProviderSessionID, core.LaunchTransitionCleared, &session)
+	if !ok {
+		return app.hookFailed(string(core.DriverClaude), nil, false), true
+	}
+	return app.commitIndependentStart(ctx, root, store, current, probe, core.DriverClaude, core.ResumeRuntimeDefault,
+		session, model, next), true
+}
+
 // admitIndependentStart commits the admission of a proved start on an
 // ownerless binding with the event's own transition, remembers the session
 // in the same transaction and answers the start context.
@@ -681,9 +716,14 @@ func (app application) independentResumedFirstKey(ctx context.Context, root home
 func (app application) runIndependentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
 	lifecycle claude.Lifecycle, model *string,
 ) (output.Report, bool) {
+	refused := app.hookFailed("claude", body, false)
+	var start *independentStart
+	if lifecycle.Starting {
+		start = &independentStart{driver: core.DriverClaude, session: lifecycle.Session, refused: refused}
+	}
 	return app.withIndependentHostHook(ctx, root, "claude", nil,
 		func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
-		app.independentClaudeLifecycle(ctx, root, body, lifecycle, model), app.hookFailed("claude", body, false))
+		app.independentClaudeLifecycle(ctx, root, body, lifecycle, model), refused, start)
 }
 
 func (app application) independentClaudeLifecycle(ctx context.Context, root home.Root, body []byte,
@@ -712,6 +752,11 @@ func (app application) independentClaudeLifecycle(ctx context.Context, root home
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionStarted {
 			if report, handled := app.independentTurnover(ctx, root, store, current, probe, runtime,
 				core.DriverClaude, core.ResumeRuntimeDefault, lifecycle.Session, model, core.LaunchTransitionStarted); handled {
+				return report
+			}
+		}
+		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCleared {
+			if report, handled := app.independentClear(ctx, root, store, current, probe, runtime, lifecycle.Session, model); handled {
 				return report
 			}
 		}

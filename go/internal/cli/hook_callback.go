@@ -271,8 +271,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			scope = &launch
 		}
 		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			// Native observe_turn takes a correlated Interrupt as a turn end,
+			// queued like Stop (provider_hook_command.rs:236-240).
 			if scope == nil && !inv.has("activity-only") && activity.Kind != codex.HookTurnStarted &&
-				!activity.Interrupted && app.observeIndependentCodexStop(ctx, root, activity) {
+				app.observeIndependentCodexStop(ctx, root, activity) {
 				return hookReport{}
 			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
@@ -338,17 +340,24 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionResumed {
 			var declined bool
+			refused := app.hookFailed("claude", body, false)
 			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
 				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
 				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
-					lifecycle.Session, claude.StartupModel(body), &declined, app.hookFailed("claude", body, false)),
-				app.hookFailed("claude", body, false))
+					lifecycle.Session, claude.StartupModel(body), &declined, refused),
+				refused, &independentStart{driver: core.DriverClaude, session: lifecycle.Session, refused: refused})
 			if handled && !declined {
 				return report
 			}
 		}
 		session, model := claude.IndependentStartup(body)
-		if session != "" || lifecycle.Transition == core.LaunchTransitionEnded {
+		// Native observes every end, a clear or resume end included, and a
+		// clear start of the same process (drivers/claude.rs:71-81, :111-128).
+		clearStart := lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionCleared
+		if clearStart {
+			model = claude.StartupModel(body)
+		}
+		if session != "" || !lifecycle.Starting || clearStart {
 			if report, handled := app.runIndependentClaudeLifecycle(ctx, root, body, lifecycle, model); handled {
 				return report
 			}
@@ -540,7 +549,7 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 	if driver == core.DriverCodex {
 		observe = app.withIndependentCodex
 		if attributed != nil {
-			return app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
+			return app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use, nil)
 		}
 	}
 	return observe(ctx, root, nil, use)

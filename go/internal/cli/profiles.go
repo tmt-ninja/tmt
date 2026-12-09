@@ -149,7 +149,7 @@ func (app application) runProfile(ctx context.Context, source commandRoot, inv i
 	}
 	if kind == core.ProfileRole {
 		var failure *output.Failure
-		selected, failure = app.caller.selectIdentity(ctx, inv)
+		selected, failure = app.caller.selectRequiredIdentity(ctx, inv)
 		if failure != nil {
 			return failure
 		}

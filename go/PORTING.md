@@ -2368,8 +2368,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `ProbeBindings` callers keep their error.
   `TestFailedScopedProbeIsUnknownUnlessCleanupFailed` pins the rule. The
   `multi-server.e2e` 'fails closed with bounded probing…' cases pass their
-  `ls` assertion (:259) with it on the Go arm (run 47787569836) and stop
-  at :291, so they are not selected yet: `check` and `talk` to the member
+  `ls` assertion (:259) with it on the Go arm (run 47787569836) and then
+  stopped at :291; both are selected and pass on the Go arm since run
+  48337357945 (12-10). The record of that stop: `check` and `talk` to the member
   on the unreachable server lack native `target.rs` recipient_failure's
   suggestion (:171-197, "Restore access to the <host> server at '<socket>'
   and retry this command."). Two halves, both needed before the rows are
@@ -8838,9 +8839,11 @@ both runtimes after receiving sync was added.
       - binding-reconciliation:229: `ls` makes 2 list-panes calls, native 1;
         Go's listPaneDetails reads all panes again, native takes details from
         its one scoped query.
-      - caller-context:268 and :325: the error object still differs from
-        native's exact PANE_NOT_FOUND or IDENTITY_REQUIRED shape for a stale,
-        aliased, foreign or outside caller (storage is no longer created).
+      - caller-context:268 and :325: ported 12-10. `role` with a stale,
+        aliased or foreign caller answered PANE_NOT_FOUND where native's
+        `identity_context::required` answers IDENTITY_REQUIRED; it now
+        selects through `selectRequiredIdentity`
+        (`TestRoleWithAnUnresolvedCallerRequiresAnIdentity`). Both selected.
       - transport-safety:122 and :263: the uncertain paste or submit error
         object differs from native's (`{code: 1, json: {error}}` shape).
       - direct-session:146: times out waiting for the output-first provider
@@ -11172,3 +11175,22 @@ Accepted as they are (Ben 12-09, final gap review, #6938): these four stay as re
   `install/extension_receipt.go` collects `dist-hosted/` paths with
   `product == "colab"` first; what it answers for that release was not
   read.
+- (go-2) The Claude channel send's identity check. Native:
+  `drivers/claude/channel.rs` send_within :569-641 checks the record's
+  version and `binding_id` (:593), never its `identity_id`. Go:
+  `channel/send.go` SendClaude, `record.IdentityID != string(in.Identity.ID)`
+  -> `denied(ChannelMismatch)`, kept when A4 removed the pane comparison
+  beside it (#6938).
+- (go-2) The process-name requirement in Go's bound-main proof. Native:
+  `process/runtime.rs` binding_runtime :253-297 checks only the recorded
+  runtime key's liveness (its ancestry for an ended session) and the launch
+  owner, and tmux input names no agent (`tmux/binding/actions.rs` :95-102).
+  Go: `runtime/bound.go` foregroundProvider admits the recorded runtime
+  only when its command is a registered driver name (probe run 48344044503:
+  a resumed Codex fixture named `codex-channel-f` was refused there).
+- (go-3) NOT COMPARED: the other users of native `identity_context::required`
+  (notes, room, identity show, exchange, answer, send-now, terminal) with a
+  stale, aliased or foreign caller. Native: `identity_context.rs` :80-89,
+  an unresolved caller pane is IDENTITY_REQUIRED. Go: only `role` takes
+  `selectRequiredIdentity` (the caller-context port, #6938); the others
+  keep `selectIdentity`'s PANE_NOT_FOUND unless they map it themselves.

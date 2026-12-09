@@ -531,6 +531,14 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	if report.boundOffline {
 		return report
 	}
+	if report.sendOffline {
+		// Native talk_command.rs :451-455: settled unavailable above,
+		// then reported like an offline recipient queued for its inbox.
+		report.Status, report.Offline, report.boundOffline = "queued", true, true
+		report.Notification, report.WaitingFor = "not_attempted", "recipient_inbox_pull"
+		report.Suggestion = report.recipientRecovery()
+		return report
+	}
 	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
 }
 
@@ -572,6 +580,20 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 			return ports.DeliveryNotStarted, report.stateFailure(plan.root, err, false), true
 		}
 		if !typed {
+			return ports.DeliveryNotStarted, nil, false
+		}
+	}
+	if plan.directPane && !plan.passthrough && target.Binding != nil {
+		// Native send_messages reads status first for every route
+		// (delivery.rs :478-490); a pane target had none at preparation.
+		// Offline (the pane is gone, or the recorded runtime ended and
+		// nothing replaced it) queues the request untyped.
+		_, availability, err := app.talkRecipientAvailability(ctx, plan.root, target.Identity, target.Binding)
+		if err != nil {
+			return ports.DeliveryNotStarted, bindingFailure("DELIVERY_PREPARATION_FAILED", "Could not read recipient state.", 1), false
+		}
+		if availability.offline {
+			report.sendOffline = true
 			return ports.DeliveryNotStarted, nil, false
 		}
 	}

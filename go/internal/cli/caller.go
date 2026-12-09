@@ -130,6 +130,18 @@ func (s callerSelector) selectIdentity(ctx context.Context, inv invocation) (ide
 	return identitySelection{claim: claim, probe: probe}, failure
 }
 
+// selectRequiredIdentity is native identity_context::required
+// (identity_context.rs:80-89): a caller pane the host cannot resolve (a
+// stale, aliased or foreign claim) is no pane, so the command requires an
+// identity rather than reporting the pane.
+func (s callerSelector) selectRequiredIdentity(ctx context.Context, inv invocation) (identitySelection, *output.Failure) {
+	selected, failure := s.selectIdentity(ctx, inv)
+	if failure != nil && failure.Code == "PANE_NOT_FOUND" {
+		return identitySelection{}, identityRequired()
+	}
+	return selected, failure
+}
+
 type callerClaim struct {
 	pane      ports.PaneRef
 	serverPID uint64

@@ -130,7 +130,10 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 	if !validClaudeDirectory(in.Root) {
 		return denied(ChannelUnverifiable)
 	}
-	if record.IdentityID != string(in.Identity.ID) || record.Pane == nil || *record.Pane != recordedPane(in.Binding) {
+	// Native send_within (claude/channel.rs :569-641) does not compare the
+	// recorded pane: the exact launch owner and Claude decide. Removed on
+	// Ben's port decision (#6938, A4).
+	if record.IdentityID != string(in.Identity.ID) {
 		return denied(ChannelMismatch)
 	}
 	session := in.Binding.Session

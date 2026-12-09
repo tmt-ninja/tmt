@@ -428,25 +428,13 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 				return err
 			}
 			bound, err = tx.Bindings().FindByIdentity(identity.ID)
-			if err == nil && bound != nil && bound.Session.RuntimeState == "ended" {
-				state = "ended"
-			}
 			return err
 		})
 		if err != nil {
 			return bindingRejected(err)
 		}
-		if bound != nil && bound.Session.RuntimeState == "running" && bound.Session.Runtime != nil && b.process != nil {
-			process := bound.Session.Runtime
-			observed, err := b.process(ctx, int(process.PID))
-			if err == nil {
-				switch observed.Match(runtime.Incarnation{PID: int(process.PID), Start: process.StartIdentity}) {
-				case runtime.Alive:
-					state = "running"
-				case runtime.Gone:
-					state = "ended"
-				}
-			}
+		if bound != nil {
+			state = callerRuntimeState(ctx, *bound, b.process, b.ancestry)
 		}
 	}
 	var session *bindingCallerSession
@@ -1252,4 +1240,59 @@ func paneTargetReport(target string, identity *identityDocument, pane *bindingPa
 
 func bindingShell(command string) bool {
 	return slices.Contains([]string{"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "nu"}, strings.TrimPrefix(command, "-"))
+}
+
+// callerRuntimeState is whoami's sessionState for the caller's binding:
+// native process/runtime.rs binding_runtime (:253-297), the observed runtime
+// of the recorded key, which never repairs the stored session.
+func callerRuntimeState(ctx context.Context, bound core.Binding,
+	process func(context.Context, int) (runtime.Observation, error), ancestry func(context.Context, int, int, int) (bool, error),
+) string {
+	session := bound.Session
+	state := session.RuntimeState
+	if state != "running" && state != "ended" {
+		state = "unknown"
+	}
+	if session.Runtime == nil {
+		if state == "running" {
+			return "unknown"
+		}
+		return state
+	}
+	if process == nil {
+		return "unknown"
+	}
+	observe := func(recorded core.ProcessIncarnation) runtime.State {
+		if recorded.PID == 0 || recorded.PID > math.MaxInt32 {
+			return runtime.Unknown
+		}
+		observed, err := process(ctx, int(recorded.PID))
+		if err != nil {
+			return runtime.Unknown
+		}
+		return observed.Match(runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity})
+	}
+	afterEnd := state == "ended" || state == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
+	switch observe(*session.Runtime) {
+	case runtime.Alive:
+		if afterEnd {
+			// A provider session may end while its pane runtime still accepts
+			// input; only a key that still descends from the pane runs.
+			pane := int(bound.PanePID)
+			state = "unknown"
+			if ancestry != nil && pane > 0 && bound.PanePID <= math.MaxInt32 {
+				if within, err := ancestry(ctx, int(session.Runtime.PID), pane, pane); err == nil && within {
+					state = "running"
+				}
+			}
+		}
+	case runtime.Gone:
+		state = "ended"
+	default:
+		state = "unknown"
+	}
+	if state == "running" && session.LaunchOwner != nil && observe(*session.LaunchOwner) != runtime.Alive {
+		state = "unknown"
+	}
+	return state
 }
