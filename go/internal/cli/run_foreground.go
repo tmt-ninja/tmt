@@ -148,7 +148,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if plan.claudeChannel {
 		claudeLease, err = enrollClaudeLaunch(ctx, runner, root, entry, probe, intent, command)
 		if err != nil {
-			return refuse(channelLaunchFailure(err))
+			return refuse(claudeEnrollmentFailure(err))
 		}
 		defer func() {
 			if processSpawned && !processReaped {
