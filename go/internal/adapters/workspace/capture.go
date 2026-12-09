@@ -86,9 +86,6 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 	if err != nil || !enabled || commandAt != nil && intervalMs == 0 {
 		return false, err
 	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
 		return false, err
 	}
@@ -115,6 +112,11 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 		if *commandAt < last || *commandAt-last <= intervalMs {
 			return false, nil
 		}
+	}
+	// As native publish_gated: the lock, the previous document and the due
+	// decision come first; the budget bounds only the capture.
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	snapshot, err := observe(ctx)
 	if err != nil {

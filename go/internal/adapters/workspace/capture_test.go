@@ -170,6 +170,56 @@ func TestWorkspaceCommandRefreshUsesStrictNativeInterval(t *testing.T) {
 	}
 }
 
+// Native publish_refresh (workspace.rs :426-445) and publish_gated
+// (:538-557) take the lock, read the previous document and answer "not
+// due" before any deadline is consulted; the deadline bounds only the
+// capture. So a refresh that is not due answers false, not an error, even
+// when its budget is already spent, and a due one still refuses to observe.
+func TestWorkspaceRefreshDecidesDueBeforeItsDeadline(t *testing.T) {
+	root, candidate, _ := namedFixture(t)
+	root.Config = filepath.Join(root.Dir, "config.json")
+	if err := os.WriteFile(root.Config, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spent, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		now  uint64
+		due  bool
+	}{
+		{"not due", 60_009, false},
+		{"due", 60_011, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket := candidate + "-" + tc.name
+			key := digestHex([]byte(socket))
+			if err := ensureWorkspaceStore(root, key); err != nil {
+				t.Fatal(err)
+			}
+			latest := filepath.Join(root.Dir, "workspace", key, "latest.json")
+			prior := snapshotFixture(t, socket, 10, 1)
+			if err := os.WriteFile(latest, prior, 0600); err != nil {
+				t.Fatal(err)
+			}
+			seen := false
+			published, err := captureTmuxEvent(spent, root, socket, &tc.now, func(context.Context) (Snapshot, error) {
+				seen = true
+				return Snapshot{}, errors.New("observed after the deadline")
+			})
+			if seen || published {
+				t.Fatalf("spent budget: observed=%v published=%v", seen, published)
+			}
+			if tc.due != (err != nil) || tc.due && !errors.Is(err, context.Canceled) {
+				t.Fatalf("spent budget, due=%v: err=%v", tc.due, err)
+			}
+			if got, err := os.ReadFile(latest); err != nil || !bytes.Equal(got, prior) {
+				t.Fatalf("spent budget changed the snapshot: %v", err)
+			}
+		})
+	}
+}
+
 // Native adapters/src/workspace/tests.rs:443
 // command_contender_skips_and_observes_the_committed_timestamp_next_time: a
 // refresh that meets another refresh inside its capture skips without

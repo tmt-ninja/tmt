@@ -63,7 +63,7 @@ func installPrivatePiChannelFake(t *testing.T, ctx context.Context, world string
 	if err := os.MkdirAll(filepath.Dir(fake), 0700); err != nil {
 		t.Fatal(err)
 	}
-	body := append([]byte("#!"+filepath.Join(runtime, "pi")+"\n"), script...)
+	body := append([]byte("#!"+filepath.Join(runtime, "pi")+"\n"+piHookCallRecorder), script...)
 	if err := os.WriteFile(fake, body, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +74,36 @@ func isDirectory(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
+
+// piHookCallRecorder goes before native's fake Pi, which stays verbatim. The
+// TMT extension runs '__hook pi' through spawnSync with stdout and stderr
+// ignored, so a session that is never admitted does not say whether the
+// hook ran, ran out of its time or refused (#7400). This records each call's
+// status, signal, error, duration and stderr in hook-calls.jsonl, which the
+// timeout dump prints; only the hook's stderr changes, from ignored to piped.
+const piHookCallRecorder = `// Test-only #7400 diagnostic, not part of native's fake below: the TMT
+// extension runs '__hook pi' through spawnSync with its output ignored, so
+// record each such call's status, signal, error, time and stderr.
+{
+  const cp = require('node:child_process'), fs = require('node:fs'), path = require('node:path');
+  const spawn = cp.spawnSync;
+  cp.spawnSync = function (file, args, options) {
+    if (!Array.isArray(args) || args[0] !== '__hook' || args[1] !== 'pi') return spawn.apply(this, arguments);
+    const started = Date.now();
+    const stdio = Array.isArray(options?.stdio) ? options.stdio : [];
+    const result = spawn.call(this, file, args, { ...options, stdio: [stdio[0] ?? 'pipe', stdio[1] ?? 'ignore', 'pipe'] });
+    try {
+      fs.appendFileSync(path.join(process.env.TMT_TEST_ROOT, 'hook-calls.jsonl'), JSON.stringify({
+        input: String(options?.input ?? '').slice(0, 240), ms: Date.now() - started, status: result.status,
+        signal: result.signal, error: result.error ? String(result.error) : null,
+        stderr: String(result.stderr ?? '').slice(0, 2000),
+      }) + '\n');
+    } catch {}
+    return result;
+  };
+  require('node:module').syncBuiltinESMExports();
+}
+`
 
 // awaitPrivatePiSession waits for the Pi hook to admit the provider session.
 // Its one-shot session_start hook drops failures, so a timeout logs what
@@ -124,6 +154,8 @@ func logPiSessionTimeout(t *testing.T, ctx context.Context, store *storage.Stora
 	}
 	_, readyErr := os.Stat(filepath.Join(world, "ready"))
 	t.Logf("Pi session timeout: fake emitted session_start (ready marker)=%t", readyErr == nil)
+	calls, callsErr := os.ReadFile(filepath.Join(world, "hook-calls.jsonl"))
+	t.Logf("Pi session timeout: hook calls (%v):\n%s", callsErr, calls)
 	// Stop the supervisor before reading the stderr its copier writes.
 	_ = supervisor.Process.Kill()
 	_ = supervisor.Wait()
