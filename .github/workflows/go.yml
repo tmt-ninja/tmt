@@ -2750,7 +2750,7 @@ jobs:
           export HOME="$private/home" XDG_CONFIG_HOME="$private/config" XDG_DATA_HOME="$private/data" \
             XDG_STATE_HOME="$private/state" XDG_CACHE_HOME="$private/cache"
           unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
-          bundle="$RUNNER_TEMP/bundle"
+          bundle="$RUNNER_TEMP/bundle/distrib"
           scripts/run-native-verification.sh "$TARGET" <<VERIFY
           node typescript/scripts/verify-native-artifact.mjs \
             --manifest "$bundle/dist-manifest.json" \
@@ -2781,7 +2781,7 @@ jobs:
           export HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" \
             XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache"
           unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
-          bundle="$RUNNER_TEMP/bundle"
+          bundle="$RUNNER_TEMP/bundle/distrib"
           prefix="$root/prefix"
           tar -xzf "$bundle/tmt-cli-$TARGET.tar.gz" -C "$root/extract"
           "$root/extract/tmt-cli-$TARGET/tmt" __native-install \
