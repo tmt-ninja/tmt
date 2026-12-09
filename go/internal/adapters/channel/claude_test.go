@@ -304,3 +304,34 @@ func enrollmentFixtureAt(root home.Root) ClaudeEnrollment {
 		Command: ports.ProcessSpec{Path: "/fixture/claude", Args: []string{"--model", "sonnet"}, Env: []string{"EXAMPLE=1"}},
 	}
 }
+
+// A3a (claude-channel :389, :479): native acquire_lease (claude/channel.rs
+// :444-450) reads the binding's earlier record with read_record (:1094-1114,
+// no mode check) and takes over an ended one; a 0644 record of an ended
+// launch never blocks the resumed channel launch. The write stays private.
+func TestClaudeEnrollmentTakesOverAnEnded0644Record(t *testing.T) {
+	in := fixtureEnrollment(t)
+	dir, old := fixtureChannelRecord(t, in)
+	old.LaunchOwner = processRecord{PID: 5555, Start: testStart}
+	if err := dir.writeClaude(old); err != nil {
+		t.Fatal(err)
+	}
+	path := recordPath(in.Root, testBinding)
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	runner := testRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		if slices.Contains(spec.Args, "5555") {
+			return ports.Bounded{Stdout: []byte("Mon Jan  1 00:00:00 2001 S\n")}, nil
+		}
+		return ports.Bounded{Stdout: []byte("Sat Jan  1 00:00:00 2000 S\n")}, nil
+	})
+	lease, err := EnrollClaude(t.Context(), runner, in)
+	if err != nil {
+		t.Fatalf("enrollment over an ended 0644 record = %v, want native's takeover", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 || lease.key.LaunchOwner.PID != in.LaunchOwner.PID {
+		t.Fatalf("taken-over record = %v %v owner %d, want a private record of this launch", info, err, lease.key.LaunchOwner.PID)
+	}
+}
