@@ -333,14 +333,16 @@ func (app application) provePlainLaunchInput(ctx context.Context, recipient core
 	var driver ports.Driver
 	switch *snapshot.PreferredDriver {
 	case core.DriverClaude:
-		// A channel Claude is delivered through its channel, never typed.
-		if snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
+		// A channel Claude is delivered through its channel, never typed,
+		// unless that channel answered Unsupported for this delivery.
+		if snapshot.PreferredChannel == nil || *snapshot.PreferredChannel && !channelAnsweredUnsupported(ctx) {
 			return nil
 		}
 		driver = claude.Driver{}
 	case core.DriverCodex:
-		// An enrolled Codex took its channel route before readiness.
-		if snapshot.PreferredChannel != nil && *snapshot.PreferredChannel {
+		// An enrolled Codex took its channel route before readiness; one
+		// whose channel answered Unsupported takes host input, as native.
+		if snapshot.PreferredChannel != nil && *snapshot.PreferredChannel && !channelAnsweredUnsupported(ctx) {
 			return nil
 		}
 		driver = codex.Driver{}
@@ -667,7 +669,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if !handled {
 		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
 		if target.Binding != nil {
-			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame, plan.passthrough)
+			// Every channel route above answered Unsupported (or had none):
+			// native's baseline host input follows (host/driver.rs :295-319).
+			submit, failure := app.liveSubmitPlan(withChannelUnsupported(ctx), target.Identity, *target.Binding, target.Pane, frame, plan.passthrough)
 			if failure != nil {
 				// Native reports the pane's enrollment refusal ahead of any
 				// fallback readiness refusal. No input authority is granted here.
