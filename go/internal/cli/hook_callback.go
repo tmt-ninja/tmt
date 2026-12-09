@@ -271,8 +271,10 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 			scope = &launch
 		}
 		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			// Native observe_turn takes a correlated Interrupt as a turn end,
+			// queued like Stop (provider_hook_command.rs:236-240).
 			if scope == nil && !inv.has("activity-only") && activity.Kind != codex.HookTurnStarted &&
-				!activity.Interrupted && app.observeIndependentCodexStop(ctx, root, activity) {
+				app.observeIndependentCodexStop(ctx, root, activity) {
 				return hookReport{}
 			}
 			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
