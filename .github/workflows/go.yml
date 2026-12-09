@@ -1676,6 +1676,7 @@ jobs:
                   ("test/e2e/usage-hooks.e2e.test.ts", "persists codex model changes and cache-write separately through the CLI"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "samples claude before Stop and seeds closed history without recounting"),
                   ("test/e2e/usage-hooks.e2e.test.ts", "samples codex before Stop without recounting"),
+                  ("test/e2e/claude-hooks.e2e.test.ts", "injects the bound identity, retains it through clear and fences stale end events"),
                   ("test/e2e/claude-hooks.e2e.test.ts", "records only the main provider of a pane; a nested provider is refused"),
               ],
           }
