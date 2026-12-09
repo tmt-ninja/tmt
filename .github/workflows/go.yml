@@ -2492,6 +2492,8 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
       - name: Install native build dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
@@ -2510,21 +2512,25 @@ jobs:
         run: |
           cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
           cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
+      - &inject-version
+        # Native's own preparation never packages the committed -dev version:
+        # with an empty tag this injects the synthetic proof version (for
+        # example 5.0.0-alpha.999999) into the source and lock, as the release
+        # rehearsal does.
+        name: Inject the synthetic release version with native's own action
+        id: version
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
       - &release-version
-        name: Read the native workspace version
+        name: Use the injected release version
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          python3 - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
-          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
-              raise SystemExit(f"Invalid native workspace version: {version!r}")
-          with Path(os.environ["GITHUB_ENV"]).open("a") as env:
-              env.write(f"RELEASE_VERSION={version}\n")
-          PY
+          set -euo pipefail
+          case "$RELEASE_TAG" in v[0-9]*) ;; *) echo "Unexpected injected release tag: $RELEASE_TAG" >&2; exit 1 ;; esac
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          echo "Release version ${RELEASE_TAG#v} from inject-release-version." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the Go CLI archive
         env:
           TARGET: ${{ matrix.target }}
@@ -2537,6 +2543,12 @@ jobs:
           go/scripts/go-native-artifact.sh "$TARGET" "$RELEASE_VERSION" "$RUNNER_TEMP/distrib"
           ls -l "$RUNNER_TEMP/distrib"
           echo "Built the Go CLI archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+      - &recheck-version
+        name: Recheck version-only source after this stage
+        uses: ./.github/actions/inject-release-version
+        with:
+          product: cli
+          phase: verify
       - uses: actions/upload-artifact@v4
         with:
           name: go-release-${{ matrix.target }}
@@ -2578,6 +2590,7 @@ jobs:
       - name: Install verification dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - *inject-version
       - *release-version
       - uses: actions/download-artifact@v4
         with:
@@ -2665,6 +2678,7 @@ jobs:
           shellcheck --shell sh "$distrib/tmt-installer.sh"
           cp "$distrib/tmt-installer.sh" "$distrib/install.sh"
           ls -l "$distrib" | tee -a "$GITHUB_STEP_SUMMARY"
+      - *recheck-version
       - uses: actions/upload-artifact@v4
         with:
           name: go-release-cli-bundle
@@ -2710,6 +2724,10 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Install pinned Rust for version-only resolution
+        run: sh scripts/retry-command.sh 3 30 rustup toolchain install 1.97.0 --profile minimal
+      - *inject-version
+      - *release-version
       - uses: actions/download-artifact@v4
         with:
           name: go-release-cli-bundle
@@ -2749,7 +2767,6 @@ jobs:
           cmp "$bundle/tmt-installer.sh" "$bundle/install.sh"
           VERIFY
           echo "Verified the Go CLI archive and installer on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
-      - *release-version
       - name: Install the archive with Go's own __native-install into a private prefix
         # The archived Go executable installs its own archive offline into a
         # temporary prefix under a fresh private HOME and XDG roots; the
