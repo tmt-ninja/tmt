@@ -218,10 +218,11 @@ func readCapturePreparation(r records, p ports.HookCapturePreparation, direct bo
 		return nil, nil
 	}
 	if fenced && (p.CaptureSelectionFingerprint == "" || (p.Turn != nil) != (codex && !p.UsageOnly)) ||
-		// An independent turn end carries the consented usage follow-up and
-		// its transcript path as native's does (observe_turn,
-		// provider_hook_command.rs:537-541); it has no launch to learn.
-		independent && (p.Interrupted || p.FollowUp.Learning != nil) ||
+		// An independent turn end, an Interrupt included, carries the
+		// consented usage follow-up and its transcript path as native's does
+		// (observe_turn, provider_hook_command.rs:236-240, :537-541); it has
+		// no launch to learn.
+		independent && p.FollowUp.Learning != nil ||
 		pi && p.Continuation || agy && p.FollowUp.Learning != nil {
 		return nil, nil
 	}
