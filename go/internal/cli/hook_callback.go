@@ -338,11 +338,12 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		}
 		if lifecycle.Starting && lifecycle.Transition == core.LaunchTransitionResumed {
 			var declined bool
+			refused := app.hookFailed("claude", body, false)
 			report, handled := app.withIndependentHostHook(ctx, root, "claude", nil,
 				func(pid int) bool { return claudeHookPIDMatches(app.caller.lookup, pid) },
 				app.independentResumedFirstKey(ctx, root, core.DriverClaude, core.ResumeRuntimeDefault,
-					lifecycle.Session, claude.StartupModel(body), &declined, app.hookFailed("claude", body, false)),
-				app.hookFailed("claude", body, false))
+					lifecycle.Session, claude.StartupModel(body), &declined, refused),
+				refused, &independentStart{driver: core.DriverClaude, session: lifecycle.Session, refused: refused})
 			if handled && !declined {
 				return report
 			}
@@ -540,7 +541,7 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 	if driver == core.DriverCodex {
 		observe = app.withIndependentCodex
 		if attributed != nil {
-			return app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use)
+			return app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use, nil)
 		}
 	}
 	return observe(ctx, root, nil, use)

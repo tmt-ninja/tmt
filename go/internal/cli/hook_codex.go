@@ -156,14 +156,16 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		(event.Transition == codex.HookCleared || event.Transition == codex.HookResumed || event.Transition == codex.HookForked) {
 		var declined bool
 		use := app.independentCodexRunningStart(ctx, root, event, &declined)
-		if report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use); handled && !declined {
+		start := &independentStart{driver: core.DriverCodex, session: event.Session, refused: app.hookFailed("codex", body, false)}
+		if report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use, start); handled && !declined {
 			return report
 		}
 	}
 	if launch == nil && event.Transition == codex.HookStarted && attributed != nil &&
 		attributed.Kind == runtime.CodexDigestHostIndependent {
 		use := app.independentCodexLifecycle(ctx, root, event)
-		if report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use); handled {
+		start := &independentStart{driver: core.DriverCodex, session: event.Session, refused: app.hookFailed("codex", body, false)}
+		if report, handled := app.withAttributedIndependentCodex(ctx, root, nil, attributed.PID, use, start); handled {
 			return report
 		}
 	}
@@ -227,12 +229,12 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 // ancestry read. A tmux locator and the ordinary exact caller proof are
 // still required before the independent callback can use a binding.
 func (app application) withAttributedIndependentCodex(ctx context.Context, root home.Root, selection *string,
-	pid int, use independentHookUse,
+	pid int, use independentHookUse, start *independentStart,
 ) (output.Report, bool) {
 	if pid <= 1 || !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
-	return app.withIndependentTmuxHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use)
+	return app.withIndependentHostHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use, nil, start)
 }
 
 func ownerlessSharedCodexStart(transition codex.HookTransition) bool {

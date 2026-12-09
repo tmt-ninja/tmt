@@ -90,7 +90,7 @@ func TestIndependentCodexReplacementRejectsOtherPaneBeforeRead(t *testing.T) {
 		t.Fatal("replacement callback received a different pane")
 		return hookReport{}
 	}
-	if _, handled := app.withIndependentProbe(t.Context(), home.Root{}, "codex", nil, claim, probe, nil, use); handled {
+	if _, handled := app.withIndependentProbe(t.Context(), home.Root{}, "codex", nil, claim, probe, nil, use, nil); handled {
 		t.Fatal("replacement matched another pane")
 	}
 }
