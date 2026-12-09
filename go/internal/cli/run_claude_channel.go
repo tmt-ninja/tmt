@@ -70,6 +70,11 @@ func enrollClaudeLaunch(ctx context.Context, runner ports.Process, root home.Roo
 	})
 }
 
+// claudeEnrollmentFailure is filled in by the next commit.
+func claudeEnrollmentFailure(err error) *output.Failure {
+	return channelLaunchFailure(err)
+}
+
 func (app application) serveClaudeChannel(ctx context.Context, root home.Root, operands []string, stdout io.Writer) int {
 	out, ok := stdout.(*os.File)
 	if !ok || app.stdin == nil {
