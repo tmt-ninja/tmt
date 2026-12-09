@@ -4,11 +4,12 @@ import type { BlockRecord } from './block-model.js';
 import type { CommentView } from './thread-records.js';
 
 export function blockQuestion(block: Pick<BlockRecord, 'id' | 'props' | 'text'>): Question {
-  const { kind, choices, agent } = block.props;
+  const { kind, choices, agent, description } = block.props;
   const mode = kind === 'multiple' || kind === 'short' ? kind : 'single';
   return {
     id: block.id,
     title: block.text ?? '',
+    ...(typeof description === 'string' && description.trim() && { description }),
     kind: mode,
     choices:
       mode !== 'short' && Array.isArray(choices)

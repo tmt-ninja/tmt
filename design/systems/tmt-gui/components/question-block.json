@@ -5,6 +5,7 @@
   "source": "question-block.js",
   "props": {
     "label": {"type": "string"},
+    "description": {"type": "string"},
     "agent": {"type": "string"},
     "kind": {"enum": ["single", "multiple", "short"], "default": "single"},
     "choices": {"type": "string", "default": "[]"},
@@ -15,7 +16,7 @@
   "css": "callout.css",
   "examples": [{
     "title": "Choose or write an answer",
-    "markup": "<tmt-ui-question-block label=\"Which screen first?\" agent=\"gui-lead\" choices='[&quot;Insert menu&quot;,&quot;Block handle&quot;]'></tmt-ui-question-block>",
+    "markup": "<tmt-ui-question-block label=\"Which screen first?\" description=\"Both are specified; pick the one to build this week.\" agent=\"gui-lead\" choices='[&quot;Insert menu&quot;,&quot;Block handle&quot;]'></tmt-ui-question-block>",
     "widths": [1440, 390]
   }],
   "uiParts": ["QuestionBlock"]

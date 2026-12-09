@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -46,25 +47,9 @@ func planHookRemoval(root home.Root, userHome string) ([]hookStep, error) {
 		return nil, err
 	}
 	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
-	type candidate struct{ driver, settings string }
-	var candidates []candidate
-	for _, hook := range record.Hooks {
-		candidates = append(candidates, candidate{hook.Driver, hook.Settings})
-	}
-	for _, provider := range providers {
-		if provider.settings != "" {
-			candidates = append(candidates, candidate{provider.agent, provider.settings})
-		}
-	}
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(a.driver, b.driver), cmp.Compare(a.settings, b.settings))
-	})
-	candidates = slices.Compact(candidates)
 	var steps []hookStep
-	for _, c := range candidates {
-		recorded := slices.ContainsFunc(record.Hooks, func(hook usage.SetupHookConsent) bool {
-			return hook.Driver == c.driver && hook.Settings == c.settings
-		})
+	for _, c := range hookRemovalCandidates(record.Hooks, providers) {
+		recorded := c.recorded
 		keep := func(reason string) {
 			steps = append(steps, hookStep{kind: hookStepKeep, driver: c.driver, settings: c.settings, reason: reason})
 		}
@@ -103,6 +88,39 @@ func planHookRemoval(root home.Root, userHome string) ([]hookStep, error) {
 		steps = append(steps, step)
 	}
 	return steps, nil
+}
+
+type hookRemovalCandidate struct {
+	driver, settings string
+	recorded         bool
+}
+
+// hookRemovalCandidates is native plan_hook_removal's candidate list
+// (setup/removal.rs :44-57): every recorded entry and every provider's
+// settings file as (driver, settings path), sorted and deduplicated, the
+// paths ordered and compared by components; the first of equals stays, so
+// a recorded spelling wins over the provider's own.
+func hookRemovalCandidates(recorded []usage.SetupHookConsent, providers []guidanceProvider) []hookRemovalCandidate {
+	var candidates []hookRemovalCandidate
+	for _, hook := range recorded {
+		candidates = append(candidates, hookRemovalCandidate{driver: hook.Driver, settings: hook.Settings})
+	}
+	for _, provider := range providers {
+		if provider.settings != "" {
+			candidates = append(candidates, hookRemovalCandidate{driver: provider.agent, settings: provider.settings})
+		}
+	}
+	order := func(a, b hookRemovalCandidate) int {
+		return cmp.Or(cmp.Compare(a.driver, b.driver), core.ComparePaths(a.settings, b.settings))
+	}
+	slices.SortStableFunc(candidates, order)
+	candidates = slices.CompactFunc(candidates, func(a, b hookRemovalCandidate) bool { return order(a, b) == 0 })
+	for i, c := range candidates {
+		candidates[i].recorded = slices.ContainsFunc(recorded, func(hook usage.SetupHookConsent) bool {
+			return hook.For(c.driver, c.settings)
+		})
+	}
+	return candidates
 }
 
 // settingsBackups is the native plan's backups(): settings backups beside

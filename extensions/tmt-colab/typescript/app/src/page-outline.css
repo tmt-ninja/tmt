@@ -198,11 +198,57 @@
 .page-outline[data-strip] {
   --page-outline-tick-overhang: 0px;
   --page-outline-float-gap: var(--tmt-ui-space-s);
+  --page-outline-tick-start: 19px;
+  --page-outline-wide-tick: 20px;
+  --page-outline-topic-tick: 28px;
+  --page-outline-topic-inset: 6px;
+  --page-outline-band-shift: 0px;
+  --page-outline-band-width: var(--page-outline-wide-tick);
+  --page-outline-center-width: var(--page-outline-wide-tick);
   align-items: flex-start;
   overflow: visible;
 }
 .page-outline[data-strip]:has(.page-outline-topic) {
   --page-outline-tick-overhang: 13px;
+  --page-outline-band-shift: var(--page-outline-topic-inset);
+  --page-outline-band-width: calc(
+    var(--page-outline-topic-tick) + 2 * var(--page-outline-topic-inset)
+  );
+  --page-outline-center-width: var(--page-outline-topic-tick);
+}
+/* The structured strip's hit box also has room for marks at its left. Paint around the
+   ticks and topic pill instead, without changing the hit box, scroller or float gap. */
+.page-outline[data-strip]:not(.html-outline *) > .page-outline-strip:hover {
+  background: none;
+}
+.page-outline[data-strip]:not(.html-outline *):has(
+    > .page-outline-strip:is(:hover, [aria-expanded='true'])
+  )::after {
+  position: absolute;
+  z-index: -1;
+  inset-block: var(--tmt-ui-space-l);
+  inset-inline-start: calc(
+    var(--page-outline-tick-start) - var(--page-outline-band-shift) - var(--tmt-ui-space-xs)
+  );
+  inline-size: calc(var(--page-outline-band-width) + 2 * var(--tmt-ui-space-xs));
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-hover);
+  pointer-events: none;
+  content: '';
+}
+.page-outline[data-strip]:not(.html-outline *)
+  > .page-outline-strip
+  > .page-outline-strip-ticks
+  > .page-outline-bar {
+  margin-inline-start: calc(
+    (var(--page-outline-center-width) - var(--page-outline-tick-width)) / 2
+  );
+}
+.page-outline[data-strip]:not(.html-outline *)
+  > .page-outline-strip
+  .page-outline-topic
+  > .page-outline-bar {
+  margin-inline-start: calc((var(--page-outline-topic-tick) - var(--page-outline-tick-width)) / 2);
 }
 /* Preserve hover while crossing the visible gap from the strip to its menu. */
 .page-outline[data-strip]:has(> .page-outline-float)::before {
@@ -235,7 +281,7 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 0 1px var(--tmt-ui-space-s) 19px;
+  padding: 0 1px var(--tmt-ui-space-s) var(--page-outline-tick-start);
 }
 /* The ticks box clips at its edges, and a topic group (below) is wider than the strip's 20px of
    ticks: with one, the box reaches 13px past the strip's end, so the group and its long tick show
@@ -297,10 +343,11 @@
 }
 .page-outline-bar {
   --page-outline-share: 0%;
+  --page-outline-tick-width: var(--page-outline-wide-tick);
   position: relative;
   display: block;
   flex: none;
-  width: 20px;
+  width: var(--page-outline-tick-width);
   height: 4px;
   margin-block: 6px;
   border-radius: var(--tmt-ui-radius-pill);
@@ -314,7 +361,7 @@
   margin-block-start: 0;
 }
 .page-outline-bar[data-level='3'] {
-  width: 14px;
+  --page-outline-tick-width: 14px;
 }
 .page-outline-bar[data-plain] {
   height: 2px;
@@ -329,8 +376,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin-inline-start: -6px;
-  padding: 6px;
+  margin-inline-start: calc(-1 * var(--page-outline-topic-inset));
+  padding: var(--page-outline-topic-inset);
   border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-topic);
 }
@@ -338,12 +385,12 @@
   margin-block: 2px;
 }
 .page-outline-bar[data-topic] {
-  width: 28px;
+  --page-outline-tick-width: var(--page-outline-topic-tick);
   height: 6px;
 }
 .page-outline-topic > .page-outline-bar:not([data-topic]) {
   height: 3px;
-  margin-inline-start: 6px;
+  margin-inline-start: var(--page-outline-topic-inset);
 }
 .page-outline-topic > .page-outline-bar[data-plain]:not([data-topic]) {
   height: 2px;

@@ -59,7 +59,7 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 	if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "set-buffer", "-b", buffer, "--", text); err != nil {
 		_, cleanupErr := c.run(context.WithoutCancel(ctx), pane.Server, sendMaxBytes, nil, "delete-buffer", "-b", buffer)
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) || errors.Is(cleanupErr, process.ErrChildCleanupUnconfirmed) {
-			return ports.DeliveryNotStarted, delivery.AtStage(delivery.StagePrepare, errors.Join(err, cleanupErr))
+			return ports.DeliveryNotStarted, &delivery.StageError{Stage: delivery.StagePrepare, Err: err, Cleanup: cleanupErr}
 		}
 		// Go stops on caller cancellation before attempting literal input
 		// here, or paste below. Neither stop is a transport-stage failure.

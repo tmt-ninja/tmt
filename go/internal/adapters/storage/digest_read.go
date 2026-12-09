@@ -224,12 +224,12 @@ func (s *Storage) ReadHistory(ctx context.Context, q core.DigestChecklistQuery) 
 func readDigestHistory(r records, q core.DigestChecklistQuery) (core.DigestHistoryPage, error) {
 	page := core.DigestHistoryPage{ObservedAtMs: q.NowMs, Checklists: make([]core.DigestHistoryRecord, 0)}
 	if err := r.one("SELECT value FROM change_cursor WHERE id=1").Scan(&page.ThroughSequence); err != nil {
-		return page, err
+		return page, &readFailure{operation: "Read checklist history watermark", cause: err}
 	}
 	err := r.one(`SELECT MIN(settlement_sequence),COUNT(CASE WHEN settlement_sequence IS NULL AND state!='claimed' THEN 1 END)
 		FROM focus_checklists WHERE identity_id=?`, q.IdentityID).Scan(&page.RetainedFromSequence, &page.LegacySettledCount)
 	if err != nil {
-		return page, err
+		return page, &readFailure{operation: "Read retained checklist history evidence", cause: err}
 	}
 	_, page.DeliveredDigests, err = digestCounters(r, q.IdentityID)
 	if err != nil {
@@ -240,10 +240,7 @@ func readDigestHistory(r records, q core.DigestChecklistQuery) (core.DigestHisto
 	if q.ChecklistID != nil {
 		budget, limit, itemAfter = q.Limit, 1, q.After
 	}
-	rows, err := scanRows(r, "SELECT "+digestChecklistColumns+`,settlement_sequence,settled_at_ms
-		FROM focus_checklists WHERE identity_id=?1 AND settlement_sequence IS NOT NULL
-		AND ((?2 IS NULL AND settlement_sequence>?3) OR id=?2) ORDER BY settlement_sequence LIMIT ?4`,
-		scanDigestHistoryRecord, q.IdentityID, q.ChecklistID, q.After, limit)
+	rows, err := digestHistoryRows(r, q, limit)
 	if err != nil {
 		return page, err
 	}
@@ -281,6 +278,25 @@ func readDigestHistory(r records, q core.DigestChecklistQuery) (core.DigestHisto
 		page.Checklists = append(page.Checklists, entry)
 	}
 	return page, nil
+}
+
+func digestHistoryRows(r records, q core.DigestChecklistQuery, limit uint64) ([]core.DigestHistoryRecord, error) {
+	statement, err := r.tx.PrepareContext(r.ctx, "SELECT "+digestChecklistColumns+`,settlement_sequence,settled_at_ms
+		FROM focus_checklists WHERE identity_id=?1 AND settlement_sequence IS NOT NULL
+		AND ((?2 IS NULL AND settlement_sequence>?3) OR id=?2) ORDER BY settlement_sequence LIMIT ?4`)
+	if err != nil {
+		return nil, &readFailure{operation: "Prepare checklist history", cause: err}
+	}
+	defer statement.Close()
+	rows, err := statement.QueryContext(r.ctx, q.IdentityID, q.ChecklistID, q.After, limit)
+	if err != nil {
+		return nil, &readFailure{operation: "Read checklist history", cause: err}
+	}
+	history, err := collectRows(rows, scanDigestHistoryRecord)
+	if err != nil {
+		return nil, &readFailure{operation: "Read checklist history", cause: err}
+	}
+	return history, nil
 }
 
 func scanDigestHistoryRecord(row scanner) (core.DigestHistoryRecord, error) {

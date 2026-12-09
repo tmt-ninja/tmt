@@ -132,9 +132,21 @@ func (p NativeUninstallPlan) confirmData() error {
 	return nil
 }
 
+// confirmNativeRemoval re-reads the installation as the plan read it.
+// Native's removal inspects no command link (remove.rs remove_product
+// :166-182), so a foreign second command beside the installation does not
+// stop it: the publication read's link check is not the removal's.
+func confirmNativeRemoval(before NativeInstallation) error {
+	observed, err := readNativeInstallationForRemoval(before.Executable())
+	if err != nil {
+		return err
+	}
+	return confirmNativeReceipt(before, observed)
+}
+
 func (p NativeUninstallPlan) removeInstallation(ctx context.Context, result *NativeUninstallResult) error {
 	current := *p.installation
-	if err := confirmNativeCurrent(current); err != nil {
+	if err := confirmNativeRemoval(current); err != nil {
 		return err
 	}
 	prefix, err := os.OpenRoot(p.prefix)
@@ -161,7 +173,7 @@ func (p NativeUninstallPlan) removeInstallation(ctx context.Context, result *Nat
 	if err := verifyNativeUninstallInventory(ctx, layout, p.prefix); err != nil {
 		return err
 	}
-	if err := confirmNativeCurrent(current); err != nil {
+	if err := confirmNativeRemoval(current); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

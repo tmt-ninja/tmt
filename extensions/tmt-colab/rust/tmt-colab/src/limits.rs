@@ -243,6 +243,11 @@ pub const SUMMARY_PROJECTION_TIMEOUT: Duration = Duration::from_millis(200);
 /// Maximum admitted question, review and reading items in one page summary.
 pub const NEEDS_YOU_ITEMS: usize = QUESTION_PAGE + REVIEW_PAGE + READING_PAGE;
 pub const QUESTION_TITLE_POINTS: usize = 200;
+/// A question's description, the background drawn under its title: a block's `description` prop in
+/// UTF-8 bytes, and the `data-question-description` child of a `tmt-question` in code points (every
+/// block description fits it, so a block page rendered as HTML keeps its descriptions).
+pub const QUESTION_DESCRIPTION_BYTES: usize = 2000;
+pub const QUESTION_DESCRIPTION_POINTS: usize = 2000;
 /// Display-only summary of the latest verified answer; full text stays in its comment.
 pub const QUESTION_ANSWER_POINTS: usize = 200;
 pub const QUESTION_CHOICES: usize = 20;
