@@ -2376,13 +2376,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       if (supervisor !== undefined) {
         try {
           // The fixture program ends, as an agent's would; then `tmt rm` removes the member
-          // and closes the terminal its supervisor kept (host/pty.rs close_removed).
+          // (a saved member needs --force) and closes the terminal its supervisor kept
+          // (host/pty.rs close_removed).
           const program = Number(fs.readFileSync(pidFile, 'utf8'));
           if (table().some((row) => row.pid === program && row.ppid !== 1)) {
             process.kill(program, 'SIGTERM');
           }
           await fixture.waitFor(() => exited(program), 10_000, 'the member program ended');
-          const removed = await fixture.runCli(['rm', 'worker', '--json']);
+          const removed = await fixture.runCli(['rm', 'worker', '--force', '--json']);
           const answer = `${removed.code} ${removed.stdout}${removed.stderr}`;
           try {
             await fixture.waitFor(
