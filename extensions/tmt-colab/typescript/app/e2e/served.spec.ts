@@ -379,7 +379,7 @@ for (let run = 1; run <= 2; run++) {
       const privatePage = await fetch(server.origin + mount);
       const privateHtml = await privatePage.text();
       expect(privateHtml).toContain('Reopen the page to try again.');
-      expect(privateHtml).toContain('<h2 class="tmt-ui-notice-heading">Opening Colab</h2>');
+      expect(privateHtml).toContain('<h2 class="tmt-ui-notice-heading">Opening Work</h2>');
       expect(privateHtml).not.toContain('tmt remote pair');
       expect(privateHtml).toContain('<link rel="stylesheet" href="./assets/chrome.css">');
       expect(privateHtml).toContain('<main class="guidance-main">');

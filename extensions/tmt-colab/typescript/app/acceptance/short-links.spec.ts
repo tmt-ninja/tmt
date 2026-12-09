@@ -185,7 +185,7 @@ test('an open Colab tab recovers its page and home list after Colab restarts', a
       await expect(unavailable.getByText('Trying again…', { exact: true })).toBeVisible();
       await expect(
         unavailable.getByText(
-          'Colab isn’t answering right now. This view will come back on its own.',
+          'Work isn’t answering right now. This view will come back on its own.',
         ),
       ).toBeVisible();
       const returnLink = unavailable.getByRole('link', { name: 'Return to space', exact: true });

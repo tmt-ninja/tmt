@@ -25,7 +25,7 @@ function where(excerpt: string, line: number): string {
 
 const pairCommand = 'tmt remote pair';
 const frameLimit =
-  'A page’s scripts can open another address inside the page’s own frame, which can pass along what the page can read. Colab cannot fully prevent that.';
+  'A page’s scripts can open another address inside the page’s own frame, which can pass along what the page can read. Work cannot fully prevent that.';
 
 const waitingOnPr = 'Waiting on a PR';
 /** tokens.json's one mark for 'failed or blocked' (#7278, #7304). */
@@ -235,14 +235,14 @@ export const text = {
     keys: { choose: 'choose', insert: 'insert', open: 'open', back: 'back', close: 'close' },
   },
   /** A Colab link on a registered remote: another space, so only its alias names it (#7354). */
-  remotePageChip: (alias: string) => `${alias} · Colab page`,
+  remotePageChip: (alias: string) => `${alias} · Work page`,
   pageLink: {
     close: 'Close',
     external: 'Open this link in a new tab?',
-    internal: 'Open another Colab page?',
-    externalLabel: 'Outside Colab',
+    internal: 'Open another Work page?',
+    externalLabel: 'Outside Work',
     internalLabel: 'This page asked to switch pages.',
-    refused: 'Pages can open https links and other Colab pages only.',
+    refused: 'Pages can open https links and other Work pages only.',
     open: 'Open',
     cancel: 'Cancel',
     copy: 'Copy link',
@@ -274,7 +274,7 @@ export const text = {
         : `Search ${[names.slice(0, -1).join(', '), names[names.length - 1]].filter(Boolean).join(' or ')}…`,
     pagesNoun: 'pages',
     resultsGlobal: 'Results',
-    colab: 'Colab',
+    colab: 'Work',
     projectPages: (count: number) => `Project · ${count} ${count === 1 ? 'page' : 'pages'}`,
   },
   historyReclaimed: 'Content history discarded',
@@ -309,7 +309,7 @@ export const text = {
       case 'unsupported':
         return `Its stored file data was not removed. ${hint ?? ''}`;
       case 'unknown':
-        return 'Removing its stored file data was not confirmed. Colab checks again when Remote reconnects.';
+        return 'Removing its stored file data was not confirmed. Work checks again when Remote reconnects.';
     }
   },
   storageFull: (usage?: import('./attachment-channel.js').UsageDetails): string => {
@@ -379,7 +379,7 @@ export const text = {
   browserUnsupported: 'Unsupported browser',
   browserUpdate: 'Update your browser',
   browserUpdateBody:
-    'This browser cannot safely verify Colab signatures. Update it or open Colab in another supported browser.',
+    'This browser cannot safely verify Work signatures. Update it or open Work in another supported browser.',
   unknownPageTitle: 'Untitled page',
   originalAuthor: 'Original author',
   headerByAuthor: (name: string) => `by ${name}`,
@@ -456,7 +456,7 @@ export const text = {
   tidyChecklists: 'Tidy to-dos',
   tidyChecklistsHelp: "Show this page's to-dos",
   tidyChecklistsPrompt:
-    "Tidy this page's checklists by the Colab rules: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
+    "Tidy this page's checklists using the tmt-colab skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.",
   resources: {
     tab: 'Resources',
     close: 'Close Resources',
@@ -464,7 +464,7 @@ export const text = {
     showRemoved: 'Show removed',
     askAgent: 'Ask agent to update',
     updatePrompt:
-      "Review this page's Resources using the Colab CLI. Update titles and statuses with resource update when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
+      "Review this page's Resources using the `tmt colab resource` commands. Update titles and statuses with `tmt colab resource update` when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
     empty: 'No links or files from Chat and Comments yet.',
     loading: 'Reading resources…',
     noMatch: 'No resources match this search.',
@@ -476,7 +476,7 @@ export const text = {
     groups: {
       pinned: 'Pinned',
       github: 'PRs and issues',
-      colab: 'Colab pages and blocks',
+      colab: 'Work pages and blocks',
       attachment: 'Images and files',
       other: 'Other',
       removed: 'Removed',
@@ -1018,7 +1018,7 @@ export const text = {
     'too-large': 'Too large for this copy',
     unavailable: 'This file is unavailable',
   },
-  product: 'Colab',
+  product: 'Work',
   shellPageNotice: 'This is a dashboard. Open it from the terminal:',
   anchorMissing: 'That passage is not on this page.',
   annotationUnsent: (quote: string) => `Your comment on “${quote}” was not sent.`,
@@ -1265,7 +1265,7 @@ export const text = {
   linkEditRaced:
     'Someone else using this link sent an edit at the same moment, so yours was not sent. Your draft is kept; save again.',
   linkEditWaiting:
-    "Your edit was sent and is waiting for the owner's Colab to apply it. Your draft is kept.",
+    "Your edit was sent and is waiting for the owner's Work to apply it. Your draft is kept.",
   linkEditChanged:
     'The page changed before your edit was applied, so part of it may be missing. Your draft is kept: copy it, reload, and add what is missing.',
   saveStale:
@@ -1319,11 +1319,11 @@ export const text = {
   saveUnknown: (operationId: string) =>
     `The connection dropped before the save was confirmed. Copy your changes, then reload to see whether they were saved. Reference: ${operationId}`,
   reload: 'Reload',
-  updated: 'Colab has been updated.',
+  updated: 'Work has been updated.',
   /** One sentence in three parts so the command can be shown as code. */
   serveOlder: {
     lead: (installed: string, running: string) =>
-      `Colab ${installed} is installed, but ${running} is still running.`,
+      `Work ${installed} is installed, but ${running} is still running.`,
     restart: 'Restart',
     command: 'tmt colab serve',
     tail: 'to update.',
@@ -1344,6 +1344,7 @@ export const text = {
     deleteRow: (name: string) => `Delete ${name}`,
     saveAs: 'Save as shortcut',
     shortcut: 'Shortcut',
+    removeShortcut: (name: string) => `Remove shortcut ${name}`,
     saveNote: 'It appears under Shortcuts in the sidebar. Change it later with Manage.',
     pageCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
     savedList: 'Saved shortcuts',
@@ -1429,6 +1430,9 @@ export const text = {
   },
   workHome: {
     homeTab: 'Work',
+    views: 'Work views',
+    overviewTab: 'Overview',
+    todosTab: 'To-dos',
     listTab: 'List',
     highPriorityBadge: 'High',
     /** An open to-do whose Ask was answered and handled: its next step reads this. */
@@ -1907,7 +1911,7 @@ export const text = {
     general: 'General',
   },
   colabSettings: {
-    title: 'Colab settings',
+    title: 'Work settings',
     /** The settings route's heading, in its head row (#7305). */
     section: 'Settings',
     subtitle: 'Reference defaults and a clear path to your terminal.',
@@ -2022,11 +2026,11 @@ export const text = {
   openTooLargeLabel: 'Page too large',
   blocked: 'Preview stopped',
   /** Colab crashed inside the TMT web app: the rest of the app keeps working. */
-  crashTitle: 'Colab stopped',
-  crashBody: 'Colab hit an error and stopped. The rest of TMT is unaffected.',
+  crashTitle: 'Work stopped',
+  crashBody: 'Work hit an error and stopped. The rest of TMT is unaffected.',
   crashRetry: 'Try again',
   mountRetrying: 'Trying again…',
-  mountRecoveryBody: 'Colab isn’t answering right now. This view will come back on its own.',
+  mountRecoveryBody: 'Work isn’t answering right now. This view will come back on its own.',
   failureAccessEnded: 'Your access to this page ended. Open it again to continue.',
   failurePairingRemoved: "This browser's pairing was removed.",
   failurePairingExpired: "This browser's pairing expired.",
@@ -2079,5 +2083,5 @@ export const text = {
   readerNote:
     'You are reading a shared page. You cannot edit it or ask agents. Anyone who holds this link and can reach this address can read the page.',
   readerNoteEditor:
-    'You are editing a shared page through a link. Saves send edit requests. The owner applies edits while Colab is running. Applied edits change the page for everyone who can read it. You cannot ask agents.',
+    'You are editing a shared page through a link. Saves send edit requests. The owner applies edits while Work is running. Applied edits change the page for everyone who can read it. You cannot ask agents.',
 } as const;

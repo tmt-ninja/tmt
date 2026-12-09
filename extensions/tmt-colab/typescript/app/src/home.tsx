@@ -7,8 +7,13 @@ import { useMedia } from './use-media.js';
 import { ShortcutDialog } from './shortcut-dialogs.js';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
-import { useHomeSpace, useSpaceTitle } from './home-space.js';
-import { BrowserMenu, BrowserProgressBar, type BrowserTab } from '@tmt/browser-ui/react';
+import { useHomeSpace } from './home-space.js';
+import {
+  BrowserChip,
+  BrowserMenu,
+  BrowserProgressBar,
+  type BrowserTab,
+} from '@tmt/browser-ui/react';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import {
   Archive,
@@ -74,7 +79,7 @@ import { runPageOperations, type PageOperation } from './page-operations.js';
 import { operationStatus } from './page-operation-status.js';
 import { usePageListKeys } from './page-list-keys.js';
 import { useListTop } from './page-list-rows.js';
-import { NewPageDialog } from './new-page-dialog.js';
+import { workFrameRoute, useWorkFrame } from './work-frame.js';
 import { pageTitle } from './page-index.js';
 import {
   editFromSearch,
@@ -110,7 +115,6 @@ import { getTheme, subscribeTheme } from './theme.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 import './page-list.css';
-import { AppHeader } from './app-header.js';
 
 const t = text.pageList;
 const rootRoute = getRouteApi('__root__');
@@ -160,11 +164,11 @@ function StageEmpty({
   );
 }
 
-export function Home({ routeId }: { routeId: '/work/list' }) {
-  const homeRoute = getRouteApi(routeId);
+export function Home() {
+  const homeRoute = getRouteApi('/_work/work/list');
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const phone = useMedia('(max-width: 760px)');
-  const space = homeRoute.useLoaderData();
+  const space = workFrameRoute.useLoaderData();
   const { transport, space: spaceId } = rootRoute.useRouteContext();
   const shortcutRequest = useContext(ShortcutMenuRequestSlot);
   const routeSearch = homeRoute.useSearch();
@@ -248,7 +252,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
   // The projects are the base: filters, counts and the needs-you chip see only the pages in them.
   // One project identifies the list scope and its empty copy.
   const scope = filter.projects.length === 1 ? filter.projects[0] : undefined;
-  const listScope = currentShortcut?.name ?? scope;
   const scoped = inProjects(staged, filter.projects);
   const projectKey = filter.projects.join('\n');
   // The tabs count what the scope holds: an archived page counts only under Archived, and a page
@@ -289,9 +292,8 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
   const [sortDirection, setSortDirection] = useState<'ascending' | 'descending'>('ascending');
   const filteredPages = filterPages(scoped, filter, sort);
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
-  const section = useRef<HTMLElement>(null);
+  const { scroller: section, compact, setCompact, openNewPage } = useWorkFrame();
   const controlsBoundary = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
   const compactFocus = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!compactFocus.current) return;
@@ -299,7 +301,7 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
       ?.querySelector<HTMLElement>(compactFocus.current)
       ?.focus({ preventScroll: true });
     compactFocus.current = undefined;
-  }, [compact]);
+  }, [compact, section]);
   useEffect(() => {
     const root = section.current;
     const boundary = controlsBoundary.current;
@@ -346,7 +348,7 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
       resize.disconnect();
       root.removeEventListener('scroll', measure);
     };
-  }, [view, projectKey, space.pages]);
+  }, [section, setCompact, view, projectKey, space.pages]);
   useListTop(section, JSON.stringify([view, filter, sort]));
   const counts = projectCounts(scoped);
   const waiting = waitingCount(scoped);
@@ -354,7 +356,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
   const authors = authorCounts(staged);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => setNow(Date.now()), [space.pages, archived]);
-  useSpaceTitle(space.title, text.product);
 
   // Each applied change is a history entry, so Back and Forward restore the filters (#6612); the
   // search text filters as it is typed and becomes an entry on Enter or blur, never per keystroke.
@@ -621,7 +622,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
         if (target.isConnected) target.focus({ preventScroll: true });
       });
   }
-  const [newPage, setNewPage] = useState(false);
   // The list owns the dialog even when a refreshed list no longer contains its page.
   const [managedPage, setManagedPage] = useState<Pick<PageSummary, 'id' | 'title'>>();
   const managedReturn = useRef<HTMLElement | null>(null);
@@ -872,7 +872,7 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
               type="button"
               collapseLabel={t.newPage}
               onClick={(event) => {
-                if (event.nativeEvent.isTrusted) setNewPage(true);
+                if (event.nativeEvent.isTrusted) openNewPage(scope);
               }}
             >
               <Plus aria-hidden="true" />
@@ -882,43 +882,30 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
       />
     </>
   );
-  const newPageAction = (
+  const shortcutAction = port && (
     <Button
       type="button"
-      collapseLabel={t.newPage}
+      variant="outline"
+      collapseLabel={currentShortcut ? text.shortcuts.edit : text.shortcuts.saveAs}
+      disabled={!shortcuts.store}
       onClick={(event) => {
-        if (event.nativeEvent.isTrusted) setNewPage(true);
+        if (!event.nativeEvent.isTrusted) return;
+        shortcutFromMenu.current = false;
+        setShortcutTarget(undefined);
+        setShortcutDialog(currentShortcut ? 'edit' : 'save');
       }}
     >
-      <Plus aria-hidden="true" />
+      {currentShortcut ? <Pencil aria-hidden="true" /> : <Bookmark aria-hidden="true" />}
     </Button>
-  );
-  const listActions = (
-    <div className="page-list-actions">
-      {port && (
-        <Button
-          type="button"
-          variant="outline"
-          collapseLabel={currentShortcut ? text.shortcuts.edit : text.shortcuts.saveAs}
-          disabled={!shortcuts.store}
-          onClick={(event) => {
-            if (!event.nativeEvent.isTrusted) return;
-            shortcutFromMenu.current = false;
-            setShortcutTarget(undefined);
-            setShortcutDialog(currentShortcut ? 'edit' : 'save');
-          }}
-        >
-          {currentShortcut ? <Pencil aria-hidden="true" /> : <Bookmark aria-hidden="true" />}
-        </Button>
-      )}
-      <span className="page-list-create" inert={compact}>
-        {newPageAction}
-      </span>
-    </div>
   );
   const content = (
     <>
       {controls}
+      {port && !currentShortcut && (
+        <UiTheme theme={theme}>
+          <div className="page-list-actions">{shortcutAction}</div>
+        </UiTheme>
+      )}
 
       {showNeeds && !port ? (
         <button
@@ -1234,7 +1221,7 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
                   <Button
                     type="button"
                     onClick={(event) => {
-                      if (event.nativeEvent.isTrusted) setNewPage(true);
+                      if (event.nativeEvent.isTrusted) openNewPage(scope);
                     }}
                   >
                     <Plus aria-hidden="true" />
@@ -1249,19 +1236,20 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
     </>
   );
   return (
-    <section
-      className="home tmt-ui-page"
-      data-page-list
-      data-shell-scroll-under
-      data-shell-content-column="padded"
-      data-compact={compact ? '' : undefined}
-      ref={section}
-    >
-      <AppHeader workView="list" remote={{ deviceName: transport.backendName }} />
-      <header className="colab-catalog-head" data-shell-head-row>
-        <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
-        <UiTheme theme={theme}>{listActions}</UiTheme>
-      </header>
+    <>
+      {port && !archived && (
+        <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
+      )}
+      {currentShortcut && (
+        <div className="page-list-shortcut-chip">
+          <BrowserChip
+            label={currentShortcut.name}
+            removeLabel={text.shortcuts.removeShortcut(currentShortcut.name)}
+            onRemove={() => setSearch({ shortcut: undefined })}
+          />
+          {port && <UiTheme theme={theme}>{shortcutAction}</UiTheme>}
+        </div>
+      )}
       {shortcutDialog && shortcuts.store && (
         <ShortcutDialog
           key={`${spaceId}:${shortcutDialog}`}
@@ -1313,27 +1301,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
           onSaved={savedShortcut}
         />
       )}
-      {port && !archived && (
-        <HomePinnedPages pages={homePages} projects={filter.projects} hints={titleHints} />
-      )}
-      <NewPageDialog
-        open={newPage}
-        onClose={() => setNewPage(false)}
-        management={port}
-        // A view of one project makes the page in it (#6707); the dialog can change or clear it.
-        project={scope}
-        projects={projectNames}
-        onCreated={(pageId) => void router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-        onBrowse={() => {
-          setNewPage(false);
-          void router.navigate({ to: '/templates' });
-        }}
-        focusFallback={() =>
-          section.current?.querySelector<HTMLElement>(
-            compact ? '.page-list-compact-create button' : '.page-list-create button',
-          ) ?? null
-        }
-      />
       {port ? (
         <div className="page-stage-tabs">
           <UiTheme theme={theme}>
@@ -1396,6 +1363,6 @@ export function Home({ routeId }: { routeId: '/work/list' }) {
           />
         </>
       )}
-    </section>
+    </>
   );
 }

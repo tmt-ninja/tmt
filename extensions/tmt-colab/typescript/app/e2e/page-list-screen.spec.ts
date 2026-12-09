@@ -400,7 +400,10 @@ test('New page names the chosen agent as creator and offers it next time (#5076)
   await page.evaluate(
     () => (location.hash = `/work/list?project=${encodeURIComponent('["blog"]')}`),
   );
-  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
+  await expect(
+    app(page).getByRole('button', { name: 'Remove project filter blog', exact: true }),
+  ).toBeVisible();
   await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   await opener.click();
   const projectField = dialog.getByRole('combobox', { name: 'Project' });
@@ -792,7 +795,10 @@ test('compact project condition preserves draft and focus across viewport change
   await expect(blog).toBeVisible();
   await blog.click();
   await expect(home).not.toHaveAttribute('data-compact');
-  await expect(app(page).locator('.colab-catalog-title')).toHaveText('blog');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
+  await expect(
+    app(page).getByRole('button', { name: 'Remove project filter blog', exact: true }),
+  ).toBeVisible();
   await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText('blog');
   // The picked project is a token in the field beside the typed text; leaving the field for the
   // menu applied that text, as Enter does.

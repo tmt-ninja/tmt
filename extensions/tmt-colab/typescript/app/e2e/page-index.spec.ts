@@ -184,7 +184,7 @@ for (const width of [1440, 390])
       expect(scroll).toEqual({
         window: false,
         horizontal: false,
-        nested: ['home tmt-ui-page'],
+        nested: ['work-frame home tmt-ui-page'],
         // The pill sits in the shared bar at every width, and the closed menu draws nothing (#7026).
         fixed: [
           'tmt-ui-shell-bar',

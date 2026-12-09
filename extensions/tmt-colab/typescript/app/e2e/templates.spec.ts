@@ -53,7 +53,7 @@ test('the Templates page lists the default first, filters by source and starts a
     .toContain('/pages/d0000002-1111-4111-8111-000000000001');
 });
 
-test('Colab settings › Templates sets the default and confirms it (#5077)', async ({ page }) => {
+test('Work settings › Templates sets the default and confirms it (#5077)', async ({ page }) => {
   await list(page, '/settings');
   await app(page).getByRole('tab', { name: 'Templates' }).click();
   const starter = app(page).getByRole('radio', { name: 'Default: starter' });

@@ -69,7 +69,7 @@ test('a crash above the router shows Colab’s error in the slot and Try again r
 }) => {
   await start(page);
   await call(page, 'mountBoundary');
-  await expect(page.getByRole('alert')).toContainText('Colab stopped');
+  await expect(page.getByRole('alert')).toContainText('Work stopped');
   expect(await slot(page)).toMatchObject({ barHeaders: 1, mainHeaders: 0 });
   await call(page, 'healBoundary');
   await page.getByRole('button', { name: 'Try again' }).click();
@@ -81,7 +81,7 @@ test('Try again that fails again stays on the error view', async ({ page }) => {
   await start(page);
   await call(page, 'mountBoundary');
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('alert')).toContainText('Colab stopped');
+  await expect(page.getByRole('alert')).toContainText('Work stopped');
   await call(page, 'healBoundary');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByText('Recovered')).toBeVisible();
@@ -107,7 +107,7 @@ test('inside the TMT app a crash keeps the rail and the header bar', async ({ pa
 test('inside the TMT app a crash above the router keeps the rail too', async ({ page }) => {
   await start(page);
   await call(page, 'mountHostApp', '/colab/', 'boundary');
-  await expect(page.getByRole('alert')).toContainText('Colab stopped');
+  await expect(page.getByRole('alert')).toContainText('Work stopped');
   expect(await hostState(page)).toMatchObject({ rail: true, barHeaders: 1, mainHeaders: 0 });
   await capture(page, 'host-boundary');
 });

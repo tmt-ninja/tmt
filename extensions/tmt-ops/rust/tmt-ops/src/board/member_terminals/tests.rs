@@ -1057,7 +1057,8 @@ mod board {
         select(&mut app, &member, 3);
         assert!(app.terminal_sync());
         let mut socket = peer.accept();
-        socket.attach(size(80, 24), b"");
+        // The child asks for bracketed paste, so a paste reaches it unchanged inside the markers.
+        socket.attach(size(80, 24), b"\x1b[?2004h");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             let (epoch, event) = input
@@ -1077,6 +1078,15 @@ mod board {
         assert_eq!(socket.expect(), ClientMessage::Input(vec![0x0c]));
         app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert_eq!(socket.expect(), ClientMessage::Input(vec![0x03]));
+        // A terminal gets the paste's own line breaks; only board fields turn CR into LF (#7446).
+        assert_eq!(
+            app.paste("one\rtwo\r\nthree"),
+            crate::board::app::Effect::None
+        );
+        assert_eq!(
+            socket.expect(),
+            ClientMessage::Input(b"\x1b[200~one\rtwo\r\nthree\x1b[201~".to_vec())
+        );
         assert!(app.notes_overlay.is_none());
         assert!(app.terminals.typing().is_some());
         app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));

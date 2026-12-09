@@ -357,11 +357,11 @@ it('names a link on a registered remote by its alias only, opens it only through
   };
   expect(remoteReference(reader, scope)).toEqual({
     key: `remote:${studio}/read/Ab_9-xyz`,
-    label: 'studio · Colab page',
+    label: 'studio · Work page',
     href: reader,
   });
   expect(remoteReference(`https://desk.example/colab/p/${listed(9)}`, scope)?.label).toBe(
-    'desk · Colab page',
+    'desk · Work page',
   );
   for (const value of [
     // Not registered, not a Colab link form, refused by the bar's http rule, or this app's own.
@@ -375,8 +375,8 @@ it('names a link on a registered remote by its alias only, opens it only through
   const value = `Shared as ${reader} today.\n\n${reader}\n\n${studio}/colab/p/${listed(9)}`;
   const projected = projectReplyBlockReferences(parseMarkdown(value, own), undefined, scope);
   expect(projected.remotes.map((remote) => remote.label)).toEqual([
-    'studio · Colab page',
-    'studio · Colab page',
+    'studio · Work page',
+    'studio · Work page',
   ]);
   function Reply() {
     const { tree, references } = useBlockReferenceText(value);
@@ -385,7 +385,7 @@ it('names a link on a registered remote by its alias only, opens it only through
   const markup = renderToStaticMarkup(
     createElement(ReplyPageReferenceContext, { value: scope }, createElement(Reply)),
   );
-  expect(markup).toContain('Shared as studio · Colab page today.');
+  expect(markup).toContain('Shared as studio · Work page today.');
   for (const secret of [seed, 'seed=', '/read/', 'Ab_9-xyz', '9001', 'href='])
     expect(markup).not.toContain(secret);
   expect(JSON.stringify(await chatRows(reader, own))).not.toContain(seed);
