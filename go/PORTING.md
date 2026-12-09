@@ -3580,7 +3580,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     sentence above). Porting loosens a Go refusal for a malformed
     environment. Unsettled from the entry's lines: a TMUX that begins with
     a comma; whether the bad PID matters after the lookup.
-  - [ ] Not compared, needs a read of native (frozen): server ID
+  - [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): Not compared, needs a read of native (frozen): server ID
     initialization and other snapshot failure diagnostics; the ordinary
     fallback for basic drivers and managed Pi without startup-idle
     support, channel delivery and host/target parity.
@@ -3659,7 +3659,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   without a lease or an npm launcher (`cli/run_foreground.go` :249-252).
   So a stopped Agy or Pi child, and a stopped child of a channel or npm
   launch, stays on Go's live loop.
-- [ ] Not compared: needs a read of native, for the final gap review
+- [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): Not compared: needs a read of native, for the final gap review
   [`CLI-27`] (go-3, 12-08; under the freeze nothing is read now). Three
   cases the entry below still called open: an exit before admission
   behind an npm launcher; the same on a Claude channel lease; and an Agy
@@ -3748,7 +3748,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   reads a record (`drivers/codex/channel_hooks.rs:108–137`). The hook
   still exits successfully. `TestCodexStartWarnsForEmptyScopedBinding`
   pins the warning, partial locators, empty generation and SessionEnd.
-- [ ] `CLI-29` #7373 hook storage diagnostics. Verified launch-bound
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): `CLI-29` #7373 hook storage diagnostics. Verified launch-bound
   Claude and embedded Codex startup transactions report the first bounded
   packet under `TMT_HOOK_DEBUG=1` (`session_learning.rs:47-52,69-111`,
   `provider_hook_command.rs:1853-1865`). The Codex test pins the packet and
@@ -3761,7 +3761,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     `provider_hook_command.rs:1984–1989`, `session_learning.rs:115–137`).
     The private pair induces a zero-row preference write with debug on
     and off and checks output and the unchanged binding and preferences.
-  - [ ] Session-open diagnostics stay open. Native opens the writer after
+  - [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): Session-open diagnostics stay open. Native opens the writer after
     caller proof (`provider_hook_command.rs:1844–1852`); Go's
     `openExistingHookStore` also serves the earlier caller read.
   - Moved to "Found after the freeze" at the end of this file (session-refresh diagnostics).
@@ -4498,7 +4498,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   refuses it; Go's `filepath.Ext` is `.jsonl` and Go samples the
   payload's path where native falls back or reads nothing. Found on
   go-2's read of the stored-locator fall-back; no row.
-- [ ] [`CLI-29` usage] Stays open, Codex (another seat's collector): Codex
+- [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): [`CLI-29` usage] Stays open, Codex (another seat's collector): Codex
   stores no locator at a launched SessionStart (native does; on Go the
   prompt's write stores it), and a launched Codex
   prompt without a path takes no reading on Go, woken or not. Native
@@ -4946,7 +4946,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   preset in the remembering transaction (native `provider_hook_command.rs:1798`).
   `TestManagedAgyLaunchMatchesNative/startup` compares the `resume.launch`
   row for `run --save` after verifying the exact binding and launch owner.
-- [ ] `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.
   `storage.PrepareHookDiagnostic` mirrors native `CaptureEvent::diagnostic`:
   one zero-wait, current-schema snapshot of the exact active binding,
   launch owner and driver, and optional current remembered batch. The
@@ -5105,7 +5105,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     one read-only caller snapshot, following native `storage/context.rs:373-396`.
     This path makes no display usage/account query. The storage and managed
     prompt fixtures pin context with the account source unavailable.
-  - [ ] Agy PreInvocation first-read timing: native
+  - [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): Agy PreInvocation first-read timing: native
     `provider_hook_command.rs:1184-1192` reads the full caller context during
     initial pane observation. Go's initial read resolves binding and preference
     fences, and reads the render snapshot after the exact runtime proof. Errors
@@ -5468,7 +5468,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   replacement, and closure of the old capture batch when the key changes.
   The pure test moves the stored key after the one incumbent observation
   and requires the original CAS to refuse it.
-- [ ] [`CLI-30`] A live Codex incumbent independently proved non-main can still be
+- [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): [`CLI-30`] A live Codex incumbent independently proved non-main can still be
   superseded without an End in native. This requires the matching
   single-snapshot ancestry and incarnation proof
   (`runtime/evidence.rs:134–165`, `provider_hook_command.rs:1764–1785`)
@@ -7828,7 +7828,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the single provider write, settling against the chosen payload length.
   A winning marker claim also sweeps only private, owned, empty native
   markers strictly older than 30 days within the same deadline.
-- [ ] `CLI-49f`. Antigravity off-tmux and remaining launch-scoped Digest
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): `CLI-49f`. Antigravity off-tmux and remaining launch-scoped Digest
   admission. BeforeDigest capture now reuses the verified built-in PTY
   member and recorded marker for an already-running exact Agy binding.
   Capture leaves the pending checklist unclaimed. The legacy parent uses
@@ -7844,7 +7844,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   prompt continuation and Claude/Codex continuation writer are tmux-only,
   so a legacy external row never reaches the shared Digest reread's
   recorded-start check.
-  - [ ] For the final gap review (Ben decides whether the plan is made):
+  - [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): For the final gap review (Ben decides whether the plan is made):
     not ported: an external legacy parent's launch admission, the NULL
     pane start included. What it needs: four routes that are tmux-only
     opened to an external host: the Claude Digest continuation route, the
@@ -9852,7 +9852,7 @@ both runtimes after receiving sync was added.
     fails the block (:205-214 requires `changed`) and Go marks it stopped
     (`finishActivatedUpgrade` settles before it looks at `changed`). No row
     reaches it and the screen has no pair.
-- [ ] An invalid `TMT-USES.json` says which rule (go-4; sweep of
+- [x] Closed with its children (Ben 12-09, final gap review, #6938): An invalid `TMT-USES.json` says which rule (go-4; sweep of
   tmt-adapters `native_install/uses.rs`), ported. Native's `parse`
   (:258-333) refuses each rule with its own sentence after "Invalid
   TMT-USES.json: " and checks them in a fixed order; Go said "invalid
@@ -9867,7 +9867,7 @@ both runtimes after receiving sync was added.
   Unit `TestExtensionUsesDeclarationSaysWhichRuleAsNative`, a row per
   sentence with its lines, and three for the order. Open until a run is
   green.
-  - [ ] OPEN, a later read: the semver parser and ordering in the same Go
+  - [x] Known gap, not ported before the switch (Ben 12-09, final gap review, #6938): OPEN, a later read: the semver parser and ordering in the same Go
     file (`parseExtensionReleaseVersion`, `compareMinimum`, the
     build-metadata order) against the semver crate.
 - [x] A malformed release manifest refuses with the member's own sentence
