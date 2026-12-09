@@ -1987,10 +1987,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
 
-      // `paste-buffer -p` brackets the text only while the board asks for bracketed paste.
+      // `paste-buffer -p` brackets the text only while the board asks for bracketed paste;
+      // `-r` keeps LF line breaks (CR line breaks are #7446).
       const lines = Array.from({ length: 12 }, (_, index) => `pasted line ${index + 1}`);
       fixture.tmux(['set-buffer', '-b', 'talk-paste', '--', lines.join('\n')]);
-      fixture.tmux(['paste-buffer', '-p', '-d', '-b', 'talk-paste', '-t', shell.pane]);
+      fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'talk-paste', '-t', shell.pane]);
       await fixture.waitForCapture((screen) => screen.includes('⧉ Pasted · 12 lines'), shell.pane);
       expect(
         fixture.capture(100, shell.pane),
@@ -2047,7 +2048,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       // A Talk shell paste edits the script without a fold, full-width marker included.
       const script = ['！ echo shell-paste-one', 'pwd -P', 'echo shell-paste-two'];
       fixture.tmux(['set-buffer', '-b', 'shell-paste', '--', script.join('\n')]);
-      fixture.tmux(['paste-buffer', '-p', '-d', '-b', 'shell-paste', '-t', shell.pane]);
+      fixture.tmux(['paste-buffer', '-p', '-r', '-d', '-b', 'shell-paste', '-t', shell.pane]);
       await fixture.waitForCapture((screen) => screen.includes('echo shell-paste-two'), shell.pane);
       expect(fixture.capture(100, shell.pane), 'a script paste is not folded').not.toContain(
         '⧉ Pasted'
