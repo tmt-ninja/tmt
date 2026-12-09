@@ -34,6 +34,12 @@ on:
         description: Keep this run when a newer dispatch starts on the same branch
         type: boolean
         default: false
+      release_prepare:
+        description: >-
+          Run ONLY the non-publishing Go CLI release packaging (native targets, names,
+          layout, checksums and installer; verified on matching hosts); skips the CI suite
+        type: boolean
+        default: false
 
 # Pushes never cancel each other here (dist has its own group below). A
 # dispatch shares one group per branch, so the newer one cancels the older.
@@ -62,6 +68,7 @@ env:
 
 jobs:
   test:
+    if: ${{ !inputs.release_prepare }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +182,7 @@ jobs:
           test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race-shard:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -220,7 +227,7 @@ jobs:
           overwrite: true
 
   race-nativecompat:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: race-shard
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -253,7 +260,7 @@ jobs:
           overwrite: true
 
   race:
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: [race-shard, race-nativecompat, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -277,7 +284,7 @@ jobs:
 
   # Nativecompat pairs compare against the native oracle built once on this ref.
   native-pairs-oracles:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -337,7 +344,7 @@ jobs:
           overwrite: true
 
   native-pairs-shard:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: native-pairs-oracles
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -430,7 +437,7 @@ jobs:
           overwrite: true
 
   native-pairs:
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: [native-pairs-oracles, native-pairs-shard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -460,6 +467,7 @@ jobs:
   # Only the newest head needs installable artifacts (tmt-go upgrade takes the
   # newest successful run), so older dist jobs are cancelled.
   dist:
+    if: ${{ !inputs.release_prepare }}
     needs: [test]
     concurrency:
       group: go-dist-${{ github.ref }}
@@ -501,7 +509,7 @@ jobs:
           retention-days: 14
 
   typescript-parity-leg:
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: typescript-parity-image
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -1816,7 +1824,7 @@ jobs:
           if-no-files-found: warn
 
   typescript-parity-image:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2088,7 +2096,7 @@ jobs:
           overwrite: true
 
   typescript-parity:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ (always() && github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     needs: typescript-parity-leg
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2115,7 +2123,7 @@ jobs:
         run: node scripts/verify-parity-legs.mjs typescript "$RUNNER_TEMP/parity-proofs" "$RUNNER_TEMP/typescript-parity-plan/plan.json"
 
   colab-parity-bundle:
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-'))))) && !inputs.release_prepare }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     outputs:
@@ -2226,7 +2234,7 @@ jobs:
     # Both arms use the same app and native companions. Only the selected Core
     # executable is downloaded. Integration refs use six duration-balanced
     # shards; seat refs use the same four as the main acceptance workflow.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-'))))) && !inputs.release_prepare }}
     needs: colab-parity-bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 70
@@ -2428,7 +2436,7 @@ jobs:
           if-no-files-found: warn
 
   colab-parity:
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')))) }}
+    if: ${{ (always() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-'))))) && !inputs.release_prepare }}
     needs: colab-parity-leg
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2448,3 +2456,273 @@ jobs:
       - name: Verify all colab parity evidence
         if: always()
         run: node scripts/verify-parity-legs.mjs colab "$RUNNER_TEMP/parity-proofs" "$COLAB_PARITY_SHARD_COUNT"
+
+  # Non-publishing Go CLI release packaging (merge preparation, #6938). Only a
+  # dispatch with release_prepare runs it, and then nothing else in this file
+  # runs. It mirrors native-release-prepare.yml for the CLI: the same three
+  # matching hosts, archive names, top directory, inventory, checksum files,
+  # dist-manifest.json, sha256.sum and installer, and the same final
+  # verifiers. contents: read, no secrets, no environment, no tag, no
+  # release; its artifacts expire in three days.
+  release-build:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_prepare }}
+    name: Go release build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install native build dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: musl-tools
+      - name: Install pinned Rust
+        run: sh scripts/retry-command.sh 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.target }}'
+      - name: Restore pinned packaging tools
+        id: tools
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.tmt-packaging
+          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
+      - name: Build pinned packaging tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
+          cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
+      - &release-version
+        name: Read the native workspace version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Invalid native workspace version: {version!r}")
+          with Path(os.environ["GITHUB_ENV"]).open("a") as env:
+              env.write(f"RELEASE_VERSION={version}\n")
+          PY
+      - name: Build the Go CLI archive
+        env:
+          TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.tmt-packaging/bin:$PATH"
+          started=$SECONDS
+          sh scripts/retry-command.sh 3 30 cargo +1.97.0 fetch --manifest-path rust/Cargo.toml --locked
+          go/scripts/go-native-artifact.sh "$TARGET" "$RELEASE_VERSION" "$RUNNER_TEMP/distrib"
+          ls -l "$RUNNER_TEMP/distrib"
+          echo "Built the Go CLI archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-release-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/distrib/*.tar.gz
+            ${{ runner.temp }}/distrib/*.sha256
+            ${{ runner.temp }}/distrib/*-notices.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  release-assemble:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_prepare }}
+    name: Go release manifest and installer
+    needs: [release-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
+      - name: Install pinned Rust
+        run: sh scripts/retry-command.sh 3 30 rustup toolchain install 1.97.0 --profile minimal
+      - name: Restore pinned packaging tools
+        id: tools
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.tmt-packaging
+          key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
+      - name: Build pinned packaging tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
+      - name: Install verification dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - *release-version
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: go-release-*
+          path: ${{ runner.temp }}/distrib
+          merge-multiple: true
+      - name: Plan the CLI release with cargo-dist
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.tmt-packaging/bin:$PATH"
+          TMT_NATIVE_REAL_CARGO=$(command -v cargo)
+          export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
+          dist plan --tag "v$RELEASE_VERSION" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
+      - name: Try cargo-dist's global build over the Go archives
+        # The settlement's first choice. cargo-dist merges the manifests of
+        # its own local builds, which do not exist for a Go executable; the
+        # outcome is recorded either way, and the manifest comes from the
+        # plan below.
+        id: dist-global
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.tmt-packaging/bin:$PATH"
+          TMT_NATIVE_REAL_CARGO=$(command -v cargo)
+          export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
+          mkdir -p target/distrib
+          cp "$RUNNER_TEMP"/distrib/*.tar.gz "$RUNNER_TEMP"/distrib/*.tar.gz.sha256 target/distrib/
+          if dist build --tag "v$RELEASE_VERSION" --artifacts global --output-format=json --no-local-paths \
+            > "$RUNNER_TEMP/dist-global.json" 2> "$RUNNER_TEMP/dist-global.log"; then
+            echo "cargo-dist accepted the Go archives." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "cargo-dist refused the Go archives:" | tee -a "$GITHUB_STEP_SUMMARY"
+            tail -20 "$RUNNER_TEMP/dist-global.log" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Write the manifest from cargo-dist's plan and the Go archives
+        run: |
+          set -euo pipefail
+          python3 go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/distrib"
+          if [ "${{ steps.dist-global.outcome }}" = success ]; then
+            # Where cargo-dist did build the manifest, both must agree on
+            # every archive and checksum entry.
+            python3 - "$RUNNER_TEMP/dist-global.json" "$RUNNER_TEMP/distrib/dist-manifest.json" <<'PY'
+          import json
+          import sys
+
+          ours = json.load(open(sys.argv[2]))["artifacts"]
+          theirs = json.load(open(sys.argv[1])).get("artifacts", {})
+          for name, artifact in ours.items():
+              if artifact.get("kind") in ("executable-zip", "checksum") and theirs.get(name) != artifact:
+                  raise SystemExit(f"cargo-dist and the Go manifest differ for {name}")
+          print("cargo-dist's global manifest agrees with the Go manifest.")
+          PY
+          fi
+      - name: Generate and check the installer
+        run: |
+          set -euo pipefail
+          distrib="$RUNNER_TEMP/distrib"
+          node typescript/scripts/generate-native-bootstrap.mjs --manifest "$distrib/dist-manifest.json" \
+            --archive-dir "$distrib" --plan "$RUNNER_TEMP/plan.json" > "$distrib/tmt-installer.sh"
+          sh -n "$distrib/tmt-installer.sh"
+          shellcheck --shell sh "$distrib/tmt-installer.sh"
+          cp "$distrib/tmt-installer.sh" "$distrib/install.sh"
+          ls -l "$distrib" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-release-cli-bundle
+          path: |
+            ${{ runner.temp }}/distrib/*.tar.gz
+            ${{ runner.temp }}/distrib/*.sha256
+            ${{ runner.temp }}/distrib/*-notices.txt
+            ${{ runner.temp }}/distrib/dist-manifest.json
+            ${{ runner.temp }}/distrib/sha256.sum
+            ${{ runner.temp }}/distrib/tmt-installer.sh
+            ${{ runner.temp }}/distrib/install.sh
+            ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+          retention-days: 3
+
+  release-verify:
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release_prepare && needs.release-assemble.result == 'success' }}
+    name: Verify the Go release bundle (${{ matrix.target }})
+    needs: [release-assemble]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
+      - name: Install verification dependencies
+        working-directory: typescript
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter tmt --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: go-release-cli-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Warm the macOS toolchain lookup
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/warm-xcrun
+      - name: Execute the Go archive and installer with the matching target process
+        # The native verifiers: the archive's inventory, linkage, version,
+        # skill, Herdr companion, a managed install by the archived Go
+        # executable's own __native-install, and SQLite persistence; then
+        # the installer, which hands off to the same __native-install. Every
+        # home and state root is private to this step; no tmux.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          private="$RUNNER_TEMP/private"
+          mkdir -p "$private/home" "$private/config" "$private/data" "$private/state" "$private/cache"
+          export HOME="$private/home" XDG_CONFIG_HOME="$private/config" XDG_DATA_HOME="$private/data" \
+            XDG_STATE_HOME="$private/state" XDG_CACHE_HOME="$private/cache"
+          unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
+          bundle="$RUNNER_TEMP/bundle"
+          scripts/run-native-verification.sh "$TARGET" <<VERIFY
+          node typescript/scripts/verify-native-artifact.mjs \
+            --manifest "$bundle/dist-manifest.json" \
+            --archive "$bundle/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
+            --skill skills/tmt/SKILL.md --license LICENSE \
+            --notices "$bundle/$TARGET-notices.txt" --source-root "$PWD"
+          node typescript/scripts/verify-native-bootstrap.mjs \
+            --manifest "$bundle/dist-manifest.json" \
+            --archive "$bundle/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
+            --skill skills/tmt/SKILL.md
+          node typescript/scripts/generate-native-bootstrap.mjs --manifest "$bundle/dist-manifest.json" \
+            --archive-dir "$bundle" > "$RUNNER_TEMP/installer.sh"
+          cmp "$RUNNER_TEMP/installer.sh" "$bundle/tmt-installer.sh"
+          cmp "$bundle/tmt-installer.sh" "$bundle/install.sh"
+          VERIFY
+          echo "Verified the Go CLI archive and installer on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
