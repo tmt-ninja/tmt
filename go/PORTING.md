@@ -7330,8 +7330,40 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   47705773579 (nativecompat && !trial, oracle set), and again with its
   native subtest logged as pair evidence in run 47898996649 on
   1de6038097. go-1/cli48b-wip (5864ab5e0e) is an ancestor of poc/go.
-  - [ ] For the final gap review, with the CLI-48d archive fence: the
-    current-layout path refuses a Rust predecessor under lib/tmt.
+  - [x] The current-layout path refused a Rust predecessor under lib/tmt
+    (go-4, merge preparation; Ben's click on the tracker, section
+    合併前的準備). After the merge every user upgrades from an installed
+    Rust release: the Rust updater verifies the Go archive, then runs the
+    candidate's `__native-install --handoff-version 3 --probe --json` and
+    `--handoff-version 3 --json` with the transfer on stdin
+    (`handoff.rs` upgrade_observed :499-659), and the Go candidate reads
+    the installed release before it publishes. Native admits an installed
+    release by its receipt alone: inventory, regular files without setuid,
+    setgid or sticky bits, the executable bit, SHA-256 and the uses
+    requirement (`receipt.rs` read_product :175-186, verify_identity), no
+    executable identity. The merged build now does the same
+    (`installedReleaseNeedsGoIdentity`) at the four reads of an INSTALLED
+    release: the publication and hand-off reads (`native_managed.go`
+    readNativeInstallation, modes current and active), the uninstall's
+    inventory of every retained release (`native_uninstall.go`), and the
+    offline installer's read of the current release
+    (`native_offline_activation.go` readOfflineCLICurrent). The isolated
+    and trial flavors keep the check. What Go INSTALLS keeps it in every
+    build: the candidate archive (`release.CheckNativeGoExecutable`, the
+    CLI-48d fence) and the staged release (`verifyNativeInstallInventory`).
+    RESTATED: `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes`
+    asserted that a non-Go executable whose receipt digest matches is
+    refused in every flavor; it now asserts that the merged build admits
+    it and that the isolated and trial flavors refuse it with the same
+    text, because this is the guard Ben's click lifts. Rows:
+    `TestInstalledRustReleaseIsAdmittedByItsReceiptInTheMergedBuild`
+    (the four reads on temp paths, red first in the merged build; a
+    changed byte still refused), and the hosted pair
+    `TestRustReleaseUpgradesToTheGoBuildThroughTheHandOff`.
+  - [ ] Divergence for the final gap review (Ben decides): rollback from
+    the Go build to a retained Rust release is refused, because the
+    candidate archive must hold the TMT Go executable (CLI-48d). Native
+    installs any verified release.
 - [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and

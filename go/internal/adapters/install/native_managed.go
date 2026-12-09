@@ -251,7 +251,8 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 	}
 	installation := NativeInstallation{executable: executable, root: root, releaseID: id, receipt: read, state: state}
 	if verifyPayload {
-		err = verifyNativeInstallPayload(directory, read, readMode == nativeCurrentInstallation || readMode == nativeActiveInstallation)
+		err = verifyNativeInstallPayload(directory, read,
+			installedReleaseNeedsGoIdentity() && (readMode == nativeCurrentInstallation || readMode == nativeActiveInstallation))
 	} else {
 		_, err = nativeInstallFiles(read)
 	}
@@ -448,6 +449,20 @@ func nativeInstallFiles(receipt nativeInstallReceipt) ([]string, error) {
 		}
 	}
 	return expected, nil
+}
+
+// installedReleaseNeedsGoIdentity says whether an INSTALLED release must
+// also hold this build's Go executable. The merged build admits an
+// installed release by its receipt alone, as native does (receipt.rs
+// verify_identity: inventory, file types and modes, SHA-256, no executable
+// identity), because every user upgrades from an installed Rust release:
+// the Rust updater hands off to the Go candidate, which reads that release
+// before it publishes. The isolated and trial flavors keep the check. What
+// Go INSTALLS keeps it in every build: the candidate archive
+// (release.CheckNativeGoExecutable) and the staged release
+// (verifyNativeInstallInventory).
+func installedReleaseNeedsGoIdentity() bool {
+	return !flavor.NativeCompatible || flavor.Trial
 }
 
 func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallReceipt) error {

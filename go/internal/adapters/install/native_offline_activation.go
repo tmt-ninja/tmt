@@ -350,7 +350,7 @@ func readOfflineCLICurrent(root, releases *os.Root, prefix string, checkGo bool)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyNativeInstallPayload(directory, receipt, checkGo); err != nil {
+	if err := verifyNativeInstallPayload(directory, receipt, checkGo && installedReleaseNeedsGoIdentity()); err != nil {
 		return nil, err
 	}
 	return &receipt, nil

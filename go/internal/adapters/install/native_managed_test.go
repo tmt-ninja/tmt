@@ -175,8 +175,17 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 	write(flavor.Binary, foreign, 0755)
 	receipt.FileSHA256[flavor.Binary] = fmt.Sprintf("%x", sha256.Sum256(foreign))
 	record()
-	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "does not contain the TMT Go executable") {
-		t.Fatalf("foreign executable admitted despite matching receipt digest: %v", err)
+	// Restated with the merged build's admission of an installed release by
+	// its receipt (installedReleaseNeedsGoIdentity): there a non-Go
+	// executable whose digest matches is admitted, as native admits it; the
+	// isolated and trial flavors still refuse it with the same text.
+	_, err = ReadNativeInstallation(executable)
+	if installedReleaseNeedsGoIdentity() {
+		if err == nil || !strings.Contains(err.Error(), "does not contain the TMT Go executable") {
+			t.Fatalf("foreign executable admitted despite matching receipt digest: %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("an installed executable whose receipt digest matches was refused: %v", err)
 	}
 }
 

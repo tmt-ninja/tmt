@@ -325,7 +325,7 @@ func verifyNativeUninstallInventory(ctx context.Context, layout *os.Root, prefix
 				_, err = receipt.state()
 			}
 			if err == nil {
-				err = verifyNativeInstallInventory(directory, receipt)
+				err = verifyNativeInstallPayload(directory, receipt, installedReleaseNeedsGoIdentity())
 			}
 			directory.Close()
 			if err != nil {
