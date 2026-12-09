@@ -151,3 +151,54 @@ func TestPinnedCallerAncestryEndsAtThePIDOneAnchorUnread(t *testing.T) {
 		t.Fatalf("pinned chain = %v, PID 1 reads %d", got, runner.reads[1])
 	}
 }
+
+// psChildRunner answers the child by ps alone and every other link natively.
+type psChildRunner struct {
+	*nativeLinkRunner
+	child int
+	row   string
+}
+
+func (r psChildRunner) Run(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+	return ports.Bounded{Stdout: []byte(r.row)}, nil
+}
+
+func (r psChildRunner) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool) {
+	if len(pids) == 1 && pids[0] == r.child {
+		return nil, false
+	}
+	return r.nativeLinkRunner.NativeProcessStarts(ctx, pids)
+}
+
+// Native StartOrder (process/ancestry.rs :586-612): two starts both read
+// natively compare by seconds and then micros; when either came from ps
+// they compare at whole seconds, since a ps start has lost its fraction. A
+// parent later than its child refuses the chain.
+func TestPinnedCallerAncestryOrdersStartsAsNative(t *testing.T) {
+	// 1_700_003_000 is Tue Nov 14 23:03:20 2023 UTC.
+	psChild := func(parent sys.ProcessStart) ports.Process {
+		return psChildRunner{nativeLinkRunner: newNativeLinkRunner(t, map[int]sys.ProcessStart{90: parent}), child: 100,
+			row: "100 90 Tue Nov 14 23:03:20 2023 S\n"}
+	}
+	for _, tc := range []struct {
+		name   string
+		runner ports.Process
+		built  bool
+	}{
+		{"both native, the same second, the parent's micros later", newNativeLinkRunner(t, map[int]sys.ProcessStart{
+			100: liveLink(90, 3_000, 400), 90: liveLink(1, 3_000, 500)}), false},
+		{"both native, the same second, the parent's micros earlier", newNativeLinkRunner(t, map[int]sys.ProcessStart{
+			100: liveLink(90, 3_000, 500), 90: liveLink(1, 3_000, 400)}), true},
+		{"both native, the parent a second later", newNativeLinkRunner(t, map[int]sys.ProcessStart{
+			100: liveLink(90, 3_000, 0), 90: liveLink(1, 3_001, 0)}), false},
+		{"the child by ps, the native parent later within the same second", psChild(liveLink(1, 3_000, 900_000)), true},
+		{"the child by ps, the native parent a second later", psChild(liveLink(1, 3_001, 0)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chain, err := (Observer{Process: tc.runner}).PinnedCallerAncestry(t.Context(), 100)
+			if built := err == nil && len(chain) == 2; built != tc.built {
+				t.Fatalf("chain = %v, %v; want built=%t", chain, err, tc.built)
+			}
+		})
+	}
+}
