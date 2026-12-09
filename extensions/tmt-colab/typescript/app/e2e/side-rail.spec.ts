@@ -339,8 +339,8 @@ test('a link on a registered remote is a chip named by its alias that opens only
   await chatAction(page).click();
   const bubble = chatRegion(page).locator('.tmt-chat-bubble[data-side="agent"]').first();
   const chip = bubble.locator('.tmt-chat-bubble-references > button');
-  await expect(chip).toHaveText('studio · Colab page');
-  await expect(bubble.getByTestId('ask-reply')).toHaveText('Shared as studio · Colab page today.');
+  await expect(chip).toHaveText('studio · Work page');
+  await expect(bubble.getByTestId('ask-reply')).toHaveText('Shared as studio · Work page today.');
   // Nothing on the page carries the link's seed: no text, attribute or label.
   expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain(seed);
   await page.evaluate(() => {

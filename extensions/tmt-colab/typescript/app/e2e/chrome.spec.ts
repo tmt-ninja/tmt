@@ -87,7 +87,7 @@ async function nativeScreen(page: Page, name: 'private' | 'owner') {
     await expect(page.locator('.guidance-mark')).toHaveAttribute('fill', 'none');
     await expect(page.locator('.tmt-ui-notice-mark')).toContainText('Update needed');
     await expect(page.locator('.tmt-ui-notice-heading')).toHaveText(
-      'Update Colab to open this page',
+      'Update Work to open this page',
     );
     await expect(page.locator('.guidance-detail')).toContainText('You are signed in as Laptop.');
     await expect(page.locator('.guidance-detail')).toContainText('tmt extension upgrade colab');
@@ -475,7 +475,7 @@ for (const width of [1440, 390, 320])
       // The connection is in the title group's accessible name; the bar shows the page title alone.
       await expect(header).toHaveAttribute(
         'aria-label',
-        'Colab · local · Studio Mac · Release notes',
+        'Work · local · Studio Mac · Release notes',
       );
       // In the shell the pill and its TMT mark lead the row at every width (#7026), and a narrow
       // phone gives the rest of the row to the page title.

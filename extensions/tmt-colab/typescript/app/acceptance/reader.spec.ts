@@ -167,7 +167,7 @@ test('reader link: opens unpaired, shows live edits read-only, and ends on Reset
       });
     });
     await expect.poll(() => subscriptions).toEqual([created.pageId]);
-    await expect(reader.page).toHaveTitle('Colab');
+    await expect(reader.page).toHaveTitle('Work');
     const frame = reader.page.frameLocator('iframe');
     await expect(frame.locator('#text')).toHaveText('First text', { timeout: 30_000 });
     const element = reader.page.locator('iframe');

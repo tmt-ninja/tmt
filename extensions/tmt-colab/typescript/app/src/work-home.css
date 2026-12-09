@@ -1,18 +1,4 @@
-/* Work home (#6474): the page's layout around the browser-ui Work home parts, as the spec's Work
-   mockup lays it out. The parts own their own look. */
-.work-home.tmt-ui-page {
-  padding-inline: 0;
-}
-.work-home-body {
-  padding-block: var(--tmt-ui-space-l) 64px;
-  color: var(--tmt-ui-color-text);
-}
-/* In the shell, the head row is the pill's row (#7113): no lead above it; the catalog column names
-   its start, from which the row clears the pill. */
-.tmt-ui-shell[data-hosted-topbar] .work-home.tmt-ui-page,
-.tmt-ui-shell[data-hosted-topbar] .work-home-body {
-  padding-block-start: 0;
-}
+/* Work views share the catalog column and scroller. */
 .work-home-head {
   display: flex;
   flex-wrap: wrap;
@@ -24,7 +10,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--tmt-ui-space-xs);
+  gap: var(--tmt-ui-space-s);
 }
 .work-landing-actions .work-landing-search {
   justify-content: flex-start;
@@ -41,21 +27,63 @@
 }
 .work-landing {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
-  align-items: start;
-  gap: var(--tmt-ui-space-xl);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tmt-ui-space-m);
   margin-block-start: var(--tmt-ui-space-l);
 }
-.work-landing:has(> .work-landing-column:empty) {
-  grid-template-columns: minmax(0, 1fr);
+.work-landing-pins,
+.work-frame-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--tmt-ui-space-s);
 }
-.work-landing-column {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--tmt-ui-space-m);
+.work-landing-pins {
+  inline-size: max-content;
+  margin: 0;
+  padding: var(--tmt-ui-ref-space-1) 0;
+  list-style: none;
 }
-.work-landing-column:empty {
-  display: none;
+.work-landing-pins .tmt-ui-chip {
+  flex: none;
+  max-inline-size: min(20rem, 80vw);
+  border-radius: var(--tmt-ui-radius-pill);
+  padding-inline: var(--tmt-ui-space-s);
+}
+.work-landing-pins .tmt-ui-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-landing-pins svg {
+  flex: none;
+  inline-size: var(--tmt-ui-ref-space-4);
+  block-size: var(--tmt-ui-ref-space-4);
+}
+.work-frame-tabs {
+  gap: var(--tmt-ui-space-l);
+  overflow-x: auto;
+  border-block-end: 1px solid var(--tmt-ui-surface-rule);
+}
+.work-frame-tabs a {
+  flex: none;
+  padding-block: var(--tmt-ui-space-s);
+  border-block-end: 2px solid transparent;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.work-frame-tabs a[data-selected] {
+  border-block-end-color: currentColor;
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+}
+.work-frame-tabs span {
+  font-variant-numeric: tabular-nums;
+}
+.work-frame-tabs a:focus-visible,
+.work-landing-pins a:focus-visible {
+  outline-offset: -2px;
 }
 .work-landing-heading,
 .work-landing-heading h2 {
@@ -246,7 +274,11 @@
     display: none;
   }
 }
-.work-home-body .tmt-page-list-pins {
+.work-frame > .work-catalog-pins {
+  flex: none;
+  margin-block-start: var(--tmt-ui-space-m);
+}
+.work-frame > .work-catalog-pins + .work-home-head[data-view='pages'] {
   margin-block-start: var(--tmt-ui-space-m);
 }
 .work-home-projects {

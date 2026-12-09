@@ -46,7 +46,7 @@ const rows = (page: Page) => app(page).locator('.page-list-table [data-page-id]'
 const titles = (page: Page) => rows(page).locator('.tmt-ui-list-title > a');
 const search = (page: Page) => app(page).getByRole('combobox', { name: 'Search pages' });
 const requests = (page: Page) => page.evaluate(() => window.__projectRequests);
-/** The shell's module menu: All pages, Shortcuts, then Colab settings, nested under Colab in the
+/** The shell's module menu: All pages, Shortcuts, then Work settings, nested under Colab in the
  * rail (and in the phone drawer). */
 const moduleMenu = (page: Page) => app(page).locator('nav.tmt-ui-rail:visible');
 /** A project picked from Filter is a token in the search field, the same one typing makes. */
@@ -539,7 +539,7 @@ test('the list keeps its filter in the address and restores it on reload', async
 test('Work List keeps the page list and applies an old /all link’s search', async ({ page }) => {
   await mount(page);
   await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
-  await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
   await expect(app(page).locator('.work-landing')).toHaveCount(0);
   await mount(page, 'few', `/all?project=${encodeURIComponent(JSON.stringify(['design']))}`);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
@@ -1101,7 +1101,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   const all = menu.locator('a[data-id="all"]');
   await expect(all.locator('.tmt-ui-module-menu-label')).toHaveText('All pages');
   await expect(all.locator('.tmt-ui-shell-count')).toHaveText('4');
-  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Colab', 'ShortcutsManage']);
+  await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['Work', 'ShortcutsManage']);
   await expect(menu.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'New shortcut' })).toHaveCount(0);
   expect(
@@ -1146,7 +1146,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   await mount(page, 'shells');
   await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
-    'Colab',
+    'Work',
     'ShortcutsManage',
     'Dashboards',
   ]);
@@ -1201,9 +1201,7 @@ test('the module menu includes Work views, All pages, Templates, Shortcuts and s
   await expect(shell).toHaveAttribute('aria-current', 'page');
 });
 
-test('the module menu opens Colab settings read-only and selects only its row', async ({
-  page,
-}) => {
+test('the module menu opens Work settings read-only and selects only its row', async ({ page }) => {
   await mount(page, 'shells');
   // The one rail: the same items as on every other TMT page.
   await expect(app(page).locator('.tmt-ui-rail .tmt-ui-rail-item')).toHaveCount(6);
@@ -1214,11 +1212,11 @@ test('the module menu opens Colab settings read-only and selects only its row', 
   ).toEqual(['home', 'colab', 'design', 'remote', 'digest', 'settings']);
   await openModuleNavigation(page);
   await expect(moduleMenu(page).locator('a[data-id^="shell:"]')).toHaveText('Reading shell');
-  await moduleMenu(page).getByRole('link', { name: 'Colab settings', exact: true }).click();
+  await moduleMenu(page).getByRole('link', { name: 'Work settings', exact: true }).click();
   await expect(page).toHaveURL(/#\/settings$/);
-  const settings = page.getByRole('region', { name: 'Colab settings' }).first();
+  const settings = page.getByRole('region', { name: 'Work settings' }).first();
   // The native read is still unavailable; examples are explicitly reference-only.
-  await expect(settings).toContainText('Colab settings are not in the browser yet.');
+  await expect(settings).toContainText('Work settings are not in the browser yet.');
   await expect(settings.locator('.tmt-ui-command code')).toHaveText('tmt colab settings');
   await expect(
     settings.getByRole('region', { name: 'Reference defaults', exact: true }),
@@ -2175,10 +2173,13 @@ for (const width of [1440, 390, 320])
         const entry = menuProject(page, name);
         await entry.scrollIntoViewIfNeeded();
         await entry.click();
-        // Work List is a top view: no top-bar crumb (#7113); the catalogue heading names the scope.
+        // Work List is a top view: no top-bar crumb (#7113); the removable filter names the scope.
         await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
         await expect(app(page).locator('.tmt-ui-topbar-title')).not.toContainText(name);
-        await expect(app(page).locator('.colab-catalog-title')).toHaveText(name);
+        await expect(app(page).locator('.colab-catalog-title')).toHaveText('Work');
+        await expect(
+          app(page).getByRole('button', { name: `Remove project filter ${name}`, exact: true }),
+        ).toBeVisible();
         const create = app(page)
           .locator('.page-list-create')
           .getByRole('button', { name: 'New page' });
@@ -2201,7 +2202,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [390, 1440])
   for (const theme of ['light', 'dark'] as const)
-    test(`list actions share the catalogue heading without overflow at ${width}px ${theme}`, async ({
+    test(`Work heading actions and catalog controls fit without overflow at ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2213,12 +2214,13 @@ for (const width of [390, 1440])
       const header = app(page).locator('.colab-catalog-head');
       const stage = app(page).locator('.tmt-page-list-tabs-row');
       const tabs = stage.getByRole('tablist');
-      const actions = header.locator('.page-list-actions');
+      const actions = header.locator('.work-landing-actions');
+      const catalogActions = app(page).locator('.page-list-actions');
       await expect(
-        actions.getByRole('button', { name: 'Save as shortcut', exact: true }),
+        catalogActions.getByRole('button', { name: 'Save as shortcut', exact: true }),
       ).toBeVisible();
       await expect(actions.getByRole('button', { name: 'New page', exact: true })).toBeVisible();
-      const saveEdge = await actions
+      const saveEdge = await catalogActions
         .getByRole('button', { name: 'Save as shortcut', exact: true })
         .evaluate((node) => getComputedStyle(node).borderTopColor);
       await expect(app(page).getByRole('button', { name: 'Filter', exact: true })).toHaveCSS(
@@ -2228,8 +2230,8 @@ for (const width of [390, 1440])
       await expect(tabs.getByRole('tab').first()).toContainText('99+');
       const geometry = await header.evaluate((node) => {
         const box = node.getBoundingClientRect();
-        const title = node.querySelector('h2')!.getBoundingClientRect();
-        const actions = node.querySelector('.page-list-actions')!.getBoundingClientRect();
+        const title = node.querySelector('h1')!.getBoundingClientRect();
+        const actions = node.querySelector('.work-landing-actions')!.getBoundingClientRect();
         return {
           titleCenter: (title.top + title.bottom) / 2,
           titleRight: title.right,
@@ -2259,11 +2261,19 @@ for (const width of [390, 1440])
       expect(stageBox.y).toBeGreaterThan(geometry.bottom);
       expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
       expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
-      const saveBox = await actions.getByRole('button', { name: 'Save as shortcut' }).boundingBox();
+      const saveBox = await catalogActions
+        .getByRole('button', { name: 'Save as shortcut', exact: true })
+        .boundingBox();
       const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
       expect(saveBox).not.toBeNull();
       expect(createBox).not.toBeNull();
-      expect(createBox!.x - (saveBox!.x + saveBox!.width)).toBe(8);
+      const searchBox = (await actions
+        .getByRole('button', { name: 'Search pages', exact: true })
+        .boundingBox())!;
+      expect(createBox!.x - (searchBox.x + searchBox.width)).toBe(8);
+      expect(saveBox!.x).toBeGreaterThanOrEqual(geometry.left);
+      expect(saveBox!.x + saveBox!.width).toBeLessThanOrEqual(geometry.right);
+      expect(saveBox!.y).toBeGreaterThan(geometry.bottom);
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
       await insideViewport(page);

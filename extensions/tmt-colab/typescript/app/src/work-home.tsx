@@ -10,7 +10,7 @@ import {
   BrowserProgressBar,
 } from '@tmt/browser-ui/react';
 import { countText } from '@tmt/browser-ui/static';
-import { FileText, List, Pin, Plus, Search } from 'lucide-react';
+import { FileText, Pin, Plus } from 'lucide-react';
 import { WorkOrderView } from './work-order-view.js';
 import { teamTree } from './team-work-model.js';
 import { TeamTreeView } from './team-work.js';
@@ -22,6 +22,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  TabsBar,
   UiTheme,
 } from '@tmt/browser-ui/ui';
 import { getTheme, subscribeTheme } from './theme.js';
@@ -38,10 +39,8 @@ import {
 import { useOwnerActivity } from './use-owner-activity.js';
 import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
 import { WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
-import { useQuickSwitcher } from './quick-switcher-context.js';
-import { AppHeader } from './app-header.js';
-import { useHomeSpace, useSpaceTitle } from './home-space.js';
-import { NewPageDialog } from './new-page-dialog.js';
+import { useHomeSpace } from './home-space.js';
+import { workFrameRoute, useWorkFrame } from './work-frame.js';
 import { text } from './strings.js';
 import type { PageSummary, PageTransport } from './transport.js';
 import type { WorkFactView } from './reading-details.js';
@@ -69,7 +68,7 @@ import {
 type WorkEntry = { workView?: true };
 
 const rootRoute = getRouteApi('__root__');
-const workRoute = getRouteApi('/');
+const workRoute = getRouteApi('/_work/');
 const t = text.workHome;
 const PROJECT_KEY = 'tmt-colab-work-project';
 const SHOWN = 5;
@@ -362,44 +361,6 @@ function WorkLandingSection({
   );
 }
 
-function WorkLandingActions({
-  pageCount,
-  newPageAction,
-}: {
-  pageCount: number;
-  newPageAction?: ReactNode;
-}) {
-  const switcher = useQuickSwitcher();
-  return (
-    <div className="work-landing-actions">
-      <Button
-        type="button"
-        variant="outline"
-        className="work-landing-search"
-        aria-label={text.quickSwitcher.title}
-        aria-haspopup="dialog"
-        aria-expanded={switcher?.open ?? false}
-        onClick={(event) => {
-          if (!event.nativeEvent.isTrusted || !switcher) return;
-          switcher.control.current = event.currentTarget;
-          switcher.activate();
-        }}
-      >
-        <Search aria-hidden="true" />
-        <span>{text.quickSwitcher.title}</span>
-      </Button>
-      <Button variant="outline" asChild>
-        <Link to={WORK_LIST_PATH}>
-          <List aria-hidden="true" />
-          {text.pageList.allPages}{' '}
-          <span className="work-landing-count">{countText(pageCount)}</span>
-        </Link>
-      </Button>
-      {newPageAction}
-    </div>
-  );
-}
-
 function WorkLanding({
   pages,
   items,
@@ -424,130 +385,126 @@ function WorkLanding({
 
   return (
     <div className="work-landing">
-      <div className="work-landing-column">
-        <WorkLandingSection title={t.needsHeading} count={waiting.length}>
-          {waiting.map(({ page, question }) => {
-            const prompt = question.asker
-              ? t.waitingPrompt(question.asker, question.prompt)
-              : question.prompt;
-            return (
-              <BrowserListRow
-                key={page.id}
-                data-work-waiting-question=""
-                leading={
-                  <span className="tmt-ui-work-dot" data-state="needs-you" aria-hidden="true" />
-                }
-                title={<HomeTitleLink page={page} hints={hints} />}
-                description={<span title={prompt}>{prompt}</span>}
-                state={
-                  question.count > 1 ? (
-                    <span className="tmt-ui-chip work-landing-state" data-tone="waiting">
-                      <span className="tmt-ui-chip-label">
-                        {t.waitingQuestions(question.count)}
-                      </span>
-                    </span>
-                  ) : null
-                }
-                metadata={
-                  question.askedAtMs === undefined ? undefined : age(question.askedAtMs, now)
-                }
-              />
-            );
-          })}
-        </WorkLandingSection>
-        <WorkLandingSection title={t.progressHeading} count={progress.length}>
-          {progress.map((item) => {
-            const sections = item.sections;
-            const section =
-              sections &&
-              (stuckSection(sections) ?? sections.find(({ state }) => state !== 'done'));
-            const totals = sections && sectionTotals(sections);
-            const status = overviewStatus(item.status);
-            const tone = computedTone(item.status);
-            return (
-              <li
-                key={item.key}
-                className="tmt-ui-list-row work-landing-progress-row"
-                data-tracker={totals ? '' : undefined}
-              >
-                <Link
-                  className="work-landing-title"
-                  to="/pages/$pageId"
-                  params={{ pageId: item.pageId }}
-                  title={item.title}
-                >
-                  {item.title}
-                </Link>
-                {totals ? (
-                  <>
-                    <BrowserProgressBar
-                      share={totals.done / totals.total}
-                      label={text.sections.summaryLabel(totals.done, totals.total)}
-                      tone={item.status === 'blocked' ? 'blocked' : undefined}
-                    />
-                    <span className="work-landing-count" aria-hidden="true">
-                      {text.sections.count(totals.done, totals.total)}
-                    </span>
-                    <span className="work-landing-section" title={section?.title}>
-                      {section?.title}
-                    </span>
-                  </>
-                ) : (
-                  <span className="work-landing-time">{age(item.lastMs, now)}</span>
-                )}
-                <span
-                  className="tmt-ui-chip work-landing-state"
-                  data-tone={tone === 'muted' ? undefined : tone}
-                >
-                  <span className="tmt-ui-chip-label">{status && t.status[status]}</span>
+      {pinned.length > 0 && (
+        <TabsBar className="work-landing-pin-bar">
+          <ul className="work-landing-pins" aria-label={t.pinnedHeading}>
+            {pinned.map((page) => (
+              <li key={page.id} className="tmt-ui-chip">
+                <Pin aria-hidden="true" />
+                <span className="tmt-ui-chip-label">
+                  <HomeTitleLink page={page} hints={hints} />
                 </span>
               </li>
-            );
-          })}
-        </WorkLandingSection>
-      </div>
-      <div className="work-landing-column">
-        <WorkLandingSection title={t.pinnedHeading} count={pinned.length}>
-          {pinned.map((page) => (
+            ))}
+          </ul>
+        </TabsBar>
+      )}
+      <WorkLandingSection title={t.needsHeading} count={waiting.length}>
+        {waiting.map(({ page, question }) => {
+          const prompt = question.asker
+            ? t.waitingPrompt(question.asker, question.prompt)
+            : question.prompt;
+          return (
             <BrowserListRow
               key={page.id}
-              leading={<Pin className="work-landing-pin" aria-hidden="true" />}
-              title={<HomeTitleLink page={page} hints={hints} />}
-              state={null}
-            />
-          ))}
-        </WorkLandingSection>
-        <WorkLandingSection
-          title={t.updatedHeading}
-          count={recent.length}
-          extra={
-            <Link className="work-landing-all" to={WORK_LIST_PATH}>
-              {text.pageList.allPages}
-            </Link>
-          }
-        >
-          {recent.map((page) => (
-            <BrowserListRow
-              key={page.id}
+              data-work-waiting-question=""
               leading={
-                <span className="work-landing-file" aria-hidden="true">
-                  {page.summary?.icon || <FileText />}
-                </span>
+                <span className="tmt-ui-work-dot" data-state="needs-you" aria-hidden="true" />
               }
               title={<HomeTitleLink page={page} hints={hints} />}
-              metadata={age(page.lastUpdateAtMs ?? undefined, now)}
-              state={null}
+              description={<span title={prompt}>{prompt}</span>}
+              state={
+                question.count > 1 ? (
+                  <span className="tmt-ui-chip work-landing-state" data-tone="waiting">
+                    <span className="tmt-ui-chip-label">{t.waitingQuestions(question.count)}</span>
+                  </span>
+                ) : null
+              }
+              metadata={question.askedAtMs === undefined ? undefined : age(question.askedAtMs, now)}
             />
-          ))}
-        </WorkLandingSection>
-      </div>
+          );
+        })}
+      </WorkLandingSection>
+      <WorkLandingSection title={t.progressHeading} count={progress.length}>
+        {progress.map((item) => {
+          const sections = item.sections;
+          const section =
+            sections && (stuckSection(sections) ?? sections.find(({ state }) => state !== 'done'));
+          const totals = sections && sectionTotals(sections);
+          const status = overviewStatus(item.status);
+          const tone = computedTone(item.status);
+          return (
+            <li
+              key={item.key}
+              className="tmt-ui-list-row work-landing-progress-row"
+              data-tracker={totals ? '' : undefined}
+            >
+              <Link
+                className="work-landing-title"
+                to="/pages/$pageId"
+                params={{ pageId: item.pageId }}
+                title={item.title}
+              >
+                {item.title}
+              </Link>
+              {totals ? (
+                <>
+                  <BrowserProgressBar
+                    share={totals.done / totals.total}
+                    label={text.sections.summaryLabel(totals.done, totals.total)}
+                    tone={item.status === 'blocked' ? 'blocked' : undefined}
+                  />
+                  <span className="work-landing-count" aria-hidden="true">
+                    {text.sections.count(totals.done, totals.total)}
+                  </span>
+                  <span className="work-landing-section" title={section?.title}>
+                    {section?.title}
+                  </span>
+                </>
+              ) : (
+                <span className="work-landing-time">{age(item.lastMs, now)}</span>
+              )}
+              <span
+                className="tmt-ui-chip work-landing-state"
+                data-tone={tone === 'muted' ? undefined : tone}
+              >
+                <span className="tmt-ui-chip-label">{status && t.status[status]}</span>
+              </span>
+            </li>
+          );
+        })}
+      </WorkLandingSection>
+      <WorkLandingSection
+        title={t.updatedHeading}
+        count={recent.length}
+        extra={
+          <Link className="work-landing-all" to={WORK_LIST_PATH}>
+            {text.pageList.allPages}
+          </Link>
+        }
+      >
+        {recent.map((page) => (
+          <BrowserListRow
+            key={page.id}
+            leading={
+              <span className="work-landing-file" aria-hidden="true">
+                {page.summary?.icon || <FileText />}
+              </span>
+            }
+            title={<HomeTitleLink page={page} hints={hints} />}
+            metadata={age(page.lastUpdateAtMs ?? undefined, now)}
+            state={null}
+          />
+        ))}
+      </WorkLandingSection>
     </div>
   );
 }
 
 /** The page and to-do views share project scope. Project order has its own URL entry. */
 export function WorkHome() {
-  const space = workRoute.useLoaderData();
+  const space = workFrameRoute.useLoaderData();
+  const { openNewPage } = useWorkFrame();
   const { transport } = rootRoute.useRouteContext();
   const router = useRouter();
   const { pages, hints: titleHints } = useHomeSpace(space);
@@ -588,9 +545,7 @@ export function WorkHome() {
   const period: Period = search.period ?? 'week';
   const only = search.status;
   const expanded = new Set(search.more);
-  const [newPage, setNewPage] = useState(false);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
-  useSpaceTitle(t.title, 'Colab');
   const all = useMemo(() => workItems(pages), [pages]);
   const tree = useMemo(() => (view === 'team' ? teamTree(pages) : undefined), [pages, view]);
   const opened = new Set(search.open);
@@ -675,7 +630,7 @@ export function WorkHome() {
     <Button
       type="button"
       onClick={(event) => {
-        if (event.nativeEvent.isTrusted) setNewPage(true);
+        if (event.nativeEvent.isTrusted) openNewPage();
       }}
     >
       <Plus aria-hidden="true" />
@@ -684,19 +639,16 @@ export function WorkHome() {
   );
 
   return (
-    <section className="work-home tmt-ui-page" data-work-home>
-      <AppHeader workView="home" remote={{ deviceName: transport.backendName }} />
-      <div className="work-home-body colab-catalog-column" data-shell-content-column="padded">
-        <div className="work-home-head" data-shell-head-row>
-          <h1 className="colab-catalog-title work-home-title">{t.title}</h1>
-          {!view && (
-            <UiTheme theme={theme}>
-              <WorkLandingActions
-                pageCount={pages.filter((page) => !page.archived).length}
-                newPageAction={pages.length ? newPageAction : undefined}
-              />
-            </UiTheme>
-          )}
+    <>
+      {view && !editingOrder && transport.management && (
+        <HomePinnedPages
+          pages={pages}
+          projects={scope === undefined ? [] : [scope]}
+          hints={titleHints}
+        />
+      )}
+      {hasProjectFilter && (
+        <div className="work-home-head" data-view={view}>
           {/* The team tree spans every project (#7314): its view has no project filter. */}
           {hasProjectFilter && (
             <div className="work-home-projects" role="group" aria-label={t.projectFilter}>
@@ -736,296 +688,278 @@ export function WorkHome() {
             </div>
           )}
         </div>
+      )}
 
-        {!view ? (
-          <UiTheme theme={theme}>
-            {pages.length ? (
-              <WorkLanding
-                pages={pages}
-                items={all}
-                now={now}
-                hints={titleHints}
-                management={transport.management}
-              />
-            ) : (
-              <Empty className="work-landing-empty">
-                <EmptyTitle>{t.emptySpace}</EmptyTitle>
-                {newPageAction}
-              </Empty>
-            )}
-          </UiTheme>
-        ) : editingOrder ? (
-          <WorkOrderView
-            key={editingOrder}
-            project={editingOrder}
-            refresh={reread}
-            rows={orderItems}
-            listed={space.projectOrders?.[editingOrder]}
-            omitted={space.projectOrdersOmitted?.includes(editingOrder) ?? false}
-            transport={transport}
-            renderRow={(item) => <WorkRow item={item} now={now} transport={transport} />}
-          />
-        ) : (
-          <>
-            {transport.management && (
-              <HomePinnedPages
-                pages={pages}
-                projects={scope === undefined ? [] : [scope]}
-                hints={titleHints}
-              />
-            )}
-            {view === 'pages' && all.length > 0 && (
-              <ul className="work-home-overview" aria-label={t.now}>
-                {(['working', 'needs-you', 'blocked'] as const).map((status) => (
-                  <li key={status} data-state={status}>
-                    <button
-                      type="button"
-                      className="tmt-ui-work-count"
-                      aria-label={`${pageCounts.counts[status]} ${t.status[status]}`}
-                      aria-pressed={only === status}
-                      onClick={() => go({ status: only === status ? undefined : status })}
-                    >
-                      <span className="tmt-ui-work-count-number">{pageCounts.counts[status]}</span>
-                      <span>{pageCountLabels[status]}</span>
-                    </button>
-                  </li>
-                ))}
-                <li>
-                  <span className="tmt-ui-work-count-number">{week.total}</span>
-                  <span>{t.donePages}</span>
-                </li>
-              </ul>
-            )}
-            {view !== 'team' && (
-              <p className="work-home-view-bar">
-                {view === 'pages'
-                  ? t.byAttention
-                  : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
-              </p>
-            )}
-            {tree ? (
-              <TeamTreeView
-                tree={tree}
-                open={opened}
-                onToggle={toggleOpen}
-                now={now}
-                updatedToday={updatedToday}
-              />
-            ) : view === 'todos' ? (
-              <div>
-                {todos.length ? (
-                  <ul className="work-home-todos">
-                    {todos.map((item) => (
-                      <TodoRow key={item.key} item={item} now={now} />
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="work-home-none">{t.noTodos}</p>
-                )}
-                <p className="work-home-none">{t.todoEligibility}</p>
-                {todosOmitted && <p className="work-home-none">{t.todosOmitted}</p>}
-              </div>
-            ) : !all.length ? (
-              <div className="work-home-empty">
-                <p>{t.empty}</p>
-                {transport.management && (
-                  <button type="button" className="tmt-ui-action" onClick={() => setNewPage(true)}>
-                    {t.newPage}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {only && (
+      {!view ? (
+        <UiTheme theme={theme}>
+          {pages.length ? (
+            <WorkLanding
+              pages={pages}
+              items={all}
+              now={now}
+              hints={titleHints}
+              management={transport.management}
+            />
+          ) : (
+            <Empty className="work-landing-empty">
+              <EmptyTitle>{t.emptySpace}</EmptyTitle>
+              {newPageAction}
+            </Empty>
+          )}
+        </UiTheme>
+      ) : editingOrder ? (
+        <WorkOrderView
+          key={editingOrder}
+          project={editingOrder}
+          refresh={reread}
+          rows={orderItems}
+          listed={space.projectOrders?.[editingOrder]}
+          omitted={space.projectOrdersOmitted?.includes(editingOrder) ?? false}
+          transport={transport}
+          renderRow={(item) => <WorkRow item={item} now={now} transport={transport} />}
+        />
+      ) : (
+        <>
+          {view === 'pages' && all.length > 0 && (
+            <ul className="work-home-overview" aria-label={t.now}>
+              {(['working', 'needs-you', 'blocked'] as const).map((status) => (
+                <li key={status} data-state={status}>
                   <button
                     type="button"
-                    className="work-home-clear"
-                    onClick={() => go({ status: undefined })}
+                    className="tmt-ui-work-count"
+                    aria-label={`${pageCounts.counts[status]} ${t.status[status]}`}
+                    aria-pressed={only === status}
+                    onClick={() => go({ status: only === status ? undefined : status })}
                   >
-                    {t.showAll}
+                    <span className="tmt-ui-work-count-number">{pageCounts.counts[status]}</span>
+                    <span>{pageCountLabels[status]}</span>
                   </button>
-                )}
-                {!sections.length && <p className="work-home-none">{t.noPages}</p>}
-                <div className="work-home-project-grid">
-                  {sections.map(({ section, rows }) => {
-                    const key = section.name ?? '';
-                    const open = expanded.has(key);
-                    const shown = open ? rows : rows.slice(0, SHOWN);
-                    return (
-                      <section
-                        key={key}
-                        className="work-home-page-group"
-                        aria-label={section.name ?? t.noProject}
-                      >
-                        <div className="work-home-section-head">
-                          <h3>
-                            {section.name ?? t.noProject}
-                            {section.prefix ? <span>{section.prefix}</span> : null}
-                          </h3>
-                          <span className="work-home-section-counts">
-                            {t.projectCount(section.open.length, section.counts['needs-you'] ?? 0)}
-                          </span>
-                        </div>
-                        <div className="work-home-rows">
-                          {shown.map((item) => (
-                            <WorkRow
-                              key={item.key}
-                              item={item}
-                              now={now}
-                              transport={transport}
-                              pageRow
-                            />
-                          ))}
-                        </div>
-                        {rows.length > SHOWN ? (
+                </li>
+              ))}
+              <li>
+                <span className="tmt-ui-work-count-number">{week.total}</span>
+                <span>{t.donePages}</span>
+              </li>
+            </ul>
+          )}
+          {view !== 'team' && (
+            <p className="work-home-view-bar">
+              {view === 'pages'
+                ? t.byAttention
+                : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
+            </p>
+          )}
+          {tree ? (
+            <TeamTreeView
+              tree={tree}
+              open={opened}
+              onToggle={toggleOpen}
+              now={now}
+              updatedToday={updatedToday}
+            />
+          ) : view === 'todos' ? (
+            <div>
+              {todos.length ? (
+                <ul className="work-home-todos">
+                  {todos.map((item) => (
+                    <TodoRow key={item.key} item={item} now={now} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="work-home-none">{t.noTodos}</p>
+              )}
+              <p className="work-home-none">{t.todoEligibility}</p>
+              {todosOmitted && <p className="work-home-none">{t.todosOmitted}</p>}
+            </div>
+          ) : !all.length ? (
+            <div className="work-home-empty">
+              <p>{t.empty}</p>
+              {transport.management && (
+                <button type="button" className="tmt-ui-action" onClick={() => openNewPage()}>
+                  {t.newPage}
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {only && (
+                <button
+                  type="button"
+                  className="work-home-clear"
+                  onClick={() => go({ status: undefined })}
+                >
+                  {t.showAll}
+                </button>
+              )}
+              {!sections.length && <p className="work-home-none">{t.noPages}</p>}
+              <div className="work-home-project-grid">
+                {sections.map(({ section, rows }) => {
+                  const key = section.name ?? '';
+                  const open = expanded.has(key);
+                  const shown = open ? rows : rows.slice(0, SHOWN);
+                  return (
+                    <section
+                      key={key}
+                      className="work-home-page-group"
+                      aria-label={section.name ?? t.noProject}
+                    >
+                      <div className="work-home-section-head">
+                        <h3>
+                          {section.name ?? t.noProject}
+                          {section.prefix ? <span>{section.prefix}</span> : null}
+                        </h3>
+                        <span className="work-home-section-counts">
+                          {t.projectCount(section.open.length, section.counts['needs-you'] ?? 0)}
+                        </span>
+                      </div>
+                      <div className="work-home-rows">
+                        {shown.map((item) => (
+                          <WorkRow
+                            key={item.key}
+                            item={item}
+                            now={now}
+                            transport={transport}
+                            pageRow
+                          />
+                        ))}
+                      </div>
+                      {rows.length > SHOWN ? (
+                        <button
+                          type="button"
+                          className="work-home-more"
+                          aria-expanded={open}
+                          onClick={() => {
+                            const next = new Set(expanded);
+                            if (open) next.delete(key);
+                            else next.add(key);
+                            go({ more: next.size ? [...next] : undefined });
+                          }}
+                        >
+                          {open ? t.showFewer : t.showMore(rows.length - SHOWN)}
+                        </button>
+                      ) : null}
+                      {section.name &&
+                        (space.projectOrders?.[section.name] ||
+                          space.projectOrdersOmitted?.includes(section.name)) &&
+                        !scope && (
                           <button
                             type="button"
                             className="work-home-more"
-                            aria-expanded={open}
                             onClick={() => {
-                              const next = new Set(expanded);
-                              if (open) next.delete(key);
-                              else next.add(key);
-                              go({ more: next.size ? [...next] : undefined });
+                              storeProject(section.name);
+                              go({
+                                project: section.name,
+                                order: true,
+                                day: undefined,
+                                more: undefined,
+                              });
                             }}
                           >
-                            {open ? t.showFewer : t.showMore(rows.length - SHOWN)}
+                            {t.projectOrder}
                           </button>
-                        ) : null}
-                        {section.name &&
-                          (space.projectOrders?.[section.name] ||
-                            space.projectOrdersOmitted?.includes(section.name)) &&
-                          !scope && (
-                            <button
-                              type="button"
-                              className="work-home-more"
-                              onClick={() => {
-                                storeProject(section.name);
-                                go({
-                                  project: section.name,
-                                  order: true,
-                                  day: undefined,
-                                  more: undefined,
-                                });
-                              }}
-                            >
-                              {t.projectOrder}
-                            </button>
-                          )}
-                      </section>
-                    );
-                  })}
-                </div>
+                        )}
+                    </section>
+                  );
+                })}
+              </div>
 
-                <div className="work-home-completion">
-                  <section className="work-home-card" aria-labelledby="work-home-done">
-                    <div className="work-home-card-head">
-                      <h2 id="work-home-done">{t.done}</h2>
-                      <span className="work-home-periods" role="group" aria-label={t.period}>
-                        {(['today', 'week', 'month'] as const).map((choice) => (
-                          <button
-                            key={choice}
-                            type="button"
-                            aria-pressed={period === choice}
-                            onClick={() =>
-                              go({ period: choice === 'week' ? undefined : choice, day: undefined })
-                            }
-                          >
-                            {t.periods[choice]}
-                          </button>
-                        ))}
-                      </span>
-                    </div>
-                    <p className="work-home-total">
-                      <span>{chart.total}</span> {t.doneTotal(chart.previous, period)}
-                    </p>
-                    <ul className="tmt-ui-work-done" aria-label={t.done} data-period={period}>
-                      {chart.cells.map((entry, index) => (
-                        <li key={entry.from}>
-                          <button
-                            type="button"
-                            className="tmt-ui-work-done-cell"
-                            aria-label={t.doneCell(cellLabel(index), entry.count)}
-                            aria-pressed={cell === index}
-                            data-current={entry.current ? '' : undefined}
-                            onClick={() => go({ day: cell === index ? undefined : entry.from })}
-                          >
-                            <WorkDoneCellContent
-                              count={entry.count}
-                              max={busiest}
-                              label={
-                                period === 'week' || entry.current || index % 6 === 0
-                                  ? cellLabel(index)
-                                  : ''
-                              }
-                            />
-                          </button>
-                        </li>
+              <div className="work-home-completion">
+                <section className="work-home-card" aria-labelledby="work-home-done">
+                  <div className="work-home-card-head">
+                    <h2 id="work-home-done">{t.done}</h2>
+                    <span className="work-home-periods" role="group" aria-label={t.period}>
+                      {(['today', 'week', 'month'] as const).map((choice) => (
+                        <button
+                          key={choice}
+                          type="button"
+                          aria-pressed={period === choice}
+                          onClick={() =>
+                            go({ period: choice === 'week' ? undefined : choice, day: undefined })
+                          }
+                        >
+                          {t.periods[choice]}
+                        </button>
                       ))}
-                    </ul>
-                  </section>
-                </div>
-                <h2 className="work-home-heading">
-                  {chosen ? t.recentIn(cellLabel(cell)) : t.recent}{' '}
-                  {!chosen ? <span>{t.recentCount(doneToday)}</span> : null}
-                  {chosen ? (
-                    <button
-                      type="button"
-                      className="work-home-clear"
-                      onClick={() => go({ day: undefined })}
-                    >
-                      {t.clearDay}
-                    </button>
-                  ) : null}
-                </h2>
-                {recent.length ? (
-                  <ul className="work-home-recent">
-                    {recent.map((item) => (
-                      <li key={item.key}>
-                        <Link to="/pages/$pageId" params={{ pageId: item.pageId }}>
-                          <span className="work-home-recent-mark" aria-hidden="true">
-                            ✓
-                          </span>
-                          <span className="work-home-recent-number">{item.number ?? ''}</span>
-                          <span className="work-home-recent-title">{item.title}</span>
-                          {item.owner ? (
-                            <span className="work-home-recent-owner">
-                              <BrowserAvatar
-                                name={item.owner.name}
-                                kind="agent"
-                                size="s"
-                                decorative
-                              />
-                              <span>{item.owner.name}</span>
-                            </span>
-                          ) : null}
-                          <span className="work-home-recent-release">{item.release ?? ''}</span>
-                          <span className="work-home-recent-time">
-                            {doneLabel(item.doneAtMs!, now)}
-                          </span>
-                        </Link>
+                    </span>
+                  </div>
+                  <p className="work-home-total">
+                    <span>{chart.total}</span> {t.doneTotal(chart.previous, period)}
+                  </p>
+                  <ul className="tmt-ui-work-done" aria-label={t.done} data-period={period}>
+                    {chart.cells.map((entry, index) => (
+                      <li key={entry.from}>
+                        <button
+                          type="button"
+                          className="tmt-ui-work-done-cell"
+                          aria-label={t.doneCell(cellLabel(index), entry.count)}
+                          aria-pressed={cell === index}
+                          data-current={entry.current ? '' : undefined}
+                          onClick={() => go({ day: cell === index ? undefined : entry.from })}
+                        >
+                          <WorkDoneCellContent
+                            count={entry.count}
+                            max={busiest}
+                            label={
+                              period === 'week' || entry.current || index % 6 === 0
+                                ? cellLabel(index)
+                                : ''
+                            }
+                          />
+                        </button>
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <p className="work-home-none">{t.nothingDone}</p>
-                )}
-              </>
-            )}
-          </>
-        )}
-        <NewPageDialog
-          open={newPage}
-          onClose={() => setNewPage(false)}
-          management={transport.management}
-          onCreated={(pageId) => void router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-          onBrowse={() => {
-            setNewPage(false);
-            void router.navigate({ to: '/templates' });
-          }}
-          focusFallback={() => null}
-        />
-      </div>
-    </section>
+                </section>
+              </div>
+              <h2 className="work-home-heading">
+                {chosen ? t.recentIn(cellLabel(cell)) : t.recent}{' '}
+                {!chosen ? <span>{t.recentCount(doneToday)}</span> : null}
+                {chosen ? (
+                  <button
+                    type="button"
+                    className="work-home-clear"
+                    onClick={() => go({ day: undefined })}
+                  >
+                    {t.clearDay}
+                  </button>
+                ) : null}
+              </h2>
+              {recent.length ? (
+                <ul className="work-home-recent">
+                  {recent.map((item) => (
+                    <li key={item.key}>
+                      <Link to="/pages/$pageId" params={{ pageId: item.pageId }}>
+                        <span className="work-home-recent-mark" aria-hidden="true">
+                          ✓
+                        </span>
+                        <span className="work-home-recent-number">{item.number ?? ''}</span>
+                        <span className="work-home-recent-title">{item.title}</span>
+                        {item.owner ? (
+                          <span className="work-home-recent-owner">
+                            <BrowserAvatar
+                              name={item.owner.name}
+                              kind="agent"
+                              size="s"
+                              decorative
+                            />
+                            <span>{item.owner.name}</span>
+                          </span>
+                        ) : null}
+                        <span className="work-home-recent-release">{item.release ?? ''}</span>
+                        <span className="work-home-recent-time">
+                          {doneLabel(item.doneAtMs!, now)}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="work-home-none">{t.nothingDone}</p>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </>
   );
 }

@@ -12,7 +12,7 @@ it('explains automatic recovery while the route is trying again', () => {
   for (const fallback of [text.openFailedBody, text.errorBody]) {
     const trying = renderToStaticMarkup(createElement(RecoveryBody, { trying: true, fallback }));
     expect(trying).toBe(
-      '<p>Colab isn’t answering right now. This view will come back on its own.</p>',
+      '<p>Work isn’t answering right now. This view will come back on its own.</p>',
     );
     expect(renderToStaticMarkup(createElement(RecoveryBody, { trying: false, fallback }))).toBe(
       `<p>${fallback}</p>`,

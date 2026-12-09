@@ -37,17 +37,21 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 export const RETENTION_DAYS = 7;
 const DAY_MS = 86_400_000;
 const VISIBILITY = new Set(['trusted', 'public']);
-// Reviewed tag prefixes of products removed from the policy registry. Their releases are kept
-// and never candidates; any other unknown prefix still refuses the whole plan.
-const RETIRED_TAG_PREFIXES = {
+// Reviewed tag prefixes outside the policy registry. Their releases are kept and never
+// candidates; any other unknown prefix still refuses the whole plan.
+const KEPT_TAG_PREFIXES = {
   // Office was retired in #3003 (40452a2be8); Infra keeps its three published alphas.
-  'tmt-office-v': 'office',
+  'tmt-office-v': { product: 'office', reason: 'retired-product' },
+  // The isolated tmt-go prerelease channel Ben authorized on #6938 (12-09): its own
+  // GitHub prereleases, never latest and never in the release index. Native retention
+  // leaves them to that channel.
+  'go-v': { product: 'tmt-go', reason: 'separate-channel' },
 };
-const retiredProductOfTag = (tag) => {
-  const prefix = Object.keys(RETIRED_TAG_PREFIXES).find(
+const keptProductOfTag = (tag) => {
+  const prefix = Object.keys(KEPT_TAG_PREFIXES).find(
     (candidate) => tag.startsWith(candidate) && /^\d/.test(tag.slice(candidate.length))
   );
-  return prefix && { product: RETIRED_TAG_PREFIXES[prefix], version: tag.slice(prefix.length) };
+  return prefix && { ...KEPT_TAG_PREFIXES[prefix], version: tag.slice(prefix.length) };
 };
 
 const draftState = (release) => {
@@ -89,11 +93,10 @@ function catalogueRows(releases) {
     ids.add(release.id);
     tags.add(release.tag_name);
     const registered = productOfTag(release.tag_name);
-    const retired = !registered && retiredProductOfTag(release.tag_name);
-    if (!registered && !retired)
-      throw new Error(`Unknown release product for ${release.tag_name}.`);
-    const product = registered ?? retired.product;
-    const version = registered ? versionOfTag(release.tag_name, product) : retired.version;
+    const kept = !registered && keptProductOfTag(release.tag_name);
+    if (!registered && !kept) throw new Error(`Unknown release product for ${release.tag_name}.`);
+    const product = registered ?? kept.product;
+    const version = registered ? versionOfTag(release.tag_name, product) : kept.version;
     if (!isMinimumReleaseVersion(version))
       throw new Error(`Ambiguous release version ${release.tag_name}.`);
     const publishedAt = release.draft ? null : Date.parse(release.published_at ?? '');
@@ -103,7 +106,7 @@ function catalogueRows(releases) {
     const marker = readDeclarationMarker(release.body ?? '');
     if (marker && marker.product !== product)
       throw new Error(`Frozen declaration product differs from ${release.tag_name}.`);
-    return { release, product, version, publishedAt, marker, retired: Boolean(retired) };
+    return { release, product, version, publishedAt, marker, kept: kept ? kept.reason : null };
   });
 }
 
@@ -132,14 +135,14 @@ export function planRetention({ releases, map, cut, git, cutoff, draftVisibility
     return reasons.get(row.release.id).size !== before;
   };
   const candidate = (row) =>
-    !row.retired && !row.release.draft && isAlphaVersion(row.version) && row.publishedAt < cutoffMs;
+    !row.kept && !row.release.draft && isAlphaVersion(row.version) && row.publishedAt < cutoffMs;
 
   for (const row of rows) {
-    if (row.retired) protect(row.release.tag_name, 'retired-product');
+    if (row.kept) protect(row.release.tag_name, row.kept);
     else if (row.release.draft) protect(row.release.tag_name, `${draftState(row.release)}-draft`);
     else if (!isAlphaVersion(row.version)) protect(row.release.tag_name, 'not-alpha');
   }
-  for (const product of new Set(rows.filter((row) => !row.retired).map((row) => row.product))) {
+  for (const product of new Set(rows.filter((row) => !row.kept).map((row) => row.product))) {
     const [newest] = publishedReleases(releases, product);
     if (newest) protect(newest.tag_name, 'newest-published');
     const floor = upgradeSupportFloor(product);

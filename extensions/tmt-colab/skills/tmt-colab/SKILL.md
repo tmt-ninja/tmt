@@ -126,7 +126,7 @@ templates and layouts blocks cannot express. Its lookup topics:
 [runtime](references/runtime.md) (`tmt colab skill runtime`).
 
 [Work](references/work.md) (`tmt colab skill work`) covers sub-pages.
-`tmt colab open` opens Work at the space root when no page is named. The Colab menu opens All pages and the secondary Work views. [Dashboard](references/dashboard.md)
+`tmt colab open` opens Work Overview at the space root when no page is named. The Work tabs open All pages, Team or To-dos. The menu still offers the existing Work views and saved shortcuts. [Dashboard](references/dashboard.md)
 (`tmt colab skill dashboard`) covers data-only dashboard edits.
 
 ## Find and update resources

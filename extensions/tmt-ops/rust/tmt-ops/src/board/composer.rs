@@ -52,7 +52,8 @@ pub(super) fn paste_shell(editor: &mut Editor, pasted: &str) -> Option<Result<()
     if !was_shell && !(draft.trim().is_empty() && shell_prefix(pasted).is_some()) {
         return None;
     }
-    let text = pasted.replace("\r\n", "\n");
+    // A script's line break may come as CR from tmux or an xterm-style terminal (#7446).
+    let text = pasted.replace("\r\n", "\n").replace('\r', "\n");
     let selection = editor.selection();
     let candidate = format!(
         "{}{text}{}",

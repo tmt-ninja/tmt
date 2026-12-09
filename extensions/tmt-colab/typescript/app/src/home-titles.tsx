@@ -138,19 +138,21 @@ export function HomePinnedPages({
   if (!pinned.length) return null;
   const labels = text.pageList;
   return (
-    <UiTheme theme={theme}>
-      <PageListPins
-        label={labels.pinnedPages}
-        pages={pinned.map((page) => {
-          const stage = pageStage(page);
-          return {
-            id: page.id,
-            title: <HomeTitleLink page={page} hints={hints} />,
-            projects: page.projects ?? [],
-            stage: stage ? labels.stageNames[stage] : undefined,
-          };
-        })}
-      />
-    </UiTheme>
+    <div className="work-catalog-pins">
+      <UiTheme theme={theme}>
+        <PageListPins
+          label={labels.pinnedPages}
+          pages={pinned.map((page) => {
+            const stage = pageStage(page);
+            return {
+              id: page.id,
+              title: <HomeTitleLink page={page} hints={hints} />,
+              projects: page.projects ?? [],
+              stage: stage ? labels.stageNames[stage] : undefined,
+            };
+          })}
+        />
+      </UiTheme>
+    </div>
   );
 }
