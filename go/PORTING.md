@@ -58,7 +58,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   server. Not affected, read: Pi's send and receipt window
   read their record by path and check `channels/pi` alone. Green in the
   integration run 47999367593 (macOS included); on poc/go.
-- [ ] The parent check tells an unreadable child from another parent
+- [x] The parent check tells an unreadable child from another parent
   (go-2, `adapters/runtime`; handed over by core-opus from its endpoint
   sentence item). Native's built-in host says "the pane ancestry is
   unverified" when the pane's chain cannot be built, which includes a
@@ -92,15 +92,25 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   process is a zombie; the supervisor's row cannot be read; the supervisor
   started after its child; the ancestry is a cycle), red first in their
   own commit; no pair (it needs a zombie or a reused pid), so it rests on
-  native's lines. Open until a run is green.
-  - [ ] Open, the next port (go-2, its own scope line): the start order
-    of two links is compared to the SECOND in `PinnedCallerAncestry` (the
-    ps-v1 text parsed), at all its callers. Native's StartOrder
-    (`process/ancestry.rs` :590-611) is precise (seconds and micros) from
-    the native read (`process_info.rs` :93) and whole seconds from ps
-    (:804), and later_than compares micros only when both are precise. So
-    a parent that started later within the same second, both read
-    natively, is refused by native and accepted by Go.
+  native's lines. Green in run 48258038054 (`go-2/pinned-chain`
+  5ba109098d) and landed with integration 48262121936 (poc/go
+  3cc3dd2ac8). The same head moved the #7400 readiness wait of
+  `TestPTYCallerContextMatchesNative` before the fixture's own database
+  reads (5ba109098d, after d0efc1f586): the faster chain read had put
+  those reads inside the launcher's one no-wait close checkpoint.
+  - [x] Ported (go-2): the start order of two links. `PinnedCallerAncestry`
+    compared them to the SECOND (the ps-v1 text parsed). Native's
+    StartOrder (`process/ancestry.rs` :590-611) is precise (seconds and
+    micros) from the native read (`process_info.rs` :93) and whole seconds
+    from ps (:804), and later_than compares micros only when both are
+    precise. `observeCallerLink` now returns the link's start order and
+    `callerLink.laterThan` is that one rule for both walks (the other
+    walk's links are always precise, so it is unchanged). Row
+    `TestPinnedCallerAncestryOrdersStartsAsNative`, red first in its own
+    commit (same second, both native, the parent's micros later: refused);
+    no pair (it needs two processes started within one second in the
+    wrong order), so it rests on native's lines. Green in run 48245829615
+    (`go-2/start-order` 65f2c85bba), landed in 3cc3dd2ac8.
 - [x] A host driver's environment (go-2). Native starts a driver through
   `/usr/bin/env`, which "only adds the guard to core's environment"
   (`driver_protocol/process.rs` invoke :276–296): `TMT_HOME` is the
@@ -3424,12 +3434,12 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
         caller's own spent deadline during an exchange reads as the
         host's io timeout, "Built-in host: timed out"; native's
         connection has one deadline, so it is taken as the same class.
-      - [ ] Port still open, what it needs: a pane whose process is gone
-        when its parent is asked answers "the supervisor is not the pane
-        process owner" where native says "the pane ancestry is
-        unverified" (`runtime.Observer.IsProcessParent` returns no error
-        for a ps that found nothing; it needs to tell the two apart).
-        Native lets the launcher itself observe its own relaunching
+      - [x] Ported (go-2): a pane whose process is gone when its parent
+        is asked answered "the supervisor is not the pane process owner"
+        where native says "the pane ancestry is unverified"; the pair check
+        now builds native's pinned chain (`verifyPanePair`, see the parent
+        check entry near the top), so a gone link is "the pane ancestry is
+        unverified"; landed in 3cc3dd2ac8. Native lets the launcher itself observe its own relaunching
         pane (`snapshot_from` :599): already in Go by its route (go-2,
         2026-12-08). The general snapshot refuses every reader, and the
         launcher does not read through it: it observes its own pane
