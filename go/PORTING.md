@@ -11178,3 +11178,10 @@ Accepted as they are (Ben 12-09, final gap review, #6938): these four stay as re
   `channel/send.go` SendClaude, `record.IdentityID != string(in.Identity.ID)`
   -> `denied(ChannelMismatch)`, kept when A4 removed the pane comparison
   beside it (#6938).
+- (go-2) The process-name requirement in Go's bound-main proof. Native:
+  `process/runtime.rs` binding_runtime :253-297 checks only the recorded
+  runtime key's liveness (its ancestry for an ended session) and the launch
+  owner, and tmux input names no agent (`tmux/binding/actions.rs` :95-102).
+  Go: `runtime/bound.go` foregroundProvider admits the recorded runtime
+  only when its command is a registered driver name (probe run 48344044503:
+  a resumed Codex fixture named `codex-channel-f` was refused there).
