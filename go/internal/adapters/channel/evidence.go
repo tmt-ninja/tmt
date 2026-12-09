@@ -97,7 +97,7 @@ func ClaudePaneEvidence(ctx context.Context, runner ports.Process, root home.Roo
 				continue
 			}
 			path := recordPath(root, stem)
-			record, err := dir.readClaude(stem)
+			record, err := dir.readClaudeForSend(stem)
 			if err != nil {
 				if stem == string(bindingID) {
 					return found, invalidRecord(root, stem)

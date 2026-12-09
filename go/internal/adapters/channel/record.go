@@ -207,7 +207,8 @@ func (dir *channelDir) readClaude(bindingID string) (*claudeRecord, error) {
 }
 
 // readClaudeForSend is native claude/channel.rs read_record (:1094-1114)
-// for the send path: one no-follow open, a regular file, the bound. The
+// for the send path and the pane evidence scan (:760): one no-follow open,
+// a regular file, the bound. The
 // record's own mode and owner are not evidence there; the channels
 // directory, opened owner-only, is (directory_is_private :589-591).
 // Enrollment, takeover and writes keep readClaude's private-file check.
