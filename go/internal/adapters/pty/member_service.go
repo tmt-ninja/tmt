@@ -167,6 +167,9 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 		startOutput: startOutput,
 	}
 	var pending []byte
+	// held keeps the client requests read between the program's reap and the
+	// record of its end, answered in order once ended is set.
+	var held []memberRequest
 	closedTerminal := make(chan error, 1)
 	closeTerminal := func() {
 		service.closing = true
@@ -197,16 +200,31 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 		if flushDeadline != nil && service.state.ended != nil && service.drained() {
 			return nil
 		}
+		if service.state.ended != nil && len(held) > 0 {
+			for _, request := range held {
+				service.handle(request, &pending)
+			}
+			held = nil
+			if service.closing {
+				closeTerminal()
+			}
+		}
+		// Native supervisor run (:525-528) reaps and records the end
+		// (ended_with :576-600) before it serves another client: a reaped
+		// program's pid is gone, so no answer may still call it running.
+		// Between the reap and that record, no client request is served and
+		// no client's congestion holds the bounded drain or the Exited frame.
+		ending := service.state.ended == nil && m.child.reaped()
 		var flush chan memberInput
 		if len(pending) > 0 && !service.inputInFlight {
 			flush = input
 		}
 		liveOutput := output
-		if !service.closing && service.congested() {
+		if !service.closing && service.congested() && !ending {
 			liveOutput = nil
 		}
 		read := requests
-		if service.closing || len(pending) >= memberInputHighWater {
+		if service.closing || len(pending) >= memberInputHighWater || ending {
 			read = nil
 		}
 		select {
@@ -279,6 +297,10 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 				service.active = nil
 			}
 		case request := <-read:
+			if service.state.ended == nil && m.child.reapNow(ctx) {
+				held = append(held, request)
+				continue
+			}
 			service.handle(request, &pending)
 			if service.closing {
 				closeTerminal()
