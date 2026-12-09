@@ -339,3 +339,23 @@ func fixtureCodexRecovery(t *testing.T, in ClaudeEnrollment, endpoint bool) (*ch
 	}
 	return dir, record
 }
+
+// A3a (claude-channel :389, :457): native's pane evidence reads the pane's own
+// record with read_record (claude/channel.rs :760, :1094-1114), never its file
+// mode, so a 0644 record of an ended launch is ended evidence, not
+// InvalidRecord, and the resumed plain Claude takes host input.
+func TestClaudePasteEvidenceReadsTheOwnRecordWhateverItsFileMode(t *testing.T) {
+	in := fixtureEnrollment(t)
+	dir, current := fixtureChannelRecord(t, in)
+	current.Claude = &processRecord{PID: 9876, Start: testStart}
+	if err := dir.writeClaude(current); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(recordPath(in.Root, testBinding), 0644); err != nil {
+		t.Fatal(err)
+	}
+	address := PaneAddress{Server: in.Binding.Server, PaneID: in.Binding.PaneID, PanePID: in.Binding.PanePID}
+	if got, err := ClaudePaneEvidence(t.Context(), reusedProcess(), in.Root, address, testBinding); err != nil || got.Enrolled {
+		t.Fatalf("0644 ended own record = %+v, %v, want native's ended evidence", got, err)
+	}
+}
