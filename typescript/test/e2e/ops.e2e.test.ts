@@ -2111,7 +2111,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
       await searchMember(fixture, shell.pane, 'auth-fix');
       fixture.tmux(['send-keys', '-t', shell.pane, '!']);
-      await fixture.waitForCapture((screen) => screen.includes('Run command'), shell.pane);
+      // Run is live only once Core has resolved the member's directory (terminal.command.target).
+      await fixture.waitForCapture(
+        (screen) => screen.includes('Run command') && /In +auth-fix · \//.test(screen),
+        shell.pane
+      );
 
       // A bracketed paste fills the form as typing does (#7444).
       fixture.tmux(['set-buffer', '-b', 'run-form', '--', 'echo run-form-ok']);
