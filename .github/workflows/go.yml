@@ -691,9 +691,11 @@ jobs:
           cases = {
               "native": [
                   ("test/native/cli.test.ts", "prints version and grammar-backed help without bootstrapping storage"),
+                  ("test/native/talk.test.ts", "rejects invalid config and timing before storage or endpoint effects"),
               ],
               "e2e": [
                   ("test/e2e/codex-channel.e2e.test.ts", "disabled experimental channels resume an ended channel seat with paste and preserve exact preference bytes"),
+                  ("test/e2e/usage-hooks.e2e.test.ts", "samples codex before Stop without recounting"),
               ],
           }
           project = "/workspace/typescript"
