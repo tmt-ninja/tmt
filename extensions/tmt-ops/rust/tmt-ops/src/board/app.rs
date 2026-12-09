@@ -3850,16 +3850,9 @@ impl App {
         self.composer.paste_preview.get_mut().take();
         self.composer.invalidate();
         self.kept_replies.invalidate_hits();
-        if self.checklist_shown()
-            || self.provider_answer.shown()
-            || self.recovery_shown()
-            || self.discovery_shown()
-            || self.new_member_shown()
-            || self.switch_tool_shown()
-            || self.idle_alert_shown()
-            || self.member_session.is_some()
-            || self.notes_overlay.is_some()
-        {
+        // The shown overlay owns a paste as it owns keys (#7444). Notes on the
+        // Checklist tab is not an overlay; it keeps its earlier paste route.
+        if self.overlay().is_some() || self.notes_overlay.is_some() {
             return self
                 .overlay_event(&Event::Paste(text.to_owned()))
                 .unwrap_or(Effect::None);
