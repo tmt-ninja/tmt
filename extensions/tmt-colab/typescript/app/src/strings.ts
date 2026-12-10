@@ -715,7 +715,6 @@ export const text = {
   commentEdit: 'Edit',
   commentEditBody: 'Edit comment',
   commentSave: 'Save comment',
-  commentDelete: 'Delete comment',
   commentCancel: 'Cancel',
   commentFailed:
     'Could not save this change. Your draft is kept. Reconnect and review the latest discussion.',
@@ -1060,12 +1059,25 @@ export const text = {
   /** An H2 marked as a topic, the page's big ticket (#7243). */
   topic: {
     chip: 'Topic',
+    copyReference: (code: string) => `Copy reference for ${code}`,
+    referenceCopied: 'Topic reference copied',
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     confirmTitle: (title: string) => (title ? `Mark “${title}” as a topic?` : 'Mark as a topic?'),
     confirmBody:
       'The outline and its menu mark it out, and a Topic chip goes before its title. The to-dos under it count as before. You can remove it at any time.',
     confirm: 'Mark as topic',
+  },
+  teamWorkPage: {
+    item: 'Set as team Work page…',
+    title: 'Team Work page',
+    name: 'Team name',
+    invalid: 'Use 1–64 lowercase letters, digits or hyphens. Start and end with a letter or digit.',
+    taken: 'This team already has a Work page.',
+    failed: 'The team could not be saved. Check the page and try again.',
+    save: 'Save team',
+    clear: 'Clear team',
+    parentAfterSave: 'Choose a parent Work page after saving',
   },
   workBand: {
     ignoreMatch: 'Ignore',

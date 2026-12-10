@@ -31,7 +31,7 @@ import {
 } from '@tmt/browser-ui/react';
 import { createPortal } from 'react-dom';
 import { isTopic, topicMembers } from './topics.js';
-import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
+import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
   blockActions,
@@ -335,6 +335,8 @@ export interface StructuredPageProps {
   /** Where a mark naming a block on another page points (#6208); it opens through `onLink`. */
   blockPageHref?(page: string, block: string): string;
   canCopyBlockLink?(id: string): boolean;
+  topicCodes?: ReadonlyMap<string, string>;
+  onCopyTopicReference?(id: string): void;
   anchorBlock?: string;
   /** Files dropped or pasted on the page, after the block they landed on (#6202). */
   onAttach?(files: File[], after?: string): void;
@@ -2146,18 +2148,24 @@ function Content({
       );
       const section = rest.sections?.get(block.id);
       const topic = isTopic(block);
+      const code = topic ? rest.topicCodes?.get(block.id) : undefined;
       if (!section && !topic) return heading;
       const view = section && sectionProgress(section);
       // The topic chip goes before the heading, the visible count after it; both outside its editor.
       return (
         <div className="structured-section-heading">
           {topic && (
-            <span
-              className="structured-topic-chip tmt-ui-chip"
-              contentEditable={false}
-              aria-hidden="true"
-            >
-              <span className="tmt-ui-chip-label">{strings.topic.chip}</span>
+            <span className="structured-topic-chip tmt-ui-chip" contentEditable={false}>
+              <span className="tmt-ui-chip-label">{code ?? strings.topic.chip}</span>
+              {code && rest.onCopyTopicReference && (
+                <BrowserIconAction
+                  type="button"
+                  variant="text"
+                  label={strings.topic.copyReference(code)}
+                  icon={<Copy />}
+                  onActivate={() => rest.onCopyTopicReference?.(block.id)}
+                />
+              )}
             </span>
           )}
           {heading}

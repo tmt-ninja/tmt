@@ -329,14 +329,15 @@ test('an agent sees the files of a Chat message in its request and reads them by
       expect(() => read(shortIds[0].slice(0, 7))).toThrow(/COLAB_INPUT_INVALID/);
       expect(() => read('zzzzzzzz')).toThrow(/COLAB_INPUT_INVALID/);
 
-      // Deleting the message makes its IDs unavailable.
+      // A delivered message with attachments has no admitted message action.
       await openChat(page);
       const entry = panel.getByTestId('comment-entry').first();
       await entry.hover();
-      await entry.getByRole('button', { name: 'Message actions', exact: true }).click();
-      await entry.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-      await expect(panel.getByTestId('message-attachment')).toHaveCount(0, { timeout: 30_000 });
-      expect(() => read(shortIds[0])).toThrow(/COLAB_STATE_MISSING/);
+      await expect(entry.getByRole('button', { name: 'Message actions', exact: true })).toHaveCount(
+        0,
+      );
+      await expect(entry.getByTestId('message-attachment').first()).toBeVisible();
+      expect(revision()).toBe(settledRevision);
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }

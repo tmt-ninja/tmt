@@ -45,6 +45,7 @@ export type PageHeaderAction =
   | 'put-under'
   | 'add-subpage'
   | 'page-state'
+  | 'team-work-page'
   | 'rename'
   | 'open-parent'
   | 'subpages'
@@ -74,6 +75,7 @@ export function PageHeaderActions({
   canMove = false,
   canAddSubpage = false,
   canSetPageState = false,
+  canSetTeam = false,
   canRename = false,
   parentTitle,
   subpageCount,
@@ -96,6 +98,7 @@ export function PageHeaderActions({
   canMove?: boolean;
   canAddSubpage?: boolean;
   canSetPageState?: boolean;
+  canSetTeam?: boolean;
   /** The owner can rename the page in its title row (#6709). */
   canRename?: boolean;
   parentTitle?: string;
@@ -155,6 +158,7 @@ export function PageHeaderActions({
     })),
     ...(canMove ? [{ key: 'put-under', label: text.workBand.putUnder }] : []),
     ...(canAddSubpage ? [{ key: 'add-subpage', label: text.workBand.addSubpage }] : []),
+    ...(canSetTeam ? [{ key: 'team-work-page', label: text.teamWorkPage.item }] : []),
     ...(canSetPageState ? [{ key: 'page-state', label: text.workBand.manualPageState }] : []),
     ...(subpageCount ? [{ key: 'subpages', label: text.pageBar.subpagesItem(subpageCount) }] : []),
     { key: 'questions', label: text.metadata.questionsItem },
@@ -214,6 +218,9 @@ export function PageHeaderActions({
                 leadingIcon: <CornerDownRight />,
               },
             ]
+          : []),
+        ...(canSetTeam
+          ? [{ key: 'team-work-page', label: text.teamWorkPage.item, leadingIcon: <UserRound /> }]
           : []),
         ...(canSetPageState
           ? [

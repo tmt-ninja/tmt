@@ -145,7 +145,6 @@ export async function mount(
       createChat: write,
       reply: async (_ref, body) => write(body),
       edit: unused,
-      deleteComment: unused,
       setStatus: unused,
       setStatuses: unused,
       notificationFailed: unused,

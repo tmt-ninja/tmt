@@ -1206,9 +1206,6 @@ export async function mount(
     async edit() {
       throw new Error('Not used');
     },
-    async deleteComment() {
-      throw new Error('Not used');
-    },
     async updateThread(ref, revision, change) {
       const thread = current.threads!.find((value) => value.ref.id === ref.id)!;
       if (thread.revision !== revision) throw new Error('Stale fixture revision');

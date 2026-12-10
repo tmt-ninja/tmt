@@ -248,20 +248,7 @@ export function DiscussionComment({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const owned = !readOnly && isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId);
-  const menu = [
-    ...(owned && allowEdit && !comment.attachments?.length
-      ? [{ key: 'edit', label: text.commentEdit, disabled: busy || blocked }]
-      : []),
-    ...(owned
-      ? [
-          {
-            key: 'delete',
-            label: 'Delete',
-            disabled: busy || blocked,
-          },
-        ]
-      : []),
-  ];
+  const canEdit = owned && allowEdit && !comment.attachments?.length;
   const action = (run: () => Promise<void>) => {
     if (readOnly || busy || blocked) return;
     setBusy(true);
@@ -273,18 +260,15 @@ export function DiscussionComment({
       )
       .finally(() => setBusy(false));
   };
-  const messageMenu = menu.length > 0 && !comment.deleted && !editing && (
+  const messageMenu = canEdit && !comment.deleted && !editing && (
     <BrowserMenu
       label="Message actions"
       triggerTooltipPlacement={answerText === undefined ? undefined : answerTooltipPlacement}
-      items={menu}
-      onSelect={(key) => {
-        if (key === 'edit') {
-          setDraft(comment.body);
-          setEditRevision(comment.revision);
-          setEditing(true);
-        } else if (key === 'delete')
-          action(() => binding!.deleteComment(comment.ref, comment.revision));
+      items={[{ key: 'edit', label: text.commentEdit, disabled: busy || blocked }]}
+      onSelect={() => {
+        setDraft(comment.body);
+        setEditRevision(comment.revision);
+        setEditing(true);
       }}
     />
   );

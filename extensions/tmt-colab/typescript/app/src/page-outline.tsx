@@ -153,6 +153,7 @@ export function PageOutline({
     };
   }, [menu, menuOpen]);
   const [current, setCurrent] = useState(0);
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
   const jump = useRef<{
     id: string;
     headingTop: number;
@@ -210,6 +211,24 @@ export function PageOutline({
       const root = document.documentElement;
       const end =
         root.scrollHeight > innerHeight + 1 && scrollY + innerHeight >= root.scrollHeight - 2;
+      const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
+      const viewportTop = bar?.getBoundingClientRect().bottom ?? 0;
+      const tops = headings.map((heading) => locate(heading.id)?.top());
+      if (strip && !inlinePinned) {
+        const next = new Set<string>();
+        let sectionEnd = Infinity;
+        for (let index = headings.length - 1; index >= 0; index--) {
+          const top = tops[index];
+          if (top === undefined) continue;
+          if (top < innerHeight && sectionEnd > viewportTop) next.add(headings[index]!.id);
+          sectionEnd = top;
+        }
+        setVisible((previous) =>
+          previous.size === next.size && [...next].every((id) => previous.has(id))
+            ? previous
+            : next,
+        );
+      }
       const selection = jump.current;
       if (selection) {
         const index = headings.findIndex((heading) => heading.id === selection.id);
@@ -230,19 +249,16 @@ export function PageOutline({
         window.clearTimeout(selection.timer);
         jump.current = null;
       }
-      const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
-      const edge = (bar?.getBoundingClientRect().bottom ?? 0) + (innerWidth <= 640 ? 64 : 24);
+      const edge = viewportTop + (innerWidth <= 640 ? 64 : 24);
       let active = 0;
-      headings.forEach((heading, index) => {
-        const node = locate(heading.id);
-        if (node && node.top() <= edge) active = index;
+      tops.forEach((top, index) => {
+        if (top !== undefined && top <= edge) active = index;
       });
       // A short last section never reaches the edge: once the page is scrolled to its end, the last
       // heading in view is current, so jumping to it marks it (#6833).
       if (end)
-        headings.forEach((heading, index) => {
-          const node = locate(heading.id);
-          if (node && node.top() < innerHeight) active = Math.max(active, index);
+        tops.forEach((top, index) => {
+          if (top !== undefined && top < innerHeight) active = Math.max(active, index);
         });
       setCurrent(active);
     };
@@ -285,7 +301,7 @@ export function PageOutline({
       window.removeEventListener('touchstart', release);
       window.removeEventListener('keydown', release);
     };
-  }, [headings, locate]);
+  }, [headings, locate, strip, inlinePinned]);
   // A page of blocks shows its outline from its first heading (#6951), so the outline's place beside
   // the column is never empty. A page with no heading has no sections, yet keeps that place: the
   // strip's lane, or the column open or closed as the reader last left it, so its block column
@@ -469,6 +485,7 @@ export function PageOutline({
                   section={bySection.get(heading.id)}
                   count={byCount.get(heading.id)}
                   current={index === current}
+                  visible={visible.has(heading.id)}
                 />
               ));
               return group.topic ? (
@@ -691,6 +708,7 @@ function OutlineBar({
   section,
   count,
   current,
+  visible,
 }: {
   index: number;
   level: number;
@@ -699,6 +717,7 @@ function OutlineBar({
   section?: SectionSummary;
   count?: OutlineSectionCount;
   current: boolean;
+  visible: boolean;
 }) {
   const view = section && sectionProgress(section);
   const share = view ? view.share : count && count.total > 0 ? count.done / count.total : undefined;
@@ -711,6 +730,7 @@ function OutlineBar({
       data-plain={share === undefined ? '' : undefined}
       data-tone={view?.tone}
       data-current={current ? '' : undefined}
+      data-visible={visible ? '' : undefined}
       style={
         share !== undefined
           ? ({ '--page-outline-share': `${share * 100}%` } as CSSProperties)

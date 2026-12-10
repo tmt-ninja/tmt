@@ -1618,8 +1618,9 @@ part of every reference, so foreign replies never grant edits to the target stre
 Missing verified targets remain inert until admitted. Duplicate immutable keys with
 different values refuse publication. The existing thread-entry cap counts all
 revisions and tombstones across writers; older text remains retained history.
-Deletion is not secure erasure. Deleted threads retain attributed replies and
-disable new replies.
+Chat and comment message menus offer editing when admitted and have no delete action.
+A sent turn has already reached the recipient. A historical message tombstone remains
+terminal and displays as deleted. Deleted threads retain attributed replies and disable new replies.
 
 Status and notification records are immutable single actions: `revision` is `"1"`
 and `deleted` is false. An admitted owner device may resolve or reopen any live
@@ -3608,6 +3609,20 @@ sit on the same tint with the chip and the progress. The export writes a topic a
 up to the next H2, as one `<section data-topic>` that opens with `<h2 data-topic>`. Its starter layer
 draws the section tinted, rounded and edged with a rule, with a Topic chip before the heading, so the reader and an
 exported copy show the same surface as the page.
+
+A marked topic heading carries one optional `props.code` of the form `T-` plus 4 to 32
+uppercase hexadecimal digits from the heading UUID without separators. An owner block write
+assigns the shortest unused prefix within the page. Existing assignments remain fixed. A legacy
+topic derives its code in ID order, and the next owner block write persists those assignments
+before assigning new ones. A code stays on its heading when the topic mark is cleared. Only live
+topics resolve by code. `block ls PAGE --topics` lists live topics and their codes. A canonical
+`colab://block/PAGE/BLOCK` reference identifies the actual block ID. The CLI checks the
+reference's page against the selected page before reading or writing.
+
+Typing `#T-` in a block editor, Chat or Comments offers the current page's visible topics.
+The block editor writes the existing block mark, and a conversation composer inserts a canonical
+block reference. A cross-page topic chip uses the owner's admitted page and visible topic.
+Unknown or inaccessible targets stay literal.
 
 #### Block text merge
 

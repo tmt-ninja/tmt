@@ -93,6 +93,10 @@ export class BlockTree {
     return drafts.length ? new BlockTree([...this.#blocks.values(), ...drafts]) : this;
   }
 
+  /** The records the tree knows, including hidden and deleted headings. */
+  records(): Iterable<BlockRecord> {
+    return this.#blocks.values();
+  }
   /** A block by ID, drawn or not (a deleted block is still known, so it can be restored). */
   get(id: string): BlockRecord | undefined {
     return this.#blocks.get(id);

@@ -73,7 +73,6 @@ export async function mountBlockShell(url = `/colab/pages/${PAGE}`, hash = '') {
       createChat: unused,
       reply: unused,
       edit: unused,
-      deleteComment: unused,
       setStatus: unused,
       notificationFailed: unused,
       updateThread: unused,

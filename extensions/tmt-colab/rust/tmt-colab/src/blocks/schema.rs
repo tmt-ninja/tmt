@@ -10,7 +10,7 @@ use crate::{
     limits,
 };
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tmt_colab_model::values;
 
 /// Validator and schema metadata for one block prop.
@@ -230,6 +230,13 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             PropSpec::opt_default("progress", Prop::Enum(&["done", "off"]), "auto"),
             // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
             PropSpec::opt_default("topic", Prop::Bool, "false"),
+            PropSpec::opt(
+                "code",
+                Prop::Custom(
+                    check_topic_code,
+                    "T- plus 4 to 32 uppercase hexadecimal digits",
+                ),
+            ),
         ],
         example: BlockExample {
             props: Some(r#"{"level":2}"#),
@@ -877,15 +884,66 @@ fn validate_block(key: &str, block: &Value, all: &Map<String, Value>) -> Result<
     Ok(())
 }
 
+fn check_topic_code(value: &Value) -> Result<()> {
+    let digits = text(value)?.strip_prefix("T-").ok_or(Invalid)?;
+    require(
+        (4..=32).contains(&digits.len())
+            && digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+    )
+}
+
+fn topic_digits(id: &str) -> String {
+    id.replace('-', "").to_ascii_uppercase()
+}
+
+pub fn is_topic(block: &Value) -> bool {
+    block["type"] == "heading"
+        && block["props"]["topic"] == true
+        && block["props"]["level"] != 3
+        && block.get("deleted").is_none()
+}
+
+/// Assigned codes stay on their headings, including when the topic mark is cleared. Legacy
+/// topics take their shortest free prefix in ID order before a new owner edit assigns codes.
+pub fn topic_codes(blocks: &Map<String, Value>) -> BTreeMap<String, String> {
+    let mut codes: BTreeMap<String, String> = blocks
+        .iter()
+        .filter_map(|(id, block)| Some((id.clone(), block["props"]["code"].as_str()?.to_owned())))
+        .collect();
+    let mut used: BTreeSet<String> = codes.values().cloned().collect();
+    let missing: BTreeSet<&String> = blocks
+        .iter()
+        .filter(|(id, block)| is_topic(block) && !codes.contains_key(*id))
+        .map(|(id, _)| id)
+        .collect();
+    for id in missing {
+        let digits = topic_digits(id);
+        for len in 4..=digits.len() {
+            let code = format!("T-{}", &digits[..len]);
+            if used.insert(code.clone()) {
+                codes.insert(id.clone(), code);
+                break;
+            }
+        }
+    }
+    codes
+}
+
 /// The whole `blocks` value: at most [`limits::BLOCKS`] entries (tombstones included), every one
 /// valid, no table holding too many rows, and the whole within the document size.
 pub fn validate(blocks: &Value) -> Result<()> {
     let all = object(blocks)?;
     require(all.len() <= limits::BLOCKS)?;
     let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut codes = BTreeSet::new();
     for (key, block) in all {
         values::generated_id(key).map_err(|_| Invalid)?;
         validate_block(key, block, all)?;
+        if let Some(code) = block["props"]["code"].as_str() {
+            require(topic_digits(key).starts_with(&code[2..]) && codes.insert(code))?;
+        }
         if block["type"] == ROW {
             let count = rows
                 .entry(block["parent"].as_str().unwrap_or_default())

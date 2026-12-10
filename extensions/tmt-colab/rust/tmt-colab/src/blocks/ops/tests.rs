@@ -989,3 +989,18 @@ fn retype_keeps_the_id_and_text_and_sets_the_new_props_in_place() {
         .is_err()
     );
 }
+
+#[test]
+fn an_owner_write_persists_the_legacy_code_before_assigning_a_collision() {
+    let original = "abcd2000-0000-4000-8000-000000000001";
+    let inserted = "abcd1000-0000-4000-8000-000000000002";
+    let base = json!({
+        original: { "type": "heading", "parent": "root", "pos": "U",
+                    "props": {"topic": true}, "text": {"s": "Legacy", "marks": []} }
+    });
+    let result = apply(&base, &json!({ "ops": [
+        { "op": "insert", "id": inserted, "type": "heading", "props": {"topic": true}, "text": "New" }
+    ] }), &json!({"timeMs": 2000})).unwrap();
+    assert_eq!(result.next[original]["props"]["code"], "T-ABCD");
+    assert_eq!(result.next[inserted]["props"]["code"], "T-ABCD1");
+}

@@ -1,3 +1,4 @@
+import { topicDigits, validTopicCode } from './topics.js';
 /** The closed shape of a structured page's `blocks` value (#6004): a map from block id to block,
  * each with its type, place in the tree, props under the type's schema, and text with inline marks.
  * Mirrors `blocks::schema` and `blocks::text` in the native crate, and both run
@@ -505,7 +506,13 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
   // serve refuses an op that writes it.
   // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
-  heading: { level: int(2, 3), progress: choice('done', 'off'), topic: bool },
+  heading: {
+    level: int(2, 3),
+    progress: choice('done', 'off'),
+    topic: bool,
+    code: { kind: 'custom', check: (value) => requireValue(validTopicCode(value)) },
+  },
+
   list: { style: choice('bullet', 'number'), indent },
   todo: {
     checked: bool,
@@ -727,9 +734,15 @@ export function validateBlocks(blocks: unknown): asserts blocks is Record<string
   const entries = Object.entries(all);
   requireValue(entries.length <= BLOCKS);
   const rowsOf = new Map<string, number>();
+  const codes = new Set<string>();
   for (const [key, block] of entries) {
     id(key);
     validateBlock(key, block, all);
+    const code = (block as BlockEntry).props.code;
+    if (validTopicCode(code)) {
+      requireValue(topicDigits(key).startsWith(code.slice(2)) && !codes.has(code));
+      codes.add(code);
+    }
     if ((block as Record<string, unknown>).type === ROW) {
       const parent = (block as Record<string, string>).parent!;
       const count = (rowsOf.get(parent) ?? 0) + 1;

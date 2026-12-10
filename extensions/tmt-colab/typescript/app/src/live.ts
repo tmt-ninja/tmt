@@ -1496,7 +1496,7 @@ export class Live implements PageBinding {
       Partial<
         Pick<
           PageView,
-          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources'
+          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources' | 'team'
         >
       >,
     scope?: MetadataRevisionScope,
@@ -1511,7 +1511,7 @@ export class Live implements PageBinding {
       shown.source !== this.#admitted.source || conversion(shown) !== conversion(this.#admitted);
     const metadata = (
       value: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-        Partial<Pick<PageView, 'title' | 'icon' | 'resources'>>,
+        Partial<Pick<PageView, 'title' | 'icon' | 'resources' | 'team'>>,
     ) =>
       canonical(
         scope === 'page-state'
@@ -1520,9 +1520,11 @@ export class Live implements PageBinding {
             ? { title: value.title ?? '' }
             : scope === 'icon'
               ? { icon: value.icon ?? null }
-              : typeof scope === 'object'
-                ? (value.resources?.entries[scope.resourceKey] ?? null)
-                : { creator: value.creator, questions: value.questions },
+              : scope === 'team'
+                ? { team: value.team ?? null }
+                : typeof scope === 'object'
+                  ? (value.resources?.entries[scope.resourceKey] ?? null)
+                  : { creator: value.creator, questions: value.questions },
       );
     const changed = () =>
       scope === 'conversion' ? conversionChanged() : metadata(shown) !== metadata(this.#admitted);

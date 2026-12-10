@@ -27,7 +27,7 @@ export function usePageWorkflow(
     text: string;
     failed: boolean;
   }>();
-  const [choosingParent, setChoosingParent] = useState(false);
+  const [choosingParent, setChoosingParent] = useState<boolean | 'team'>(false);
   const [parentPages, setParentPages] = useState<readonly PageSummary[]>();
   const [moveFailure, setMoveFailure] = useState<{ target: string; title: string }>();
   const [moveUncertain, setMoveUncertain] = useState(false);
@@ -91,7 +91,11 @@ export function usePageWorkflow(
     if (isCurrent()) setParentPages(home.pages);
     return home.pages;
   };
-  const movePage = async (target: string, title: string): Promise<string | undefined> => {
+  const movePage = async (
+    target: string,
+    title: string,
+    teamParent = false,
+  ): Promise<string | undefined> => {
     if (moveLock.current) return text.workBand.moveUnknown;
     moveLock.current = true;
     setMoveBusy(true);
@@ -101,7 +105,13 @@ export function usePageWorkflow(
       const current = pages.find((page) => page.id === snapshot.id);
       if (
         !current ||
-        !pages.some((page) => page.id === target && !page.archived && page.pageType !== 'shell') ||
+        !pages.some(
+          (page) =>
+            page.id === target &&
+            !page.archived &&
+            page.pageType !== 'shell' &&
+            (!teamParent || !!page.summary?.fields?.team),
+        ) ||
         parentRefusal(snapshot.id, target, pages)
       )
         return text.workBand.moveUnknown;

@@ -182,12 +182,11 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     );
     await expect(exchange.getByTestId('ask-state')).toHaveCount(0);
     await expect(exchange).toHaveAttribute('data-ledger-state', 'accepted');
-    // One quiet menu holds Delete for one's own message; no disclosure of the sent bytes exists.
+    // A delivered Chat turn has no admitted message actions or sent-byte disclosure.
     await userTurn.hover();
-    await userTurn.getByRole('button', { name: 'Message actions', exact: true }).click();
-    await expect(userTurn.getByRole('menuitem')).toHaveText(['Delete']);
-    await userTurn.getByRole('button', { name: 'Message actions', exact: true }).press('Escape');
-    await expect(userTurn.getByRole('menuitem')).toHaveCount(0);
+    await expect(
+      userTurn.getByRole('button', { name: 'Message actions', exact: true }),
+    ).toHaveCount(0);
     await expect(userTurn.locator('details')).toHaveCount(0);
     await expect(panel).not.toContainText('Show exactly what');
     await expect(exchange.locator('.conversation-turn[data-turn-role=agent]')).toHaveCount(1);
@@ -213,14 +212,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
         await first.screenshot({
           path: path.join(captureDirectory, `1645-native-${width}-${theme}-chat.png`),
         });
-        const menu = first.getByRole('button', { name: 'Message actions' }).first();
-        await menu.click();
-        await expect(first.getByRole('menuitem')).toBeVisible();
-        await first.screenshot({
-          path: path.join(captureDirectory, `1690-native-${width}-${theme}-menu.png`),
-        });
-        await menu.press('Escape');
-        await expect(first.getByRole('menuitem')).toHaveCount(0);
+        await expect(
+          userTurn.getByRole('button', { name: 'Message actions', exact: true }),
+        ).toHaveCount(0);
         await input.fill('@');
         // The agent's own option. The list also offers the person's own identity once it has been
         // read again after the first send; that row is tracked in #7122.
@@ -448,6 +442,95 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     await expect(input).toHaveText(draft);
     expect(creator.received()).toHaveLength(1);
     expect(other.received()).toHaveLength(0);
+  });
+});
+
+test('topic codes pick locally and copied references cite the admitted topic from another page', async () => {
+  await withWorld(async (world) => {
+    world.linkExtensions();
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const create = (title: string) => cli(['page', 'create', '--title', title, '--no-open']);
+    const ownerPage = create('Topic source');
+    const otherPage = create('Reference destination');
+    const first = 'abcd1000-0000-4000-8000-000000000001';
+    const second = 'abcd2000-0000-4000-8000-000000000002';
+    const insert = (id: string, title: string) =>
+      cli([
+        'block',
+        'insert',
+        ownerPage.pageId,
+        '--id',
+        id,
+        '--type',
+        'heading',
+        '--props',
+        '{"topic":true}',
+        '--text',
+        title,
+      ]);
+    insert(first, 'First topic');
+    insert(second, 'Second topic');
+    const paragraph = cli([
+      'block',
+      'insert',
+      ownerPage.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      'Reference here',
+    ]).blockIds[0];
+    const listed = cli(['block', 'ls', ownerPage.pageId, '--topics']);
+    expect(listed.blocks.map((row: { topicCode: string }) => row.topicCode)).toEqual([
+      'T-ABCD',
+      'T-ABCD2',
+    ]);
+    expect(cli(['block', 'get', ownerPage.pageId, 'T-ABCD2']).block.id).toBe(second);
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'topic-reference-owner');
+    await owner.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const page = await openPage(door, owner, ownerPage);
+    const copy = page.getByRole('button', { name: 'Copy reference for T-ABCD2', exact: true });
+    await expect(copy).toBeVisible();
+    await copy.click();
+    const canonical = `colab://block/${ownerPage.pageId}/${second}`;
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(canonical);
+    const block = page.locator(`[data-block-id="${paragraph}"]`);
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.press('End');
+    await editor.pressSequentially(' #T-ABCD2');
+    const bodyChoice = page.getByText('T-ABCD2 · Second topic', { exact: true }).last();
+    await expect(bodyChoice).toBeVisible();
+    await editor.press('Enter');
+    await expect
+      .poll(() => cli(['block', 'get', ownerPage.pageId, paragraph]).block.text.marks)
+      .toEqual([expect.objectContaining({ mark: 'block', value: second })]);
+    await openChat(page);
+    const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+    await input.fill('');
+    await input.pressSequentially('#T-ABCD2');
+    await expect(page.getByRole('option', { name: 'T-ABCD2 · Second topic' })).toBeVisible();
+    await input.press('Enter');
+    await expect(input.getByRole('button', { name: 'Jump to Second topic' })).toBeVisible();
+
+    const other = await openPage(door, owner, otherPage);
+    await openChat(other);
+    const target = other.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+    await target.focus();
+    await target.evaluate((node, reference) => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', reference);
+      node.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
+      );
+    }, canonical);
+    const remote = target.getByRole('button', { name: 'Open T-ABCD2 · Second topic' });
+    await expect(remote).toBeVisible();
+    await remote.click();
+    await expect(
+      other.getByRole('heading', { name: 'Second topic', exact: true }),
+    ).toBeInViewport();
   });
 });
 

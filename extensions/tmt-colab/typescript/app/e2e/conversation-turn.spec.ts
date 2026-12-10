@@ -213,39 +213,19 @@ for (const width of [1440, 390])
     });
 
 for (const width of [1440, 390])
-  test(`Chat message menu opens by keyboard from beside its own bubble at ${width}`, async ({
-    page,
-  }) => {
+  test(`delivered Chat turns omit the empty action menu at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await mount(page, 'chat');
     await run(page, 'queuedChat', { replied: 0 });
     const chat = page.getByTestId('chat-panel');
     const turn = chat.getByTestId('comment-entry').first();
-    const menu = turn.getByRole('button', { name: 'Message actions', exact: true });
-    await page.mouse.move(0, 0);
-    await expect(menu).toHaveCSS('opacity', '0');
+    await expect(turn).toBeVisible();
     await turn.locator('.tmt-chat-bubble').hover();
-    await expect(menu).toHaveCSS('opacity', '1');
-    await page.mouse.move(0, 0);
-    await chat.locator('.conversation-messages').focus();
-    await page.keyboard.press('Tab');
-    await expect(menu).toBeFocused();
-    await expect(menu).toHaveCSS('opacity', '1');
-    const [button, bubble] = await Promise.all([
-      menu.boundingBox(),
-      turn.locator('.tmt-chat-bubble').boundingBox(),
-    ]);
-    expect(bubble!.x - button!.x - button!.width).toBeCloseTo(4, 0);
-    expect(button!.y + button!.height / 2).toBeCloseTo(bubble!.y + bubble!.height / 2, 0);
-    await page.keyboard.press('Enter');
-    await expect(turn.getByRole('menuitem')).toHaveText(['Delete']);
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeFocused();
-    await expect(turn.getByRole('menuitem')).toHaveCount(0);
+    await expect(turn.getByRole('button', { name: 'Message actions', exact: true })).toHaveCount(0);
   });
 
 for (const width of [1440, 390])
-  test(`Chat Check again hit target stays clear of adjacent turns and menus at ${width}`, async ({
+  test(`Chat Check again hit target stays clear of adjacent turns at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -266,14 +246,6 @@ for (const width of [1440, 390])
       const hit = (control: Element, x: number, y: number) =>
         control.contains(document.elementFromPoint(x, y));
       const x = target.x + target.width / 2;
-      const menuHits = [previous, next].map((neighbor) => {
-        const menu = neighbor.querySelector('button[aria-label="Message actions"]')!;
-        const box = menu.getBoundingClientRect();
-        return {
-          hit: hit(menu, box.x + box.width / 2, box.y + box.height / 2),
-          disjoint: box.bottom <= target.top || box.top >= target.bottom,
-        };
-      });
       return {
         width: target.width,
         height: target.height,
@@ -281,7 +253,6 @@ for (const width of [1440, 390])
         bottom: hit(button, x, target.bottom - 0.5),
         previousClearance: target.top - previous.getBoundingClientRect().bottom,
         nextClearance: next.getBoundingClientRect().top - target.bottom,
-        menuHits,
       };
     });
     const size = width === 390 ? 44 : 34;
@@ -291,10 +262,7 @@ for (const width of [1440, 390])
     expect(geometry.bottom).toBe(true);
     expect(geometry.previousClearance).toBeGreaterThanOrEqual(0);
     expect(geometry.nextClearance).toBeGreaterThanOrEqual(0);
-    expect(geometry.menuHits).toEqual([
-      { hit: true, disjoint: true },
-      { hit: true, disjoint: true },
-    ]);
+    await expect(chat.getByRole('button', { name: 'Message actions', exact: true })).toHaveCount(0);
   });
 
 async function annotate(page: Page) {

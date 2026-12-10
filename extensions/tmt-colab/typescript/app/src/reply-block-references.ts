@@ -1,12 +1,15 @@
-import { createContext } from 'react';
+import { createContext, useEffect, useState } from 'react';
 import type { BlockRecord } from './block-model.js';
 import { validMarkValue } from './blocks.js';
 import type { Block, Inline } from './markdown.js';
 import { classifyPageLink, colabLink } from './page-link-request.js';
 import { text } from './strings.js';
+import { isTopic, topicLabel, validTopicCode } from './topics.js';
+import { PAGE_READ_MS, type MentionPages } from './mention-pages.js';
 
 export interface ReplyBlockReference {
   blockId: string;
+  pageId?: string;
   label: string;
   state: 'live' | 'deleted';
 }
@@ -16,6 +19,11 @@ export interface ReplyBlockScope {
   blocks: ReadonlyMap<string, BlockRecord>;
   rowIds?: ReadonlySet<string>;
   hrefForBlock?(id: string): string;
+  /** The same owner-only catalogue used by the page's other-page picker. */
+  otherTopics?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readOtherTopics?(ids: readonly string[]): void;
+  openOtherTopic?(page: string, block: string): void;
+  localBlocks?: false;
 }
 
 /** Supplied by the trusted page parent from the current verified, visible block projection. */
@@ -57,6 +65,86 @@ const TOKEN = /^colab:\/\/block\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/u;
 const PAGE_TOKEN = /^colab:\/\/page\/([a-f0-9-]{36})$/u;
 const URL_BLOCK = /(?:[#?&]anchor=)block-([a-f0-9-]{36})$/u;
 
+/** Cross-page block citations name topics through the existing admitted owner-page source.
+ * Wait for catalogue membership before opening a page, serialize reads, and bind them to the
+ * active page. Unknown, inaccessible and non-topic targets remain literal. */
+export function useCrossPageTopics(source: MentionPages | undefined, page: string) {
+  const [active, setActive] = useState<{
+    source: MentionPages;
+    page: string;
+    read(ids: readonly string[]): void;
+  }>();
+  const [result, setResult] = useState<{
+    source: MentionPages;
+    page: string;
+    topics: Map<string, ReadonlyMap<string, string>>;
+  }>();
+
+  useEffect(() => {
+    if (!source) return;
+    const life = new AbortController();
+    const started = new Set<string>();
+    const topics = new Map<string, ReadonlyMap<string, string>>();
+    let allowed: Promise<ReadonlySet<string>> | undefined;
+    let queue = Promise.resolve();
+    const read = (ids: readonly string[]) => {
+      for (const id of ids) {
+        if (life.signal.aborted || started.size >= MAX_REFERENCES) break;
+        if (id === page || started.has(id)) continue;
+        started.add(id);
+        queue = queue
+          .then(async () => {
+            if (life.signal.aborted) return;
+            allowed ??= source
+              .list(AbortSignal.any([life.signal, AbortSignal.timeout(PAGE_READ_MS)]))
+              .then((pages) => new Set(pages.map((entry) => entry.id)));
+            if (!(await allowed).has(id) || life.signal.aborted) return;
+            const blocks = await source.blocks(
+              id,
+              AbortSignal.any([life.signal, AbortSignal.timeout(PAGE_READ_MS)]),
+            );
+            if (life.signal.aborted) return;
+            const labels = new Map<string, string>();
+            for (const block of blocks) {
+              if (!isTopic(block)) continue;
+              const code = block.props.code;
+              labels.set(
+                block.id,
+                validTopicCode(code) ? topicLabel(code, block.text) : blockLabel(block),
+              );
+            }
+            topics.set(id, labels);
+            setResult({ source, page, topics: new Map(topics) });
+          })
+          .catch(() => {});
+      }
+    };
+    setActive({ source, page, read });
+    return () => life.abort();
+  }, [source, page]);
+
+  return {
+    readOtherTopics: active?.source === source && active?.page === page ? active.read : undefined,
+    otherTopics: result?.source === source && result?.page === page ? result.topics : undefined,
+  };
+}
+
+export function crossTopicPage(value: string, current: string): string | undefined {
+  const token = TOKEN.exec(value);
+  if (token && token[1] !== current && validMarkValue('block', `${token[1]}/${token[2]}`))
+    return token[1];
+}
+
+export function citedTopicPages(value: string, current: string): string[] {
+  const pages = new Set<string>();
+  for (const match of value.matchAll(REFERENCE)) {
+    const page = crossTopicPage(match[0], current);
+    if (page) pages.add(page);
+    if (pages.size === MAX_REFERENCES) break;
+  }
+  return [...pages];
+}
+
 /** A block's short name: a heading's text, else its first 40 characters, else its type. */
 export function blockLabel(block: BlockRecord): string {
   const line = block.text?.trim().split(/\s+/u).join(' ');
@@ -73,8 +161,13 @@ export function blockReference(
 ): ReplyBlockReference | undefined {
   const token = TOKEN.exec(value);
   const blockId = token?.[2] ?? URL_BLOCK.exec(value)?.[1];
-  if (!blockId || !validMarkValue('block', `${scope.pageId}/${blockId}`)) return;
-  if (token ? token[1] !== scope.pageId : value !== scope.hrefForBlock?.(blockId)) return;
+  const pageId = token?.[1] ?? scope.pageId;
+  if (!blockId || !validMarkValue('block', `${pageId}/${blockId}`)) return;
+  if (pageId !== scope.pageId) {
+    const label = scope.otherTopics?.get(pageId)?.get(blockId);
+    return label === undefined ? undefined : { pageId, blockId, label, state: 'live' };
+  }
+  if (scope.localBlocks === false || (!token && value !== scope.hrefForBlock?.(blockId))) return;
   const block = scope.blocks.get(blockId);
   if (scope.rowIds?.has(blockId) || block?.type === 'row') return;
   return block && !block.deleted
@@ -140,7 +233,12 @@ function citationRanges(value: string, blocks?: ReplyBlockScope, pages?: ReplyPa
     const page = !block && pages ? pageReference(match[0], pages) : undefined;
     const remote = !block && !page && pages ? remoteReference(match[0], pages) : undefined;
     const citation: Citation | undefined = block
-      ? { kind: 'block', key: `block:${block.blockId}`, label: block.label, block }
+      ? {
+          kind: 'block',
+          key: `block:${block.pageId ?? blocks?.pageId}/${block.blockId}`,
+          label: block.label,
+          block,
+        }
       : page
         ? { kind: 'page', key: `page:${page.pageId}`, label: page.label, page }
         : remote

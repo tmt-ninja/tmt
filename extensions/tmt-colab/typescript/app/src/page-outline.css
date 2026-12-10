@@ -343,6 +343,7 @@
 }
 .page-outline-bar {
   --page-outline-share: 0%;
+  --page-outline-ink: 35%;
   --page-outline-tick-width: var(--page-outline-wide-tick);
   position: relative;
   display: block;
@@ -353,8 +354,14 @@
   border-radius: var(--tmt-ui-radius-pill);
   background: linear-gradient(
     90deg,
-    var(--tmt-ui-color-text) var(--page-outline-share),
-    color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent) 0
+    color-mix(in srgb, var(--tmt-ui-color-text) var(--page-outline-ink), transparent)
+      var(--page-outline-share),
+    color-mix(
+        in srgb,
+        var(--tmt-ui-color-secondary) calc(0.3 * var(--page-outline-ink)),
+        transparent
+      )
+      0
   );
 }
 .page-outline-bar:first-child {
@@ -365,7 +372,7 @@
 }
 .page-outline-bar[data-plain] {
   height: 2px;
-  background: var(--tmt-ui-surface-rule);
+  background: color-mix(in srgb, var(--tmt-ui-surface-rule) var(--page-outline-ink), transparent);
 }
 /* A topic and its sub-headings (#7243): one tinted, rounded group. The topic's tick is thick and long;
    its sub-headings' ticks are indented and thin. The group is not positioned, so a tick's offset
@@ -394,6 +401,10 @@
 }
 .page-outline-topic > .page-outline-bar[data-plain]:not([data-topic]) {
   height: 2px;
+}
+.page-outline-bar:is([data-current], [data-visible]),
+.page-outline[data-strip]:is(:hover, :has(:focus-visible)) .page-outline-bar {
+  --page-outline-ink: 100%;
 }
 .page-outline-bar[data-tone='blocked'] {
   background: var(--tmt-ui-color-blocked);
