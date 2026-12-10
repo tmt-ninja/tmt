@@ -302,13 +302,25 @@ export function frameDesignSystem(
   const libraries =
     bundle.runtime === '5'
       ? `
-const libraryParts=(source,names)=>source&&names.every(name=>Object.hasOwn(source,name))?Object.freeze(Object.assign(Object.create(null),Object.fromEntries(names.map(name=>[name,source[name]])))):undefined;
-const builtins={
-icons:libraryParts(t.icons,['ArrowRight','Calendar','Check','ChevronDown','CircleHelp','Plus','Search','X']),
-layers:libraryParts(t.ui,['Dialog','DialogTrigger','DialogContent','DialogTitle','DialogDescription','Popover','PopoverTrigger','PopoverContent']),
-dates:t.libraries?.dates
+const freezeEntries = entries => Object.freeze(Object.assign(Object.create(null), Object.fromEntries(entries)));
+const libraryParts = (source, names) => source && names.every(name => Object.hasOwn(source, name))
+  ? freezeEntries(names.map(name => [name, source[name]]))
+  : undefined;
+const layerNames = ['Dialog','DialogTrigger','DialogContent','DialogTitle','DialogDescription','Popover','PopoverTrigger','PopoverContent'];
+const layers = t.ui?.UiTheme && layerNames.every(name => Object.hasOwn(t.ui, name))
+  ? freezeEntries(layerNames.map(name => {
+      const Part = t.ui[name];
+      if (name !== 'Dialog' && name !== 'Popover') return [name, Part];
+      const ThemedLayer = props => React.createElement(t.ui.UiTheme, null, React.createElement(Part, props));
+      return [name, ThemedLayer];
+    }))
+  : undefined;
+const builtins = {
+  icons: libraryParts(t.icons, ['ArrowRight','Calendar','Check','ChevronDown','CircleHelp','Plus','Search','X']),
+  layers,
+  dates: t.libraries?.dates
 };
-const declaredLibraries=(names)=>Object.freeze(Object.assign(Object.create(null),Object.fromEntries(names.map(name=>[name,builtins[name]]))));`
+const declaredLibraries = names => freezeEntries(names.map(name => [name, builtins[name]]));`
       : '';
   const libraryBinding =
     bundle.runtime === '5' ? 'const libs=declaredLibraries(spec.libraries);' : '';

@@ -6132,7 +6132,7 @@ undeclared group is absent from that component's `libs`. The groups are:
   `Check`, `ChevronDown`, `CircleHelp`, `Plus`, `Search` and `X`.
 - `layers` is the existing browser-ui wrappers over `radix-ui@1.8.1` (MIT):
   `Dialog`, `DialogTrigger`, `DialogContent`, `DialogTitle`, `DialogDescription`, `Popover`,
-  `PopoverTrigger` and `PopoverContent`.
+  `PopoverTrigger` and `PopoverContent`. The two roots supply their own scoped portal theme.
 - `dates` is `dayjs@1.11.23` (MIT), core plus UTC, exposed only as `parse(iso)`,
   `format(iso, pattern)` and `addDays(iso, days)`. Dates must be explicit ISO dates or UTC
   instants. These helpers return text or `null` for invalid input. Formatting patterns are

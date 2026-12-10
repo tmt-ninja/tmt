@@ -422,6 +422,9 @@ test('declared runtime 5 libraries draw and interact offline, and refuse rehashe
       document.body.replaceChildren(host);
       await mountRenderer(host, source, {
         signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
+        },
         designSystem: {
           release: async () => served,
           draft: async () => served,
@@ -431,6 +434,7 @@ test('declared runtime 5 libraries draw and interact offline, and refuse rehashe
     },
     { source: sourceFor(release.hash), served: release },
   );
+  await expect(page.locator('#library-frame')).toHaveAttribute('data-state', 'ready');
   const live = page.frameLocator('#library-frame iframe');
   await expect(live.locator('time')).toHaveText('2024-02-29');
   await expect(live.locator('svg[aria-label="Calendar"]')).toBeVisible();
