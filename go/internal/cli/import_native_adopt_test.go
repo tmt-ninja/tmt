@@ -9,28 +9,24 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type adoptionHostFake struct {
+	listed    bool
 	probe     core.EndpointProbe
 	probeErr  error
-	serverID  string
 	published []core.Binding
 	refuse    bool
 }
 
-func (h *adoptionHostFake) ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
-	return h.probe, h.probeErr
+func (h *adoptionHostFake) PaneListed(context.Context, ports.PaneRef) (bool, error) {
+	return h.listed, h.probeErr
 }
 
-func (h *adoptionHostFake) EnsureServerIDForPane(_ context.Context, frozen tmux.PaneSnapshot) (string, error) {
-	if frozen.Server.ID != h.probe.Server.ID || frozen.Process.PID != h.probe.Panes[0].PID {
-		return "", errors.New("unexpected snapshot")
-	}
-	return h.serverID, nil
+func (h *adoptionHostFake) SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+	return h.probe, nil
 }
 
 func (h *adoptionHostFake) PublishBinding(_ context.Context, binding core.Binding, _ core.Identity) (bool, error) {
@@ -64,9 +60,11 @@ func TestImportNativeAdoptionBindsOnlyTheLiveRecordedAgent(t *testing.T) {
 		probe               func() core.EndpointProbe
 		probeErr            error
 		enrolled, refuse    bool
+		unlisted            bool
 	}{
 		{name: "adopted", start: agentStart, probe: live},
-		{name: "pane gone", reason: "is gone", start: agentStart, probe: func() core.EndpointProbe { return core.EndpointProbe{} }},
+		{name: "pane gone", reason: "is gone", start: agentStart, probe: live, unlisted: true},
+		{name: "pane process gone", reason: "could not be observed", start: agentStart, probe: func() core.EndpointProbe { return core.EndpointProbe{} }},
 		{name: "server unreachable", reason: "is gone", start: agentStart, probe: live, probeErr: errors.New("no server")},
 		{name: "server restarted", reason: "was restarted", start: agentStart, probe: func() core.EndpointProbe {
 			probe := live()
@@ -93,7 +91,7 @@ func TestImportNativeAdoptionBindsOnlyTheLiveRecordedAgent(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			host := &adoptionHostFake{probe: tc.probe(), probeErr: tc.probeErr, serverID: goID, refuse: tc.refuse}
+			host := &adoptionHostFake{listed: !tc.unlisted, probe: tc.probe(), probeErr: tc.probeErr, refuse: tc.refuse}
 			var rekeyed []string
 			adoption := importAdoption{host: host, process: agent(tc.start), nativeRoot: nativeRoot,
 				rekey: func(_ context.Context, recorded core.ServerEvidence, id string) error {

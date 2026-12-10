@@ -14,7 +14,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -32,8 +31,10 @@ type importedMember struct {
 // importAdoptionHost is the tmux side of adoption: tmt-go's own @tmt-go.
 // options only; native's @tmt. options are never read or written.
 type importAdoptionHost interface {
-	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
-	EnsureServerIDForPane(context.Context, tmux.PaneSnapshot) (string, error)
+	PaneListed(context.Context, ports.PaneRef) (bool, error)
+	// SnapshotPane keeps or creates the server's @tmt-go.server-id, which
+	// a probe needs, then observes the pane as whoami does.
+	SnapshotPane(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
 }
 
@@ -122,9 +123,21 @@ func (a importAdoption) adoptOne(ctx context.Context, identity core.Identity, bi
 		return "tmux is not available to check its pane", nil
 	}
 	ref := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-	probe, err := a.host.ProbeBinding(ctx, ref)
-	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 {
+	// Only a listed pane gives the server a tmt-go identity.
+	listed, err := a.host.PaneListed(ctx, ref)
+	if err != nil {
+		return fmt.Sprintf("its pane %s on %s is gone or its server could not be reached: %v", binding.PaneID, binding.Server.Socket, err), nil
+	}
+	if !listed {
 		return fmt.Sprintf("its pane %s on %s is gone", binding.PaneID, binding.Server.Socket), nil
+	}
+	probe, err := a.host.SnapshotPane(ctx, ref)
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 {
+		detail := "its process is not alive"
+		if err != nil {
+			detail = err.Error()
+		}
+		return fmt.Sprintf("its pane %s on %s could not be observed: %s", binding.PaneID, binding.Server.Socket, detail), nil
 	}
 	if probe.Server.PID != binding.Server.PID || probe.Server.StartTime != binding.Server.StartTime {
 		return fmt.Sprintf("its tmux server %s was restarted, so its pane %s is gone", binding.Server.Socket, binding.PaneID), nil
@@ -145,12 +158,7 @@ func (a importAdoption) adoptOne(ctx context.Context, identity core.Identity, bi
 			return fmt.Sprintf("its recorded agent process %d no longer runs in its pane", recorded.PID), nil
 		}
 	}
-	id, err := a.host.EnsureServerIDForPane(ctx, tmux.PaneSnapshot{Pane: ref, Server: probe.Server,
-		Process: core.ProcessIncarnation{PID: pane.PID, StartIdentity: *pane.Incarnation}})
-	if err != nil {
-		return fmt.Sprintf("its tmux server %s could not be given a tmt-go identity: %v", binding.Server.Socket, err), nil
-	}
-	if id != binding.Server.ID {
+	if id := probe.Server.ID; id != binding.Server.ID {
 		if err := a.rekey(ctx, binding.Server, id); err != nil {
 			return "", err
 		}
