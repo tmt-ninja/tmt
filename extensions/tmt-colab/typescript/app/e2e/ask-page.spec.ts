@@ -1816,9 +1816,12 @@ for (const width of [1440, 390])
     // The page: the group says topic, the chip stands before the heading, and one surface runs from
     // Overview's heading past the Details section and ends above Decisions.
     await expect(stage.getByRole('group', { name: /^topic: Overview/ })).toHaveCount(1);
-    await expect(block('Overview').locator('.structured-topic-chip')).toHaveText(
-      /^T-[A-F0-9]{4,32}$/,
-    );
+    const topicChip = block('Overview').locator('.structured-topic-chip');
+    await expect(topicChip.locator('.tmt-ui-chip-label')).toHaveText(/^T-[A-F0-9]{4,32}$/);
+    const code = await topicChip.locator('.tmt-ui-chip-label').innerText();
+    await expect(
+      topicChip.getByRole('button', { name: `Copy reference for ${code}`, exact: true }),
+    ).toBeVisible();
     await expect(block('Decisions').locator('.structured-topic-chip')).toHaveCount(0);
     const surface = stage.locator('.structured-topic-surface');
     await expect(surface).toHaveCount(1);

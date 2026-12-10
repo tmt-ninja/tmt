@@ -1,4 +1,4 @@
-import { pageAction as findPageAction } from '../test/page-actions.js';
+import { moreAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { mount, openChat, attach, send, actions } from '../test/attachment-page.js';
 import { capturePath } from './captures.js';
@@ -402,7 +402,7 @@ test('Chat drop routing clears on close and never admits another surface', async
   await panel.dispatchEvent('drop', { dataTransfer: drag });
   await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
   // The page menu is a separate top-layer surface, so its drops cannot go to Chat.
-  await findPageAction(page, 'Manage page');
+  await moreAction(page.locator('#ask-page-fixture')).click();
   const menu = page
     .getByRole('menu')
     .filter({ has: page.getByRole('menuitem', { name: 'Manage page', exact: true }) });
@@ -411,6 +411,8 @@ test('Chat drop routing clears on close and never admits another surface', async
   await expect(panel.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
   await menu.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(panel).toBeVisible();
   await panel.dispatchEvent('dragenter', { dataTransfer: drag });
   await expect(panel.getByTestId('attachment-drop-overlay')).toBeVisible();
   await page

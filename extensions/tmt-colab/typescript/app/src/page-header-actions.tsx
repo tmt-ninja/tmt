@@ -318,6 +318,7 @@ export function PageHeaderActions({
         key === 'archive' ||
         key === 'put-under' ||
         key === 'add-subpage' ||
+        key === 'team-work-page' ||
         key === 'page-state' ||
         key === 'rename' ||
         key === 'open-parent' ||
