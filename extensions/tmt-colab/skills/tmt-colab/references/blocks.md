@@ -233,6 +233,12 @@ each, from one markup) rather than writing two blocks. Only markup that reads `-
 or uses design-system tags follows a theme. A stored `height` only reserves space until the stage
 first draws; it never sizes the stage.
 
+To show one design as several screens (desktop light, desktop dark, phone), write one block with
+`screens` instead of `markup`: one to eight `{markup, label, preset, width, theme}`, each checked as a
+block's markup is, all within the block's 72 KiB. `layout` is `carousel` (the default, a sideways
+strip), `grid` (tiles) or `single` (one at a time). Label every screen; a carousel draws a screen only
+when the reader reaches it, so put the screen that matters first.
+
 ## Limits and deleting
 
 A page holds 2048 blocks, deleted ones included; text is at most 64 KiB per block. `delete` hides a

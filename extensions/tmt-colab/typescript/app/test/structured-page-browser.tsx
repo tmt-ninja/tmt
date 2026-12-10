@@ -1040,6 +1040,7 @@ export function mount(
     onReady?: () => void,
     fit?: boolean,
     onFitWidth?: (width: number) => void,
+    onEscape?: () => void,
   ) =>
     mountRenderer(frameHost, source, {
       signal,
@@ -1049,6 +1050,14 @@ export function mount(
       inlinePreview: true,
       mockupFit: fit === true,
       ...(onFitWidth ? { onFitWidth } : {}),
+      // As the router does: Escape in a full-screen mockup's frame leaves full screen (#7449).
+      ...(onEscape
+        ? {
+            onKey: (key) => {
+              if (key === 'Escape') onEscape();
+            },
+          }
+        : {}),
       theme,
     });
   const pageViewSource: ParentPageViewSource = (publish, failed) => {

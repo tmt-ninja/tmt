@@ -747,18 +747,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   /* Browser page canvas stays white; theme tokens belong to the surrounding chrome. */
   background: #fff;
 }
-/* A mockup block's sandboxed frame fills its stage; in Auto the frame centres the page itself. */
+/* A mockup block's sandboxed frame fills its stage; in Auto the frame centres the page itself. While
+   it loads it is not seen (the stage's busy mark shows in the reserved box), then it fades in. */
 .tmt-block-mockup-frame {
   align-self: stretch;
   background: var(--tmt-ui-surface-paper);
+  transition: opacity var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
 }
-/* While the frame waits for its design system, the stage says so quietly instead of a notice. */
-.tmt-block-mockup-loading {
-  margin: 0;
-  padding: var(--tmt-ui-space-m) var(--tmt-ui-space-m) 0;
-  background: var(--tmt-ui-surface-paper);
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
+.tmt-block-mockup-frame[aria-busy='true'] {
+  opacity: 0;
 }
 .tmt-block-mockup-frame iframe,
 .frame-host iframe {

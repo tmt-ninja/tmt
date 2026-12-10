@@ -413,10 +413,28 @@ fn block(out: &mut String, all: &Map<String, Value>, id: &str, block: &Value) {
                 }
             }
         }
-        "mockup" => out.push_str(&format!(
-            "<div data-mockup>{}</div>\n",
-            str_of(props, "markup").unwrap_or_default()
-        )),
+        "mockup" => match props["screens"]
+            .as_array()
+            .filter(|screens| !screens.is_empty())
+        {
+            // One element per screen (#7449), named by its label; a one-markup block is one screen.
+            Some(screens) => {
+                for screen in screens {
+                    out.push_str("<div data-mockup");
+                    if let Some(label) = str_of(screen, "label") {
+                        out.push_str(&format!(" data-label=\"{}\"", escape(label)));
+                    }
+                    out.push_str(&format!(
+                        ">{}</div>\n",
+                        str_of(screen, "markup").unwrap_or_default()
+                    ));
+                }
+            }
+            None => out.push_str(&format!(
+                "<div data-mockup>{}</div>\n",
+                str_of(props, "markup").unwrap_or_default()
+            )),
+        },
         "work-bundle" => {
             out.push_str(&format!(
                 "<div data-work-bundle=\"{}\"",
@@ -1137,6 +1155,22 @@ mod tests {
                         block("diagram", root, "W", json!({}), Some(rich("", json!([])))),
                     ),
                 ]),
+            ),
+            (
+                "a mockup of several screens, one labelled",
+                doc(vec![(
+                    1,
+                    block(
+                        "mockup",
+                        root,
+                        "V",
+                        json!({"layout": "grid", "screens": [
+                            {"markup": "<tmt-ui-card heading=\"Wide\"></tmt-ui-card>", "label": "Desktop \"wide\""},
+                            {"markup": "<p>Phone</p>", "preset": "390"},
+                        ]}),
+                        None,
+                    ),
+                )]),
             ),
         ]
     }

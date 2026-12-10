@@ -5,7 +5,7 @@ import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
 import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
 import { inlineMarkdown } from '../src/block-markdown.js';
-import { mockupThemed } from '../src/block-parts.js';
+import { mockupScreens, mockupThemed } from '../src/block-parts.js';
 import type { BlockRecord } from '../src/block-model.js';
 import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
 
@@ -372,6 +372,52 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('each screen of a mockup draws its own markup, pinned, and reserves the height it declares (#7449)', () => {
+  const mockup = (props: Record<string, unknown>) => ({ props }) as unknown as BlockRecord;
+  const phone =
+    '<div data-tmt-ds-scope style="width:390px; height:844px"><tmt-ui-button>Go</tmt-ui-button></div>';
+  const screens = mockupScreens(
+    mockup({
+      lock: 'follow',
+      screens: [
+        {
+          markup: '<tmt-ui-card heading="Wide"></tmt-ui-card>',
+          label: 'Desktop',
+          preset: '1440',
+          theme: 'dark',
+        },
+        { markup: phone, label: 'Phone', preset: 'custom', width: 390 },
+      ],
+    }),
+  );
+  expect(screens).toEqual([
+    {
+      source: '<meta name="tmt-ds" content="tmt-gui">\n<tmt-ui-card heading="Wide"></tmt-ui-card>',
+      label: 'Desktop',
+      size: 1440,
+      theme: 'dark',
+      themed: true,
+    },
+    {
+      source: `<meta name="tmt-ds" content="tmt-gui">\n${phone}`,
+      label: 'Phone',
+      size: 390,
+      themed: true,
+      heightHint: 844,
+    },
+  ]);
+  // One markup is one screen; a stored height reserves its box when the markup declares none.
+  expect(mockupScreens(mockup({ markup: '<p>Hi</p>', height: 300, theme: 'both' }))).toEqual([
+    {
+      source: '<meta name="tmt-ds" content="tmt-gui">\n<p>Hi</p>',
+      size: 'auto',
+      theme: 'both',
+      themed: false,
+      heightHint: 300,
+    },
+  ]);
 });
 
 it('a mockup follows the theme when its built-in markup reads a token or uses a tag or class (#7244)', () => {

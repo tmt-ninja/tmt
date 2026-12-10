@@ -55,6 +55,7 @@ import {
   ChartBlock,
   type ChartBlockProps,
   MockupBlock,
+  MockupLoading,
   PageView,
   QuestionBlock,
   WorkBundle,
@@ -86,13 +87,7 @@ import {
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumber, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
-import {
-  mockupSource,
-  mockupStage,
-  mockupThemed,
-  pageViewSpec,
-  workBundleProps,
-} from './block-parts.js';
+import { mockupLayout, mockupScreens, pageViewSpec, workBundleProps } from './block-parts.js';
 import {
   blockQuestion,
   QuestionEditor,
@@ -1647,6 +1642,8 @@ export type MountMockup = (
   fit?: boolean,
   /** While fitting: the narrowest width the markup fits in, each time it changes. */
   onFitWidth?: (width: number) => void,
+  /** Escape pressed in the frame (a cosmetic key request). */
+  onEscape?: () => void,
 ) => Promise<{
   destroy(): void;
   setTheme(theme?: Theme): void;
@@ -1657,48 +1654,54 @@ export type MountMockup = (
 }>;
 
 /**
- * A mockup block (#6005, #7244): DS `MockupBlock`'s frame around a sandboxed render frame per stage.
- * The markup is untrusted page markup: it renders only in a frame, as an HTML page does, and never
- * enters the parent's DOM. A frame paints one theme, so Both and the full-screen view each draw
- * their own; a new source replaces them.
+ * A mockup block (#6005, #7244, #7449): DS `MockupBlock`'s frame around a sandboxed render frame per
+ * stage, for each of its screens. The markup is untrusted page markup: it renders only in a frame, as
+ * an HTML page does, and never enters the parent's DOM. A frame paints one theme, so Both draws two;
+ * full screen, a size and a theme change go into the open frames, and a new source replaces them.
  */
 function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup }) {
-  const source = mockupSource(block);
+  const screens = mockupScreens(block);
+  const several = Array.isArray(block.props.screens);
+  const sources = screens.map((screen) => screen.source).join('\u0000');
   const [failed, setFailed] = useState(false);
   // A new source, or a frame host that has come back, tries again.
-  useEffect(() => setFailed(false), [source, mount]);
-  // The toolbar's size is this viewer's: Auto lays the markup out in the frame at its natural width.
-  const stage = mockupStage(block);
-  const [size, setSize] = useState(stage.size);
-  useEffect(() => setSize(stage.size), [stage.size]);
+  useEffect(() => setFailed(false), [sources, mount]);
+  const first = screens[0]!;
   return (
     <MockupBlock
       system={typeof block.props.system === 'string' ? block.props.system : 'tmt-gui'}
-      size={stage.size}
-      theme={stage.theme}
-      themed={mockupThemed(block)}
+      size={first.size}
+      theme={first.theme}
+      themed={first.themed}
+      {...(several && {
+        screens: screens.map(({ label, size, theme, themed, heightHint }) => ({
+          label,
+          size,
+          theme,
+          themed,
+          heightHint,
+        })),
+        layout: mockupLayout(block),
+      })}
       reportsFit
       heightKey={block.id}
-      // A stored height reserves space until the stage first draws; it never sizes a drawn stage.
-      heightHint={
-        typeof block.props.height === 'number' && block.props.height > 0
-          ? block.props.height
-          : undefined
-      }
+      // A declared or stored height reserves space until the stage first draws; it never sizes a
+      // drawn stage.
+      heightHint={first.heightHint}
       labels={typeof block.props.toolbarLabels === 'string' ? block.props.toolbarLabels : undefined}
       unavailable={!mount || failed}
-      onSettingsChange={(settings) => setSize(settings.size)}
     >
       {mount &&
-        (({ theme, full, fitWidth }) => (
+        (({ theme, full, screen, auto, fitWidth, closeFull }) => (
           <MockupCanvas
-            source={source}
+            source={screens[screen]?.source ?? ''}
             mount={mount}
             theme={theme}
-            fit={size === 'auto'}
+            fit={auto}
             onFitWidth={fitWidth}
-            onFailed={full ? undefined : () => setFailed(true)}
-            // The full-screen view is in front of the person: it starts at once.
+            onFailed={() => setFailed(true)}
+            onEscape={full ? closeFull : undefined}
+            // The full-screen view is in front of the person: a frame still waiting starts at once.
             eager={full}
           />
         ))}
@@ -1706,9 +1709,10 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
   );
 }
 
-/** One sandboxed frame drawing a mockup's markup, saying it is loading until the frame draws. `fit`
- * lays the markup out at its natural width, centred (Auto). The frame starts near the viewport, a
- * few at a time, and then stays: a new theme, size or markup goes into the open frame. */
+/** One sandboxed frame drawing a mockup's markup, showing the stage's busy mark until the frame
+ * draws, then fading in. `fit` lays the markup out at its natural width, centred (Auto). The frame
+ * starts near the viewport, a few at a time, and then stays: a new theme, size, box or markup goes
+ * into the open frame (#7449). */
 function MockupCanvas({
   source,
   mount,
@@ -1716,6 +1720,7 @@ function MockupCanvas({
   onFailed,
   fit,
   onFitWidth,
+  onEscape,
   eager = false,
 }: {
   source: string;
@@ -1724,12 +1729,14 @@ function MockupCanvas({
   onFailed?: () => void;
   fit: boolean;
   onFitWidth?: (width: number) => void;
-  /** Start now, outside the page's queue (the full-screen view). */
+  /** Escape pressed in the frame, while the block is in full screen. */
+  onEscape?: () => void;
+  /** Start now if still waiting, outside the page's queue (the full-screen view). */
   eager?: boolean;
 }) {
   // The stage may draw its content again (a new size, a theme): the frame follows the node it is in.
   const [node, setNode] = useState<HTMLDivElement | null>(null);
-  // A design system may take a while to read: the stage says it is loading until the frame draws.
+  // A design system may take a while to read: the stage shows it is loading until the frame draws.
   const [ready, setReady] = useState(false);
   // The place the queue gave this frame, released once it has drawn or failed.
   const [started, setStarted] = useState<{ done(): void }>();
@@ -1745,9 +1752,13 @@ function MockupCanvas({
   failedRef.current = onFailed;
   const fitWidthRef = useRef(onFitWidth);
   fitWidthRef.current = onFitWidth;
+  const escapeRef = useRef(onEscape);
+  escapeRef.current = onEscape;
   const frame = useRef<Awaited<ReturnType<MountMockup>>>(undefined);
   // The source the open frame holds.
   const drawn = useRef<string>(undefined);
+  // The queue request still waiting, which an eager start gives up.
+  const waiting = useRef<() => void>(undefined);
   // New markup goes into the open frame; only markup it cannot take draws a fresh frame.
   const apply = (handle: Awaited<ReturnType<MountMockup>>, next: string) => {
     drawn.current = next;
@@ -1757,10 +1768,6 @@ function MockupCanvas({
   };
   useEffect(() => {
     if (!node) return;
-    if (eager) {
-      setStarted({ done() {} });
-      return;
-    }
     // A place taken just before unmounting is given back even if the frame never began to draw.
     let place: (() => void) | undefined;
     // The stage's spot on the page comes near, not the frame inside it. Until it draws, the frame
@@ -1769,14 +1776,24 @@ function MockupCanvas({
     // stage scrolls its own content, so a scroller looked for from inside it can be the stage.
     const spot = node.closest('[data-tmt-ds-scope]') ?? node;
     const cancel = mockupStarts.request(spot, (done) => {
+      waiting.current = undefined;
       place = done;
       setStarted({ done });
     });
+    waiting.current = cancel;
     return () => {
+      waiting.current = undefined;
       cancel();
       place?.();
     };
-  }, [node, eager]);
+  }, [node]);
+  // Full screen starts a frame that is still waiting; one already started stays as it is.
+  useEffect(() => {
+    if (!eager || !waiting.current) return;
+    waiting.current();
+    waiting.current = undefined;
+    setStarted({ done() {} });
+  }, [eager]);
   useEffect(() => frame.current?.setTheme(theme), [theme]);
   useEffect(() => {
     frame.current?.setFit(fit);
@@ -1796,8 +1813,20 @@ function MockupCanvas({
     const fitWidth = (width: number) => {
       if (!controller.signal.aborted) fitWidthRef.current?.(width);
     };
+    const escape = () => {
+      if (!controller.signal.aborted) escapeRef.current?.();
+    };
     const opening = sourceRef.current;
-    mount(node, opening, controller.signal, themeRef.current, draw, fitRef.current, fitWidth).then(
+    mount(
+      node,
+      opening,
+      controller.signal,
+      themeRef.current,
+      draw,
+      fitRef.current,
+      fitWidth,
+      escape,
+    ).then(
       (handle) => {
         if (controller.signal.aborted) return handle.destroy();
         frame.current = handle;
@@ -1829,11 +1858,7 @@ function MockupCanvas({
     <>
       {/* Only a frame that has started announces its loading: a page of mockups waiting for
           their turn off screen would otherwise hold one live status each. */}
-      {!ready && (
-        <p className="tmt-block-mockup-loading" role={started ? 'status' : undefined}>
-          Loading…
-        </p>
-      )}
+      {!ready && <MockupLoading announce={started !== undefined} />}
       <div ref={setNode} className="tmt-block-mockup-frame" aria-busy={!ready || undefined} />
     </>
   );

@@ -352,8 +352,18 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       }
       return out;
     }
-    case 'mockup':
-      return `<div data-mockup>${str(props.markup) ?? ''}</div>\n`;
+    case 'mockup': {
+      // One element per screen (#7449), named by its label; a one-markup block is one screen.
+      const screens = arr(props.screens).map(obj);
+      if (screens.length === 0) return `<div data-mockup>${str(props.markup) ?? ''}</div>\n`;
+      return screens
+        .map((screen) => {
+          const label = str(screen.label);
+          const name = label === undefined ? '' : ` data-label="${escape(label)}"`;
+          return `<div data-mockup${name}>${str(screen.markup) ?? ''}</div>\n`;
+        })
+        .join('');
+    }
     case 'work-bundle': {
       let out = `<div data-work-bundle="${escape(str(props.page) ?? '')}"`;
       if (typeof props.number === 'number') out += ` data-number="${props.number}"`;

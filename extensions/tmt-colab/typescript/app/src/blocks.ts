@@ -494,6 +494,22 @@ function columnNames(value: unknown) {
 function markup(value: unknown) {
   multiline(value, 64 * 1024);
 }
+/** A mockup's screens (#7449): one to eight, each its own markup and how it opens. */
+function screens(value: unknown) {
+  const listed = list(value, 8);
+  requireValue(listed.length >= 1);
+  for (const screen of listed) {
+    const map = keys(screen, ['markup'], ['label', 'preset', 'width', 'theme']);
+    markup(map.markup);
+    for (const [key, prop] of [
+      ['label', line(64)],
+      ['preset', choice('auto', '390', '1440', 'custom')],
+      ['width', int(1, 4000)],
+      ['theme', choice('light', 'dark', 'both')],
+    ] as const)
+      if (Object.hasOwn(map, key)) checkProp(prop, map[key]);
+  }
+}
 /** A question's background: `QUESTION_DESCRIPTION_BYTES` in the serve's `limits.rs`. */
 function description(value: unknown) {
   multiline(value, 2000);
@@ -567,6 +583,9 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
     height: int(0, 100_000),
     toolbarLabels: line(512),
     markup: custom(markup),
+    // Several screens (#7449) in place of `markup`, laid out as an image block's images.
+    screens: custom(screens),
+    layout: choice('carousel', 'grid', 'single'),
   },
   'work-bundle': {
     page: { kind: 'id' },
@@ -644,9 +663,10 @@ export function validateProps(type: string, props: unknown) {
     requireValue(prop !== undefined);
     checkProp(prop, value);
   }
-  // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
-  // nothing without its kind, title and data.
-  if (type === 'mockup') requireValue(Object.hasOwn(map, 'markup'));
+  // A mockup draws its markup or its screens, one of the two; a work card nothing without its page,
+  // and a chart nothing without its kind, title and data.
+  if (type === 'mockup')
+    requireValue(Object.hasOwn(map, 'markup') !== Object.hasOwn(map, 'screens'));
   if (type === 'heading' && map.topic === true) requireValue((map.level ?? 2) === 2);
   if (type === 'work-bundle') requireValue(Object.hasOwn(map, 'page'));
   if (type === 'chart') chart(map);

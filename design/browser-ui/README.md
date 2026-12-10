@@ -1086,6 +1086,13 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   percentage (named "Scaled N%"), so a localized page mixes in no English. `labels` names the
   toolbar's Custom, Light, Dark and Viewer segments in the page's language. A stage with no minimum hugs a phone sheet too (the sheet drops its
   60% bound there); with a minimum it is a device, and its sheet keeps the 60% bound.
+  Full screen lifts the same block into the top layer (a manual popover, #7449), so the content of
+  its stages is never drawn again: only its box grows, the rest of the page is inert, and Escape or
+  the toolbar's toggle ends it. Before its content measures, a stage reserves the height it drew last
+  in this browser (`localStorage`, numbers only under a one-way hash of the host's `heightKey`), else
+  the host's `heightHint`, else a first guess; `MockupLoading` is the busy mark a host centres in that
+  box while its content loads. `screens` gives a block several screens laid out as `carousel`,
+  `grid` or `single`, like `ImageBlock`'s; a screen's content is drawn when it is first shown.
   `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers.
   `ImageBlock`'s viewer (#6969) fills the window (or its mockup stage) less the layer gutter and
   opens with the image fitted, never enlarged past its own pixels. Its buttons, `+` and `-`,

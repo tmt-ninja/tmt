@@ -289,17 +289,25 @@ test('1440 in a 720 column scales to the column, with no clipping or empty band,
   expect(scaled.drawn[1]).toBeCloseTo(scaled.height, 0);
   await expect(page.getByLabel('Scaled 48%')).toHaveText('48%');
   const open = page.getByRole('button', { name: 'Full screen' });
+  // Closed, the block is no dialog; full screen lifts this same block, its content kept (#7449).
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page
+    .getByRole('button', { name: 'Inside stage' })
+    .evaluate((node) => ((node as HTMLElement).dataset.kept = 'yes'));
   await open.click();
   const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
   const stage = view.locator('[data-tmt-ds-scope]');
-  await expect(stage.getByRole('button', { name: 'Inside stage' })).toBeVisible();
+  await expect(stage.getByRole('button', { name: 'Inside stage' })).toHaveAttribute(
+    'data-kept',
+    'yes',
+  );
   // Measured once the dialog has finished opening (it scales in).
   await expect
     .poll(() => stage.evaluate((node) => Math.round(node.getBoundingClientRect().width)))
     .toBe(1440);
   expect(await stage.evaluate((node) => getComputedStyle(node).transform)).toBe('none');
   expect(await stage.evaluate((node) => node.clientHeight)).toBe(900);
-  const viewport = view.locator('.tmt-block-mockup-full-viewport');
+  const viewport = view.locator('.tmt-block-mockup-well');
   expect(await viewport.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
   await expect(view.getByRole('button', { name: 'Close full screen' })).toBeFocused();
   await page.keyboard.press('Escape');

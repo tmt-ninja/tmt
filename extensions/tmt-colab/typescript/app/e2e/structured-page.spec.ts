@@ -3979,11 +3979,13 @@ test('a stored height reserves exactly that height before the first draw, and a 
   await mock.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.releaseMockup());
   await expect(frame).not.toHaveAttribute('aria-busy');
-  await expect.poll(height).toBeGreaterThan(400);
+  // Read once the stage stands at its frame's height: before that it holds its first guess (#7449).
+  await expect.poll(settledOn(viewport)).toBe(true);
   const drawn = await height();
-  // A fresh page that remembers nothing, with that height stored: reserved before the draw, and
-  // the draw moves nothing below it, at any point while it draws.
+  // A fresh page in a browser that remembers nothing (#7449), with that height stored: reserved
+  // before the draw, and the draw moves nothing below it, at any point while it draws.
   await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
   await mount({ preset: '390', theme: 'light', markup, height: drawn });
   await mock.scrollIntoViewIfNeeded();
   await expect(frame).toHaveAttribute('aria-busy', 'true');
@@ -4107,6 +4109,408 @@ test('a mockup keeps one frame through size changes, and drawn again reserves it
       .evaluate((node) => node.getBoundingClientRect().height),
   ).toBe(drawn);
 });
+
+/** Whether a stage stands at its frame's height (a phone stage, unscaled): what it drew. */
+function settledOn(viewport: import('@playwright/test').Locator) {
+  return () =>
+    viewport.evaluate((node) => {
+      const frame = node.querySelector('iframe');
+      return (
+        frame !== null &&
+        frame.offsetHeight > 40 &&
+        Math.abs(node.getBoundingClientRect().height - frame.offsetHeight) < 1
+      );
+    });
+}
+
+/** Mount the spec page with a mockup of these props, its design system held until released. */
+async function mountMockup(page: import('@playwright/test').Page, mockup: Record<string, unknown>) {
+  await page.evaluate(async (mockup) => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { slowMockup: true, mockup });
+  }, mockup);
+}
+
+/** Where the page's text resumes below a block: the top of the next block after it. */
+function belowOf(block: import('@playwright/test').Locator) {
+  return () =>
+    block.evaluate((node) => {
+      const bottom = node.getBoundingClientRect().bottom;
+      const next = [...document.querySelectorAll('[data-block-id]')].find(
+        (other) =>
+          !node.contains(other) &&
+          !other.contains(node) &&
+          other.getBoundingClientRect().top >= bottom - 1,
+      )!;
+      return next.getBoundingClientRect().top;
+    });
+}
+
+/** Every height `node` takes from now on, read back with `seen`. */
+async function watchHeights(viewport: import('@playwright/test').Locator) {
+  await viewport.evaluate((node) => {
+    const seen = new Set<number>();
+    new ResizeObserver(() => seen.add(node.getBoundingClientRect().height)).observe(node);
+    (window as unknown as { heightsSeen: Set<number> }).heightsSeen = seen;
+  });
+  return () =>
+    viewport
+      .page()
+      .evaluate(() => [...(window as unknown as { heightsSeen: Set<number> }).heightsSeen]);
+}
+
+test('full screen, a size and a theme go into the one open frame, and Escape in it leaves full screen (#7449)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Every renderer document a frame loads: a new frame, or one moved or reloaded, loads it again.
+  let loads = 0;
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame() && frame.url().includes('renderer.html')) loads += 1;
+  });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec');
+  });
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  const heading = (of: import('@playwright/test').Locator) =>
+    of.frameLocator('iframe').getByRole('heading', { name: '手機上的區塊選單' });
+  await expect(heading(mock)).toBeVisible();
+  await expect(mock.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+  await mock.locator('iframe').evaluate((frame) => (frame.dataset.kept = 'yes'));
+  const bound = loads;
+  expect(bound).toBeGreaterThan(0);
+  // Closed, the block is a region of the page: no dialog, nothing held inert.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(mock.getByRole('region', { name: 'tmt-gui mockup', exact: true })).toBeVisible();
+  const inert = () => page.locator('[inert]').count();
+  const inertAtRest = await inert();
+  for (const theme of ['Dark', 'Light'])
+    await mock.getByRole('group', { name: 'Theme' }).getByRole('button', { name: theme }).click();
+  for (const size of ['390', '1440', 'Auto'])
+    await mock.getByRole('group', { name: 'Size' }).getByRole('button', { name: size }).click();
+  const open = mock.getByRole('button', { name: 'Full screen', exact: true });
+  await open.click();
+  const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+  await expect(view).toBeVisible();
+  // The same frame, larger: no second sandbox and no new load.
+  await expect(page.locator('iframe')).toHaveCount(1);
+  await expect(view.locator('iframe')).toHaveAttribute('data-kept', 'yes');
+  await expect(heading(view)).toBeVisible();
+  // The rest of the page takes no input, and Tab stays in the view.
+  expect(await inert()).toBeGreaterThan(inertAtRest);
+  await expect(view.getByRole('button', { name: 'Close full screen' })).toBeFocused();
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press('Tab');
+    expect(await view.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  }
+  // Escape pressed in the frame leaves full screen, as it does in the toolbar.
+  await heading(view).click();
+  await page.keyboard.press('Escape');
+  await expect(view).toHaveCount(0);
+  await expect(open).toBeFocused();
+  expect(await inert()).toBe(inertAtRest);
+  await expect(mock.locator('iframe')).toHaveAttribute('data-kept', 'yes');
+  expect(loads).toBe(bound);
+});
+
+test('a mockup drawn before in this browser reserves that height after a reload, and nothing below moves (#7449)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const markup = '<main style="height:480px"><h1>Remembered</h1></main>';
+  const mock = page.locator('[data-block-id="mock"]').first();
+  const frame = mock.locator('.tmt-block-mockup-frame');
+  const viewport = mock.locator('.tmt-block-mockup-viewport');
+  const height = () => viewport.evaluate((node) => node.getBoundingClientRect().height);
+  await page.goto('/');
+  await mountMockup(page, { preset: '390', theme: 'light', markup });
+  await mock.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.releaseMockup());
+  await expect(frame).not.toHaveAttribute('aria-busy');
+  // Read once the stage stands at its frame's height: before that it holds its first guess.
+  await expect.poll(settledOn(viewport)).toBe(true);
+  const drawn = await height();
+  // What the browser keeps: numbers under a one-way name, never the block's ID.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('tmt-ui-mockup-heights')))
+    .toContain(`,${drawn}]`);
+  const kept = (await page.evaluate(() => localStorage.getItem('tmt-ui-mockup-heights')))!;
+  expect(kept).not.toContain('mock');
+  // Opened again: the box stands at that height while the frame loads, with the busy mark in it,
+  // and the draw moves nothing below.
+  await page.goto('/');
+  await mountMockup(page, { preset: '390', theme: 'light', markup });
+  await mock.scrollIntoViewIfNeeded();
+  await expect(frame).toHaveAttribute('aria-busy', 'true');
+  await expect(mock.getByRole('status')).toHaveText('Loading…');
+  expect(await height()).toBe(drawn);
+  const below = belowOf(mock);
+  const before = await below();
+  const seen = await watchHeights(viewport);
+  await page.evaluate(() => window.releaseMockup());
+  await expect(
+    mock.frameLocator('iframe').getByRole('heading', { name: 'Remembered' }),
+  ).toBeVisible();
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await seen()).toEqual([drawn]);
+  expect(await below()).toBe(before);
+  // A kept value outside sane bounds is not used: the stage holds its first guess.
+  await page.evaluate(() => {
+    const kept = JSON.parse(localStorage.getItem('tmt-ui-mockup-heights')!) as [string, number][];
+    localStorage.setItem(
+      'tmt-ui-mockup-heights',
+      JSON.stringify(kept.map(([name]) => [name, 99_999])),
+    );
+  });
+  await page.goto('/');
+  await mountMockup(page, { preset: '390', theme: 'light', markup });
+  await mock.scrollIntoViewIfNeeded();
+  await expect(frame).toHaveAttribute('aria-busy', 'true');
+  expect(await height()).toBe(240);
+});
+
+test('a stage height the markup declares is reserved on a first view, and the draw moves nothing below (#7449)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const mock = page.locator('[data-block-id="mock"]').first();
+  const viewport = mock.locator('.tmt-block-mockup-viewport');
+  await page.goto('/');
+  await mountMockup(page, {
+    preset: '390',
+    theme: 'light',
+    markup:
+      '<div data-tmt-ds-scope style="width:390px;height:600px"><h1>Declared</h1><tmt-ui-button>Go</tmt-ui-button></div>',
+  });
+  await mock.scrollIntoViewIfNeeded();
+  await expect(mock.locator('.tmt-block-mockup-frame')).toHaveAttribute('aria-busy', 'true');
+  expect(await viewport.evaluate((node) => node.getBoundingClientRect().height)).toBe(600);
+  const below = belowOf(mock);
+  const before = await below();
+  const seen = await watchHeights(viewport);
+  await page.evaluate(() => window.releaseMockup());
+  await expect(
+    mock.frameLocator('iframe').getByRole('heading', { name: 'Declared' }),
+  ).toBeVisible();
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await seen()).toEqual([600]);
+  expect(await below()).toBe(before);
+});
+
+const SCREENS = [
+  { markup: '<main><h1>Desktop</h1></main>', label: 'Desktop', preset: '1440' },
+  { markup: '<main><h1>Dark desktop</h1></main>', label: 'Dark', preset: '1440', theme: 'dark' },
+  { markup: '<main><h1>Phone</h1></main>', label: 'Phone', preset: '390' },
+];
+
+test('a carousel of screens draws the shown one, the next when reached, and full screen moves between them (#7449)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await mountMockup(page, { screens: SCREENS });
+  await page.evaluate(() => window.releaseMockup());
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  const screen = (index: number) => mock.locator(`[data-screen="${index}"]`);
+  const heading = (index: number, name: string) =>
+    screen(index).frameLocator('iframe').getByRole('heading', { name });
+  await expect(heading(0, 'Desktop')).toBeVisible();
+  // Only the shown screen has a frame; the next one's box shows at the strip's edge.
+  await expect(mock.locator('iframe')).toHaveCount(1);
+  await expect(screen(1)).toBeVisible();
+  // The strip is as tall as the screen it shows: the phone screen's taller box leaves no empty
+  // band under the desktop one.
+  const strip = mock.locator('.tmt-block-mockup-well');
+  const bottoms = async () => {
+    const [shown, well] = [(await screen(0).boundingBox())!, (await strip.boundingBox())!];
+    return [Math.round(shown.y + shown.height + 16), Math.round(well.y + well.height)];
+  };
+  await expect.poll(async () => new Set(await bottoms()).size).toBe(1);
+  const size = mock.getByRole('group', { name: 'Size' });
+  await expect(size.getByRole('button', { name: '1440' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(mock.getByText('1 / 3', { exact: true })).toBeVisible();
+  await mock.getByRole('button', { name: 'Next screen' }).click();
+  await expect(mock.getByText('2 / 3', { exact: true })).toBeVisible();
+  await expect(heading(1, 'Dark desktop')).toBeVisible();
+  await expect(mock.locator('iframe')).toHaveCount(2);
+  await mock
+    .locator('iframe')
+    .evaluateAll((frames) =>
+      frames.forEach((frame) => ((frame as HTMLElement).dataset.kept = 'yes')),
+    );
+  // Full screen shows the screen in view, alone; the arrows move between screens.
+  await mock.getByRole('button', { name: 'Full screen', exact: true }).click();
+  const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+  await expect(view).toBeVisible();
+  await expect(view.locator('[data-screen="1"]')).toBeVisible();
+  await expect(view.locator('[data-screen="0"]')).toBeHidden();
+  await page.keyboard.press('ArrowRight');
+  await expect(view.getByText('3 / 3', { exact: true })).toBeVisible();
+  await expect(
+    view
+      .locator('[data-screen="2"]')
+      .frameLocator('iframe')
+      .getByRole('heading', { name: 'Phone' }),
+  ).toBeVisible();
+  await expect(
+    view.getByRole('group', { name: 'Size' }).getByRole('button', { name: '390' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(view.getByText('2 / 3', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(view).toHaveCount(0);
+  // Every frame drawn so far stays, the same ones.
+  await expect(mock.locator('iframe')).toHaveCount(3);
+  await expect(mock.locator('iframe[data-kept="yes"]')).toHaveCount(2);
+});
+
+test('grid tiles screens two to a row and each opens full screen on itself; single shows one at a time (#7449)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await mountMockup(page, { screens: SCREENS, layout: 'grid' });
+  await page.evaluate(() => window.releaseMockup());
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  const tile = (index: number) => mock.locator(`[data-screen="${index}"]`);
+  await expect(
+    tile(2).frameLocator('iframe').getByRole('heading', { name: 'Phone' }),
+  ).toBeVisible();
+  const [first, second, third] = await Promise.all(
+    [0, 1, 2].map(async (index) => (await tile(index).boundingBox())!),
+  );
+  expect(Math.round(first!.y)).toBe(Math.round(second!.y));
+  expect(third!.y).toBeGreaterThan(first!.y + first!.height - 1);
+  // Tiles keep their own settings: no size or theme in the toolbar.
+  await expect(mock.getByRole('group', { name: 'Size' })).toHaveCount(0);
+  await mock.getByRole('button', { name: 'Full screen: Phone' }).click();
+  const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+  await expect(view.getByText('3 / 3', { exact: true })).toBeVisible();
+  await expect(view.locator('[data-screen="0"]')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(view).toHaveCount(0);
+
+  await page.goto('/');
+  await mountMockup(page, { screens: SCREENS, layout: 'single' });
+  await page.evaluate(() => window.releaseMockup());
+  await mock.scrollIntoViewIfNeeded();
+  await expect(
+    tile(0).frameLocator('iframe').getByRole('heading', { name: 'Desktop' }),
+  ).toBeVisible();
+  await expect(tile(1)).toBeHidden();
+  await mock.getByRole('button', { name: 'Next screen' }).click();
+  await expect(tile(0)).toBeHidden();
+  await expect(
+    tile(1).frameLocator('iframe').getByRole('heading', { name: 'Dark desktop' }),
+  ).toBeVisible();
+});
+
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`a mockup's screens as a carousel, tiles and one at a time, and in full screen, at ${width} ${theme} (#7449)`, async ({
+      page,
+    }) => {
+      await servePageRuntime(page);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      // Every frame drawn, and each shown stage at its frame's height (drawn and reported), so
+      // nothing changes size while it is measured or captured.
+      const settled = async (of: import('@playwright/test').Locator) => {
+        await expect(of.locator('.tmt-block-mockup-frame[aria-busy="true"]')).toHaveCount(0);
+        await expect
+          .poll(() =>
+            of.locator('.tmt-block-mockup-stage').evaluateAll((stages) =>
+              stages.every((stage) => {
+                const frame = stage.querySelector('iframe');
+                if (!frame || stage.getClientRects().length === 0) return true;
+                return frame.offsetHeight > 1 && stage.clientHeight === frame.offsetHeight;
+              }),
+            ),
+          )
+          .toBe(true);
+      };
+      // In view: a sandboxed frame paints in an element capture only then.
+      const shot = async (name: string, of: import('@playwright/test').Locator) => {
+        if (!process.env.COLAB_CAPTURE_DIR) return;
+        await settled(of);
+        await of.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await of.screenshot({
+          path: capturePath(`mockup-screens-${name}-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
+      };
+      const mock = page.locator('[data-block-id="mock"]').first();
+      const screen = (index: number) => mock.locator(`[data-screen="${index}"]`);
+      for (const layout of ['carousel', 'grid', 'single'] as const) {
+        await page.goto('/');
+        await mountMockup(page, { screens: SCREENS, layout });
+        await page.evaluate(() => window.releaseMockup());
+        await mock.scrollIntoViewIfNeeded();
+        if (layout !== 'grid') {
+          // The themes are off for these screens, and the group still has both rounded ends.
+          const corners = await mock
+            .getByRole('group', { name: 'Theme' })
+            .getByRole('button')
+            .evaluateAll((buttons) =>
+              buttons.map((button) => [
+                getComputedStyle(button).borderStartStartRadius,
+                getComputedStyle(button).borderEndEndRadius,
+              ]),
+            );
+          expect(corners.map(([start, end]) => [start !== '0px', end !== '0px'])).toEqual([
+            [true, false],
+            [false, false],
+            [false, true],
+          ]);
+        }
+        await expect(
+          screen(0).frameLocator('iframe').getByRole('heading', { name: 'Desktop' }),
+        ).toBeVisible();
+        if (layout === 'grid') {
+          // Two tiles to a row where each keeps 320px; at a phone's width, one.
+          await expect(
+            screen(1).frameLocator('iframe').getByRole('heading', { name: 'Dark desktop' }),
+          ).toBeVisible();
+          await settled(mock);
+          const [first, second] = [
+            (await screen(0).boundingBox())!,
+            (await screen(1).boundingBox())!,
+          ];
+          if (width === 1440) expect(Math.round(second.y)).toBe(Math.round(first.y));
+          else expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+        }
+        await shot(layout, mock);
+      }
+      // The last layout's next screen, in full screen with its controls.
+      await mock.getByRole('button', { name: 'Next screen' }).click();
+      await mock.getByRole('button', { name: 'Full screen', exact: true }).click();
+      const view = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+      await expect(
+        view
+          .locator('[data-screen="1"]')
+          .frameLocator('iframe')
+          .getByRole('heading', { name: 'Dark desktop' }),
+      ).toBeVisible();
+      await expect(view.getByText('2 / 3', { exact: true })).toBeVisible();
+      await shot('full', view);
+      await page.keyboard.press('Escape');
+      await expect(view).toHaveCount(0);
+    });
 
 test('a diagram redrawn for new source keeps its last drawing and height until the new one draws', async ({
   page,

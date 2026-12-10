@@ -427,6 +427,19 @@ export function followedSystem(source: string): string | undefined {
 const usesDocsChrome = (source: string) => /\btmt-design-docs\b/.test(source);
 const docsChrome = () => import('./design-docs-chrome.js').then((module) => module.default);
 
+/** The frame's script and style for a bundle and pin, built once per bundle (#7449): a page of
+ * mockups on one system builds them once, not once per frame. A draft that changes is a new bundle,
+ * so it is built again, and an old bundle's entry goes with it. */
+const framed = new WeakMap<DesignSystemBundle, Map<string, FrameDesignSystem>>();
+function framedOnce(bundle: DesignSystemBundle, pin: DesignSystemPin): FrameDesignSystem {
+  const key = JSON.stringify([pin.system, pin.lock?.version, pin.lock?.hash]);
+  let byPin = framed.get(bundle);
+  if (!byPin) framed.set(bundle, (byPin = new Map()));
+  let frame = byPin.get(key);
+  if (!frame) byPin.set(key, (frame = frameDesignSystem(bundle, pin)));
+  return frame;
+}
+
 /** The frame's design system for a page, or undefined when it needs none: the components of the
  * draft or locked release, the page check's findings, or the notice that they cannot be used. */
 export async function loadDesignSystem(
@@ -448,7 +461,7 @@ export async function loadDesignSystem(
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle) return noticeFrame(bundle.failure, bundle.detail);
   if (!runtimeHasLibraries(bundle.libraries)) return noticeFrame('library-unavailable');
-  const frame = frameDesignSystem(bundle, pin);
+  const frame = framedOnce(bundle, pin);
   const findings = findingsScript(checkPageElements(elements, pin, bundle as unknown as Bundle));
   // In the system's layer, after its own rules, as the tmt GUI's bundle carried them before.
   const docs = usesDocsChrome(source) ? await docsChrome() : '';
