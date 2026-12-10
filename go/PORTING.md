@@ -6494,7 +6494,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   repair and other products. Hook enable, disable and list are covered by
   `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
   hidden updater composition is covered by CLI-48 and CLI-48a.
-- [ ] Deferred after merge (Ben 12-11, #6938; accepted as a divergence 12-09, final gap review): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
+- [x] Accepted (Ben 12-09, final gap review, #6938; deferred after merge with CLI-48c, Ben 12-11): Divergence for the final gap review (Ben decides): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
   two lines for Ben; no production change was made (go-4, 12-07).
   Native cannot install an extension from a PR. Its installer is shared by
   every product (`extension_install_command/install.rs:13-95`,
