@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -118,14 +119,20 @@ type GoSource struct {
 	get nativeReleaseGet
 }
 
+// NewGoSource reads anonymously, or with GH_TOKEN or GITHUB_TOKEN when one
+// is set: the token goes only to api.github.com (nativeHTTPSRequest), which
+// lifts the anonymous rate limit on shared hosts such as CI runners.
 func NewGoSource() *GoSource {
-	return &GoSource{get: nativeHTTPSGet(newNativeHTTPSClient())}
+	return NewGoSourceWithClient(newNativeHTTPSClient(), os.LookupEnv)
 }
 
-// NewGoSourceWithClient is NewGoSource over another HTTPS client; tests point
-// one at a loopback release server.
-func NewGoSourceWithClient(client *http.Client) *GoSource {
-	return &GoSource{get: nativeHTTPSGet(client)}
+// NewGoSourceWithClient is NewGoSource over another HTTPS client and
+// environment; tests point one at a loopback release server.
+func NewGoSourceWithClient(client *http.Client, lookup func(string) (string, bool)) *GoSource {
+	return &GoSource{get: func(ctx context.Context, raw, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+		response, err := nativeHTTPSRequest(ctx, client, raw, accept, limit, observe, "", false)
+		return response.body, err
+	}}
 }
 
 var errGoReleaseUnavailable = errors.New("Could not read the tmt-go prereleases from GitHub. Nothing was changed.")

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -32,6 +33,9 @@ type goReleaseFixture struct {
 	releases  []map[string]any
 	assets    map[string][]byte // "<tag>/<name>"
 	downloads atomic.Int32
+	env       map[string]string // the source's GH_TOKEN/GITHUB_TOKEN
+	mu        sync.Mutex
+	auth      []string // "<host> <Authorization>" per request
 }
 
 func newGoReleaseFixture(t *testing.T) *goReleaseFixture {
@@ -97,6 +101,9 @@ func (f *goReleaseFixture) add(tag string, draft, prerelease, withAsset bool, mu
 }
 
 func (f *goReleaseFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.auth = append(f.auth, r.Host+" "+r.Header.Get("Authorization"))
+	f.mu.Unlock()
 	switch {
 	case r.Host == "api.github.com" && r.URL.Path == "/repos/tmt-ninja/tmt/releases":
 		if r.URL.Query().Get("page") != "1" {
@@ -151,7 +158,10 @@ func (f *goReleaseFixture) source() *release.GoSource {
 	client := server.Client()
 	client.Transport = goLoopbackTransport{server: sink, tls: client.Transport}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return release.NewGoSourceWithClient(client)
+	return release.NewGoSourceWithClient(client, func(key string) (string, bool) {
+		value, ok := f.env[key]
+		return value, ok
+	})
 }
 
 // goInstalledPrefix lays out <prefix> as tmt-go-install.sh would for running.
@@ -453,4 +463,20 @@ func TestGoUpgradeRefusesWhatItCannotFollow(t *testing.T) {
 		t.Fatalf("refusals downloaded %d assets", f.downloads.Load())
 	}
 	goAssertUnchanged(t, prefix, link, "1.0.0-alpha.3")
+}
+
+func TestGoUpgradeSendsAGitHubTokenOnlyToTheAPI(t *testing.T) {
+	f := newGoReleaseFixture(t)
+	goStandardReleases(f)
+	f.env = map[string]string{"GITHUB_TOKEN": "fixture-token"}
+	_, link := goInstalledPrefix(t, "1.0.0-alpha.3")
+	if run := runGoUpgradeFixture(t, f, "1.0.0-alpha.3", link, "--json"); run.status != 0 || run.report["status"] != "installed" {
+		t.Fatalf("upgrade = %+v", run)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	want := []string{"api.github.com Bearer fixture-token", "github.com ", "github.com "}
+	if strings.Join(f.auth, "|") != strings.Join(want, "|") {
+		t.Fatalf("requests = %q, want %q", f.auth, want)
+	}
 }
