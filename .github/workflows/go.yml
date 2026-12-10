@@ -391,8 +391,10 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # workspace runs the pair evidence, the trial build tests and the
+      # workspace budget pairs beside the three nativecompat partitions.
       matrix:
-        shard: [cli-0, cli-1, remainder]
+        shard: [cli-0, cli-1, remainder, workspace]
     env:
       CGO_ENABLED: '0'
       PAIR_SHARD: ${{ matrix.shard }}
@@ -430,6 +432,7 @@ jobs:
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" >> "$GITHUB_ENV"
       - name: nativecompat pairs
+        if: matrix.shard != 'workspace'
         run: |
           start=$(date +%s)
           trap 'echo "nativecompat pairs: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
@@ -441,7 +444,7 @@ jobs:
         # run. The pairs listed in test/parity/pair-evidence.txt run once more,
         # verbosely and one package at a time. Every listed name must still
         # match a test, and a failure here fails the job like any other.
-        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 'workspace' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
           trap 'echo "pair evidence: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
@@ -450,7 +453,7 @@ jobs:
         # The binary Ben runs on his native root before merge (-tags
         # nativecompat,trial): its tag-only and flavor.Trial branches, which
         # the vet step above only compiles. The rehearsal pair runs here too.
-        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 'workspace' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
           env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 15m ./internal/home ./internal/adapters/install
@@ -461,8 +464,8 @@ jobs:
             -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
           echo "trial: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget pairs
-        # Run separately at -p 1, including when the primary tests failed.
-        if: ${{ !cancelled() && matrix.shard == 'remainder' && steps.oracle-inputs.outcome == 'success' }}
+        # Run separately at -p 1, including when an earlier step failed.
+        if: ${{ !cancelled() && matrix.shard == 'workspace' && steps.oracle-inputs.outcome == 'success' }}
         run: |
           start=$(date +%s)
           trap 'echo "test (native workspace budget pairs): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
@@ -560,7 +563,11 @@ jobs:
       matrix:
         suite: [native, e2e]
         arm: [native, go]
-        shard: [0, 1]
+        shard: [0, 1, 2, 3]
+        # TYPESCRIPT_SHARDS below: native has three shards, e2e four.
+        exclude:
+          - suite: native
+            shard: 3
     env:
       CGO_ENABLED: '0'
       PARITY_SUITE: ${{ matrix.suite }}
@@ -721,6 +728,9 @@ jobs:
           from collections import Counter
           from pathlib import Path
 
+          # Whole-file shards per suite; the leg matrix (with its exclude) and
+          # verify-parity-legs.mjs carry the same counts.
+          TYPESCRIPT_SHARDS = {"native": 3, "e2e": 4}
           # One list selects the suite cases and defines the expected counts.
           cases = {
               "native": [
@@ -1749,9 +1759,10 @@ jobs:
                   # Weigh by the slower arm's file time in run 47872225428.
                   # Unmeasured files still run; a fallback weight only affects placement.
                   durations = {file: weights.get(file, 10) for file in files}
-                  shards, elapsed = [[], []], [0, 0]
+                  count = TYPESCRIPT_SHARDS[suite]
+                  shards, elapsed = [[] for _ in range(count)], [0] * count
                   for file in sorted(files, key=lambda file: (-durations[file], file)):
-                      index = min(range(2), key=lambda i: (elapsed[i], len(shards[i]), i))
+                      index = min(range(count), key=lambda i: (elapsed[i], len(shards[i]), i))
                       shards[index].append(file)
                       elapsed[index] += durations[file]
                   if not all(shards):

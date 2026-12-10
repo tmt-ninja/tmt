@@ -63,17 +63,21 @@ function caseKeys(cases, suite) {
   return cases.map((row) => JSON.stringify(row)).sort();
 }
 
+// Whole-file shards per suite, as go.yml's TYPESCRIPT_SHARDS and leg matrix.
+const typescriptShards = { native: 3, e2e: 4 };
+
 function verifyTypeScript(directory, planPath) {
-  const shards = [0, 1];
+  const shardsOf = (suite) => [...Array(typescriptShards[suite]).keys()];
   const name = (suite, arm, shard) => 'typescript-executable-parity-' + suite + '-' + arm + '-' + shard;
   const plan = read(planPath, 'TypeScript inventory plan');
   check(plan.sha === process.env.GITHUB_SHA && plan.runId === process.env.GITHUB_RUN_ID &&
     /^sha256:[a-f0-9]{64}$/.test(plan.imageId ?? '') &&
     /^[a-f0-9]{64}$/.test(plan.fixturesSha256 ?? ''), 'Invalid TypeScript plan provenance or inputs');
-  requireLegs(directory, suites.flatMap((suite) => arms.flatMap((arm) => shards.map((shard) => name(suite, arm, shard)))));
+  requireLegs(directory, suites.flatMap((suite) => arms.flatMap((arm) => shardsOf(suite).map((shard) => name(suite, arm, shard)))));
   for (const suite of suites) {
     const inventory = plan.suites?.[suite]?.cases;
     const expected = caseKeys(inventory, suite);
+    const shards = shardsOf(suite);
     const assignments = plan.suites[suite].shards;
     check(Array.isArray(assignments) && assignments.length === shards.length &&
       assignments.every((files) => Array.isArray(files) && files.length > 0), 'Missing TypeScript file assignment for ' + suite);

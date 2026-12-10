@@ -156,8 +156,7 @@ def verify(path, directory):
             raise ValueError(f"Paired skip allow-list entry did not run in the primary suite: {package} {test}")
     union = set()
     for shard, expected in parts.items():
-        job = "remainder" if shard == "workspace" else shard
-        record = race.read_receipt(directory, f"native-pairs-receipt-{job}", f"{shard}.json")
+        record = race.read_receipt(directory, f"native-pairs-receipt-{shard}", f"{shard}.json")
         if record["planSha256"] != digest(path):
             raise ValueError(f"{shard} ran a different nativecompat plan")
         results = race.receive(record, shard, expected, document["context"], module)
