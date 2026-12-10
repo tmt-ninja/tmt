@@ -508,8 +508,8 @@ jobs:
         if: always()
         run: python3 scripts/pairs-shards.py verify "$RUNNER_TEMP/pair-plan/pair-plan.json" "$RUNNER_TEMP/pair-receipts"
 
-  # Only the newest head needs installable artifacts (tmt-go upgrade takes the
-  # newest successful run), so older dist jobs are cancelled.
+  # Only the newest head needs its dist artifacts, so older dist jobs are
+  # cancelled.
   dist:
     if: ${{ !inputs.release_prepare }}
     needs: [test]
@@ -3144,16 +3144,16 @@ jobs:
           "$root/prefix/bin/tmt-go" --version | tee "$root/version.txt"
           grep -qF "$VERSION" "$root/version.txt"
           "$root/prefix/bin/tmt-go" --help > /dev/null
-          # tmt-go upgrade does not serve this channel: it must refuse the
-          # installer-placed executable and change nothing under the prefix.
+          # tmt-go upgrade follows only the go-v prerelease channel: a native
+          # channel option is refused offline and nothing under the prefix
+          # changes. The published job upgrades against the real release.
           set +e
-          "$root/prefix/bin/tmt-go" upgrade --json > "$root/upgrade.json" 2>&1
+          "$root/prefix/bin/tmt-go" upgrade --channel alpha --json > "$root/upgrade.json" 2>&1
           status=$?
           set -e
           cat "$root/upgrade.json"
-          [ "$status" -ne 0 ]
-          grep -q '"code":"NATIVE_UPGRADE_FAILED"' "$root/upgrade.json"
-          grep -q 'not a managed native installation' "$root/upgrade.json"
+          [ "$status" -eq 1 ]
+          grep -q '"code":"GO_UPGRADE_UNSUPPORTED_OPTION"' "$root/upgrade.json"
           (cd "$root/prefix" && find . | LC_ALL=C sort) | diff "$root/tree.txt" -
           # A foreign bin/tmt-go is refused and left as it was.
           mkdir -p "$root/foreign/bin"
@@ -3247,7 +3247,7 @@ jobs:
 
           Install: \`curl -fsSL https://github.com/$repo/releases/download/$TAG/tmt-go-install.sh | sh\`
           (installs only ~/.local/bin/tmt-go and ~/.local/lib/tmt-go/$VERSION; set TMT_GO_PREFIX for another prefix).
-          tmt-go upgrade does not update this install; run a newer release's installer. No Herdr driver is bundled.
+          Update with \`tmt-go upgrade\` (newest go-v prerelease) or \`tmt-go upgrade --to <go-v tag>\`. No Herdr driver is bundled.
           NOTES
           (cd "$bundle" && gh release create "$TAG" --repo "$repo" --draft --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "tmt-go $VERSION (prerelease)" --notes-file "$RUNNER_TEMP/notes.md" \
@@ -3295,6 +3295,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.go-prerelease-build.outputs.version }}
           TAG: ${{ needs.go-prerelease-build.outputs.tag }}
+          UPGRADE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/go-prerelease-published"
@@ -3306,4 +3307,24 @@ jobs:
           cmp "$root/tmt-go-install.sh" "$RUNNER_TEMP/bundle/tmt-go-install.sh"
           TMT_GO_PREFIX="$root/prefix" sh "$root/tmt-go-install.sh"
           "$root/prefix/bin/tmt-go" --version | grep -F "$VERSION"
-          echo "Installed published $TAG on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
+          # The published binary reads this release back through tmt-go
+          # upgrade: GitHub's release record, the published checksum and the
+          # archive bytes, verified before anything is written. It is the
+          # running version, so the install stays as it was.
+          (cd "$root/prefix" && find . | LC_ALL=C sort) > "$root/tree.txt"
+          GH_TOKEN="$UPGRADE_TOKEN" "$root/prefix/bin/tmt-go" upgrade --to "$TAG" --json | tee "$root/upgrade.json"
+          python3 -I - "$root/upgrade.json" "$VERSION" "$TAG" "$root/prefix" <<'PY'
+          import json
+          import os
+          import sys
+
+          path, version, tag, prefix = sys.argv[1:]
+          report = json.load(open(path))
+          link = os.path.join(os.path.realpath(prefix), "bin", "tmt-go")
+          expected = {"status": "current", "version": version, "tag": tag, "previous": version,
+                      "link": link, "changed": False, "downgrade": False}
+          assert report == expected, (report, expected)
+          PY
+          (cd "$root/prefix" && find . | LC_ALL=C sort) | diff "$root/tree.txt" -
+          [ "$(readlink "$root/prefix/bin/tmt-go")" = "../lib/tmt-go/$VERSION/tmt-go" ]
+          echo "Installed published $TAG on $TARGET; tmt-go upgrade --to $TAG verified it from the release." | tee -a "$GITHUB_STEP_SUMMARY"
