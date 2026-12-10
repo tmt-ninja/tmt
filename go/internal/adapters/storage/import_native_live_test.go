@@ -93,26 +93,20 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	names := importNames(t, source)
 
 	start := committed.Load()
-	var during int64
-	importDuringRead = func(name string) {
-		if name == "tmt.db" {
-			during = committed.Load()
-		}
-	}
-	t.Cleanup(func() { importDuringRead = nil })
 	dest := importDestination(t)
 	result, err := ImportNativeStore(ctx, source, dest, false, importNow)
 	if err != nil {
 		t.Fatal(err)
 	}
+	during := committed.Load()
 	// Before the writer exits: its own last close removes the WAL.
 	if after := importNames(t, source); !slices.Equal(after, names) {
 		t.Fatalf("the native root's files changed from %v to %v", names, after)
 	}
 	stop()
-	t.Logf("the writer committed %d times during the copy", during-start)
+	t.Logf("the writer committed %d times during the import", during-start)
 	if during-start < 3 {
-		t.Fatalf("the writer committed %d times during the copy; the fixture must outlast several commits", during-start)
+		t.Fatalf("the writer committed %d times during the import; the fixture must outlast several commits", during-start)
 	}
 
 	copied := rawImportDB(t, dest.Database)
@@ -129,7 +123,7 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	}
 	// One commit adds a row and names its generation: a torn copy breaks it.
 	if name != fmt.Sprint("generation ", written) || written < start || written > during {
-		t.Fatalf("copy holds %q with %d writer rows; the writer committed %d before and %d during the copy", name, written, start, during)
+		t.Fatalf("copy holds %q with %d writer rows; the writer committed %d before and %d by the end of the import", name, written, start, during)
 	}
 	if result.Identities != identities {
 		t.Fatalf("import counted %d identities, the copy holds %d", result.Identities, identities)

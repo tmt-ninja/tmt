@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net/url"
@@ -74,8 +75,9 @@ type importSource struct {
 }
 
 // ImportNativeStore copies a native root's store and hook queue into dest,
-// the isolated tmt-go root, through SQLite's online backup API. It opens the
-// source read-only and creates nothing there; nothing else is copied.
+// the isolated tmt-go root from copies taken at one quiet instant (see
+// stageImport). It only reads the source and creates nothing there; nothing
+// else is copied.
 func ImportNativeStore(ctx context.Context, source string, dest home.Root, replace bool, now time.Time) (ImportResult, error) {
 	if flavor.NativeCompatible {
 		return ImportResult{}, errors.New("import-native is for the isolated tmt-go build; this build already reads the native root")
@@ -145,7 +147,7 @@ func ImportNativeStore(ctx context.Context, source string, dest home.Root, repla
 		}
 	}()
 	for i, file := range []*importSource{store, queue} {
-		staged[i], err = stageSettledImport(ctx, src, dst, file)
+		staged[i], err = stageImport(ctx, src, dst, file)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -271,58 +273,58 @@ func requireImportHookSchema(ctx context.Context, tx *sql.Tx) error {
 	return validateHookCatalog(ctx, tx, false)
 }
 
-// importReadAttempts bounds the reads of a source that failed for a
-// passing reason: files that moved while no native had them open (native
-// starting or exiting), a lock, or a WAL only native may recover.
+// importReadAttempts bounds the copies of a source that native keeps
+// writing: its hooks commit every second or two.
 const importReadAttempts = 5
 
-// stageSettledImport repeats the whole snapshot and copy after such a
-// failure, after a short growing pause, and removes each abandoned copy
-// before the next read. A live native's commits are no such failure: its
-// WAL is read through SQLite's read locks (withExistingSQLiteSnapshot).
-func stageSettledImport(ctx context.Context, src, dst *os.Root, file *importSource) (string, error) {
-	for attempt := 1; ; attempt++ {
-		tmp, err := stageImport(ctx, src, dst, file)
-		if err == nil {
-			return tmp, nil
-		}
-		if tmp != "" {
-			err = errors.Join(err, removeAbandonedImport(dst, tmp))
-		}
-		recovery := importNeedsWALRecovery(err)
-		// A short read is the read-only VFS meeting a WAL that a native,
-		// starting or exiting, truncated under it: the files moved.
-		changed := errors.Is(err, errInspectionWALChanged) || importSQLiteCode(err) == sqlite3.SQLITE_IOERR_SHORT_READ
-		if !changed && !isBusy(err) && !recovery {
-			if importSQLiteCode(err)&0xff == sqlite3.SQLITE_IOERR {
-				return "", fmt.Errorf("copying the native %s failed with a disk I/O error (SQLite %d); check the disk and retry", file.name, importSQLiteCode(err))
-			}
-			return "", err
-		}
-		if attempt == importReadAttempts {
-			switch {
-			case recovery:
-				return "", fmt.Errorf("the native %s WAL needs a recovery only native may run; run any native tmt command, then retry", file.name)
-			case isBusy(err):
-				return "", fmt.Errorf("the native %s stayed locked during %d reads; retry in a moment", file.name, attempt)
-			}
-			return "", fmt.Errorf("the native %s kept changing during %d reads; retry when native tmt is idle", file.name, attempt)
-		}
-		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			pause.Stop()
-			return "", ctx.Err()
-		case <-pause.C:
-		}
-	}
-}
+// errNativeMoved reports a native file that changed during its copy.
+var errNativeMoved = errors.New("a native file changed during its copy")
 
-// importNeedsWALRecovery reports a live WAL index a read-only index cannot
-// use: SQLite leaves its recovery to a writer.
-func importNeedsWALRecovery(err error) bool {
-	code := importSQLiteCode(err)
-	return code == sqlite3.SQLITE_READONLY_RECOVERY || code == sqlite3.SQLITE_READONLY_CANTINIT
+// importDuringRead lets a test change the source between a copy and the
+// observation that must find it unchanged.
+var importDuringRead func(name string)
+
+// stageImport copies one source into a private temporary file in dst and
+// validates the copy before the caller renames it into place. No native file
+// is ever opened with SQLite: a read-only SQLite connection still opens the
+// WAL for writing, and one without locks can read a torn snapshot. The
+// source and its WAL are copied at one quiet instant into a private staging
+// directory, and SQLite opens only that copy, recovering its WAL there.
+func stageImport(ctx context.Context, src, dst *os.Root, file *importSource) (tmp string, err error) {
+	stage := fmt.Sprintf(".%s.import-%s.d", file.name, rand.Text())
+	if err := dst.Mkdir(stage, 0o700); err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, dst.RemoveAll(stage)) }()
+	if err := snapshotNativeFile(ctx, src, dst, stage, file.name); err != nil {
+		return "", err
+	}
+	tmp = fmt.Sprintf(".%s.import-%s.tmp", file.name, rand.Text())
+	created, err := dst.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if err := created.Close(); err != nil {
+		return tmp, err
+	}
+	location := url.URL{Scheme: "file", Path: filepath.Join(dst.Name(), stage, file.name), RawQuery: "mode=rw&_pragma=busy_timeout(0)"}
+	staged, err := sqliteopen.ConfigureDSN(location, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return tmp, err
+	}
+	err = readOnlySQLiteConn(ctx, staged, func(conn *sql.Conn, tx *sql.Tx) error {
+		if err := file.validate(ctx, tx); err != nil {
+			return err
+		}
+		return onlineBackup(ctx, conn, filepath.Join(dst.Name(), tmp), file.finish)
+	})
+	if err == nil {
+		err = validateImport(ctx, dst, tmp, file.validate)
+	}
+	if code := importSQLiteCode(err); code&0xff == sqlite3.SQLITE_IOERR {
+		return tmp, fmt.Errorf("reading the copy of the native %s failed with a disk I/O error (SQLite %d); check free space in the tmt-go root and retry", file.name, code)
+	}
+	return tmp, err
 }
 
 // importSQLiteCode is err's extended SQLite result code, or 0.
@@ -334,49 +336,120 @@ func importSQLiteCode(err error) int {
 	return failure.Code()
 }
 
-func removeAbandonedImport(dst *os.Root, tmp string) error {
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		if err := dst.Remove(tmp + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// importSidecars are the files SQLite needs beside a database for a
+// consistent copy; the shared-memory index is rebuilt from the WAL.
+var importSidecars = []string{"", "-wal", "-journal"}
+
+// snapshotNativeFile copies name and its sidecars into stage. A copy is kept
+// only when every file has the same inode, size, modification and change
+// time before and after copying all of them: a copy of one quiet instant is
+// what a crash would leave, which SQLite recovers. A changed copy is
+// repeated after a short growing pause.
+func snapshotNativeFile(ctx context.Context, src, dst *os.Root, stage, name string) error {
+	srcDir, err := src.Open(".")
+	if err != nil {
+		return err
+	}
+	defer srcDir.Close()
+	stageDir, err := dst.Open(stage)
+	if err != nil {
+		return err
+	}
+	defer stageDir.Close()
+	for attempt := 1; ; attempt++ {
+		err := copyQuietNativeFile(srcDir, dst, stageDir, stage, name)
+		if !errors.Is(err, errNativeMoved) {
+			if err != nil {
+				return fmt.Errorf("could not copy the native %s: %w", name, err)
+			}
+			return nil
+		}
+		for _, suffix := range importSidecars {
+			if err := dst.Remove(filepath.Join(stage, name+suffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		if attempt == importReadAttempts {
+			return fmt.Errorf("the native %s changed during each of %d copies, as native commits; retry in a moment", name, attempt)
+		}
+		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return ctx.Err()
+		case <-pause.C:
+		}
+	}
+}
+
+func copyQuietNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
+	observe := func() ([]*sys.FileFingerprint, error) {
+		states := make([]*sys.FileFingerprint, len(importSidecars))
+		for i, suffix := range importSidecars {
+			state, err := sys.FingerprintAt(srcDir, name+suffix)
+			if suffix != "" && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !state.IsRegular() {
+				return nil, fmt.Errorf("%s is not a regular file", name+suffix)
+			}
+			states[i] = &state
+		}
+		return states, nil
+	}
+	before, err := observe()
+	if err != nil {
+		return err
+	}
+	for i, suffix := range importSidecars {
+		if before[i] == nil {
+			continue
+		}
+		if err := copyNativeFile(srcDir, dst, stageDir, stage, name+suffix); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return errNativeMoved
+			}
 			return err
+		}
+	}
+	if importDuringRead != nil {
+		importDuringRead(name)
+	}
+	after, err := observe()
+	if err != nil {
+		return err
+	}
+	for i := range before {
+		if (before[i] == nil) != (after[i] == nil) || before[i] != nil && *before[i] != *after[i] {
+			return errNativeMoved
 		}
 	}
 	return nil
 }
 
-// importDuringRead lets a test change the source while a snapshot is open.
-var importDuringRead func(name string)
-
-// stageImport copies one source into a private temporary file in dst and
-// validates the copy before the caller renames it into place.
-func stageImport(ctx context.Context, src, dst *os.Root, file *importSource) (string, error) {
-	tmp := fmt.Sprintf(".%s.import-%s.tmp", file.name, rand.Text())
-	created, err := dst.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+// copyNativeFile clones name into stage, writing nothing to the source, or
+// copies its bytes where the volume cannot clone. Both refuse a final link.
+func copyNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
+	if sys.CloneFileAt(srcDir, name, stageDir, name) == nil {
+		return dst.Chmod(filepath.Join(stage, name), 0o600)
+	}
+	if err := dst.Remove(filepath.Join(stage, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	source, err := sys.OpenReadOnlyAt(srcDir, name)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := created.Close(); err != nil {
-		return tmp, err
-	}
-	path := filepath.Join(src.Name(), file.name)
-	err = withExistingSQLiteSnapshot(ctx, src, path, 1000, true, func(conn *sql.Conn, tx *sql.Tx) error {
-		if err := file.validate(ctx, tx); err != nil {
-			return err
-		}
-		if err := onlineBackup(ctx, conn, filepath.Join(dst.Name(), tmp), file.finish); err != nil {
-			return err
-		}
-		if importDuringRead != nil {
-			importDuringRead(file.name)
-		}
-		return nil
-	})
+	defer source.Close()
+	target, err := dst.OpenFile(filepath.Join(stage, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return tmp, err
+		return err
 	}
-	if after, err := src.Lstat(file.name); err != nil || !os.SameFile(file.info, after) {
-		return tmp, errors.Join(fmt.Errorf("the native %s changed during the copy", file.name), err)
-	}
-	return tmp, validateImport(ctx, dst, tmp, file.validate)
+	_, err = io.Copy(target, source)
+	return errors.Join(err, target.Close())
 }
 
 // walCopy leaves the copy in WAL mode, as Go opens its store and hook queue.

@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -81,6 +82,7 @@ type importEntry struct {
 	mode  fs.FileMode
 	size  int64
 	mtime time.Time
+	bytes string
 }
 
 func importListing(t *testing.T, dir string) map[string]importEntry {
@@ -95,7 +97,15 @@ func importListing(t *testing.T, dir string) map[string]importEntry {
 			return err
 		}
 		relative, _ := filepath.Rel(dir, path)
-		listing[relative] = importEntry{info.Mode(), info.Size(), info.ModTime()}
+		var digest string
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			digest = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+		listing[relative] = importEntry{info.Mode(), info.Size(), info.ModTime(), digest}
 		return nil
 	})
 	if err != nil {
@@ -316,6 +326,20 @@ func TestImportNativeRefusesALinkedOrMissingNativeFile(t *testing.T) {
 	if err := os.Rename(elsewhere, filepath.Join(source, "tmt.db")); err != nil {
 		t.Fatal(err)
 	}
+	walElsewhere := filepath.Join(t.TempDir(), "elsewhere.db-wal")
+	if err := os.WriteFile(walElsewhere, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(walElsewhere, filepath.Join(source, "tmt.db-wal")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportNativeStore(ctx, source, importDestination(t), false, importNow); err == nil ||
+		err.Error() != "the native tmt.db-wal must be a regular file you own" {
+		t.Fatalf("linked WAL: %v", err)
+	}
+	if err := os.Remove(filepath.Join(source, "tmt.db-wal")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(source, hookQueueFilename)); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +452,7 @@ func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
 			dest := importDestination(t)
 			result, err := ImportNativeStore(ctx, source, dest, false, importNow)
 			if test.drifts > 2 {
-				if err == nil || err.Error() != "the native tmt.db kept changing during 5 reads; retry when native tmt is idle" || reads != 5 {
+				if err == nil || err.Error() != "the native tmt.db changed during each of 5 copies, as native commits; retry in a moment" || reads != 5 {
 					t.Fatalf("never-settling import: %v after %d reads", err, reads)
 				}
 				if names := importNames(t, dest.Dir); len(names) != 0 {
@@ -447,5 +471,40 @@ func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
 				t.Fatalf("copied name %q: %v", name, err)
 			}
 		})
+	}
+}
+
+// A native that starts while no WAL exists creates one and commits: the
+// copy taken before it must be repeated, not kept.
+func TestImportNativeRepeatsACopyANativeStartingMovedUnder(t *testing.T) {
+	ctx := t.Context()
+	source := importSourceRoot(t)
+	if names := importNames(t, source); slices.Contains(names, "tmt.db-wal") {
+		t.Fatalf("fixture already has a WAL: %v", names)
+	}
+	reads := 0
+	importDuringRead = func(name string) {
+		if name != "tmt.db" {
+			return
+		}
+		reads++
+		if reads == 1 {
+			writer := rawImportDB(t, filepath.Join(source, "tmt.db"))
+			if _, err := writer.ExecContext(ctx, "PRAGMA journal_mode=WAL; UPDATE identities SET name='Alice started' WHERE id=?", bindingOwnerID); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { importDuringRead = nil })
+	dest := importDestination(t)
+	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil || reads != 2 {
+		t.Fatalf("import after %d reads: %v", reads, err)
+	}
+	if names := importNames(t, dest.Dir); !slices.Equal(names, []string{hookQueueFilename, filepath.Base(dest.Database)}) {
+		t.Fatalf("destination holds %v", names)
+	}
+	var name string
+	if err := rawImportDB(t, dest.Database).QueryRowContext(ctx, "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil || name != "Alice started" {
+		t.Fatalf("copied name %q: %v", name, err)
 	}
 }
