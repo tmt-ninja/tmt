@@ -129,8 +129,9 @@ func NewGoSource() *GoSource {
 // NewGoSourceWithClient is NewGoSource over another HTTPS client and
 // environment; tests point one at a loopback release server.
 func NewGoSourceWithClient(client *http.Client, lookup func(string) (string, bool)) *GoSource {
+	token, _ := nativeActionsToken(lookup)
 	return &GoSource{get: func(ctx context.Context, raw, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
-		response, err := nativeHTTPSRequest(ctx, client, raw, accept, limit, observe, "", false)
+		response, err := nativeHTTPSRequest(ctx, client, raw, accept, limit, observe, token, false)
 		return response.body, err
 	}}
 }
