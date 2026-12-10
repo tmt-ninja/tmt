@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"syscall"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // The isolated tmt-go install layout, as tmt-go-install.sh writes it:
@@ -124,7 +125,7 @@ func (i GoInstallation) InstallGoVersion(version string, files map[string][]byte
 }
 
 func sameGoExecutable(path string, want []byte) bool {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := sys.OpenReadOnlyNoFollow(path)
 	if err != nil {
 		return false
 	}
@@ -158,7 +159,7 @@ func stageGoVersion(lib, dest, version string, files map[string][]byte) (err err
 		if name == "tmt-go" {
 			mode = 0o755
 		}
-		if err := writeGoFile(filepath.Join(stage, name), data, mode); err != nil {
+		if err := writeGoFile(stage, name, data, mode); err != nil {
 			return fmt.Errorf("Could not stage tmt-go %s: %v. Nothing was changed.", version, err)
 		}
 	}
@@ -171,8 +172,13 @@ func stageGoVersion(lib, dest, version string, files map[string][]byte) (err err
 	return nil
 }
 
-func writeGoFile(path string, data []byte, mode os.FileMode) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
+func writeGoFile(stage, name string, data []byte, mode os.FileMode) error {
+	dir, err := os.Open(stage)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	file, err := sys.OpenEntryNoFollow(dir, name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -52,7 +53,7 @@ func (app application) runGoUpgrade(ctx context.Context, invocation invocation, 
 	running, runningKnown := release.ParseGoVersion(Version)
 	source := app.goUpgradeSource
 	if source == nil {
-		source = release.NewGoSource()
+		source = release.NewGoSource(invoke.LookupEnv)
 	}
 	var candidate release.GoRelease
 	if invocation.has("to") {

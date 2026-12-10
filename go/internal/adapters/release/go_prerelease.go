@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -122,8 +121,8 @@ type GoSource struct {
 // NewGoSource reads anonymously, or with GH_TOKEN or GITHUB_TOKEN when one
 // is set: the token goes only to api.github.com (nativeHTTPSRequest), which
 // lifts the anonymous rate limit on shared hosts such as CI runners.
-func NewGoSource() *GoSource {
-	return NewGoSourceWithClient(newNativeHTTPSClient(), os.LookupEnv)
+func NewGoSource(lookup func(string) (string, bool)) *GoSource {
+	return NewGoSourceWithClient(newNativeHTTPSClient(), lookup)
 }
 
 // NewGoSourceWithClient is NewGoSource over another HTTPS client and
