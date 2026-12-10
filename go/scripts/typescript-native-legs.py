@@ -6,6 +6,9 @@ go/ and .github/workflows/ (the test image copies the whole tree), the two jobs
 that build and run the legs (with the case selection list), the shard weights
 and this script. `key` hashes them.
 
+`check` proves the key's reach on scratch trees built from HEAD: one changed
+file under each named input changes it, and a go/-only change does not.
+
 `reuse` looks for the receipt a green native leg of an earlier go.yml run
 uploaded under that key. Only an exact key match from this repository's go.yml
 counts; anything else (no receipt, an API error, a receipt that does not
@@ -21,15 +24,24 @@ import sys
 import tempfile
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parent
-ROOT = SCRIPTS.parents[1]
-WORKFLOW = ROOT / ".github/workflows/go.yml"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ".github/workflows/go.yml"
+WEIGHTS = "go/scripts/typescript-parity-weights.json"
+SCRIPT = "go/scripts/typescript-native-legs.py"
 EXCLUDED = ("go/", ".github/workflows/")
 VERSION = b"typescript-native-legs/v1\0"
 
 
-def workflow_inputs():
-    lines = WORKFLOW.read_text().splitlines(keepends=True)
+def git(*args, **kwargs):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], **kwargs)
+
+
+def blob(tree, path):
+    return git("cat-file", "blob", f"{tree}:{path}")
+
+
+def workflow_inputs(tree):
+    lines = blob(tree, WORKFLOW).decode().splitlines(keepends=True)
 
     def index(line):
         if lines.count(line) != 1:
@@ -44,10 +56,10 @@ def workflow_inputs():
     return "".join(jobs) + "".join(lines[start:end])
 
 
-def key():
+def key(tree="HEAD"):
+    """Hash a tree's native inputs; every byte comes from git, not the checkout."""
     digest = hashlib.sha256(VERSION)
-    tree = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", "-r", "--full-tree", "-z", "HEAD"])
-    entries = [entry for entry in tree.split(b"\0") if entry]
+    entries = [entry for entry in git("ls-tree", "-r", "--full-tree", "-z", tree).split(b"\0") if entry]
     if not entries:
         raise ValueError("empty tree")
     for entry in entries:
@@ -55,12 +67,74 @@ def key():
         if not path.startswith(EXCLUDED):
             digest.update(entry + b"\0")
     for name, data in (
-        ("go.yml jobs", workflow_inputs().encode()),
-        ("weights", (SCRIPTS / "typescript-parity-weights.json").read_bytes()),
-        ("script", Path(__file__).read_bytes()),
+        ("go.yml jobs", workflow_inputs(tree).encode()),
+        ("weights", blob(tree, WEIGHTS)),
+        ("script", blob(tree, SCRIPT)),
     ):
         digest.update(f"{name}\0{len(data)}\0".encode() + data)
     return digest.hexdigest()
+
+
+def changed_tree(path, change):
+    """HEAD's tree with one file's bytes replaced, written to the object store only."""
+    data = change(blob("HEAD", path))
+    with tempfile.TemporaryDirectory(prefix="native-key-index-") as directory:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
+        git("read-tree", "HEAD", env=env)
+        mode = git("ls-tree", "HEAD", "--", path).split(b" ", 2)[0].decode()
+        oid = git("hash-object", "-w", "--stdin", input=data).decode().strip()
+        git("update-index", "--cacheinfo", f"{mode},{oid},{path}", env=env)
+        return git("write-tree", env=env).decode().strip()
+
+
+def first_file(directory):
+    files = git("ls-tree", "-r", "--name-only", "HEAD", "--", directory).decode().splitlines()
+    if not files:
+        raise ValueError(f"no tracked file under {directory}")
+    return files[0]
+
+
+def replace_once(old, new):
+    def change(data):
+        text = data.decode()
+        if text.count(old) != 1:
+            raise ValueError(f"expected {old!r} exactly once")
+        return text.replace(old, new).encode()
+    return change
+
+
+def check():
+    base = key()
+    append = lambda data: data + b"\n"
+    must_change = [
+        ("rust/", first_file("rust/"), append),
+        ("typescript/test/native/", first_file("typescript/test/native/"), append),
+        ("typescript/test/e2e/", first_file("typescript/test/e2e/"), append),
+        ("typescript/test/support/", first_file("typescript/test/support/"), append),
+        ("the selection list", WORKFLOW, replace_once(
+            '"rejects misplaced run options before binding, configuration or storage effects"',
+            '"rejects misplaced run options before binding, configuration or storage effect"')),
+        ("the leg definition", WORKFLOW, replace_once(
+            "    needs: typescript-parity-image\n    runs-on: ubuntu-latest\n    timeout-minutes: 60\n",
+            "    needs: typescript-parity-image\n    runs-on: ubuntu-latest\n    timeout-minutes: 61\n")),
+        ("the shard weights", WEIGHTS, append),
+    ]
+    must_keep = [
+        ("a go/-only change", first_file("go/internal/"), append),
+        ("a go.yml change outside the legs", WORKFLOW, replace_once(
+            "    runs-on: ${{ matrix.os }}\n    timeout-minutes: 22\n",
+            "    runs-on: ${{ matrix.os }}\n    timeout-minutes: 23\n")),
+    ]
+    failures = []
+    for label, path, change in must_change + must_keep:
+        changed = key(changed_tree(path, change)) != base
+        expected = (label, path, change) in must_change
+        print(f"{'ok  ' if changed == expected else 'FAIL'} {label} ({path}): key "
+              f"{'changes' if changed else 'stays'}")
+        if changed != expected:
+            failures.append(label)
+    if failures:
+        raise ValueError(f"native key reach is wrong for: {', '.join(failures)}")
 
 
 def receipt_name(suite, shard, native_key):
@@ -156,10 +230,12 @@ if __name__ == "__main__":
         operation, *args = sys.argv[1:]
         if operation == "key" and not args:
             print(key())
+        elif operation == "check" and not args:
+            check()
         elif operation == "reuse" and len(args) == 5:
             native_key, suite, shard, plan_path, reports = args
             reuse(native_key, suite, int(shard), plan_path, reports)
         else:
-            raise ValueError("usage: key | reuse <key> <suite> <shard> <plan.json> <reports>")
+            raise ValueError("usage: key | check | reuse <key> <suite> <shard> <plan.json> <reports>")
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
