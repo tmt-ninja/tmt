@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { standaloneDocument } from '../src/standalone.js';
 import { buildBundle } from '../../../../../design/systems/compiler.mjs';
-import { pageRuntimeChunk, sealedRuntimeScript, servePageRuntime } from './page-runtime.js';
+import { sealedRuntimeScript, servePageRuntime } from './page-runtime.js';
 
 // The standalone copy of an opted-in page (#1693), built from the real runtime and opened from
 // disk the way a person opens a downloaded file: no Colab, no server, no network. The page is
@@ -364,7 +364,7 @@ test('a design-system page exported from the app draws its tmt-ui components off
   await context.close();
 });
 
-test('declared runtime 5 libraries draw and interact offline, and refuse rehashed foreign bytes', async ({
+test('declared runtime 5 libraries draw and interact offline, and refuse unsupported exact versions', async ({
   browser,
   page,
 }) => {
@@ -407,33 +407,34 @@ test('declared runtime 5 libraries draw and interact offline, and refuse rehashe
       },
     ],
     async (text) => digest(text),
-    async (name) => pageRuntimeChunk(name),
   );
   const sourceFor = (hash: string) =>
     `<meta name="tmt-ds" content="offline@1.0.0#${hash}"><offline-libraries></offline-libraries>`;
   const made = await exportPinned(page, sourceFor(release.hash), release);
   expect(made.outcome).toEqual({ included: true });
-  await page.evaluate(
-    async ({ source, served }) => {
-      const path = '/src/renderer.ts';
-      const { mountRenderer } = await import(path);
-      const host = document.createElement('div');
-      host.id = 'library-frame';
-      document.body.replaceChildren(host);
-      await mountRenderer(host, source, {
-        signal: new AbortController().signal,
-        onState: (state: string) => {
-          host.dataset.state = state;
-        },
-        designSystem: {
-          release: async () => served,
-          draft: async () => served,
-          watch: () => () => {},
-        },
-      });
-    },
-    { source: sourceFor(release.hash), served: release },
-  );
+  const mount = (served: typeof release) =>
+    page.evaluate(
+      async ({ source, served }) => {
+        const path = '/src/renderer.ts';
+        const { mountRenderer } = await import(path);
+        const host = document.createElement('div');
+        host.id = 'library-frame';
+        document.body.replaceChildren(host);
+        await mountRenderer(host, source, {
+          signal: new AbortController().signal,
+          onState: (state: string) => {
+            host.dataset.state = state;
+          },
+          designSystem: {
+            release: async () => served,
+            draft: async () => served,
+            watch: () => () => {},
+          },
+        });
+      },
+      { source: sourceFor(served.hash), served },
+    );
+  await mount(release);
   await expect(page.locator('#library-frame')).toHaveAttribute('data-state', 'ready');
   const live = page.frameLocator('#library-frame iframe');
   await expect(live.locator('time')).toHaveText('2024-02-29');
@@ -460,19 +461,20 @@ test('declared runtime 5 libraries draw and interact offline, and refuse rehashe
   }
 
   const { hash: _, ...body } = release;
-  const artifact = body.libraryArtifacts!.find((chunk) => chunk.name === 'dates')!;
-  const text = `${artifact.text}/* unrecognized build */`;
-  body.libraryArtifacts = body.libraryArtifacts!.map((chunk) =>
-    chunk === artifact ? { ...chunk, text, sha256: digest(text) } : chunk,
+  body.libraries = body.libraries!.map((library) =>
+    library.name === 'dates' ? { ...library, version: 'dayjs@1.0.0' } : library,
   );
   const hash = `sha256-${digest(JSON.stringify(body))}`;
-  const foreign = await exportPinned(page, sourceFor(hash), { ...body, hash });
+  const unsupported = { ...body, hash };
+  await mount(unsupported);
+  const message = 'This page’s pinned design system libraries are unavailable in this TMT build.';
+  await expect(live.locator('[data-tmt-ds-notice]')).toHaveText(message);
+  await expect(live.locator('time')).toHaveCount(0);
+  const foreign = await exportPinned(page, sourceFor(hash), unsupported);
   expect(foreign.outcome).toEqual({ included: true });
   const refused = await openOffline(browser, foreign.document!, 'foreign-library.html');
   try {
-    await expect(refused.opened.locator('[data-tmt-ds-notice]')).toHaveText(
-      'This page’s pinned design system libraries are unavailable in this TMT build.',
-    );
+    await expect(refused.opened.locator('[data-tmt-ds-notice]')).toHaveText(message);
     expect(await refused.opened.evaluate(() => !!customElements.get('offline-libraries'))).toBe(
       false,
     );

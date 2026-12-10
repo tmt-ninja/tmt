@@ -86,7 +86,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "8ff693ca21ccef78679d86fe7adebc7891e49a43e23856e9f70b825c94ddfda2",
-    "length": 102380
+    "sha256": "cd39d3af911175be486188229cef4a9ea88b1f94804816a698fe635cde114c59",
+    "length": 102198
   }
 }

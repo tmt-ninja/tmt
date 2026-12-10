@@ -107,7 +107,7 @@ on a component's definition, listing only the groups it uses. The component fact
 Dialog and Popover wrappers on `libs.layers`, or the UTC `parse`, `format` and `addDays`
 helpers on `libs.dates`. Supply an explicit date. The contract lists every supported name
 and input. The page runtime supplies the approved libraries offline, including in a standalone
-copy. A pin needs matching library bytes to render.
+copy. A locked release renders when the runtime carries the exact library versions it records.
 
 ## Limits
 

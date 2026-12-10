@@ -162,18 +162,11 @@ export function validateCapabilities(bundle, prefixed = true) {
  * carries what an agent reads to use the release (`tmt colab design show`): the principles and
  * each component's examples, with the system's own tags.
  */
-export async function buildBundle(system, config, components, sha256Hex, readLibraryChunk) {
+export async function buildBundle(system, config, components, sha256Hex) {
   validateSystem(config, config.name);
   components.forEach((doc, index) => validateComponent(doc, `component ${index + 1}`));
   validateCapabilities({ runtime: config.runtime, prefix: config.prefix, components }, false);
   const libraries = libraryVersions(components);
-  const libraryArtifacts = await Promise.all(
-    libraryChunks(libraries).map(async (name) => {
-      if (!readLibraryChunk) fail(`No trusted runtime build for library chunk ${name}`);
-      const text = await readLibraryChunk(name);
-      return { name, sha256: await sha256Hex(text), text };
-    }),
-  );
   const body = {
     schema: SCHEMA,
     system,
@@ -183,7 +176,7 @@ export async function buildBundle(system, config, components, sha256Hex, readLib
     prefix: config.prefix,
     tokensCss: config.tokens.css,
     principles: config.principles ?? null,
-    ...(config.runtime === '5' ? { libraries, libraryArtifacts } : {}),
+    ...(config.runtime === '5' ? { libraries } : {}),
     components: components.map((doc) => ({
       tag: `${config.prefix}-${doc.tag}`,
       props: doc.props,
@@ -201,7 +194,7 @@ export async function buildBundle(system, config, components, sha256Hex, readLib
       code: doc.source.replace(/^export default /m, 'return '),
     })),
   };
-  validateLibraryArtifacts(body);
+  validateLibraryManifest(body);
   return { ...body, hash: `sha256-${await sha256Hex(JSON.stringify(body))}` };
 }
 
@@ -211,27 +204,18 @@ function libraryVersions(components) {
     .map(([name, { version }]) => ({ name, version }));
 }
 
-function libraryChunks(libraries) {
-  return [...new Set(libraries.flatMap(({ name }) => BUILTIN_LIBRARIES[name].chunks))];
-}
-
-/** The runtime 5 manifest is an exact projection of component declarations. The bytes are
- * release data. Only a runtime build with matching trusted identities can supply the helpers. */
-export function validateLibraryArtifacts(bundle) {
+/** Validate the exact group projection independently of which versions this build carries. */
+export function validateLibraryManifest(bundle) {
   if (bundle.runtime !== '5') {
-    if (bundle.libraries !== undefined || bundle.libraryArtifacts !== undefined)
-      fail('Built-in library artifacts require runtime 5');
+    if (bundle.libraries !== undefined) fail('Built-in libraries require runtime 5');
     return;
   }
-  const libraries = libraryVersions(bundle.components);
-  const names = libraryChunks(libraries);
-  if (JSON.stringify(bundle.libraries) !== JSON.stringify(libraries) ||
-      !Array.isArray(bundle.libraryArtifacts) || bundle.libraryArtifacts.length !== names.length ||
-      bundle.libraryArtifacts.some((artifact, index) => !artifact ||
-        Object.keys(artifact).length !== 3 || artifact.name !== names[index] ||
-        typeof artifact.text !== 'string' || artifact.text.length === 0 ||
-        new TextEncoder().encode(artifact.text).byteLength > 512 * 1024 ||
-        typeof artifact.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(artifact.sha256)))
+  const expected = libraryVersions(bundle.components);
+  if (!Array.isArray(bundle.libraries) || bundle.libraries.length !== expected.length ||
+      bundle.libraries.some((library, index) => !library ||
+        Object.keys(library).length !== 2 || library.name !== expected[index].name ||
+        typeof library.version !== 'string' || library.version.length > 128 ||
+        !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/.test(library.version)))
     fail('Invalid built-in library manifest');
 }
 

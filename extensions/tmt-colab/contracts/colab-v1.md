@@ -6204,15 +6204,14 @@ attachment, read through the running serve under current access; the built-in re
 from the executable. The bundle must match
 its release record (version and hash) and hash to it as the renderer checks a pin (SHA-256 over
 the bundle's JSON without `hash`, keys in written order, as `JSON.stringify` writes it) or the
-command returns `COLAB_DESIGN_RELEASE_INVALID`. Runtime 5 adds the declared groups and exact
-package versions as `libraries` and includes their build-produced runtime chunk bytes as
-`libraryArtifacts` (each `{name, sha256, text}`, at most 512 KiB UTF-8 text per chunk). The
-manifest order is icons, layers, dates, omitting unused groups. The supplying chunks follow
-in manifest order (icons: react; layers: react, ui; dates: dates), with shared chunks recorded
-once. These fields and each component's declarations participate in the same bundle hash.
-A runtime only exposes the helpers from its build-pinned bytes, after matching both the text
-and its SHA-256 to the release artifact. A lock whose library bytes are unavailable shows a
-notice and defines no components.
+command returns `COLAB_DESIGN_RELEASE_INVALID`. Runtime 5 records the declared groups and exact
+package versions in `libraries` as `{name, version}` entries. The manifest order is icons, layers,
+dates, omitting unused groups. The manifest and each component's declarations participate in the
+bundle hash. The renderer and standalone binder match every recorded version against the versions
+their pinned runtime carries. A lock with an unavailable version shows a notice and defines no
+components. A built-in version bump must keep the previous version available or be called out as
+breaking locks. The standalone export carries the runtime's chunks, with their own integrity
+checks. The release carries no copies of those chunks.
 [`design-release-bundle-v1.json`](vectors/design-release-bundle-v1.json) holds the bytes the
 browser's publish uploads for a one-component system; both implementations test that it hashes to
 its own `hash`. It

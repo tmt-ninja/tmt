@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { buildBundle, type Bundle } from '../../../../../design/systems/compiler.mjs';
-import { runtimeChunkNames } from '../src/runtime-chunks.js';
+import { buildBundle, validateLibraryManifest } from '../../../../../design/systems/compiler.mjs';
+import { runtimeChunkNames, runtimeHasLibraries } from '../src/runtime-chunks.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   bundleHash,
@@ -48,24 +47,17 @@ function load(value: DesignSystemBundle, host: { ui?: object; sharedParts?: obje
   return defined;
 }
 
-it('hashes the exact library artifacts and loads their chunks only for declared components', async () => {
-  const vector = JSON.parse(
-    readFileSync(
-      new URL('../../../contracts/vectors/design-library-release-v1.json', import.meta.url),
-      'utf8',
-    ),
-  ) as Bundle;
-  const { system, name, prefix, runtime, version } = vector;
-  const [dates] = vector.components;
+it('locks the library version independently of runtime chunks and loads only declared groups', async () => {
+  const prefix = 'demo';
   const built = await buildBundle(
-    system,
+    'test',
     {
       schema: 1,
       kind: 'design-system',
-      name,
+      name: 'Library fixture',
       prefix,
-      runtime,
-      version,
+      runtime: '5',
+      version: '1.0.0',
       tokens: { css: '' },
       components: [],
       releases: [],
@@ -77,20 +69,36 @@ it('hashes the exact library artifacts and loads their chunks only for declared 
         tag: 'date',
         props: {},
         slots: ['default'],
-        libraries: dates!.libraries,
+        libraries: ['dates'],
         source: 'export default () => () => null;',
         css: '',
       },
     ],
     async (text) => createHash('sha256').update(text).digest('hex'),
-    async () => vector.libraryArtifacts![0]!.text,
   );
-  expect(built).toEqual(vector);
-  const mutated = {
-    ...built,
-    libraryArtifacts: [{ ...built.libraryArtifacts![0]!, text: 'changed bytes' }],
-  };
-  expect(await bundleHash(mutated)).not.toBe(vector.hash);
+  expect(built.libraries).toEqual([{ name: 'dates', version: 'dayjs@1.11.23' }]);
+  expect(Object.keys(built)).toEqual([
+    'schema',
+    'system',
+    'name',
+    'version',
+    'runtime',
+    'prefix',
+    'tokensCss',
+    'principles',
+    'libraries',
+    'components',
+    'hash',
+  ]);
+  expect(await bundleHash(built)).toBe(built.hash);
+  expect(runtimeHasLibraries(built.libraries)).toBe(true);
+  const foreign = { ...built, libraries: [{ name: 'dates', version: 'dayjs@1.0.0' }] };
+  expect(() => validateLibraryManifest(foreign)).not.toThrow();
+  expect(await bundleHash(foreign)).not.toBe(built.hash);
+  expect(runtimeHasLibraries(foreign.libraries)).toBe(false);
+  expect(() => validateLibraryManifest({ ...built, libraries: [] })).toThrow(
+    'Invalid built-in library manifest',
+  );
   expect(runtimeChunkNames(built.components, prefix, new Set(['demo-date']))).toEqual([
     'base',
     'react',

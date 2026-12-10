@@ -1,10 +1,9 @@
-import { rendererBase } from './entry.js';
-import { libraryBuildPins, readLibraryChunk } from './page-runtime.js';
 import { builtIn, BUILT_IN_SYSTEM } from './design-system.js';
 export { BUILT_IN_SYSTEM } from './design-system.js';
 import type { attachment } from '@tmt/colab-client';
 import {
   buildBundle,
+  BUILTIN_LIBRARIES,
   type Bundle,
   type ComponentDoc,
   type DesignSystemConfig,
@@ -445,9 +444,7 @@ async function draftOf(
   await Promise.all(Array.from({ length: DRAFT_READS }, reader));
   const read = components as ComponentDoc[];
   try {
-    return await buildBundle(rootId, { ...config, version }, read, sha256Hex, (name) =>
-      readLibraryChunk(rendererBase(), name),
-    );
+    return await buildBundle(rootId, { ...config, version }, read, sha256Hex);
   } catch (error) {
     throw new DesignDraftError(error instanceof Error ? error.message : String(error));
   }
@@ -491,8 +488,11 @@ export async function draftSource(
     entry.page ?? null,
     entry.page ? (contents.get(entry.page) ?? null) : null,
   ]);
-  const libraryBuild = config.runtime === '5' ? libraryBuildPins() : undefined;
-  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages, libraryBuild }))}`;
+  const libraries =
+    config.runtime === '5'
+      ? Object.entries(BUILTIN_LIBRARIES).map(([name, { version }]) => ({ name, version }))
+      : undefined;
+  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages, libraries }))}`;
 }
 
 export interface PublishResult {

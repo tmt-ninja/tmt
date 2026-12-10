@@ -111,18 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn runtime_5_release_hash_covers_library_artifact_bytes() {
-        let mut bundle: Value = serde_json::from_str(include_str!(
-            "../../../contracts/vectors/design-library-release-v1.json"
-        ))
-        .unwrap();
-        let release = json!({"version":bundle["version"],"bundle":bundle["hash"]});
-        assert!(matches_release(&bundle, &release));
-        bundle["libraryArtifacts"][0]["text"] = json!("changed bytes");
-        assert!(!matches_release(&bundle, &release));
-    }
-
-    #[test]
     fn a_bundle_whose_bytes_do_not_hash_to_its_pin_is_refused() {
         let bundle = built_in_bundle();
         let release = json!({"version":bundle["version"],"bundle":bundle["hash"]});

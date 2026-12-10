@@ -7,13 +7,12 @@
  * below supports runtimes 2 through 5 and ships with the app, never in a bundle.
  */
 
-import { runtimeChunkNames } from './runtime-chunks.js';
+import { runtimeChunkNames, runtimeHasLibraries } from './runtime-chunks.js';
 import {
   checkElements,
   findingText,
   validateCapabilities,
-  validateLibraryArtifacts,
-  type LibraryArtifact,
+  validateLibraryManifest,
   type LibraryVersion,
   BLOCK_UI_PARTS,
   type Bundle,
@@ -70,7 +69,6 @@ export interface DesignSystemBundle {
   readonly prefix: string;
   readonly tokensCss: string;
   readonly libraries?: readonly LibraryVersion[];
-  readonly libraryArtifacts?: readonly LibraryArtifact[];
   readonly components: readonly DesignSystemComponent[];
   readonly hash: string;
 }
@@ -90,7 +88,7 @@ export interface FrameDesignSystem {
 function supportsCapabilities(bundle: DesignSystemBundle): boolean {
   try {
     validateCapabilities(bundle);
-    validateLibraryArtifacts(bundle);
+    validateLibraryManifest(bundle);
     return true;
   } catch {
     return false;
@@ -250,7 +248,7 @@ export function frameDesignSystem(
 ): FrameDesignSystem {
   if (!supportsRuntime(bundle.runtime)) throw new Error('Unsupported design system runtime');
   validateCapabilities(bundle);
-  validateLibraryArtifacts(bundle);
+  validateLibraryManifest(bundle);
   const meta = JSON.stringify(
     bundle.components.map(({ tag, props, slots, parts, data, uiParts, libraries }) => ({
       tag,
@@ -434,7 +432,6 @@ const docsChrome = () => import('./design-docs-chrome.js').then((module) => modu
 export async function loadDesignSystem(
   source: string,
   from: DesignSystemSource | undefined,
-  checkLibraries?: (artifacts: readonly LibraryArtifact[]) => Promise<boolean>,
 ): Promise<FrameDesignSystem | undefined> {
   const named = namesDesignSystem(source);
   if (!named && !writesDesignSystemTags(source)) return undefined;
@@ -450,8 +447,7 @@ export async function loadDesignSystem(
     );
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle) return noticeFrame(bundle.failure, bundle.detail);
-  if (bundle.libraryArtifacts?.length && !(await checkLibraries?.(bundle.libraryArtifacts)))
-    return noticeFrame('library-unavailable');
+  if (!runtimeHasLibraries(bundle.libraries)) return noticeFrame('library-unavailable');
   const frame = frameDesignSystem(bundle, pin);
   const findings = findingsScript(checkPageElements(elements, pin, bundle as unknown as Bundle));
   // In the system's layer, after its own rules, as the tmt GUI's bundle carried them before.

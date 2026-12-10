@@ -1,7 +1,3 @@
-import {
-  BUILTIN_LIBRARIES,
-  type LibraryArtifact,
-} from '../../../../../design/systems/compiler.mjs';
 import pin from '../runtime-pin.json';
 
 /** The marker a page uses to ask for React (#1693, #6077): the first
@@ -159,36 +155,6 @@ function pinnedText(baseUri: string, file: PinnedFile): Promise<string> {
     verified.set(key, text);
   }
   return text;
-}
-
-export function readLibraryChunk(baseUri: string, name: string): Promise<string> {
-  const file = runtimePin.chunks.find((chunk) => chunk.name === name && !chunk.kind);
-  if (!file) return Promise.reject(new Error('Built-in library chunk unavailable'));
-  return pinnedText(baseUri, file);
-}
-
-/** Inputs that can change a runtime 5 draft even when all source revisions stay the same. */
-export function libraryBuildPins() {
-  const names = new Set(Object.values(BUILTIN_LIBRARIES).flatMap(({ chunks }) => chunks));
-  return {
-    versions: Object.values(BUILTIN_LIBRARIES).map(({ version }) => version),
-    artifacts: runtimePin.chunks.filter(({ name }) => names.has(name)).map(({ sha256 }) => sha256),
-  };
-}
-
-/** Compare the locked artifact to the app's pin without fetching unused runtime chunks. */
-export async function librariesAvailable(artifacts: readonly LibraryArtifact[]): Promise<boolean> {
-  const matching = await Promise.all(
-    artifacts.map(async ({ name, text, sha256 }) => {
-      const file = runtimePin.chunks.find((chunk) => chunk.name === name && !chunk.kind);
-      if (file?.sha256 !== sha256) return false;
-      const bytes = new TextEncoder().encode(text);
-      return (
-        bytes.length === file.length && hex(await crypto.subtle.digest('SHA-256', bytes)) === sha256
-      );
-    }),
-  );
-  return matching.every(Boolean);
 }
 
 /**
