@@ -414,7 +414,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
   | `trial_backup.go:onlineBackup` | `NoFollow` | Trial online backup and import-native write only an exclusively created private sibling. |
   | `trial_backup.go:validateTrialBackup` | `NoFollow` | Trial validates the standalone backup using read-only immutable SQLite. |
-  | `read_only.go:withExistingSQLiteSnapshot` | `NoFollow` | Go-only import-native reads the native store and hook queue read-only without following a linked leaf; the other read-only inspections keep the stock open. |
+  | `read_only.go:withExistingSQLiteSnapshot` | `NoFollow` | Go-only import-native reads the native store and hook queue read-only without following a linked leaf, and reads an existing WAL through the read-only VFS: a stock read-only connection still writes the WAL and index an exited native leaves (run 48478878736). The other read-only inspections keep the stock open. |
   | `import_native.go:validateImport` | `NoFollow` | Go-only import-native validates each private copy using read-only immutable SQLite. |
   | `import_native.go:fenceImportTargets` | `NoFollow` | Go-only import-native fences a replaced Go file as `storage/database_rename.rs` does, at zero busy timeout. |
 

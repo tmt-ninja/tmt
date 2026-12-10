@@ -195,20 +195,56 @@ func TestImportNativeReadsALiveWALWithoutCreatingFilesInTheNativeRoot(t *testing
 	if _, err := writer.ExecContext(ctx, "UPDATE identities SET name='Alice WAL' WHERE id=?", bindingOwnerID); err != nil {
 		t.Fatal(err)
 	}
-	before := importNames(t, source)
-	if !slices.Contains(before, "tmt.db-wal") || !slices.Contains(before, "tmt.db-shm") {
-		t.Fatalf("fixture lacks a live WAL: %v", before)
+	if names := importNames(t, source); !slices.Contains(names, "tmt.db-wal") || !slices.Contains(names, "tmt.db-shm") {
+		t.Fatalf("fixture lacks a live WAL: %v", names)
 	}
+	before := importListing(t, source)
 	dest := importDestination(t)
 	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil {
 		t.Fatal(err)
 	}
-	if after := importNames(t, source); !slices.Equal(after, before) {
-		t.Fatalf("the native root now holds %v, was %v", after, before)
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
 	}
 	copied := rawImportDB(t, dest.Database)
 	var name string
 	if err := copied.QueryRowContext(ctx, "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil || name != "Alice WAL" {
+		t.Fatalf("copied name %q: %v", name, err)
+	}
+}
+
+// Native opens its store with NO_CKPT_ON_CLOSE, so an exited native leaves
+// its WAL and shared-memory index behind. Reading them must not touch them.
+func TestImportNativeLeavesTheWALAnExitedNativeLeftUntouched(t *testing.T) {
+	ctx := t.Context()
+	source := importSourceRoot(t)
+	core, err := openSQLite(filepath.Join(source, "tmt.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	if err := core.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode %q: %v", mode, err)
+	}
+	if _, err := core.ExecContext(ctx, "UPDATE identities SET name='Alice left' WHERE id=?", bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if names := importNames(t, source); !slices.Contains(names, "tmt.db-wal") || !slices.Contains(names, "tmt.db-shm") {
+		t.Fatalf("fixture lacks the WAL an exited native leaves: %v", names)
+	}
+	before := importListing(t, source)
+	dest := importDestination(t)
+	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil {
+		t.Fatal(err)
+	}
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
+	}
+	var name string
+	if err := rawImportDB(t, dest.Database).QueryRowContext(ctx, "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil || name != "Alice left" {
 		t.Fatalf("copied name %q: %v", name, err)
 	}
 }

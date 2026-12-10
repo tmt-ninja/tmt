@@ -24,8 +24,10 @@ func withExistingSQLiteReadOnly(ctx context.Context, root *os.Root, path string,
 
 // withExistingSQLiteSnapshot is withExistingSQLiteReadOnly with the pinned
 // connection, for an online backup of the snapshot the transaction holds.
-// noFollow refuses a linked leaf where SQLite opens the path itself.
-func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string, waitMs uint64, noFollow bool,
+// untouched is for another program's files: SQLite opens no linked leaf, and
+// any WAL is read through the read-only VFS, since a stock read-only
+// connection still writes an existing WAL and shared-memory index.
+func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string, waitMs uint64, untouched bool,
 	use func(*sql.Conn, *sql.Tx) error) error {
 	parameters := url.Values{"mode": {"ro"}, "_pragma": {fmt.Sprintf("busy_timeout(%d)", waitMs)}}
 	name := filepath.Base(path)
@@ -41,16 +43,18 @@ func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string,
 		shm, err := root.Lstat(name + "-shm")
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return observeWALWithoutIndex(ctx, root, name, wal, parameters, use)
+			return observeWALWithoutIndex(ctx, root, name, wal, nil, parameters, use)
 		case err != nil:
 			return err
 		case !shm.Mode().IsRegular():
 			return errors.New("invalid database shared-memory index")
+		case untouched:
+			return observeWALWithoutIndex(ctx, root, name, wal, shm, parameters, use)
 		}
 	}
 	location := url.URL{Scheme: "file", Path: path, RawQuery: parameters.Encode()}
 	dsn := location.String()
-	if noFollow {
+	if untouched {
 		var err error
 		if dsn, err = sqliteopen.ConfigureDSN(location, sqliteopen.Options{NoFollow: true}); err != nil {
 			return err
@@ -63,7 +67,8 @@ func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string,
 // the WAL in a read-only connection. For an unindexed WAL use the read-only
 // VFS heap index (modernc TestVFSWALReadOnlyClose) to avoid creating SHM.
 // The VFS does not lock the live files, so refuse to publish a drifting read.
-func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal fs.FileInfo, parameters url.Values,
+// shm is the existing index an untouched read leaves as it found it, or nil.
+func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal, shm fs.FileInfo, parameters url.Values,
 	use func(*sql.Conn, *sql.Tx) error) (err error) {
 	main, err := root.Lstat(name)
 	if err != nil {
@@ -84,10 +89,17 @@ func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal
 	if err := readOnlySQLiteConn(ctx, dsn.String(), use); err != nil {
 		return err
 	}
-	for _, file := range []struct {
+	files := []struct {
 		name   string
 		before fs.FileInfo
-	}{{name, main}, {name + "-wal", wal}} {
+	}{{name, main}, {name + "-wal", wal}}
+	if shm != nil {
+		files = append(files, struct {
+			name   string
+			before fs.FileInfo
+		}{name + "-shm", shm})
+	}
+	for _, file := range files {
 		current, err := root.Lstat(file.name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return errInspectionWALChanged
@@ -99,6 +111,9 @@ func observeWALWithoutIndex(ctx context.Context, root *os.Root, name string, wal
 			!file.before.ModTime().Equal(current.ModTime()) {
 			return errInspectionWALChanged
 		}
+	}
+	if shm != nil {
+		return nil
 	}
 	if _, err := root.Lstat(name + "-shm"); !errors.Is(err, fs.ErrNotExist) {
 		if err == nil {
