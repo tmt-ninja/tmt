@@ -174,15 +174,15 @@ export PATH HOME TMT_HOME TMT_GO_HOME TMT_EXECUTABLE XDG_CONFIG_HOME CODEX_HOME 
 		t.Fatalf("the native root changed:\nbefore %s\nafter  %s", before, after)
 	}
 
-	var sender struct{ ID string }
-	if err := json.Unmarshal(run("identity", "create", "Sender", "--json"), &sender); err != nil || sender.ID == "" {
+	var sender struct{ Identity struct{ ID string } }
+	if err := json.Unmarshal(run("identity", "create", "Sender", "--json"), &sender); err != nil || sender.Identity.ID == "" {
 		t.Fatalf("sender identity: %v %+v", err, sender)
 	}
 	const message = "adopted from native"
 	var talk struct {
 		RequestID, Status, Response, Pane string
 	}
-	out := run("talk", "Worker", message, "--identity", sender.ID, "--timeout", "8s", "--json")
+	out := run("talk", "Worker", message, "--identity", sender.Identity.ID, "--timeout", "8s", "--json")
 	if err := json.Unmarshal(out, &talk); err != nil || talk.Status != "completed" ||
 		talk.Response != "ack: "+message || talk.Pane != panes["Worker"] {
 		t.Fatalf("talk to the adopted Worker: %v\n%s\n%s", err, out, server.Run("capture-pane", "-p", "-t", panes["Worker"]))
