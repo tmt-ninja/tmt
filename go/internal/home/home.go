@@ -108,6 +108,18 @@ func NativeRoots(env Env, userHome string) []string {
 	return roots
 }
 
+// NativeRoot is the global root the native binary resolves (native
+// config/paths.rs): TMT_HOME, else $XDG_CONFIG_HOME/tmt, else ~/.config/tmt.
+func NativeRoot(env Env, userHome string) string {
+	if v, ok := env("TMT_HOME"); ok && v != "" {
+		return v
+	}
+	if v, ok := env("XDG_CONFIG_HOME"); ok && v != "" {
+		return filepath.Join(v, "tmt")
+	}
+	return filepath.Join(userHome, ".config", "tmt")
+}
+
 // EnvCompanionRoot marks a child environment built by CompanionEnv. Only
 // there may TMT_HOME equal the tmt-go root: the companion calls back into
 // tmt-go with the TMT_HOME that CompanionEnv pinned.

@@ -50,6 +50,9 @@ func learnsCallerSession(inv invocation) bool {
 	switch inv.path[0] {
 	case "__hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer", "mcp", "api":
 		return false
+	case "import-native":
+		// Go-only: it must not open the store it imports or refused to replace.
+		return false
 	}
 	return true
 }

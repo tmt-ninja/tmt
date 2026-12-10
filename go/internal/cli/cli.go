@@ -334,6 +334,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return publish(stdout, stderr, failure, invocation.json)
 		}
 	}
+	if invocation.path[0] == "import-native" {
+		// Go-only, before anything below can open the store it replaces.
+		return publish(stdout, stderr, runImportNative(ctx, root, userHome, invocation), invocation.json)
+	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.
 		return publish(stdout, stderr, runProvidersShow(root), invocation.json)

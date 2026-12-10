@@ -207,6 +207,12 @@ func (g *trialBackupGate) ensureDailyFile(ctx context.Context, conn *sql.Conn, d
 }
 
 func copyTrialBackup(ctx context.Context, conn *sql.Conn, path string) error {
+	return onlineBackup(ctx, conn, path, standaloneTrialBackup)
+}
+
+// onlineBackup copies conn's database into the new file at path through
+// SQLite's online backup API, then lets finish set the copy's journal mode.
+func onlineBackup(ctx context.Context, conn *sql.Conn, path string, finish func(context.Context, driver.Conn) error) error {
 	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=synchronous(FULL)"}
 	dst, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
 	if err != nil {
@@ -236,7 +242,7 @@ func copyTrialBackup(ctx context.Context, conn *sql.Conn, path string) error {
 				if err != nil {
 					return err
 				}
-				return errors.Join(standaloneTrialBackup(ctx, target), target.Close())
+				return errors.Join(finish(ctx, target), target.Close())
 			}
 		}
 	})

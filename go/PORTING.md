@@ -412,8 +412,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `compaction.go:trialCompactionDSN` | `NoFollow, NoCheckpointOnClose` | Trial compaction additionally refuses a linked leaf and gates the first write on exact schema and an online backup. |
   | `trial_open.go:trialCoreDSN` | `NoFollow, NoCheckpointOnClose` | Trial accepts an existing regular native Core database only and delays any checkpoint until backup admission. |
   | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
-  | `trial_backup.go:copyTrialBackup` | `NoFollow` | Trial online backup writes only an exclusively created private sibling. |
+  | `trial_backup.go:onlineBackup` | `NoFollow` | Trial online backup and import-native write only an exclusively created private sibling. |
   | `trial_backup.go:validateTrialBackup` | `NoFollow` | Trial validates the standalone backup using read-only immutable SQLite. |
+  | `read_only.go:withExistingSQLiteSnapshot` | `NoFollow` | Go-only import-native reads the native store and hook queue read-only without following a linked leaf; the other read-only inspections keep the stock open. |
+  | `import_native.go:validateImport` | `NoFollow` | Go-only import-native validates each private copy using read-only immutable SQLite. |
+  | `import_native.go:fenceImportTargets` | `NoFollow` | Go-only import-native fences a replaced Go file as `storage/database_rename.rs` does, at zero busy timeout. |
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
   behavior for both provider paths. GO1-42 covers production `__flush` dispatch.
@@ -8429,6 +8432,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (`TERMINAL_SEND_QUEUE_FULL`), each stored line retried outside the window
     as native `tests/pty_host/terminal_send.rs` does. Passes on run
     47721112069. Closed.
+
+- [ ] Go-only command for the final gap review (Ben decides; Ben 12-10, #6938): `tmt-go import-native [SOURCE] [--replace] [--json]`, in the isolated build only (`cli/import_native.go`, `storage/import_native.go`); the nativecompat build has no such command, as native has none. It copies the native store (`tmt.db`, or `tmux-team.db` when only it exists) and `hook-writes.db` from SOURCE (default: native's root rule) into the tmt-go root through the SQLite online backup API. The source is opened read-only with no file created there. Both schemas must equal Go's exactly, and each copy passes integrity_check and the schema checks before it is renamed in. `--replace` keeps the former files as `<name>.before-import-<UTC>.sqlite` and refuses a store another process holds. Its help page is its own: native's root help, which tmt-go prints verbatim, does not list it. Tests: storage `TestImportNative*` and cli `TestImportNativeCommandCopiesTheDefaultNativeRootAndRefusesToOverwrite` on private roots; the pair `test/parity` `TestImportNativeReadsARootNativeWrote` imports a root the native binary wrote.
 
 ### Native test mappings from merged main
 
