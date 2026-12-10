@@ -28,7 +28,7 @@ func TestImportNativeReadsARootNativeWrote(t *testing.T) {
 	for _, name := range []string{"reviewer", "builder"} {
 		runNative(t, native, nativeHome, "identity", "create", name, "--json")
 	}
-	runNative(t, native, nativeHome, "identity", "meta", "set", "reviewer", "team=infra", "--json")
+	runNative(t, native, nativeHome, "identity", "meta", "set", "team", "infra", "--identity", "reviewer", "--json")
 	nativeIdentities := importedIdentityNames(t, runImportCLI(t, native, world, nativeHome, goRoot, "identity", "ls", "--json"))
 	if !slices.Equal(nativeIdentities, []string{"builder", "reviewer"}) {
 		t.Fatalf("native identities = %v", nativeIdentities)
