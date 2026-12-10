@@ -2335,37 +2335,52 @@ p.question-history,
   }
 }
 
-/* Pending and admitted own turns share the same grid. Only a single Check again action
-   reserves a leading slot, with zero block size so its hit target cannot add a row. */
-.chat-panel .tmt-chat-message[data-side='own'] {
+/* Pending and admitted own turns share a grid. Failed sends keep their existing status footer.
+   Only a single Check again action reserves a leading slot, with zero block size. */
+.chat-panel
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own'] {
   --chat-recheck-size: 34px;
   --chat-recheck-column: 0px;
   grid-template-columns: minmax(0, 1fr) var(--chat-recheck-column) minmax(0, max-content);
 }
 @media (max-width: 640px) {
-  .chat-panel .tmt-chat-message[data-side='own'] {
+  .chat-panel
+    :where(.conversation-turn:not([data-echo='failed']))
+    > .tmt-chat-message[data-side='own'] {
     --chat-recheck-size: 44px;
   }
 }
 .chat-panel
-  .tmt-chat-message[data-side='own']:has(
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']:has(
     .chat-echo-recheck,
     .chat-delivery-actions > span:only-child > [data-chat-recheck-only]
   ) {
   --chat-recheck-column: var(--chat-recheck-size);
 }
-.chat-panel .tmt-chat-message[data-side='own'] > .tmt-chat-bubble {
+.chat-panel
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
+  > .tmt-chat-bubble {
   grid-area: 1 / 3;
   min-inline-size: 0;
   max-inline-size: 100%;
   margin-inline-start: 0;
 }
-.chat-panel .tmt-chat-message[data-side='own'] > .tmt-chat-message-footer,
-.chat-panel .tmt-chat-message[data-side='own'] .tmt-chat-message-actions {
+.chat-panel
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
+  > .tmt-chat-message-footer,
+.chat-panel
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
+  .tmt-chat-message-actions {
   display: contents;
 }
 .chat-panel
-  .tmt-chat-message[data-side='own']
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
   :is(
     .chat-echo-recheck,
     .chat-delivery-actions:has(> span:only-child > [data-chat-recheck-only])
@@ -2376,7 +2391,8 @@ p.question-history,
   grid-area: 1 / 2;
 }
 .chat-panel
-  .tmt-chat-message[data-side='own']
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
   .chat-delivery-actions
   > span:only-child:has(> [data-chat-recheck-only]) {
   position: absolute;
@@ -2389,7 +2405,8 @@ p.question-history,
   display: flex;
 }
 .chat-panel
-  .tmt-chat-message[data-side='own']
+  :where(.conversation-turn:not([data-echo='failed']))
+  > .tmt-chat-message[data-side='own']
   :is(
     .tmt-chat-message-status,
     .chat-delivery-actions:not(:has(> span:only-child > [data-chat-recheck-only]))
