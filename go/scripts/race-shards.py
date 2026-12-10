@@ -20,6 +20,11 @@ PACKAGE_SHARDS = {
     STORAGE: ("storage",),
 }
 SHARDS = (*PACKAGE_SHARDS[CLI], *PACKAGE_SHARDS[API], *PACKAGE_SHARDS[STORAGE], "remainder", "workspace")
+# The macOS test job's shards, without -race: internal/cli split by measured
+# duration, and every other package. The workspace budget tests run in their
+# own workflow step beside the rest shard.
+ORDINARY_CLI_SHARDS = ("ordinary-cli-0", "ordinary-cli-1")
+ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, "ordinary-rest")
 GO_TEST = ["go", "test", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
 GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
@@ -70,14 +75,18 @@ def select(inventory, shard, module, weights):
     # Largest measured test first. Give unmeasured tests one second and
     # measured zero-duration tests a 0.10s floor. Weights affect placement
     # only: live discovery is always the source of membership.
-    costs = {key: weights.get(package, {}).get(key[1], 100) for key in candidates}
-    buckets = [set() for _ in shards]
-    loads = [0 for _ in shards]
+    return balance(candidates, len(shards), weights.get(package, {}))[shards.index(shard)]
+
+
+def balance(candidates, count, weights):
+    costs = {key: weights.get(key[1], 100) for key in candidates}
+    buckets = [set() for _ in range(count)]
+    loads = [0 for _ in range(count)]
     for key in sorted(candidates, key=lambda item: (-costs[item], item)):
-        i = min(range(len(shards)), key=lambda index: (loads[index], len(buckets[index]), index))
+        i = min(range(count), key=lambda index: (loads[index], len(buckets[index]), index))
         buckets[i].add(key)
         loads[i] += costs[key]
-    return buckets[shards.index(shard)]
+    return buckets
 
 def list_tests(packages, command=GO_RACE):
     listed = subprocess.check_output([*command, "-list", ".", *packages], text=True)
@@ -263,6 +272,37 @@ def record_ordinary(kind, output):
     return status
 
 
+def record_ordinary_shard(shard, output):
+    budget = budget_pattern()
+    module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+    if shard in ORDINARY_CLI_SHARDS:
+        inventory = list_tests([f"./{CLI}"], GO_TEST)
+        candidates = {key for key in inventory if not budget.fullmatch(key[1])}
+        expected = balance(candidates, len(ORDINARY_CLI_SHARDS),
+                           duration_weights().get(CLI, {}))[ORDINARY_CLI_SHARDS.index(shard)]
+        names = sorted(name for _, name in expected)
+        args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{CLI}"]
+    else:
+        packages = subprocess.check_output(["go", "list", "./..."], text=True).splitlines()
+        if packages.count(f"{module}/{CLI}") != 1:
+            raise ValueError("internal/cli missing or duplicated in the package list")
+        packages = [package for package in packages if package != f"{module}/{CLI}"]
+        inventory = list_tests(packages, GO_TEST)
+        expected = {key for key in inventory if not budget.fullmatch(key[1])}
+        args = ["-skip", os.environ["WORKSPACE_BUDGET_TESTS"], *packages]
+    if not expected:
+        raise ValueError(f"empty test shard: {shard}")
+    status, started, finished = record_tests(GO_TEST, "14m", args)
+    write_receipt(output, module, status, started, finished, assigned=sorted(expected))
+    if status != 0:
+        return status
+    exact(expected, started, f"{shard} starts")
+    exact(expected, set(finished), f"{shard} results")
+    report(f"Test {shard}: {len(expected)} identities, "
+           f"{sum(state == 'skip' for state, _ in finished.values())} skipped.")
+    return 0
+
+
 def read_receipt(directory, artifact, filename):
     try:
         return json.loads((directory / artifact / filename).read_text())
@@ -441,6 +481,8 @@ if __name__ == "__main__":
             sys.exit(verify(Path(path)))
         if operation in ("ordinary", "ordinary-workspace"):
             sys.exit(record_ordinary(operation, Path(path)))
+        if operation in ORDINARY_SHARDS:
+            sys.exit(record_ordinary_shard(operation, Path(path)))
         if operation not in SHARDS:
             raise ValueError(f"unknown race shard: {operation}")
         sys.exit(run(operation, Path(path)))
