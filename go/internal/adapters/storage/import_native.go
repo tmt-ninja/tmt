@@ -141,7 +141,7 @@ func ImportNativeStore(ctx context.Context, source string, dest home.Root, repla
 		}
 	}()
 	for i, file := range []*importSource{store, queue} {
-		staged[i], err = stageImport(ctx, src, dst, file)
+		staged[i], err = stageSettledImport(ctx, src, dst, file)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -267,6 +267,50 @@ func requireImportHookSchema(ctx context.Context, tx *sql.Tx) error {
 	return validateHookCatalog(ctx, tx, false)
 }
 
+// importReadAttempts bounds the reads of a source that native keeps
+// writing: its hooks commit every few seconds.
+const importReadAttempts = 5
+
+// stageSettledImport repeats the whole snapshot and copy while the source's
+// database, WAL or index moved under the read, after a short growing pause,
+// and removes each abandoned copy before the next read.
+func stageSettledImport(ctx context.Context, src, dst *os.Root, file *importSource) (string, error) {
+	for attempt := 1; ; attempt++ {
+		tmp, err := stageImport(ctx, src, dst, file)
+		if err == nil {
+			return tmp, nil
+		}
+		if tmp != "" {
+			err = errors.Join(err, removeAbandonedImport(dst, tmp))
+		}
+		if !errors.Is(err, errInspectionWALChanged) {
+			return "", err
+		}
+		if attempt == importReadAttempts {
+			return "", fmt.Errorf("the native %s kept changing during %d reads; retry when native tmt is idle", file.name, attempt)
+		}
+		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return "", ctx.Err()
+		case <-pause.C:
+		}
+	}
+}
+
+func removeAbandonedImport(dst *os.Root, tmp string) error {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err := dst.Remove(tmp + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// importDuringRead lets a test change the source while a snapshot is open.
+var importDuringRead func(name string)
+
 // stageImport copies one source into a private temporary file in dst and
 // validates the copy before the caller renames it into place.
 func stageImport(ctx context.Context, src, dst *os.Root, file *importSource) (string, error) {
@@ -283,7 +327,13 @@ func stageImport(ctx context.Context, src, dst *os.Root, file *importSource) (st
 		if err := file.validate(ctx, tx); err != nil {
 			return err
 		}
-		return onlineBackup(ctx, conn, filepath.Join(dst.Name(), tmp), file.finish)
+		if err := onlineBackup(ctx, conn, filepath.Join(dst.Name(), tmp), file.finish); err != nil {
+			return err
+		}
+		if importDuringRead != nil {
+			importDuringRead(file.name)
+		}
+		return nil
 	})
 	if err != nil {
 		return tmp, err

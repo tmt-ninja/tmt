@@ -393,3 +393,59 @@ func TestImportNativeRefusesAGoStoreAnotherProcessHolds(t *testing.T) {
 		t.Fatalf("a refused import changed the held store: %v", err)
 	}
 }
+
+// Native hooks write every few seconds: a read that sees the WAL move is
+// retried from the start, and only a source that never settles refuses.
+func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		drifts int
+	}{{"settles on the third read", 2}, {"never settles", 1 << 30}} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			source := importSourceRoot(t)
+			writer := rawImportDB(t, filepath.Join(source, "tmt.db"))
+			var mode string
+			if err := writer.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
+				t.Fatalf("journal mode %q: %v", mode, err)
+			}
+			if _, err := writer.ExecContext(ctx, "UPDATE identities SET name='Alice 0' WHERE id=?", bindingOwnerID); err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			importDuringRead = func(name string) {
+				if name != "tmt.db" {
+					return
+				}
+				reads++
+				if reads <= test.drifts {
+					if _, err := writer.ExecContext(ctx, "UPDATE identities SET name=? WHERE id=?", fmt.Sprint("Alice ", reads), bindingOwnerID); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			t.Cleanup(func() { importDuringRead = nil })
+			dest := importDestination(t)
+			result, err := ImportNativeStore(ctx, source, dest, false, importNow)
+			if test.drifts > 2 {
+				if err == nil || err.Error() != "the native tmt.db kept changing during 5 reads; retry when native tmt is idle" || reads != 5 {
+					t.Fatalf("never-settling import: %v after %d reads", err, reads)
+				}
+				if names := importNames(t, dest.Dir); len(names) != 0 {
+					t.Fatalf("a refused import left %v", names)
+				}
+				return
+			}
+			if err != nil || reads != 3 || result.Identities != 2 {
+				t.Fatalf("import: %+v, %v after %d reads", result, err, reads)
+			}
+			if names := importNames(t, dest.Dir); !slices.Equal(names, []string{hookQueueFilename, filepath.Base(dest.Database)}) {
+				t.Fatalf("destination holds %v", names)
+			}
+			var name string
+			if err := rawImportDB(t, dest.Database).QueryRowContext(ctx, "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil || name != "Alice 2" {
+				t.Fatalf("copied name %q: %v", name, err)
+			}
+		})
+	}
+}
