@@ -330,6 +330,26 @@ it('keeps stable link refusal reasons through parsing and settlement', () => {
     expect(() => workResult(reply(fields), 'o')).toThrow();
 });
 
+it('keeps the native team conflict through parsing and settlement', () => {
+  const fields = {
+    type: 'metadataresult',
+    state: 'rejected',
+    code: 'COLAB_TEAM_TAKEN',
+    reason: 'team-taken',
+  };
+  const conflict = saveResult(frame(fields), 'o');
+  expect(conflict).toMatchObject({ code: 'COLAB_TEAM_TAKEN', reason: 'team-taken' });
+  try {
+    settledAgainst(conflict);
+    expect.unreachable();
+  } catch (error) {
+    expect(error).toBeInstanceOf(SaveRefused);
+    expect(error).toMatchObject({ code: 'COLAB_TEAM_TAKEN', reason: 'team-taken' });
+  }
+  expect(() => saveResult(frame({ ...fields, reason: 'cycle' }), 'o')).toThrow();
+  expect(() => saveResult(frame({ ...fields, code: 'COLAB_LINK_REFUSED' }), 'o')).toThrow();
+});
+
 it('a block batch reply carries its receipt, and nothing else beyond a save reply', () => {
   const receipt = {
     ops: [{ op: 'text', id: 'b1' }],
