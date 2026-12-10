@@ -370,7 +370,7 @@ func snapshotNativeFile(ctx context.Context, src, dst *os.Root, stage, name stri
 			}
 		}
 		if attempt == importReadAttempts {
-			return fmt.Errorf("the native %s changed during each of %d copies, as native commits; retry in a moment", name, attempt)
+			return fmt.Errorf("the native %s changed during each of %d copies, as native commits; retry when native is quieter (a volume that cannot clone files copies them slowly)", name, attempt)
 		}
 		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
 		select {
@@ -430,8 +430,11 @@ func copyQuietNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage
 	return nil
 }
 
-// copyNativeFile clones name into stage, writing nothing to the source, or
-// copies its bytes where the volume cannot clone. Both refuse a final link.
+// copyNativeFile clones name into stage (clonefileat on Darwin, FICLONE on
+// Linux), writing nothing to the source, or copies its bytes where the
+// volume cannot clone, such as ext4. Both refuse a final link. A byte copy of
+// a large store outlasts the gap between native's commits more often, so
+// it may take more copies or not settle while native is busy.
 func copyNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
 	if sys.CloneFileAt(srcDir, name, stageDir, name) == nil {
 		return dst.Chmod(filepath.Join(stage, name), 0o600)

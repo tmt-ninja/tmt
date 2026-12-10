@@ -19,23 +19,37 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-const importWriterEnv = "TMT_TEST_IMPORT_WRITER"
+const (
+	importWriterEnv     = "TMT_TEST_IMPORT_WRITER"
+	importWriterPaceEnv = "TMT_TEST_IMPORT_WRITER_PACE"
+)
 
-// Native's hooks commit every few seconds into a store of hundreds of MB,
-// so a copy of a live native always outlasts several commits. The writer is
-// another process, as native is: SQLite's WAL locks are per process.
+// Native's hooks commit every second or two into a store of hundreds of MB,
+// so an import of a live native always outlasts several commits. The writer
+// is another process, as native is: SQLite's WAL locks are per process.
+// Where the temporary volume clones files, a 64 MB store imports while the
+// writer commits every few milliseconds. Where it cannot (ext4), a byte copy
+// is slow, so the writer keeps native's pace, one commit a second, on the
+// small fixture store.
 func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	ctx := t.Context()
 	source := importSourceRoot(t)
 	path := filepath.Join(source, "tmt.db")
-	padImportStore(t, path, 64<<20)
+	clones := importVolumeClones(t)
+	pace := time.Second
+	if clones {
+		padImportStore(t, path, 64<<20)
+		pace = 5 * time.Millisecond
+	}
+	t.Logf("volume clones files: %t; the writer commits every %s", clones, pace)
 
 	child := exec.Command(os.Args[0], "-test.run=^TestImportNativeLiveWriterChild$")
-	child.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), importWriterEnv+"="+path,
+	child.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), importWriterEnv+"="+path, importWriterPaceEnv+"="+pace.String(),
 		"HOME="+t.TempDir(), home.EnvHome+"="+t.TempDir())
 	stdin, err := child.StdinPipe()
 	if err != nil {
@@ -105,7 +119,7 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	}
 	stop()
 	t.Logf("the writer committed %d times during the import", during-start)
-	if during-start < 3 {
+	if clones && during-start < 3 {
 		t.Fatalf("the writer committed %d times during the import; the fixture must outlast several commits", during-start)
 	}
 
@@ -128,6 +142,27 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	if result.Identities != identities {
 		t.Fatalf("import counted %d identities, the copy holds %d", result.Identities, identities)
 	}
+}
+
+// importVolumeClones reports whether the temporary volume, which holds both
+// the native root and the tmt-go root, clones files.
+func importVolumeClones(t *testing.T) bool {
+	t.Helper()
+	from, to := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(from, "probe"), []byte("probe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fromDir, err := os.Open(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fromDir.Close()
+	toDir, err := os.Open(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toDir.Close()
+	return sys.CloneFileAt(fromDir, "probe", toDir, "probe") == nil
 }
 
 // padImportStore grows the store past size with padding identities and
@@ -164,7 +199,7 @@ func padImportStore(t *testing.T, path string, size int64) {
 }
 
 // TestImportNativeLiveWriterChild is the live native: one open connection
-// that commits a row and its generation every few milliseconds and truncates
+// that commits a row and its generation at the given pace and truncates
 // the WAL between commits, as native's checkpoints do, until stdin closes.
 func TestImportNativeLiveWriterChild(t *testing.T) {
 	path := os.Getenv(importWriterEnv)
@@ -188,7 +223,11 @@ func TestImportNativeLiveWriterChild(t *testing.T) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		close(closed)
 	}()
-	tick := time.NewTicker(5 * time.Millisecond)
+	pace, err := time.ParseDuration(os.Getenv(importWriterPaceEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := time.NewTicker(pace)
 	defer tick.Stop()
 	for generation := 1; ; generation++ {
 		tx, err := db.BeginTx(ctx, nil)

@@ -452,7 +452,7 @@ func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
 			dest := importDestination(t)
 			result, err := ImportNativeStore(ctx, source, dest, false, importNow)
 			if test.drifts > 2 {
-				if err == nil || err.Error() != "the native tmt.db changed during each of 5 copies, as native commits; retry in a moment" || reads != 5 {
+				if err == nil || err.Error() != "the native tmt.db changed during each of 5 copies, as native commits; retry when native is quieter (a volume that cannot clone files copies them slowly)" || reads != 5 {
 					t.Fatalf("never-settling import: %v after %d reads", err, reads)
 				}
 				if names := importNames(t, dest.Dir); len(names) != 0 {
