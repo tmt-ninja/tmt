@@ -39,6 +39,19 @@ function context(proof, arm) {
   );
 }
 
+// A native TypeScript leg may carry an earlier run's green receipt for the same
+// native key (typescript-native-legs.py reuse). It keeps that run's provenance;
+// native-reuse.json beside it names the source run and the key it matched.
+function reusedNative(dir, proof, plan) {
+  if (proof.arm !== 'native' || proof.runId === process.env.GITHUB_RUN_ID) return false;
+  const origin = read(join(dir, 'native-reuse.json'), 'native receipt reuse record');
+  check(/^[a-f0-9]{40}$/.test(proof.sha ?? '') && /^\d+$/.test(proof.runId ?? '') &&
+    proof.exitCode === 0 && origin.sourceRunId === proof.runId &&
+    origin.nativeKey === plan.nativeKey && proof.nativeKey === plan.nativeKey,
+    'Reused native receipt does not match this run\'s native key');
+  return true;
+}
+
 function verifySQLite(file) {
   let events;
   try {
@@ -72,7 +85,8 @@ function verifyTypeScript(directory, planPath) {
   const plan = read(planPath, 'TypeScript inventory plan');
   check(plan.sha === process.env.GITHUB_SHA && plan.runId === process.env.GITHUB_RUN_ID &&
     /^sha256:[a-f0-9]{64}$/.test(plan.imageId ?? '') &&
-    /^[a-f0-9]{64}$/.test(plan.fixturesSha256 ?? ''), 'Invalid TypeScript plan provenance or inputs');
+    /^[a-f0-9]{64}$/.test(plan.fixturesSha256 ?? '') &&
+    /^[a-f0-9]{64}$/.test(plan.nativeKey ?? ''), 'Invalid TypeScript plan provenance or inputs');
   requireLegs(directory, suites.flatMap((suite) => arms.flatMap((arm) => shardsOf(suite).map((shard) => name(suite, arm, shard)))));
   for (const suite of suites) {
     const inventory = plan.suites?.[suite]?.cases;
@@ -92,15 +106,18 @@ function verifyTypeScript(directory, planPath) {
         const leg = name(suite, arm, shard);
         const dir = join(directory, leg);
         const proof = read(join(dir, 'typescript-proof.json'), leg + ' identity proof');
-        context(proof, arm);
+        const reused = reusedNative(dir, proof, plan);
+        if (!reused) context(proof, arm);
         const shardFiles = new Set(assignments[shard]);
         const selected = caseKeys(inventory.filter(([file]) => shardFiles.has(file)), suite);
         const passed = caseKeys(proof.passedCases, suite);
-        check(proof.suite === suite && proof.shard === shard &&
-          proof.imageId === plan.imageId && proof.fixturesSha256 === plan.fixturesSha256 &&
+        check(proof.suite === suite && proof.shard === shard && proof.nativeKey === plan.nativeKey &&
+          (reused || (proof.imageId === plan.imageId && proof.fixturesSha256 === plan.fixturesSha256)) &&
           proof.selected === selected.length && proof.passed === passed.length &&
           JSON.stringify(passed) === JSON.stringify(selected), 'Incomplete or duplicate TypeScript cases in ' + leg);
         if (arm === 'go' && shard === 0) verifySQLite(join(dir, 'mixed-sqlite.json'));
+        if (reused) console.log(leg + ': reused the green receipt of run ' + proof.runId + ' (head ' +
+          proof.sha + ') for native key ' + plan.nativeKey + '.');
         union.push(...passed);
       }
       check(JSON.stringify(union.sort()) === JSON.stringify(expected),
