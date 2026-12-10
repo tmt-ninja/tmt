@@ -106,21 +106,51 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 	}
 	names := importNames(t, source)
 
+	// The copy window of an attempt runs from its first observation of the
+	// files to its second; the accepted attempt is the last. The first
+	// attempt holds at the source-copy boundary until the writer process
+	// commits twice, so at least one copy must see a live commit and repeat.
+	var windows []int64
+	var opened int64
 	start := committed.Load()
+	importHook = func(phase, name string) {
+		if name != "tmt.db" {
+			return
+		}
+		switch phase {
+		case "observed":
+			opened = committed.Load()
+		case "opened":
+			if len(windows) > 0 {
+				return
+			}
+			deadline := time.Now().Add(30 * time.Second)
+			for committed.Load() < opened+2 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+		case "copied":
+			windows = append(windows, committed.Load()-opened)
+		}
+	}
+	t.Cleanup(func() { importHook = nil })
 	dest := importDestination(t)
 	result, err := ImportNativeStore(ctx, source, dest, false, importNow)
 	if err != nil {
 		t.Fatal(err)
 	}
+	accepted := opened
 	during := committed.Load()
 	// Before the writer exits: its own last close removes the WAL.
 	if after := importNames(t, source); !slices.Equal(after, names) {
 		t.Fatalf("the native root's files changed from %v to %v", names, after)
 	}
 	stop()
-	t.Logf("the writer committed %d times during the import", during-start)
+	t.Logf("commits seen inside each copy window: %v", windows)
+	if len(windows) < 2 || windows[0] < 2 {
+		t.Fatalf("copy windows %v: the first copy must see the writer's commits and repeat", windows)
+	}
 	if clones && during-start < 3 {
-		t.Fatalf("the writer committed %d times during the import; the fixture must outlast several commits", during-start)
+		t.Fatalf("the writer committed %d times during the import; it must stay live throughout", during-start)
 	}
 
 	copied := rawImportDB(t, dest.Database)
@@ -136,8 +166,8 @@ func TestImportNativeCopiesAStoreItsLiveWriterKeepsCommitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One commit adds a row and names its generation: a torn copy breaks it.
-	if name != fmt.Sprint("generation ", written) || written < start || written > during {
-		t.Fatalf("copy holds %q with %d writer rows; the writer committed %d before and %d by the end of the import", name, written, start, during)
+	if name != fmt.Sprint("generation ", written) || written < accepted || written > during {
+		t.Fatalf("copy holds %q with %d writer rows; the writer had committed %d when the accepted copy began and %d by the end of the import", name, written, accepted, during)
 	}
 	if result.Identities != identities {
 		t.Fatalf("import counted %d identities, the copy holds %d", result.Identities, identities)
@@ -152,17 +182,17 @@ func importVolumeClones(t *testing.T) bool {
 	if err := os.WriteFile(filepath.Join(from, "probe"), []byte("probe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fromDir, err := os.Open(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer fromDir.Close()
 	toDir, err := os.Open(to)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer toDir.Close()
-	return sys.CloneFileAt(fromDir, "probe", toDir, "probe") == nil
+	probe, err := os.Open(filepath.Join(from, "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	return sys.CloneFile(probe, toDir, "probe") == nil
 }
 
 // padImportStore grows the store past size with padding identities and
@@ -246,10 +276,15 @@ func TestImportNativeLiveWriterChild(t *testing.T) {
 			t.Fatal(err)
 		}
 		fmt.Println("committed", generation)
-		// Native truncates its WAL between commits; a reader holding a
-		// snapshot makes this report busy, not fail.
-		if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		// Native truncates its WAL between commits. The import never opens
+		// native's files with SQLite, so no reader of it can hold the
+		// checkpoint back: each one must finish and empty the WAL.
+		var busy, log, checkpointed int
+		if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &checkpointed); err != nil {
 			t.Fatal(err)
+		}
+		if busy != 0 || log != checkpointed {
+			t.Fatalf("checkpoint after commit %d: busy %d, %d frames, %d checkpointed", generation, busy, log, checkpointed)
 		}
 		select {
 		case <-closed:

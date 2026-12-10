@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -75,15 +76,21 @@ type importSource struct {
 }
 
 // ImportNativeStore copies a native root's store and hook queue into dest,
-// the isolated tmt-go root from copies taken at one quiet instant (see
-// stageImport). It only reads the source and creates nothing there; nothing
-// else is copied.
+// the isolated tmt-go root. Each comes from a copy taken at its own quiet
+// instant (see stageImport), so the store and the queue may be seconds
+// apart. It only reads the source and creates nothing there; nothing else is
+// copied.
 func ImportNativeStore(ctx context.Context, source string, dest home.Root, replace bool, now time.Time) (ImportResult, error) {
 	if flavor.NativeCompatible {
 		return ImportResult{}, errors.New("import-native is for the isolated tmt-go build; this build already reads the native root")
 	}
 	if !filepath.IsAbs(source) || !filepath.IsAbs(dest.Dir) || !home.IsDatabaseOf(dest.Dir, dest.Database) {
 		return ImportResult{}, errors.New("invalid import paths")
+	}
+	// Before any write: the tmt-go root must not hold or be held by the
+	// native root, whose files it would otherwise copy into themselves.
+	if home.Overlaps(source, dest.Dir) {
+		return ImportResult{}, errors.New("the native root and the tmt-go root must not contain each other")
 	}
 	src, err := os.OpenRoot(source)
 	if err != nil {
@@ -136,6 +143,11 @@ func ImportNativeStore(ctx context.Context, source string, dest home.Root, repla
 	}
 	if existing && !replace {
 		return ImportResult{}, ErrImportExists
+	}
+	if existing {
+		if err := refuseLinkedImportTargets(src, dst, targets, []string{store.name, queue.name}); err != nil {
+			return ImportResult{}, err
+		}
 	}
 
 	staged := make([]string, len(targets))
@@ -209,6 +221,42 @@ func ImportNativeStore(ctx context.Context, source string, dest home.Root, repla
 	return result, syncTrialBackupDirectory(dst)
 }
 
+// refuseLinkedImportTargets refuses a replace whose Go file, WAL or index is
+// a native file under another name (a hard link): fencing and checkpointing
+// it would write native's store.
+func refuseLinkedImportTargets(src, dst *os.Root, targets, sources []string) error {
+	var natives []fs.FileInfo
+	for _, name := range sources {
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			info, err := src.Lstat(name + suffix)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			natives = append(natives, info)
+		}
+	}
+	for _, name := range targets {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			info, err := dst.Lstat(name + suffix)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			for _, native := range natives {
+				if os.SameFile(info, native) {
+					return fmt.Errorf("%s in the tmt-go root is the native %s under another name; refusing to replace it", name+suffix, native.Name())
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // importSourceFile picks current, else former when only it exists (native
 // config/paths.rs database_in), and admits a user-owned regular file and
 // sidecars without following a link.
@@ -277,12 +325,24 @@ func requireImportHookSchema(ctx context.Context, tx *sql.Tx) error {
 // writing: its hooks commit every second or two.
 const importReadAttempts = 5
 
-// errNativeMoved reports a native file that changed during its copy.
-var errNativeMoved = errors.New("a native file changed during its copy")
+// importMoved reports a native file that changed during its copy, or a
+// rollback journal beside it.
+type importMoved struct {
+	reason  string
+	journal bool
+}
 
-// importDuringRead lets a test change the source between a copy and the
-// observation that must find it unchanged.
-var importDuringRead func(name string)
+func (m importMoved) Error() string { return m.reason }
+
+// importHook lets a test act during one copy attempt of name, at phase
+// "observed" (the files observed), "opened" (each file open and verified:
+// the source-copy boundary), "staged" (a copy made, before its leaf is
+// checked) or "copied" (all copied, before the second observation).
+var importHook func(phase, name string)
+
+// importSameStamps compares two observations of one file. A test narrows it
+// to model a file system whose coarse timestamps miss a rewrite.
+var importSameStamps = func(a, b sys.FileFingerprint) bool { return a == b }
 
 // stageImport copies one source into a private temporary file in dst and
 // validates the copy before the caller renames it into place. No native file
@@ -322,7 +382,7 @@ func stageImport(ctx context.Context, src, dst *os.Root, file *importSource) (tm
 		err = validateImport(ctx, dst, tmp, file.validate)
 	}
 	if code := importSQLiteCode(err); code&0xff == sqlite3.SQLITE_IOERR {
-		return tmp, fmt.Errorf("reading the copy of the native %s failed with a disk I/O error (SQLite %d); check free space in the tmt-go root and retry", file.name, code)
+		return tmp, fmt.Errorf("reading the copy of the native %s failed with a disk I/O error (SQLite %d): %w", file.name, code, err)
 	}
 	return tmp, err
 }
@@ -336,15 +396,9 @@ func importSQLiteCode(err error) int {
 	return failure.Code()
 }
 
-// importSidecars are the files SQLite needs beside a database for a
-// consistent copy; the shared-memory index is rebuilt from the WAL.
-var importSidecars = []string{"", "-wal", "-journal"}
-
-// snapshotNativeFile copies name and its sidecars into stage. A copy is kept
-// only when every file has the same inode, size, modification and change
-// time before and after copying all of them: a copy of one quiet instant is
-// what a crash would leave, which SQLite recovers. A changed copy is
-// repeated after a short growing pause.
+// snapshotNativeFile copies name and its WAL into stage at one quiet
+// instant (copyQuietNativeFile), repeating a copy that saw a change after a
+// short growing pause.
 func snapshotNativeFile(ctx context.Context, src, dst *os.Root, stage, name string) error {
 	srcDir, err := src.Open(".")
 	if err != nil {
@@ -358,18 +412,22 @@ func snapshotNativeFile(ctx context.Context, src, dst *os.Root, stage, name stri
 	defer stageDir.Close()
 	for attempt := 1; ; attempt++ {
 		err := copyQuietNativeFile(srcDir, dst, stageDir, stage, name)
-		if !errors.Is(err, errNativeMoved) {
+		var moved importMoved
+		if !errors.As(err, &moved) {
 			if err != nil {
 				return fmt.Errorf("could not copy the native %s: %w", name, err)
 			}
 			return nil
 		}
-		for _, suffix := range importSidecars {
-			if err := dst.Remove(filepath.Join(stage, name+suffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		for _, leaf := range []string{name, name + "-wal"} {
+			if err := dst.Remove(filepath.Join(stage, leaf)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
 		if attempt == importReadAttempts {
+			if moved.journal {
+				return fmt.Errorf("the native %s had a rollback journal (%s-journal) beside it during each of %d copies; native keeps its stores in WAL mode, so native is mid-transaction outside it or the journal is not native's; retry when native tmt is idle", name, name, attempt)
+			}
 			return fmt.Errorf("the native %s changed during each of %d copies, as native commits; retry when native is quieter (a volume that cannot clone files copies them slowly)", name, attempt)
 		}
 		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
@@ -382,77 +440,198 @@ func snapshotNativeFile(ctx context.Context, src, dst *os.Root, stage, name stri
 	}
 }
 
-func copyQuietNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
-	observe := func() ([]*sys.FileFingerprint, error) {
-		states := make([]*sys.FileFingerprint, len(importSidecars))
-		for i, suffix := range importSidecars {
-			state, err := sys.FingerprintAt(srcDir, name+suffix)
-			if suffix != "" && errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if !state.IsRegular() {
-				return nil, fmt.Errorf("%s is not a regular file", name+suffix)
-			}
-			states[i] = &state
+// importWALHeader is the WAL header's magic, format, page size, checkpoint
+// sequence, salts and checksum.
+const importWALHeader = 32
+
+// nativeFile is one observed source file: absent, or open on the inode the
+// first observation saw.
+type nativeFile struct {
+	name   string
+	before *sys.FileFingerprint
+	file   *os.File
+	header []byte
+}
+
+// copyQuietNativeFile copies name and its WAL into stage, and keeps the copy
+// only when nothing moved: each file keeps its inode, size, modification and
+// change time (or stays absent) from before the copy to after it, both by
+// name and through the one descriptor each copy reads. A copy of one quiet
+// instant is what a crash would leave, which SQLite recovers. Coarse
+// timestamps can miss a rewrite, so the WAL header must match too: a reset
+// or reuse of the WAL rewrites its salts and checkpoint sequence, while a
+// checkpoint without a reset leaves every frame in place, so an older
+// database copied with the same WAL still recovers in full. Native keeps
+// its stores in WAL mode, so a rollback journal means a transaction outside
+// it, or a file that is not native's; it is never copied and counts as
+// moved.
+func copyQuietNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) (err error) {
+	hook := func(phase string) {
+		if importHook != nil {
+			importHook(phase, name)
 		}
-		return states, nil
 	}
-	before, err := observe()
-	if err != nil {
+	files := []*nativeFile{{name: name}, {name: name + "-wal"}}
+	defer func() {
+		for _, file := range files {
+			if file.file != nil {
+				err = errors.Join(err, file.file.Close())
+			}
+		}
+	}()
+	if err := refuseNativeJournal(srcDir, name); err != nil {
 		return err
 	}
-	for i, suffix := range importSidecars {
-		if before[i] == nil {
+	for _, file := range files {
+		state, err := sys.FingerprintAt(srcDir, file.name)
+		if errors.Is(err, fs.ErrNotExist) {
+			if file.name == name {
+				return importMoved{reason: name + " vanished"}
+			}
 			continue
 		}
-		if err := copyNativeFile(srcDir, dst, stageDir, stage, name+suffix); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return errNativeMoved
-			}
+		if err != nil {
 			return err
 		}
+		if !state.IsRegular() {
+			return fmt.Errorf("%s is not a regular file", file.name)
+		}
+		file.before = &state
 	}
-	if importDuringRead != nil {
-		importDuringRead(name)
+	hook("observed")
+	for _, file := range files {
+		if file.before == nil {
+			continue
+		}
+		opened, err := sys.OpenReadOnlyAt(srcDir, file.name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return importMoved{reason: file.name + " vanished"}
+		}
+		if err != nil {
+			return err
+		}
+		file.file = opened
+		if err := file.unmoved(); err != nil {
+			return err
+		}
+		if file.name != name {
+			if file.header, err = readImportWALHeader(opened); err != nil {
+				return err
+			}
+		}
 	}
-	after, err := observe()
-	if err != nil {
+	hook("opened")
+	for _, file := range files {
+		if file.file != nil {
+			if err := copyNativeFile(file.file, dst, stageDir, stage, file.name); err != nil {
+				return err
+			}
+		}
+	}
+	hook("copied")
+	if err := refuseNativeJournal(srcDir, name); err != nil {
 		return err
 	}
-	for i := range before {
-		if (before[i] == nil) != (after[i] == nil) || before[i] != nil && *before[i] != *after[i] {
-			return errNativeMoved
+	for _, file := range files {
+		state, err := sys.FingerprintAt(srcDir, file.name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if file.before != nil {
+				return importMoved{reason: file.name + " vanished"}
+			}
+			continue
+		case err != nil:
+			return err
+		case file.before == nil:
+			return importMoved{reason: file.name + " appeared"}
+		case !sameImportFile(*file.before, state):
+			return importMoved{reason: file.name + " changed"}
+		}
+		if err := file.unmoved(); err != nil {
+			return err
+		}
+		if file.header != nil {
+			header, err := readImportWALHeader(file.file)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(header, file.header) {
+				return importMoved{reason: file.name + " was reset"}
+			}
 		}
 	}
 	return nil
 }
 
-// copyNativeFile clones name into stage (clonefileat on Darwin, FICLONE on
-// Linux), writing nothing to the source, or copies its bytes where the
-// volume cannot clone, such as ext4. Both refuse a final link. A byte copy of
-// a large store outlasts the gap between native's commits more often, so
-// it may take more copies or not settle while native is busy.
-func copyNativeFile(srcDir *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
-	if sys.CloneFileAt(srcDir, name, stageDir, name) == nil {
-		return dst.Chmod(filepath.Join(stage, name), 0o600)
-	}
-	if err := dst.Remove(filepath.Join(stage, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	source, err := sys.OpenReadOnlyAt(srcDir, name)
+// unmoved checks the open descriptor still shows the observed file.
+func (f *nativeFile) unmoved() error {
+	state, err := sys.FingerprintFile(f.file)
 	if err != nil {
 		return err
 	}
-	defer source.Close()
-	target, err := dst.OpenFile(filepath.Join(stage, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if !state.IsRegular() || !sameImportFile(*f.before, state) {
+		return importMoved{reason: f.name + " changed"}
+	}
+	return nil
+}
+
+func sameImportFile(before, after sys.FileFingerprint) bool {
+	return before.Device == after.Device && before.Inode == after.Inode && importSameStamps(before, after)
+}
+
+func refuseNativeJournal(srcDir *os.File, name string) error {
+	_, err := sys.FingerprintAt(srcDir, name+"-journal")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(target, source)
-	return errors.Join(err, target.Close())
+	return importMoved{reason: name + "-journal exists", journal: true}
+}
+
+// readImportWALHeader reads the WAL header, or what there is of it.
+func readImportWALHeader(file *os.File) ([]byte, error) {
+	header := make([]byte, importWALHeader)
+	n, err := file.ReadAt(header, 0)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return header[:n], err
+}
+
+// copyNativeFile clones the open source into stage (fclonefileat on
+// Darwin, FICLONE on Linux), writing nothing to it, or copies its bytes
+// where the volume cannot clone, such as ext4. A byte copy of a large store
+// outlasts the gap between native's commits more often, so it may take more
+// copies or not settle while native is busy. The staged leaf must be a
+// regular file before it is made private.
+func copyNativeFile(source *os.File, dst *os.Root, stageDir *os.File, stage, name string) error {
+	leaf := filepath.Join(stage, name)
+	if sys.CloneFile(source, stageDir, name) != nil {
+		if err := dst.Remove(leaf); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		target, err := dst.OpenFile(leaf, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(target, io.NewSectionReader(source, 0, math.MaxInt64))
+		if err := errors.Join(err, target.Close()); err != nil {
+			return err
+		}
+	}
+	if importHook != nil {
+		importHook("staged", name)
+	}
+	info, err := dst.Lstat(leaf)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("the staged copy of %s is not a regular file", name)
+	}
+	return dst.Chmod(leaf, 0o600)
 }
 
 // walCopy leaves the copy in WAL mode, as Go opens its store and hook queue.

@@ -31,6 +31,8 @@ func FingerprintAt(dir *os.File, name string) (FileFingerprint, error) {
 func (f FileFingerprint) IsRegular() bool { return f.Mode&unix.S_IFMT == unix.S_IFREG }
 
 // OpenReadOnlyAt opens name in dir for reading, refusing a final link.
+// O_NONBLOCK keeps a FIFO swapped in for the file from blocking the open;
+// callers fstat the result before reading it.
 func OpenReadOnlyAt(dir *os.File, name string) (*os.File, error) {
 	conn, err := dir.SyscallConn()
 	if err != nil {
@@ -39,7 +41,7 @@ func OpenReadOnlyAt(dir *os.File, name string) (*os.File, error) {
 	fd := -1
 	var openErr error
 	if err := conn.Control(func(dirfd uintptr) {
-		fd, openErr = unix.Openat(int(dirfd), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		fd, openErr = unix.Openat(int(dirfd), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	}); err != nil {
 		return nil, err
 	}

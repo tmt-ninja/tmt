@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var importNow = time.Date(2026, 12, 10, 4, 5, 6, 0, time.UTC)
@@ -437,8 +438,8 @@ func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
 				t.Fatal(err)
 			}
 			reads := 0
-			importDuringRead = func(name string) {
-				if name != "tmt.db" {
+			importHook = func(phase, name string) {
+				if phase != "copied" || name != "tmt.db" {
 					return
 				}
 				reads++
@@ -448,7 +449,7 @@ func TestImportNativeRetriesAReadTheNativeWALMovedUnder(t *testing.T) {
 					}
 				}
 			}
-			t.Cleanup(func() { importDuringRead = nil })
+			t.Cleanup(func() { importHook = nil })
 			dest := importDestination(t)
 			result, err := ImportNativeStore(ctx, source, dest, false, importNow)
 			if test.drifts > 2 {
@@ -483,8 +484,8 @@ func TestImportNativeRepeatsACopyANativeStartingMovedUnder(t *testing.T) {
 		t.Fatalf("fixture already has a WAL: %v", names)
 	}
 	reads := 0
-	importDuringRead = func(name string) {
-		if name != "tmt.db" {
+	importHook = func(phase, name string) {
+		if phase != "copied" || name != "tmt.db" {
 			return
 		}
 		reads++
@@ -495,7 +496,7 @@ func TestImportNativeRepeatsACopyANativeStartingMovedUnder(t *testing.T) {
 			}
 		}
 	}
-	t.Cleanup(func() { importDuringRead = nil })
+	t.Cleanup(func() { importHook = nil })
 	dest := importDestination(t)
 	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil || reads != 2 {
 		t.Fatalf("import after %d reads: %v", reads, err)
@@ -506,5 +507,190 @@ func TestImportNativeRepeatsACopyANativeStartingMovedUnder(t *testing.T) {
 	var name string
 	if err := rawImportDB(t, dest.Database).QueryRowContext(ctx, "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil || name != "Alice started" {
 		t.Fatalf("copied name %q: %v", name, err)
+	}
+}
+
+// importAttempts counts the copies of tmt.db and runs act at each phase.
+func importAttempts(t *testing.T, act func(phase string, attempt int)) *int {
+	t.Helper()
+	attempts := 0
+	importHook = func(phase, name string) {
+		if name != "tmt.db" {
+			return
+		}
+		if phase == "observed" {
+			attempts++
+		}
+		if act != nil {
+			act(phase, attempts)
+		}
+	}
+	t.Cleanup(func() { importHook = nil })
+	return &attempts
+}
+
+func importedName(t *testing.T, dest home.Root) string {
+	t.Helper()
+	var name string
+	if err := rawImportDB(t, dest.Database).QueryRowContext(t.Context(), "SELECT name FROM identities WHERE id=?", bindingOwnerID).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+// A store swapped for another file during the copy and put back keeps its
+// inode, but the renames move its change time.
+func TestImportNativeRepeatsACopyWhoseStoreWasSwappedAndRestored(t *testing.T) {
+	source := importSourceRoot(t)
+	path := filepath.Join(source, "tmt.db")
+	attempts := importAttempts(t, func(phase string, attempt int) {
+		if phase != "opened" || attempt != 1 {
+			return
+		}
+		for _, step := range []func() error{
+			func() error { return os.Rename(path, path+".aside") },
+			func() error { return os.WriteFile(path, []byte("not native's"), 0o600) },
+			func() error { return os.Rename(path+".aside", path) },
+		} {
+			if err := step(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	dest := importDestination(t)
+	if _, err := ImportNativeStore(t.Context(), source, dest, false, importNow); err != nil || *attempts != 2 {
+		t.Fatalf("import after %d copies: %v", *attempts, err)
+	}
+}
+
+// Where timestamps are too coarse to show a rewrite, a WAL reset still
+// moves the header's salts and checkpoint sequence.
+func TestImportNativeRepeatsACopyWhoseWALHeaderMovedUnderEqualStamps(t *testing.T) {
+	ctx := t.Context()
+	source := importSourceRoot(t)
+	writer := rawImportDB(t, filepath.Join(source, "tmt.db"))
+	if _, err := writer.ExecContext(ctx, "PRAGMA journal_mode=WAL; UPDATE identities SET name='Alice WAL' WHERE id=?", bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	importSameStamps = func(a, b sys.FileFingerprint) bool { return a.Size == b.Size }
+	t.Cleanup(func() { importSameStamps = func(a, b sys.FileFingerprint) bool { return a == b } })
+	wal := filepath.Join(source, "tmt.db-wal")
+	original, err := os.ReadFile(wal)
+	if err != nil || len(original) < 32 {
+		t.Fatalf("WAL fixture: %d bytes, %v", len(original), err)
+	}
+	salt := func(header []byte) {
+		file, err := os.OpenFile(wal, os.O_WRONLY, 0)
+		if err == nil {
+			_, err = file.WriteAt(header, 16)
+			err = errors.Join(err, file.Close())
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	attempts := importAttempts(t, func(phase string, attempt int) {
+		switch {
+		case phase == "opened" && attempt == 1:
+			salt([]byte{^original[16], ^original[17], ^original[18], ^original[19], 0, 0, 0, 0})
+		case phase == "observed" && attempt == 2:
+			salt(original[16:24])
+		}
+	})
+	dest := importDestination(t)
+	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil || *attempts != 2 {
+		t.Fatalf("import after %d copies: %v", *attempts, err)
+	}
+	if name := importedName(t, dest); name != "Alice WAL" {
+		t.Fatalf("copied name %q", name)
+	}
+}
+
+func TestImportNativeRefusesAStagedCopyThatBecameALink(t *testing.T) {
+	source := importSourceRoot(t)
+	before := importListing(t, source)
+	dest := importDestination(t)
+	importHook = func(phase, name string) {
+		if phase != "staged" || name != "tmt.db" {
+			return
+		}
+		leaves, err := filepath.Glob(filepath.Join(dest.Dir, ".tmt.db.import-*.d", "tmt.db"))
+		if err != nil || len(leaves) != 1 {
+			t.Errorf("staged leaf: %v, %v", leaves, err)
+			return
+		}
+		if err := errors.Join(os.Remove(leaves[0]), os.Symlink(filepath.Join(source, "config.json"), leaves[0])); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { importHook = nil })
+	if _, err := ImportNativeStore(t.Context(), source, dest, false, importNow); err == nil ||
+		err.Error() != "could not copy the native tmt.db: the staged copy of tmt.db is not a regular file" {
+		t.Fatalf("linked staged copy: %v", err)
+	}
+	if names := importNames(t, dest.Dir); len(names) != 0 {
+		t.Fatalf("a refused import left %v", names)
+	}
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestImportNativeNeverCopiesARollbackJournal(t *testing.T) {
+	source := importSourceRoot(t)
+	if err := os.WriteFile(filepath.Join(source, "tmt.db-journal"), []byte("journal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := importListing(t, source)
+	dest := importDestination(t)
+	attempts := importAttempts(t, nil)
+	_, err := ImportNativeStore(t.Context(), source, dest, false, importNow)
+	if err == nil || err.Error() != "the native tmt.db had a rollback journal (tmt.db-journal) beside it during each of 5 copies; native keeps its stores in WAL mode, so native is mid-transaction outside it or the journal is not native's; retry when native tmt is idle" {
+		t.Fatalf("journal beside the store: %v", err)
+	}
+	if *attempts != 0 {
+		t.Fatalf("a copy with a journal beside it reached %d observations", *attempts)
+	}
+	if names := importNames(t, dest.Dir); len(names) != 0 {
+		t.Fatalf("a refused import left %v", names)
+	}
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestImportNativeRefusesOverlappingRootsBeforeAnyWrite(t *testing.T) {
+	source := importSourceRoot(t)
+	before := importListing(t, source)
+	inside := filepath.Join(source, "tmt-go")
+	for _, dir := range []string{source, inside, filepath.Dir(source)} {
+		root := home.Root{Dir: dir, Database: home.DatabaseIn(dir), Config: filepath.Join(dir, "config.json")}
+		if _, err := ImportNativeStore(t.Context(), source, root, true, importNow); err == nil ||
+			err.Error() != "the native root and the tmt-go root must not contain each other" {
+			t.Fatalf("tmt-go root %s: %v", dir, err)
+		}
+	}
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestImportNativeRefusesToReplaceAGoFileLinkedToTheNativeStore(t *testing.T) {
+	ctx := t.Context()
+	source := importSourceRoot(t)
+	dest := importDestination(t)
+	if _, err := ImportNativeStore(ctx, source, dest, false, importNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(dest.Database), os.Link(filepath.Join(source, "tmt.db"), dest.Database)); err != nil {
+		t.Fatal(err)
+	}
+	before := importListing(t, source)
+	if _, err := ImportNativeStore(ctx, source, dest, true, importNow); err == nil ||
+		err.Error() != "tmt-go.db in the tmt-go root is the native tmt.db under another name; refusing to replace it" {
+		t.Fatalf("hard-linked Go store: %v", err)
+	}
+	if after := importListing(t, source); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("the native root changed:\nbefore %v\nafter  %v", before, after)
 	}
 }
