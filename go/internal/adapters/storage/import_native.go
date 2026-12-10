@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -450,4 +452,18 @@ func fenceImportTargets(ctx context.Context, dst *os.Root, names []string) ([]*s
 		}
 	}
 	return fences, nil
+}
+
+// RekeyImportedTmuxServer moves the bindings recorded on one tmux server
+// incarnation to the server ID tmt-go keeps on that server. import-native
+// copies native's ID, and the server may already carry another tmt-go ID.
+func (s *Storage) RekeyImportedTmuxServer(ctx context.Context, recorded core.ServerEvidence, id string) error {
+	if recorded.Host != "tmux" || !core.ValidUUID(id) || recorded.PID > math.MaxInt64 {
+		return errors.New("invalid imported tmux server")
+	}
+	return s.transact(ctx, false, func(r records) error {
+		_, err := r.exec(`UPDATE bindings SET server_id=? WHERE transport='tmux' AND server_id=? AND socket_path=?
+			AND server_pid=? AND server_start_time=?`, id, recorded.ID, recorded.Socket, int64(recorded.PID), recorded.StartTime)
+		return err
+	})
 }

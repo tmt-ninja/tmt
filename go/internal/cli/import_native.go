@@ -28,7 +28,9 @@ const importNativeHelp = "Copy the native TMT store and hook queue into this tmt
 	"      \x1b[1m--replace\x1b[0m  Replace this root's store, keeping the former files beside it\n" +
 	"  \x1b[1m-h\x1b[0m, \x1b[1m--help\x1b[0m     Print help\n\n" +
 	"\x1b[1mDetails:\x1b[0m\n" +
-	"  Copies only tmt.db and hook-writes.db, read-only, through SQLite's online backup, and only when the native schema equals this tmt-go's. Nothing in the native root is changed.\n"
+	"  Copies only tmt.db and hook-writes.db, read-only, through SQLite's online backup, and only when the native schema equals this tmt-go's. Nothing in the native root is changed.\n" +
+	"  Each imported member whose tmux pane still runs its recorded agent is then bound to that pane as tmt-go add binds it, so tmt-go talk reaches it and its reply lands here. A member whose pane is gone, whose pane runs another process, or that is enrolled in a native message channel stays with native; the output names each and why.\n" +
+	"  Known limit: an adopted agent's hooks still call native tmt, so its turn end, idle and Digest state update only in native.\n"
 
 func init() {
 	if flavor.NativeCompatible {
@@ -42,11 +44,14 @@ func init() {
 	helpPages["import-native"] = importNativeHelp
 }
 
-type importNativeReport struct{ storage.ImportResult }
+type importNativeReport struct {
+	storage.ImportResult
+	Members []importedMember `json:"members"`
+}
 
 func (r importNativeReport) HumanStream() output.Stream { return output.Stdout }
 func (r importNativeReport) ExitStatus() int            { return 0 }
-func (r importNativeReport) JSON() any                  { return r.ImportResult }
+func (r importNativeReport) JSON() any                  { return r }
 
 func (r importNativeReport) Human(w io.Writer) error {
 	lines := []string{fmt.Sprintf("Imported the native store (schema %d) from %s into %s: %d identities, %d requests.",
@@ -57,6 +62,13 @@ func (r importNativeReport) Human(w io.Writer) error {
 			line += "; the former file is kept as " + file.Kept
 		}
 		lines = append(lines, line)
+	}
+	for _, member := range r.Members {
+		if member.Adopted {
+			lines = append(lines, fmt.Sprintf("  %s: adopted in pane %s", member.Name, member.Pane))
+		} else {
+			lines = append(lines, fmt.Sprintf("  %s: not adopted: %s", member.Name, member.Reason))
+		}
 	}
 	for _, line := range lines {
 		if _, err := fmt.Fprintln(w, line); err != nil {
@@ -79,7 +91,11 @@ func runImportNative(ctx context.Context, root home.Root, userHome string, inv i
 	var schema *storage.ImportSchemaError
 	switch {
 	case err == nil:
-		return importNativeReport{result}
+		members, err := adoptImportedBindings(ctx, root, source)
+		if err != nil {
+			return bindingFailure("IMPORT_NATIVE_FAILED", "The native store was imported, but adopting its live members failed: "+err.Error()+"; rerun with --replace", 1)
+		}
+		return importNativeReport{result, members}
 	case errors.Is(err, storage.ErrImportExists):
 		return bindingFailure("IMPORT_NATIVE_EXISTS", root.Dir+" already has a tmt-go store; rerun with --replace to replace it (the former files are kept beside it)", 1)
 	case errors.Is(err, storage.ErrImportBusy):
