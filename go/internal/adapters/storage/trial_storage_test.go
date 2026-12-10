@@ -19,7 +19,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, os.Getenv("TMT_TEST_TRIAL_CHILD") != "")) }
+func TestMain(m *testing.M) {
+	os.Exit(clitest.RunGuarded(m, os.Getenv("TMT_TEST_TRIAL_CHILD") != "" || os.Getenv("TMT_TEST_IMPORT_WRITER") != ""))
+}
 
 func trialFixture(t *testing.T, queue bool) home.Root {
 	t.Helper()

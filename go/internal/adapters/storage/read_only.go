@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"modernc.org/sqlite/vfs"
 )
 
@@ -25,8 +26,9 @@ func withExistingSQLiteReadOnly(ctx context.Context, root *os.Root, path string,
 // withExistingSQLiteSnapshot is withExistingSQLiteReadOnly with the pinned
 // connection, for an online backup of the snapshot the transaction holds.
 // untouched is for another program's files: SQLite opens no linked leaf, and
-// any WAL is read through the read-only VFS, since a stock read-only
-// connection still writes an existing WAL and shared-memory index.
+// a WAL no other process has open is read through the read-only VFS, since a
+// stock read-only connection still writes an existing WAL and shared-memory
+// index. A WAL another process has open is read with a read-only index.
 func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string, waitMs uint64, untouched bool,
 	use func(*sql.Conn, *sql.Tx) error) error {
 	parameters := url.Values{"mode": {"ro"}, "_pragma": {fmt.Sprintf("busy_timeout(%d)", waitMs)}}
@@ -49,18 +51,50 @@ func withExistingSQLiteSnapshot(ctx context.Context, root *os.Root, path string,
 		case !shm.Mode().IsRegular():
 			return errors.New("invalid database shared-memory index")
 		case untouched:
-			return observeWALWithoutIndex(ctx, root, name, wal, shm, parameters, use)
+			live, err := walConnectionOpen(root, name+"-shm")
+			if err != nil {
+				return err
+			}
+			if !live {
+				return observeWALWithoutIndex(ctx, root, name, wal, shm, parameters, use)
+			}
+			// A live writer keeps committing, so no read would find its
+			// files still. Read through SQLite's WAL protocol instead: the
+			// read transaction's read lock keeps its snapshot whole while
+			// the writer appends and checkpoints. readonly_shm leaves the
+			// index unwritten, so this connection never recovers the WAL
+			// (SQLite reports READONLY_RECOVERY), and mode=ro with
+			// NO_CKPT_ON_CLOSE never checkpoints.
+			parameters.Set("readonly_shm", "1")
 		}
 	}
 	location := url.URL{Scheme: "file", Path: path, RawQuery: parameters.Encode()}
 	dsn := location.String()
 	if untouched {
 		var err error
-		if dsn, err = sqliteopen.ConfigureDSN(location, sqliteopen.Options{NoFollow: true}); err != nil {
+		if dsn, err = sqliteopen.ConfigureDSN(location, sqliteopen.Options{NoFollow: true, NoCheckpointOnClose: true}); err != nil {
 			return err
 		}
 	}
 	return readOnlySQLiteConn(ctx, dsn, use)
+}
+
+// sqliteShmLiveByte is the shared-memory index byte every open WAL
+// connection holds a shared record lock on (os_unix.c UNIX_SHM_DMS: the
+// 120-byte index header, then eight lock bytes).
+const sqliteShmLiveByte = 128
+
+// walConnectionOpen reports whether another process has the WAL open, so its
+// index is current and its writer may commit during a read.
+func walConnectionOpen(root *os.Root, shm string) (bool, error) {
+	file, err := root.Open(shm)
+	if err != nil {
+		return false, err
+	}
+	// No connection of this process has the file open, so closing it
+	// drops no SQLite lock.
+	live, err := sys.RecordLockedElsewhere(file, sqliteShmLiveByte, 1)
+	return live, errors.Join(err, file.Close())
 }
 
 // Native storage/compaction.rs::observe_pages and storage/discovery.rs read

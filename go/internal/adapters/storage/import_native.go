@@ -20,6 +20,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ErrImportExists refuses to overwrite a Go store without replace.
@@ -269,13 +271,15 @@ func requireImportHookSchema(ctx context.Context, tx *sql.Tx) error {
 	return validateHookCatalog(ctx, tx, false)
 }
 
-// importReadAttempts bounds the reads of a source that native keeps
-// writing: its hooks commit every few seconds.
+// importReadAttempts bounds the reads of a source that failed for a
+// passing reason: files that moved while no native had them open (native
+// starting or exiting), a lock, or a WAL only native may recover.
 const importReadAttempts = 5
 
-// stageSettledImport repeats the whole snapshot and copy while the source's
-// database, WAL or index moved under the read, after a short growing pause,
-// and removes each abandoned copy before the next read.
+// stageSettledImport repeats the whole snapshot and copy after such a
+// failure, after a short growing pause, and removes each abandoned copy
+// before the next read. A live native's commits are no such failure: its
+// WAL is read through SQLite's read locks (withExistingSQLiteSnapshot).
 func stageSettledImport(ctx context.Context, src, dst *os.Root, file *importSource) (string, error) {
 	for attempt := 1; ; attempt++ {
 		tmp, err := stageImport(ctx, src, dst, file)
@@ -285,10 +289,23 @@ func stageSettledImport(ctx context.Context, src, dst *os.Root, file *importSour
 		if tmp != "" {
 			err = errors.Join(err, removeAbandonedImport(dst, tmp))
 		}
-		if !errors.Is(err, errInspectionWALChanged) {
+		recovery := importNeedsWALRecovery(err)
+		// A short read is the read-only VFS meeting a WAL that a native,
+		// starting or exiting, truncated under it: the files moved.
+		changed := errors.Is(err, errInspectionWALChanged) || importSQLiteCode(err) == sqlite3.SQLITE_IOERR_SHORT_READ
+		if !changed && !isBusy(err) && !recovery {
+			if importSQLiteCode(err)&0xff == sqlite3.SQLITE_IOERR {
+				return "", fmt.Errorf("copying the native %s failed with a disk I/O error (SQLite %d); check the disk and retry", file.name, importSQLiteCode(err))
+			}
 			return "", err
 		}
 		if attempt == importReadAttempts {
+			switch {
+			case recovery:
+				return "", fmt.Errorf("the native %s WAL needs a recovery only native may run; run any native tmt command, then retry", file.name)
+			case isBusy(err):
+				return "", fmt.Errorf("the native %s stayed locked during %d reads; retry in a moment", file.name, attempt)
+			}
 			return "", fmt.Errorf("the native %s kept changing during %d reads; retry when native tmt is idle", file.name, attempt)
 		}
 		pause := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
@@ -299,6 +316,22 @@ func stageSettledImport(ctx context.Context, src, dst *os.Root, file *importSour
 		case <-pause.C:
 		}
 	}
+}
+
+// importNeedsWALRecovery reports a live WAL index a read-only index cannot
+// use: SQLite leaves its recovery to a writer.
+func importNeedsWALRecovery(err error) bool {
+	code := importSQLiteCode(err)
+	return code == sqlite3.SQLITE_READONLY_RECOVERY || code == sqlite3.SQLITE_READONLY_CANTINIT
+}
+
+// importSQLiteCode is err's extended SQLite result code, or 0.
+func importSQLiteCode(err error) int {
+	var failure *sqlite.Error
+	if !errors.As(err, &failure) {
+		return 0
+	}
+	return failure.Code()
 }
 
 func removeAbandonedImport(dst *os.Root, tmp string) error {
