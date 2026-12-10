@@ -95,6 +95,7 @@ type application struct {
 	extensionAcquire      release.ExtensionArchiveAcquirer
 	extensionRemoteRunner ports.Process
 	upgradeSource         coreUpgradeSource
+	goUpgradeSource       goUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
 	// processEntry is set only by ProcessMain, the executable's one
