@@ -4,7 +4,7 @@
  * one release with `content="<system>@<version>#sha256-…"`, and writes its components as
  * `<prefix>-<tag>` elements. The parent resolves and verifies the bundle and hands the frame the
  * `{script, style}` that defines those elements on the page runtime's React; the skeleton glue
- * below supports runtimes 2 and 3 and ships with the app, never in a bundle.
+ * below supports runtimes 2 through 5 and ships with the app, never in a bundle.
  */
 
 import { runtimeChunkNames } from './runtime-chunks.js';
@@ -12,6 +12,9 @@ import {
   checkElements,
   findingText,
   validateCapabilities,
+  validateLibraryArtifacts,
+  type LibraryArtifact,
+  type LibraryVersion,
   BLOCK_UI_PARTS,
   type Bundle,
   type Finding,
@@ -26,7 +29,7 @@ import editorialCss from '@tmt/browser-ui/editorial.css?inline';
 
 /** Runtime 2's skeleton remains supported unchanged alongside runtime 3. */
 export const SKELETON_RUNTIME = '2';
-const supportsRuntime = (runtime: string) => [SKELETON_RUNTIME, '3', '4'].includes(runtime);
+const supportsRuntime = (runtime: string) => [SKELETON_RUNTIME, '3', '4', '5'].includes(runtime);
 const MARKER = 'tmt-ds';
 /** The bootstrap's caps for the two strings, mirrored in renderer.html. */
 export const DS_SCRIPT_BYTES = 512 * 1024;
@@ -53,6 +56,7 @@ export interface DesignSystemComponent {
   readonly parts?: readonly string[];
   readonly data?: readonly string[];
   readonly uiParts?: readonly string[];
+  readonly libraries?: readonly string[];
   readonly requires?: readonly string[];
   readonly css: string;
   readonly code: string;
@@ -65,6 +69,8 @@ export interface DesignSystemBundle {
   readonly runtime: string;
   readonly prefix: string;
   readonly tokensCss: string;
+  readonly libraries?: readonly LibraryVersion[];
+  readonly libraryArtifacts?: readonly LibraryArtifact[];
   readonly components: readonly DesignSystemComponent[];
   readonly hash: string;
 }
@@ -84,6 +90,7 @@ export interface FrameDesignSystem {
 function supportsCapabilities(bundle: DesignSystemBundle): boolean {
   try {
     validateCapabilities(bundle);
+    validateLibraryArtifacts(bundle);
     return true;
   } catch {
     return false;
@@ -148,7 +155,8 @@ export type DesignSystemFailure =
   | 'newer-runtime'
   | 'newer-schema'
   | 'draft-broken'
-  | 'runtime-mismatch';
+  | 'runtime-mismatch'
+  | 'library-unavailable';
 /** A draft that does not compile, naming what to fix in Design. */
 export class DesignDraftError extends Error {}
 /** Where a page's bundle comes from, read by the caller with the access it has. */
@@ -206,6 +214,8 @@ const notices: Record<DesignSystemFailure, string> = {
   'newer-runtime': 'This page needs a newer TMT to show its components.',
   'newer-schema': 'This page needs a newer TMT to show its components.',
   'draft-broken': 'This page’s design system draft does not compile. Fix it in Design.',
+  'library-unavailable':
+    'This page’s pinned design system libraries are unavailable in this TMT build.',
   'runtime-mismatch':
     'This copy’s page runtime does not match its build, so its components cannot be drawn.',
 };
@@ -240,14 +250,16 @@ export function frameDesignSystem(
 ): FrameDesignSystem {
   if (!supportsRuntime(bundle.runtime)) throw new Error('Unsupported design system runtime');
   validateCapabilities(bundle);
+  validateLibraryArtifacts(bundle);
   const meta = JSON.stringify(
-    bundle.components.map(({ tag, props, slots, parts, data, uiParts }) => ({
+    bundle.components.map(({ tag, props, slots, parts, data, uiParts, libraries }) => ({
       tag,
       props,
       slots,
       parts: parts ?? [],
       data: data ?? [],
       uiParts: uiParts ?? [],
+      ...(bundle.runtime === '5' ? { libraries: libraries ?? [] } : {}),
     })),
   ).replace(/</g, '\\u003c');
   // An element is only its rendered component's host, except at the top of the page: there it is
@@ -286,15 +298,34 @@ export function frameDesignSystem(
     version: pin.lock?.version ?? bundle.version,
     lock: pin.lock ? `${pin.lock.version}#${pin.lock.hash}` : 'follow',
   }).replace(/</g, '\\u003c');
+  // Build the author API only for runtime 5 and only from sealed runtime exports.
+  const libraries =
+    bundle.runtime === '5'
+      ? `
+const libraryParts=(source,names)=>source&&names.every(name=>Object.hasOwn(source,name))?Object.freeze(Object.assign(Object.create(null),Object.fromEntries(names.map(name=>[name,source[name]])))):undefined;
+const builtins={
+icons:libraryParts(t.icons,['ArrowRight','Calendar','Check','ChevronDown','CircleHelp','Plus','Search','X']),
+layers:libraryParts(t.ui,['Dialog','DialogTrigger','DialogContent','DialogTitle','DialogDescription','Popover','PopoverTrigger','PopoverContent']),
+dates:t.libraries?.dates
+};
+const declaredLibraries=(names)=>Object.freeze(Object.assign(Object.create(null),Object.fromEntries(names.map(name=>[name,builtins[name]]))));`
+      : '';
+  const libraryBinding =
+    bundle.runtime === '5' ? 'const libs=declaredLibraries(spec.libraries);' : '';
+  const component =
+    bundle.runtime === '5'
+      ? 'Object.values(libs).some(value=>value===undefined)?Unavailable:factories[index](skeleton)'
+      : 'factories[index](skeleton)';
   const script = `(()=>{const t=window.tmt;const meta=${meta},prefix=${prefix},pagePin=Object.freeze(${pagePin});
 const factories=[${bundle.components.map(({ code }) => `(function(){${code}})()`).join(',')}];
 if(!t||!t.React||!t.html||!t.createRoot)return;
 const React=t.React,cn=(...parts)=>parts.filter(Boolean).join(' ');
 const Unavailable=()=>React.createElement('span',{role:'status','data-tmt-part-unavailable':''},'Part unavailable');
+${libraries}
 const pending=(delta)=>{globalThis.__tmtPartsPending=(globalThis.__tmtPartsPending||0)+delta;};
 const Painted=({el,children})=>{React.useLayoutEffect(()=>{if(el.__tmtPending){el.__tmtPending=false;pending(-1);}},[el]);return children;};
 const Nodes=({nodes})=>{const ref=React.useRef(null);React.useLayoutEffect(()=>{if(ref.current)ref.current.replaceChildren(...nodes);},[nodes]);return React.createElement('tmt-slot',{ref,style:{display:'contents'}});};
-meta.forEach((spec,index)=>{if(customElements.get(spec.tag))return;const parts=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.parts.includes(name))throw new Error('Undeclared shared part: '+String(name));return t.sharedParts&&Object.hasOwn(t.sharedParts,name)?t.sharedParts[name]:Unavailable;}});const data=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.data.includes(name)||!t.sharedData||!Object.hasOwn(t.sharedData,name))throw new Error('Undeclared data capability: '+String(name));return t.sharedData[name];}});const ui=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.uiParts.includes(name))throw new Error('Undeclared UI part: '+String(name));return t.ui&&Object.hasOwn(t.ui,name)?t.ui[name]:Unavailable;}});const skeleton=Object.freeze(${bundle.runtime === '4' ? '{React,html:t.html,cn,parts,data,prefix,ui,pagePin}' : bundle.runtime === '3' ? '{React,html:t.html,cn,parts,data,prefix}' : '{React,html:t.html,cn}'});const Component=factories[index](skeleton);
+meta.forEach((spec,index)=>{if(customElements.get(spec.tag))return;const parts=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.parts.includes(name))throw new Error('Undeclared shared part: '+String(name));return t.sharedParts&&Object.hasOwn(t.sharedParts,name)?t.sharedParts[name]:Unavailable;}});const data=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.data.includes(name)||!t.sharedData||!Object.hasOwn(t.sharedData,name))throw new Error('Undeclared data capability: '+String(name));return t.sharedData[name];}});const ui=new Proxy(Object.create(null),{get(_target,name){if(typeof name!=='string'||!spec.uiParts.includes(name))throw new Error('Undeclared UI part: '+String(name));return t.ui&&Object.hasOwn(t.ui,name)?t.ui[name]:Unavailable;}});${libraryBinding}const skeleton=Object.freeze(${bundle.runtime === '5' ? '{React,html:t.html,cn,parts,data,prefix,ui,pagePin,libs}' : bundle.runtime === '4' ? '{React,html:t.html,cn,parts,data,prefix,ui,pagePin}' : bundle.runtime === '3' ? '{React,html:t.html,cn,parts,data,prefix}' : '{React,html:t.html,cn}'});const Component=${component};
 customElements.define(spec.tag,class extends HTMLElement{static get observedAttributes(){return Object.keys(spec.props);}
 connectedCallback(){if(document.readyState==='loading'){if(!this.waiting){this.waiting=true;document.addEventListener('DOMContentLoaded',()=>{if(this.isConnected)this.connectedCallback();},{once:true});}return;}if(!this.root){if(!this.slots){this.slots={};for(const node of [...this.childNodes]){const name=node.nodeType===1&&node.getAttribute('slot');const slot=name&&spec.slots.includes(name)?name:'default';(this.slots[slot]??=[]).push(node);node.remove();}}this.root=t.createRoot(this);this.__tmtPending=true;pending(1);}this.paint();}
 disconnectedCallback(){if(this.__tmtPending){this.__tmtPending=false;pending(-1);}const root=this.root;if(root)queueMicrotask(()=>{if(!this.isConnected&&this.root===root){root.unmount();this.root=null;}});}
@@ -391,6 +422,7 @@ const docsChrome = () => import('./design-docs-chrome.js').then((module) => modu
 export async function loadDesignSystem(
   source: string,
   from: DesignSystemSource | undefined,
+  checkLibraries?: (artifacts: readonly LibraryArtifact[]) => Promise<boolean>,
 ): Promise<FrameDesignSystem | undefined> {
   const named = namesDesignSystem(source);
   if (!named && !writesDesignSystemTags(source)) return undefined;
@@ -406,6 +438,8 @@ export async function loadDesignSystem(
     );
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle) return noticeFrame(bundle.failure, bundle.detail);
+  if (bundle.libraryArtifacts?.length && !(await checkLibraries?.(bundle.libraryArtifacts)))
+    return noticeFrame('library-unavailable');
   const frame = frameDesignSystem(bundle, pin);
   const findings = findingsScript(checkPageElements(elements, pin, bundle as unknown as Bundle));
   // In the system's layer, after its own rules, as the tmt GUI's bundle carried them before.

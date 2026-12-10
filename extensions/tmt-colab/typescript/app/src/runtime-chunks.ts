@@ -1,3 +1,4 @@
+import { BUILTIN_LIBRARIES } from '../../../../../design/systems/compiler.mjs';
 import vector from '../../../contracts/vectors/page-runtime-chunks-v1.json';
 
 /** One entry of the page runtime's chunk vector (#6085). */
@@ -22,6 +23,7 @@ export interface ChunkDemand {
   readonly tag: string;
   readonly uiParts?: readonly string[];
   readonly parts?: readonly string[];
+  readonly libraries?: readonly string[];
   readonly requires?: readonly string[];
 }
 
@@ -48,6 +50,9 @@ export function runtimeChunkNames(
   // Design-system components run on React, so a page that writes one also gets it (#6077).
   const wanted = new Set(['base', 'react']);
   for (const component of used) {
+    for (const library of component.libraries ?? []) {
+      for (const chunk of BUILTIN_LIBRARIES[library]?.chunks ?? []) wanted.add(chunk);
+    }
     for (const name of component.uiParts ?? []) {
       const chunk = providerOf.get(`ui:${name}`);
       if (chunk) wanted.add(chunk);

@@ -1,3 +1,5 @@
+import { rendererBase } from './entry.js';
+import { libraryBuildPins, readLibraryChunk } from './page-runtime.js';
 import { builtIn, BUILT_IN_SYSTEM } from './design-system.js';
 export { BUILT_IN_SYSTEM } from './design-system.js';
 import type { attachment } from '@tmt/colab-client';
@@ -443,7 +445,9 @@ async function draftOf(
   await Promise.all(Array.from({ length: DRAFT_READS }, reader));
   const read = components as ComponentDoc[];
   try {
-    return await buildBundle(rootId, { ...config, version }, read, sha256Hex);
+    return await buildBundle(rootId, { ...config, version }, read, sha256Hex, (name) =>
+      readLibraryChunk(rendererBase(), name),
+    );
   } catch (error) {
     throw new DesignDraftError(error instanceof Error ? error.message : String(error));
   }
@@ -487,7 +491,8 @@ export async function draftSource(
     entry.page ?? null,
     entry.page ? (contents.get(entry.page) ?? null) : null,
   ]);
-  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages }))}`;
+  const libraryBuild = config.runtime === '5' ? libraryBuildPins() : undefined;
+  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages, libraryBuild }))}`;
 }
 
 export interface PublishResult {

@@ -1,6 +1,12 @@
 import { editLockTarget, type EditLockTarget } from './edit-locks.js';
 import { rendererBase } from './entry.js';
-import { loadRuntime, wantsReact, wantsUtilities, type PageRuntime } from './page-runtime.js';
+import {
+  librariesAvailable,
+  loadRuntime,
+  wantsReact,
+  wantsUtilities,
+  type PageRuntime,
+} from './page-runtime.js';
 import {
   loadDesignSystem,
   namesDesignSystem,
@@ -1862,8 +1868,8 @@ export async function mountRenderer(
   // need. Any other page binds as before, with no compiler to load or run.
   const base = rendererBase();
   // A page that pins a design system runs its components on the page runtime, so it loads both.
-  const designSystem = loadDesignSystem(source, options.designSystem).catch(() =>
-    noticeFrame('unknown-release'),
+  const designSystem = loadDesignSystem(source, options.designSystem, librariesAvailable).catch(
+    () => noticeFrame('unknown-release'),
   );
   const react = wantsReact(source);
   const needsRuntime = react || namesDesignSystem(source) || writesDesignSystemTags(source);
@@ -2065,7 +2071,9 @@ export async function mountRenderer(
     // (#5966). Such a page has no pin, so this never reads a release or a draft; a pinned page never gets here, because its frame key changes with every
     // source. A check that fails keeps the frame as drawn.
     if (sourceFrameKey(source).startsWith('design')) {
-      const next = await loadDesignSystem(source, options.designSystem).catch(() => frameDesign);
+      const next = await loadDesignSystem(source, options.designSystem, librariesAvailable).catch(
+        () => frameDesign,
+      );
       if (stopped || turn !== updates) return 'superseded';
       if (!sameFrameDesign(next, frameDesign)) return 'remount';
     }
@@ -2100,7 +2108,9 @@ export async function mountRenderer(
     if (!ready || !frameDesign) return 'remount';
     const turn = ++designUpdates;
     pendingDesign?.settle('superseded');
-    const next = await loadDesignSystem(source, options.designSystem).catch(() => undefined);
+    const next = await loadDesignSystem(source, options.designSystem, librariesAvailable).catch(
+      () => undefined,
+    );
     if (stopped || turn !== designUpdates) return 'superseded';
     // Only the style changes in place; anything the frame's scripts were built from remounts.
     if (!next || !sameFrameDesign(next, frameDesign, { style: false })) return 'remount';

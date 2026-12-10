@@ -99,6 +99,16 @@ component or prop shows up there. Fix every one before handing the page over. Th
   `design/browser-ui` through a PR. A comment on a built-in page lands on a `<title> · tmt GUI`
   page that holds only its discussion; editing that page changes nothing Design shows.
 
+## Component libraries
+
+In your own runtime 5 design system, declare `libraries: ["icons", "layers", "dates"]`
+on a component's definition, listing only the groups it uses. The component factory receives
+`libs`, for example `({ html, libs }) => …`. Use `libs.icons.Calendar`, the existing
+Dialog and Popover wrappers on `libs.layers`, or the UTC `parse`, `format` and `addDays`
+helpers on `libs.dates`. Supply an explicit date. The contract lists every supported name
+and input. The page runtime supplies the approved libraries offline, including in a standalone
+copy. A pin needs matching library bytes to render.
+
 ## Limits
 
 - One system per page. A lock is read-only: the bundle is verified by its hash, and a changed

@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vite-plus/test';
+import { buildBundle, type Bundle } from '../../../../../design/systems/compiler.mjs';
+import { runtimeChunkNames } from '../src/runtime-chunks.js';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   bundleHash,
   frameDesignSystem,
@@ -43,6 +47,82 @@ function load(value: DesignSystemBundle, host: { ui?: object; sharedParts?: obje
   });
   return defined;
 }
+
+it('hashes the exact library artifacts and loads their chunks only for declared components', async () => {
+  const vector = JSON.parse(
+    readFileSync(
+      new URL('../../../contracts/vectors/design-library-release-v1.json', import.meta.url),
+      'utf8',
+    ),
+  ) as Bundle;
+  const { system, name, prefix, runtime, version } = vector;
+  const [dates] = vector.components;
+  const built = await buildBundle(
+    system,
+    {
+      schema: 1,
+      kind: 'design-system',
+      name,
+      prefix,
+      runtime,
+      version,
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+    },
+    [
+      {
+        schema: 1,
+        kind: 'component',
+        tag: 'date',
+        props: {},
+        slots: ['default'],
+        libraries: dates!.libraries,
+        source: 'export default () => () => null;',
+        css: '',
+      },
+    ],
+    async (text) => createHash('sha256').update(text).digest('hex'),
+    async () => vector.libraryArtifacts![0]!.text,
+  );
+  expect(built).toEqual(vector);
+  const mutated = {
+    ...built,
+    libraryArtifacts: [{ ...built.libraryArtifacts![0]!, text: 'changed bytes' }],
+  };
+  expect(await bundleHash(mutated)).not.toBe(vector.hash);
+  expect(runtimeChunkNames(built.components, prefix, new Set(['demo-date']))).toEqual([
+    'base',
+    'react',
+    'dates',
+  ]);
+  expect(runtimeChunkNames(built.components, prefix, new Set(['demo-other']))).toEqual([
+    'base',
+    'react',
+  ]);
+});
+
+it('preserves four-digit ISO years and rejects invalid UTC date inputs', async () => {
+  let installed: unknown;
+  vi.stubGlobal('window', {
+    __colabRuntimeChunk: (_name: string, parts: { libraries: { dates: unknown } }) => {
+      installed = parts.libraries.dates;
+    },
+  });
+  try {
+    await import('../src/runtime/chunks/dates.js');
+    const { parse, addDays } = installed as {
+      parse(iso: string): string | null;
+      addDays(iso: string, days: number): string | null;
+    };
+    expect(parse('0001-02-03')).toBe('0001-02-03T00:00:00.000Z');
+    expect(parse('2023-02-29')).toBeNull();
+    expect(parse('2024-02-29T24:00:00Z')).toBeNull();
+    expect(addDays('9999-12-31', 1)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('design-system shared parts', () => {
   it('allows a declared part on runtime 3 and keeps runtime 2 bundles working', () => {

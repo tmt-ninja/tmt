@@ -24,17 +24,16 @@ test("each chunk's entry registers exactly the names the vector gives it", () =>
       !('kind' in entry && entry.kind === 'wasm'),
   )) {
     const source = readFileSync(new URL(`../${chunk.entry}`, import.meta.url), 'utf8');
-    const call = /registerChunk\('([^']+)', \{\s*ui: \{([^}]*)\},(?:\s*parts: \{([^}]*)\},)?/.exec(
-      source,
-    );
+    const call = /registerChunk\('([^']+)', \{([\s\S]*?)\}\);/.exec(source);
     expect(call?.[1]).toBe(chunk.name);
-    const names = (list = '') =>
-      list
+    const names = (field: string) =>
+      (new RegExp(String.raw`\b${field}: \{([^}]*)\}`).exec(call?.[2] ?? '')?.[1] ?? '')
         .split(',')
         .map((name) => name.trim().split(':')[0]!)
         .filter(Boolean);
-    expect(names(call?.[2]).sort()).toEqual([...chunk.ui].sort());
-    expect(names(call?.[3]).sort()).toEqual([...chunk.parts].sort());
+    expect(names('ui').sort()).toEqual([...chunk.ui].sort());
+    expect(names('parts').sort()).toEqual([...chunk.parts].sort());
+    expect(names('libraries').sort()).toEqual('libraries' in chunk ? chunk.libraries : []);
   }
 });
 

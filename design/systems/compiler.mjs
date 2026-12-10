@@ -16,6 +16,12 @@ export const DATA_CAPABILITIES = ['page'];
 /** Runtime 4's renderer-owned browser-ui exports and stylesheet-bearing block subset. */
 export const UI_PARTS = Object.freeze([...runtime4.parts, ...runtime4.blockParts]);
 export const BLOCK_UI_PARTS = Object.freeze(runtime4.blockParts);
+// Runtime 5 exposes these subsets of the trusted, build-pinned page runtime.
+export const BUILTIN_LIBRARIES = Object.freeze({
+  icons: Object.freeze({ version: 'lucide-react@1.52.0', chunks: Object.freeze(['react']) }),
+  layers: Object.freeze({ version: 'radix-ui@1.8.1', chunks: Object.freeze(['react', 'ui']) }),
+  dates: Object.freeze({ version: 'dayjs@1.11.23', chunks: Object.freeze(['dates']) }),
+});
 export const SKELETON = ['React', 'html', 'cn'];
 /** Attributes any component element may carry besides its props: one global rule, as data the
  * CLI page check reads too (#6713). A prefix needs at least one more character. */
@@ -54,7 +60,7 @@ export function validateSystem(config, where = 'design system') {
   if (typeof config.name !== 'string' || !config.name) fail(`${where}: needs a name`);
   if (typeof config.prefix !== 'string' || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(config.prefix))
     fail(`${where}: prefix must be lowercase words joined by hyphens`);
-  if (![RUNTIME, '3', '4'].includes(config.runtime))
+  if (![RUNTIME, '3', '4', '5'].includes(config.runtime))
     fail(`${where}: unsupported runtime ${config.runtime}`);
   if (typeof config.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(config.version))
     fail(`${where}: version must be major.minor.patch`);
@@ -123,20 +129,25 @@ export function validateCapabilities(bundle, prefixed = true) {
     ]) {
       const names = doc[field];
       if (names === undefined) continue;
-      if (!['3', '4'].includes(runtime))
+      if (!['3', '4', '5'].includes(runtime))
         fail(`${doc.tag}: ${field === 'parts' ? 'shared parts' : 'data capabilities'} require runtime 3`);
       if (!Array.isArray(names) || new Set(names).size !== names.length ||
           names.some((name) => typeof name !== 'string' || !allowed.includes(name)))
         fail(`${doc.tag}: unknown or duplicate ${field === 'parts' ? 'shared part' : 'data capability'}`);
     }
     const ui = doc.uiParts;
-    if (ui !== undefined && (runtime !== '4' || !Array.isArray(ui) ||
+    if (ui !== undefined && (!['4', '5'].includes(runtime) || !Array.isArray(ui) ||
         new Set(ui).size !== ui.length ||
         ui.some((name) => typeof name !== 'string' || !UI_PARTS.includes(name))))
       fail(`${doc.tag}: unknown or duplicate UI part`);
+    const libraries = doc.libraries;
+    if (libraries !== undefined && (runtime !== '5' || !Array.isArray(libraries) ||
+        new Set(libraries).size !== libraries.length ||
+        libraries.some((name) => typeof name !== 'string' || !Object.hasOwn(BUILTIN_LIBRARIES, name))))
+      fail(`${doc.tag}: unknown or duplicate built-in library`);
     const required = doc.requires;
     if (required === undefined) continue;
-    if (!['3', '4'].includes(runtime) || !Array.isArray(required) ||
+    if (!['3', '4', '5'].includes(runtime) || !Array.isArray(required) ||
         new Set(required).size !== required.length || required.some((tag) => {
           if (typeof tag !== 'string') return true;
           const actual = prefixed ? `${prefix}-${tag}` : tag;
@@ -151,10 +162,18 @@ export function validateCapabilities(bundle, prefixed = true) {
  * carries what an agent reads to use the release (`tmt colab design show`): the principles and
  * each component's examples, with the system's own tags.
  */
-export async function buildBundle(system, config, components, sha256Hex) {
+export async function buildBundle(system, config, components, sha256Hex, readLibraryChunk) {
   validateSystem(config, config.name);
   components.forEach((doc, index) => validateComponent(doc, `component ${index + 1}`));
   validateCapabilities({ runtime: config.runtime, prefix: config.prefix, components }, false);
+  const libraries = libraryVersions(components);
+  const libraryArtifacts = await Promise.all(
+    libraryChunks(libraries).map(async (name) => {
+      if (!readLibraryChunk) fail(`No trusted runtime build for library chunk ${name}`);
+      const text = await readLibraryChunk(name);
+      return { name, sha256: await sha256Hex(text), text };
+    }),
+  );
   const body = {
     schema: SCHEMA,
     system,
@@ -164,6 +183,7 @@ export async function buildBundle(system, config, components, sha256Hex) {
     prefix: config.prefix,
     tokensCss: config.tokens.css,
     principles: config.principles ?? null,
+    ...(config.runtime === '5' ? { libraries, libraryArtifacts } : {}),
     components: components.map((doc) => ({
       tag: `${config.prefix}-${doc.tag}`,
       props: doc.props,
@@ -171,6 +191,7 @@ export async function buildBundle(system, config, components, sha256Hex) {
       ...(doc.parts === undefined ? {} : { parts: doc.parts }),
       ...(doc.data === undefined ? {} : { data: doc.data }),
       ...(doc.uiParts === undefined ? {} : { uiParts: doc.uiParts }),
+      ...(doc.libraries === undefined ? {} : { libraries: doc.libraries }),
       ...(doc.requires === undefined ? {} : { requires: doc.requires }),
       examples: (doc.examples ?? []).map(({ title, markup }) => ({
         title,
@@ -180,7 +201,38 @@ export async function buildBundle(system, config, components, sha256Hex) {
       code: doc.source.replace(/^export default /m, 'return '),
     })),
   };
+  validateLibraryArtifacts(body);
   return { ...body, hash: `sha256-${await sha256Hex(JSON.stringify(body))}` };
+}
+
+function libraryVersions(components) {
+  return Object.entries(BUILTIN_LIBRARIES)
+    .filter(([name]) => components.some((component) => component.libraries?.includes(name)))
+    .map(([name, { version }]) => ({ name, version }));
+}
+
+function libraryChunks(libraries) {
+  return [...new Set(libraries.flatMap(({ name }) => BUILTIN_LIBRARIES[name].chunks))];
+}
+
+/** The runtime 5 manifest is an exact projection of component declarations. The bytes are
+ * release data. Only a runtime build with matching trusted identities can supply the helpers. */
+export function validateLibraryArtifacts(bundle) {
+  if (bundle.runtime !== '5') {
+    if (bundle.libraries !== undefined || bundle.libraryArtifacts !== undefined)
+      fail('Built-in library artifacts require runtime 5');
+    return;
+  }
+  const libraries = libraryVersions(bundle.components);
+  const names = libraryChunks(libraries);
+  if (JSON.stringify(bundle.libraries) !== JSON.stringify(libraries) ||
+      !Array.isArray(bundle.libraryArtifacts) || bundle.libraryArtifacts.length !== names.length ||
+      bundle.libraryArtifacts.some((artifact, index) => !artifact ||
+        Object.keys(artifact).length !== 3 || artifact.name !== names[index] ||
+        typeof artifact.text !== 'string' || artifact.text.length === 0 ||
+        new TextEncoder().encode(artifact.text).byteLength > 512 * 1024 ||
+        typeof artifact.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(artifact.sha256)))
+    fail('Invalid built-in library manifest');
 }
 
 /** The one component tag within two single-character edits of an unknown one with the system's

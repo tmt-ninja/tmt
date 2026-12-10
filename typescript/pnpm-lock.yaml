@@ -133,6 +133,9 @@ importers:
       '@tmt/remote-client':
         specifier: workspace:*
         version: link:../../../tmt-remote/typescript/remote-client
+      dayjs:
+        specifier: 1.11.23
+        version: 1.11.23
       dompurify:
         specifier: 3.4.17
         version: 3.4.17

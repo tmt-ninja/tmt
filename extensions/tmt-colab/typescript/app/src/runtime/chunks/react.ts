@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import htm from 'htm';
 import { icons } from '../icons.js';
 import { installScopePortals } from '../ds-scope.js';
-import { sharedParts, ui } from '../entry.js';
+import { libraries, sharedParts, ui } from '../entry.js';
 
 type WorkPage = {
   title: string;
@@ -57,6 +57,7 @@ const runtime = Object.freeze({
   createRoot,
   html: htm.bind(React.createElement),
   icons,
+  libraries,
   sharedParts,
   sharedData: Object.freeze({ page: useWorkPage }),
   ui,

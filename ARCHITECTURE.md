@@ -232,7 +232,9 @@ sandbox frame; its messages are cosmetic claims, never authority. Parent scripts
 and styles are self-hosted. The frame's policy denies network access, but author
 self-navigation can still leak a request. Only the isolated native decoder child
 parses Yjs. No browser route serves plaintext except owner-only local page titles;
-the browser Worker provides resource containment, not a security sandbox.
+the browser Worker provides resource containment, not a security sandbox. Design-system library
+helpers come from the pinned page runtime. The release hash covers the library artifacts, and
+the renderer and standalone binder admit only matching trusted build bytes.
 
 The [Colab contract](extensions/tmt-colab/contracts/colab-v1.md) owns behavior and
 the mounted application boundary. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,

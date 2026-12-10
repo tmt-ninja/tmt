@@ -6090,7 +6090,8 @@ A lock is verified against its release's hash and never changes. Publish records
 keeps the system's own tree following its draft; the Design header can show a release in place of
 the draft for viewing. A release entry's optional `source` is what it compiled from: SHA-256 over
 the root's design-system config without `releases` and `version`, and each component page's
-content revision in the live page list. The comparison is unknown if any component revision is
+content revision in the live page list. Runtime 5 also includes the build library versions and
+chunk pins, so a runtime update can offer a new release without a source edit. The comparison is unknown if any component revision is
 missing; such a publish records no `source`. The header offers the next publish when the live
 revisions give another `source`, or when the latest release has none, a revision is missing, or no
 live list exists. The initial release created with a new system has no `source` and remains unknown.
@@ -6122,6 +6123,26 @@ browser-ui parts running on the page runtime's React. A component declares its n
 or pre-runtime-4 names are refused. The component source admission rule is unchanged, and `ui`
 does not grant host data or transport capabilities. A reader without runtime 4 refuses the bundle
 as needing a newer TMT.
+
+Runtime 5 retains runtime 4 and adds the frozen `libs` object. A component declares its
+groups in `libraries`. Unknown, duplicate and pre-runtime-5 declarations are refused; an
+undeclared group is absent from that component's `libs`. The groups are:
+
+- `icons` is the existing `lucide-react@1.52.0` (ISC) projection: `ArrowRight`, `Calendar`,
+  `Check`, `ChevronDown`, `CircleHelp`, `Plus`, `Search` and `X`.
+- `layers` is the existing browser-ui wrappers over `radix-ui@1.8.1` (MIT):
+  `Dialog`, `DialogTrigger`, `DialogContent`, `DialogTitle`, `DialogDescription`, `Popover`,
+  `PopoverTrigger` and `PopoverContent`.
+- `dates` is `dayjs@1.11.23` (MIT), core plus UTC, exposed only as `parse(iso)`,
+  `format(iso, pattern)` and `addDays(iso, days)`. Dates must be explicit ISO dates or UTC
+  instants. These helpers return text or `null` for invalid input. Formatting patterns are
+  at most 64 characters; day deltas are integers within ±36,600. Parsing and arithmetic
+  return ISO UTC text and never imply the current time or the system time zone.
+
+Only the trusted runtime imports these libraries. Declaring them adds no module resolution,
+network access, parent transport or outside capability. Source admission and the frame
+policy remain the same.
+
 The tmt GUI Work display tags render authored work rows, counts, ratios, completions, field chips
 and the Next line using the Work home stylesheet. They accept display values only. Counts, cells
 and ordered titles are JSON arrays in attributes. Their catalog entries give examples and list the
@@ -6183,7 +6204,15 @@ attachment, read through the running serve under current access; the built-in re
 from the executable. The bundle must match
 its release record (version and hash) and hash to it as the renderer checks a pin (SHA-256 over
 the bundle's JSON without `hash`, keys in written order, as `JSON.stringify` writes it) or the
-command returns `COLAB_DESIGN_RELEASE_INVALID`.
+command returns `COLAB_DESIGN_RELEASE_INVALID`. Runtime 5 adds the declared groups and exact
+package versions as `libraries` and includes their build-produced runtime chunk bytes as
+`libraryArtifacts` (each `{name, sha256, text}`, at most 512 KiB UTF-8 text per chunk). The
+manifest order is icons, layers, dates, omitting unused groups. The supplying chunks follow
+in manifest order (icons: react; layers: react, ui; dates: dates), with shared chunks recorded
+once. These fields and each component's declarations participate in the same bundle hash.
+A runtime only exposes the helpers from its build-pinned bytes, after matching both the text
+and its SHA-256 to the release artifact. A lock whose library bytes are unavailable shows a
+notice and defines no components.
 [`design-release-bundle-v1.json`](vectors/design-release-bundle-v1.json) holds the bytes the
 browser's publish uploads for a one-component system; both implementations test that it hashes to
 its own `hash`. It
@@ -8234,7 +8263,8 @@ A React page that uses nothing else gets exactly the bytes it got before the des
   of each chunk of its build. When the file opens, while its head parses, the binder checks each
   chunk's SHA-256 and leaves out one that differs (a component that needs it draws "Part
   unavailable"; without the base no component is defined), checks the bundle's own hash against
-  `{lock}` and a locked page's pin against `{lock}`, checks `{terminal}`'s length and SHA-256
+  `{lock}` and a locked page's pin against `{lock}`, matches each runtime 5 library artifact's
+  bytes and digest to the copy's verified build chunks, checks `{terminal}`'s length and SHA-256
   against the build's renderer and hands verified bytes once to the terminal chunk (otherwise a page
   that writes a TerminalFrame says `TerminalFrame is unavailable in standalone export.`), and then
   writes the chunks, the seal and the

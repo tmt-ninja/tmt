@@ -60,7 +60,9 @@ const chunkText = (name: string) =>
   head.querySelector(`script[type="text/plain"][data-chunk="${name}"]`)?.textContent ?? undefined;
 const verified = __COLAB_RUNTIME_CHUNKS__.flatMap(({ name, sha256 }) => {
   const text = chunkText(name);
-  return text !== undefined && sha256Hex(encoder.encode(text)) === sha256 ? [{ name, text }] : [];
+  return text !== undefined && sha256Hex(encoder.encode(text)) === sha256
+    ? [{ name, text, sha256 }]
+    : [];
 });
 
 /** The carried terminal renderer, only when its bytes are exactly this build's. */
@@ -99,6 +101,18 @@ const bind = (): FrameDesignSystem | undefined => {
     (body) => `sha256-${sha256Hex(encoder.encode(bundleBody(body)))}`,
   );
   if (typeof checked === 'string') return noticeFrame(checked);
+  if (
+    checked.libraryArtifacts?.some(
+      (artifact) =>
+        !verified.some(
+          (chunk) =>
+            chunk.name === artifact.name &&
+            chunk.sha256 === artifact.sha256 &&
+            chunk.text === artifact.text,
+        ),
+    )
+  )
+    return noticeFrame('library-unavailable');
   try {
     const frame = frameDesignSystem(checked, pin);
     // The page check reads the body as it parsed, before any component draws into it. A page that

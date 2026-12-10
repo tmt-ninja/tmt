@@ -21,7 +21,9 @@ matching system takes precedence in CLI queries.
 
 The page runtime exposes declared browser-ui parts from layered, content-hashed
 chunks; the parent sends a page only the chunks its verified components declare
-(`runtime-chunks.ts`, `page-runtime.ts`). Page-level modals fit the visible band
+(`runtime-chunks.ts`, `page-runtime.ts`). Runtime 5 library declarations and artifact admission
+are defined by the [Colab contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#design-systems-from-the-command-line-5921).
+Page-level modals fit the visible band
 the parent sends the frame (`renderer.ts`, `page-frame.css`); a mockup stage keeps
 its own box. Live page lists stay in trusted parent chrome. Work-bundle data requires proven owner-only authorship,
 and unproven baselines fail closed. The Colab contract owns admission; the
