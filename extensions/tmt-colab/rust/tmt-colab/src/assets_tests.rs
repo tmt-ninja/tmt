@@ -229,6 +229,7 @@ fn runtime_chunks_match_their_vector_names_and_content_hash_only() {
         [
             "base",
             "react",
+            "dates",
             "ui",
             "browser",
             "blocks",
@@ -305,7 +306,7 @@ fn the_runtime_script_joins_every_chunk_in_load_order_then_the_seal() {
     assert_eq!(
         files(&chunks).runtime_script().as_deref(),
         Some(
-            "window.base;\nwindow.react;\nwindow.ui;\nwindow.browser;\nwindow.blocks;\n\
+            "window.base;\nwindow.react;\nwindow.dates;\nwindow.ui;\nwindow.browser;\nwindow.blocks;\n\
              window.rich_input;\nwindow.docs;\nwindow.__colabRuntimeSeal?.();"
         )
     );
