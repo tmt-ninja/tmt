@@ -127,16 +127,20 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 		uninstall.Entries[1] != (NativeUninstallEntry{Path: namespace, Kind: "files"}) {
 		t.Fatalf("active uninstall plan = %+v (%v)", uninstall, err)
 	}
-	result := runNativeManagedFixture(t, launcher, "upgrade", "--json")
-	var state struct {
-		Changed       bool
-		SkippedPinned bool
-		Version       string
-		PinnedVersion string
-	}
-	if err := json.Unmarshal(result.Stdout, &state); err != nil || state.Changed || !state.SkippedPinned ||
-		state.Version != pin || state.PinnedVersion != pin {
-		t.Fatalf("pinned upgrade response = %q (%v)", result.Stdout, err)
+	// The isolated build upgrades only a tmt-go-install.sh layout
+	// (cli upgrade_go_test.go TestGoUpgradeRefusesWhatItCannotFollow).
+	if flavor.NativeCompatible {
+		result := runNativeManagedFixture(t, launcher, "upgrade", "--json")
+		var state struct {
+			Changed       bool
+			SkippedPinned bool
+			Version       string
+			PinnedVersion string
+		}
+		if err := json.Unmarshal(result.Stdout, &state); err != nil || state.Changed || !state.SkippedPinned ||
+			state.Version != pin || state.PinnedVersion != pin {
+			t.Fatalf("pinned upgrade response = %q (%v)", result.Stdout, err)
+		}
 	}
 	unmanaged := filepath.Join(prefix, flavor.Binary)
 	link(executable, unmanaged)
