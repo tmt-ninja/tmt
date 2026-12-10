@@ -62,10 +62,9 @@ func TestImportNativeAdoptsTheLiveAgentsNativeLaunched(t *testing.T) {
 	}
 
 	server := tmuxtest.Start(t)
-	paneEnv := clitest.PaneEnvironment(t, tmuxtest.Env())
 	launch := func(name string) string {
 		status := filepath.Join(world, name+"-status")
-		args := append([]string{"new-window", "-d", "-t", "t:", "-P", "-F", "#{pane_id}", "-n", name, "-c", world}, paneEnv...)
+		args := []string{"new-window", "-d", "-t", "t:", "-P", "-F", "#{pane_id}", "-n", name, "-c", world}
 		args = append(args, "/bin/sh", "-c", `PATH="$4:/usr/bin:/bin"
 HOME="$5"
 TMT_HOME="$5/native"
