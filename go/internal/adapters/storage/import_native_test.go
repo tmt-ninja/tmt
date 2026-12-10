@@ -662,8 +662,7 @@ func TestImportNativeNeverCopiesARollbackJournal(t *testing.T) {
 func TestImportNativeRefusesOverlappingRootsBeforeAnyWrite(t *testing.T) {
 	source := importSourceRoot(t)
 	before := importListing(t, source)
-	inside := filepath.Join(source, "tmt-go")
-	for _, dir := range []string{source, inside, filepath.Dir(source)} {
+	for _, dir := range []string{source, filepath.Join(source, "tmt-go"), filepath.Join(source, "..go"), filepath.Dir(source)} {
 		root := home.Root{Dir: dir, Database: home.DatabaseIn(dir), Config: filepath.Join(dir, "config.json")}
 		if _, err := ImportNativeStore(t.Context(), source, root, true, importNow); err == nil ||
 			err.Error() != "the native root and the tmt-go root must not contain each other" {

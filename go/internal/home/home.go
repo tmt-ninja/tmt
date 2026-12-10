@@ -191,9 +191,10 @@ func Overlaps(a, b string) bool {
 	return a == b || within(a, b) || within(b, a)
 }
 
+// within compares path components: a child named "..go" is inside parent.
 func within(child, parent string) bool {
 	rel, err := filepath.Rel(parent, child)
-	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // CompanionEnv returns env for a companion child (tmt-ops, tmt-colab, ...):
