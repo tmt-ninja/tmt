@@ -149,12 +149,22 @@ export function useQuestionAnswers({
         drafts[question.id] &&
         JSON.stringify(earlier.get(question.id)) !== JSON.stringify(askedForm(question)),
     );
+    // A question asked again (#7452) is a new round, not an edit of the one being answered: its
+    // form starts empty and nothing asks for a review.
+    const round = (form: unknown) => (Array.isArray(form) && form[0] === 2 ? form[1] : 1);
+    const asked = changed.filter(
+      (question) => round(earlier.get(question.id)) !== round(askedForm(question)),
+    );
     if (changed.length) {
-      setError(text.questionFormChanged);
+      if (changed.length > asked.length) setError(text.questionFormChanged);
       setDrafts((previous) => {
         const next = { ...previous };
         for (const question of changed) {
           const draft = next[question.id];
+          if (asked.includes(question)) {
+            next[question.id] = emptyDraft();
+            continue;
+          }
           next[question.id] = {
             ...draft,
             choices: draft.choices.filter((label) =>

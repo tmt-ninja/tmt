@@ -85,14 +85,16 @@ import {
   TEXT_TYPES,
 } from './block-model.js';
 import { PageMenu } from './page-menu.js';
-import { indentOf, listNumber, type QuestionEdit } from './block-ops.js';
+import { indentOf, listNumber, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
 import { mockupLayout, mockupScreens, pageViewSpec, workBundleProps } from './block-parts.js';
 import {
   blockQuestion,
+  renderedDescription,
   QuestionEditor,
   type QuestionPage,
   StructuredQuestion,
+  TurnIntoQuestion,
 } from './structured-question.js';
 import { blockAnswerChoices } from './question-form.js';
 import { ParentPageView, type ParentPageViewSource } from './parent-page-view.js';
@@ -263,6 +265,10 @@ export interface StructuredPageProps {
   onChecked?(id: string, checked: boolean): void;
   /** The question block whose editor is open (#6194). */
   authoring?: string;
+  /** The text block whose Turn into question… editor is open (#7452). */
+  turning?: string;
+  /** That editor closes: with the question on Done, else with nothing, and nothing changes. */
+  onTurnIntoQuestion?(id: string, draft?: QuestionDraft): void;
   /** An edit in the open question editor. */
   /** Resolves `false` when the serve refused the edit. */
   onQuestionEdit?(id: string, edit: QuestionEdit): Promise<boolean>;
@@ -2089,7 +2095,7 @@ function ReadOnlyQuestion({ block }: { block: BlockRecord }) {
   return (
     <QuestionBlock
       title={question.title}
-      description={question.description}
+      description={renderedDescription(question.description)}
       agent={question.agent}
       kind={question.kind === 'long' ? 'short' : question.kind}
       choices={blockAnswerChoices(question)}
@@ -2164,6 +2170,15 @@ function Content({
   ) : (
     block.text
   );
+  // Turn into question… (#7452): the block's place holds the question's editor until it closes.
+  if (!rest.readonly && rest.onTurnIntoQuestion && rest.turning === block.id)
+    return (
+      <TurnIntoQuestion
+        title={block.text ?? ''}
+        page={rest.questionPage}
+        onDone={(draft) => rest.onTurnIntoQuestion?.(block.id, draft)}
+      />
+    );
   switch (block.type) {
     case 'heading': {
       const heading = (

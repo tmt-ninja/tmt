@@ -146,6 +146,7 @@ export const text = {
       quote: 'Quote',
       callout: 'Callout',
       code: 'Code',
+      question: 'Question…',
     },
   },
   blockTable: {

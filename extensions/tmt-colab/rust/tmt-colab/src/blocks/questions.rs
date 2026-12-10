@@ -63,21 +63,44 @@ fn live_questions(blocks: &Map<String, Value>) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The registry after the block batch, or `None` when the entries are unchanged.
+/// The round a question block asks now (#7452): `props.round`, else the first.
+pub fn round(block: &Value) -> u64 {
+    block["props"]["round"].as_u64().unwrap_or(1)
+}
+
+/// The live questions this batch asked again (#7452): their round grew.
+fn reasked<'a>(before: &Map<String, Value>, next: &'a Map<String, Value>) -> Vec<&'a str> {
+    live_questions(next)
+        .into_iter()
+        .filter(|id| {
+            before
+                .get(*id)
+                .is_some_and(|was| round(&next[*id]) > round(was))
+        })
+        .collect()
+}
+
+/// The registry after the block batch, or `None` when the entries are unchanged. A question asked
+/// again (#7452) that was handled opens again in the same publication.
 pub fn register(
     meta: &Value,
     before: &Value,
     next: &Value,
     attribution: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let (Some(before), Some(next)) = (before.as_object(), next.as_object()) else {
+    let (Some(before_blocks), Some(next_blocks)) = (before.as_object(), next.as_object()) else {
         return Ok(None);
     };
-    let before = live_questions(before);
-    let next = live_questions(next);
+    let reopened = reopen(meta, before_blocks, next_blocks, attribution)?;
+    let meta = &match &reopened {
+        Some(questions) => json!({ "questions": questions }),
+        None => meta.clone(),
+    };
+    let before = live_questions(before_blocks);
+    let next = live_questions(next_blocks);
     if next.is_subset(&before) {
         // Let a page that merged concurrent inserts above the limit still edit or remove them.
-        return Ok(None);
+        return Ok(reopened);
     }
     if next.len() > limits::QUESTION_PAGE {
         return Err(Refusal::QuestionCapacity {
@@ -92,7 +115,7 @@ pub fn register(
         .filter(|id| !entries.iter().any(|entry| entry["id"] == **id))
         .collect();
     if new_ids.is_empty() {
-        return Ok(None);
+        return Ok(reopened);
     }
 
     // Retain as much inactive history as fits, evicting oldest inactive entries first.
@@ -111,6 +134,35 @@ pub fn register(
                 .map_err(|_| Refusal::Invalid)?;
     }
     Ok(Some(registry))
+}
+
+/// The registry with each handled question this batch asked again open, or `None` when none was.
+fn reopen(
+    meta: &Value,
+    before: &Map<String, Value>,
+    next: &Map<String, Value>,
+    attribution: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let mut registry = meta["questions"].clone();
+    let mut changed = false;
+    for id in reasked(before, next) {
+        let handled = registry
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|entry| entry["id"] == id && entry["state"] == "handled");
+        if handled {
+            registry = question_registry::apply(
+                &registry,
+                "question.reopen",
+                &json!({ "id": id }),
+                attribution,
+            )
+            .map_err(|_| Refusal::Invalid)?;
+            changed = true;
+        }
+    }
+    Ok(changed.then_some(registry))
 }
 
 #[cfg(test)]

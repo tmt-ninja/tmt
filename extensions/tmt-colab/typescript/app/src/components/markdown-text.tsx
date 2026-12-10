@@ -32,10 +32,13 @@ export function MarkdownText({
   names = [],
   className = '',
   origin,
+  description = false,
   ...attributes
 }: {
   value: string;
   tree?: readonly Block[];
+  /** A question's description (#7452): paragraphs and lists, with code, bold, italic and links. */
+  description?: boolean;
   names?: readonly string[];
   className?: string;
   /** The app's origin, for same-space links; the document's own unless a test supplies one. */
@@ -46,8 +49,13 @@ export function MarkdownText({
   const outside = useContext(OutsideLinkContext);
   const here = origin ?? location.origin;
   const tree = useMemo(
-    () => suppliedTree ?? parseMarkdown(value, here, outside ? { outsideLinks: true } : undefined),
-    [value, here, suppliedTree, outside],
+    () =>
+      suppliedTree ??
+      parseMarkdown(value, here, {
+        ...(outside && { outsideLinks: true }),
+        ...(description && { description }),
+      }),
+    [value, here, suppliedTree, outside, description],
   );
   const context = { names, origin: here, outside };
   return (

@@ -97,5 +97,53 @@
       []
     ],
     "sha256": "7cdc3b4e19f628e9a4049a17210cfdcc607d10664d7f056a19cf6b0541e44af2"
+  },
+  {
+    "form": [
+      2,
+      2,
+      "Choose one",
+      "single",
+      [
+        [
+          "Alpha",
+          null
+        ],
+        [
+          "Beta",
+          null
+        ]
+      ]
+    ],
+    "sha256": "9b6168316c574fb5efe00cacf8f0b751f5d3f3b685579aab288527c384eca154"
+  },
+  {
+    "form": [
+      2,
+      3,
+      "Choose one",
+      "single",
+      [
+        [
+          "Alpha",
+          null
+        ],
+        [
+          "Beta",
+          null
+        ]
+      ]
+    ],
+    "sha256": "f754cf8b4d01eda92a23a53c91ddc79e7403464179240c4a55cd997093cab540"
+  },
+  {
+    "form": [
+      2,
+      2,
+      "Write one",
+      "short",
+      []
+    ],
+    "sha256": "849f5a3708be4aa8f15985bfe6c00543c9f3ae1d6539bd39a6ee8fc2a34bd9eb"
   }
 ]

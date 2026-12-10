@@ -204,6 +204,12 @@ fn hint_message(code: &str) -> &'static str {
         "block-question-description-missing" => {
             "A question this write touched has no description. Add one with tmt colab block props PAGE BLOCK --set description=TEXT: the title is the decision in one line, the description is the background and what each choice means."
         }
+        "prose-question" => {
+            "A paragraph or list item on this page ends in a question mark. If it asks the reader to decide, ask it with a tmt-question so the answer reaches you (tmt colab skill questions)."
+        }
+        "block-prose-question" => {
+            "An inserted paragraph or list item ends in a question mark. If it asks the reader to decide, make it a question block so the answer reaches you (tmt colab skill questions)."
+        }
         "own-style-only" => {
             "This page styles itself and carries neither the starter nor the design system. Start from a template (tmt colab template ls) or the starter (tmt colab skill page-style), and ask the reader to decide with tmt-question, not in prose (tmt colab skill questions)."
         }
@@ -465,6 +471,14 @@ pub(crate) fn block_batch_hints(ops: &Value) -> Vec<Hint> {
             })
     });
     use tmt_colab::blocks::markdown::paragraph_marker_hint;
+    // A paragraph or list item that asks in prose (#7452): advice, the write is kept as it is.
+    let prose_question = ops.as_array().into_iter().flatten().any(|op| {
+        op["op"] == "insert"
+            && matches!(op["type"].as_str(), Some("paragraph" | "list"))
+            && op["text"]
+                .as_str()
+                .is_some_and(tmt_colab::page_check::asks_in_prose)
+    });
 
     let mut hints: Vec<_> = marked_paragraph
         .then_some(Hint {
@@ -485,6 +499,11 @@ pub(crate) fn block_batch_hints(ops: &Value) -> Vec<Hint> {
         if !hints.iter().any(|hint| hint.code == code) {
             hints.push(Hint { code });
         }
+    }
+    if prose_question {
+        hints.push(Hint {
+            code: "block-prose-question",
+        });
     }
     hints
 }

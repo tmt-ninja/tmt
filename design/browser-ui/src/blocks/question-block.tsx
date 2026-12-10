@@ -10,13 +10,14 @@ import {
   type ReactNode,
 } from 'react';
 import { Button, Textarea, UiTheme } from '../ui/index.js';
+import { BrowserDisclosure } from '../disclosure.js';
 
 export interface QuestionBlockProps {
   /** The decision, in one line. */
   title: string;
-  /** The background under the title: what the answer decides and what each choice means. Its line
-   * breaks are kept. */
-  description?: string;
+  /** The background under the title: what the answer decides and what each choice means. Text
+   * keeps its line breaks; a host may give its own rendering of it, such as a Markdown subset. */
+  description?: ReactNode;
   /** A page writer adds the description a question lacks; the card names what is missing. */
   onDescribe?(): void;
   agent: string;
@@ -38,6 +39,18 @@ export interface QuestionBlockProps {
   onEdit?(): void;
   onUndo?(): void;
   onFollowUp?(): void;
+  /** The round asked now, from 2 on: the question was asked again in the same block. */
+  round?: number;
+  /** The rounds asked before it, oldest first, each with the answer it got. They fold under the
+   * card, closed until opened. */
+  earlierRounds?: readonly QuestionRound[];
+}
+
+/** A round of a question asked before the current one, as it was asked and answered. */
+export interface QuestionRound {
+  round: number;
+  title: string;
+  answer?: string;
 }
 
 /** The host owns answer persistence; this part owns only its in-progress selection and text. */
@@ -60,6 +73,8 @@ export function QuestionBlock({
   onEdit,
   onUndo,
   onFollowUp,
+  round,
+  earlierRounds = [],
 }: QuestionBlockProps) {
   const id = useId();
   const text = useRef<HTMLTextAreaElement>(null);
@@ -216,7 +231,8 @@ export function QuestionBlock({
             </button>
           )}
           <div className="tmt-block-question-eyebrow">
-            {state === 'answered' ? '✓ Answered' : '◆ Waiting for your answer'} · {agent}
+            {state === 'answered' ? '✓ Answered' : '◆ Waiting for your answer'}
+            {round !== undefined && round > 1 && ` · Round ${round}`} · {agent}
             {onEdit && (
               <Button
                 type="button"
@@ -232,9 +248,9 @@ export function QuestionBlock({
           </div>
           <h3 className="tmt-block-question-heading">{title}</h3>
           {description ? (
-            <p className="tmt-block-question-description" id={`${id}-description`}>
+            <div className="tmt-block-question-description" id={`${id}-description`}>
               {description}
-            </p>
+            </div>
           ) : (
             onDescribe && (
               <p className="tmt-block-question-description" data-missing="">
@@ -369,6 +385,23 @@ export function QuestionBlock({
               </button>
             )}
           </div>
+          {earlierRounds.length > 0 && (
+            <div className="tmt-block-question-rounds">
+              <BrowserDisclosure summary={`Earlier rounds (${earlierRounds.length})`}>
+                <ol>
+                  {earlierRounds.map((earlier) => (
+                    <li key={earlier.round}>
+                      <span className="tmt-block-question-round">Round {earlier.round}</span>
+                      <span>{earlier.title}</span>
+                      <span className="tmt-block-question-round-answer">
+                        {earlier.answer ?? 'No answer'}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </BrowserDisclosure>
+            </div>
+          )}
         </div>
       </section>
     </UiTheme>
@@ -402,10 +435,10 @@ export interface QuestionBlockEditorProps {
   onDescription(description: string): void | Promise<boolean>;
   onKind(kind: 'single' | 'multiple' | 'short'): void;
   onChoices(choices: string[]): void;
-  /** The editor closes: Done, Esc, or focus leaving it. Pending text is committed first. Done does
-   * not close a question without a description, and nothing closes over text that could not be
-   * saved. */
-  onDone(): void;
+  /** The editor closes: Done (`asked`), Esc, or focus leaving it. Pending text is committed first.
+   * Done does not close a question without a description, and nothing closes over text that could
+   * not be saved. A host whose question does not exist yet keeps it only on Done. */
+  onDone(asked: boolean): void;
 }
 
 /** A press on the editor's own buttons keeps the field focused, so focus never leaves the editor
@@ -527,7 +560,7 @@ export function QuestionBlockEditor({
       if (asked) descriptionField.current?.focus();
       return;
     }
-    if (await commitDescription()) onDone();
+    if (await commitDescription()) onDone(asked);
   };
   const leave = (event: FocusEvent<HTMLElement>) => {
     if (!section.current?.contains(event.relatedTarget as Node | null)) void done();

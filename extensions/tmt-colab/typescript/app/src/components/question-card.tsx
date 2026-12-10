@@ -3,6 +3,7 @@ import { BrowserAction, BrowserChoice, BrowserChoiceGroup } from '@tmt/browser-u
 import { browserUiClasses as c } from '@tmt/browser-ui/static';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import {
+  answerPrefix,
   canonicalQuestionThread,
   currentAnswer,
   QUESTION_SHORT_POINTS,
@@ -91,7 +92,7 @@ export function QuestionCard({
   useNotificationBlock(answerNotificationDestination(question.id), section, true);
   const thread = canonicalQuestionThread(question, threads);
   const answer = currentAnswer(question, thread?.comments ?? []);
-  const answerText = answer?.body.slice(`Answer to “${question.title}”: `.length);
+  const answerText = answer?.body.slice(answerPrefix(question).length);
   const pageLine = answerText?.lastIndexOf('\nPage: ') ?? -1;
   const disabled = blocked || busy || recorded || !discussion;
   const attachable = !!files && !disabled;

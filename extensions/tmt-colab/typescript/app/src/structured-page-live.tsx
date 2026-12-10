@@ -309,6 +309,8 @@ export function LiveStructuredPage({
     check,
     authoring,
     author,
+    turning,
+    turnedIntoQuestion,
     topicAsk,
     answerTopic,
     questionEdit,
@@ -534,6 +536,8 @@ export function LiveStructuredPage({
       onChecked={check}
       authoring={authoring}
       onAuthor={author}
+      turning={turning}
+      onTurnIntoQuestion={turnedIntoQuestion}
       topicAsk={topicAsk}
       onAnswerTopic={answerTopic}
       onQuestionEdit={questionEdit}
