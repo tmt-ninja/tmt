@@ -6494,7 +6494,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   repair and other products. Hook enable, disable and list are covered by
   `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
   hidden updater composition is covered by CLI-48 and CLI-48a.
-- [x] Accepted (Ben 12-09, final gap review, #6938): Divergence for the final gap review (Ben decides): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
+- [ ] Deferred after merge (Ben 12-11, #6938; accepted as a divergence 12-09, final gap review): `CLI-41a`. Explicit PR-channel extension install and upgrade. Open:
   two lines for Ben; no production change was made (go-4, 12-07).
   Native cannot install an extension from a PR. Its installer is shared by
   every product (`extension_install_command/install.rs:13-95`,
@@ -7346,7 +7346,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   1de6038097. go-1/cli48b-wip (5864ab5e0e) is an ancestor of poc/go.
   - [ ] For the final gap review, with the CLI-48d archive fence: the
     current-layout path refuses a Rust predecessor under lib/tmt.
-- [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
+- [ ] Deferred after merge (Ben 12-11, #6938): `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
   Complete the preparation proof, authenticated target and latest-alpha
   evidence, compiled/manifest schema agreement, local schema fencing and
   published transition from a PR receipt. This also unblocks CLI-41a.
