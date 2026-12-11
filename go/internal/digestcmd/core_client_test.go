@@ -56,3 +56,111 @@ func TestCoreClockUsesPublicAPIAndRequiresTheExactParentAndToken(t *testing.T) {
 		})
 	}
 }
+
+type fakeCoreSession struct {
+	replies []struct {
+		body string
+		err  error
+	}
+	sent   [][]byte
+	closed bool
+}
+
+func (s *fakeCoreSession) Exchange(_ context.Context, input []byte) ([]byte, error) {
+	s.sent = append(s.sent, input)
+	reply := s.replies[0]
+	s.replies = s.replies[1:]
+	return []byte(reply.body), reply.err
+}
+
+func (s *fakeCoreSession) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestPersistentCoreAPIKeepsOrdinaryErrorsAndNeverReplays(t *testing.T) {
+	first := &fakeCoreSession{replies: []struct {
+		body string
+		err  error
+	}{
+		{body: `{"error":{"code":"STORAGE_BUSY","message":"Busy"}}`},
+		{err: context.DeadlineExceeded},
+	}}
+	second := &fakeCoreSession{replies: []struct {
+		body string
+		err  error
+	}{
+		{body: `{"error":{"code":"API_SESSION_STALE","message":"Stale"}}`},
+	}}
+	third := &fakeCoreSession{replies: []struct {
+		body string
+		err  error
+	}{
+		{body: `{"version":1}`},
+	}}
+	sessions := []*fakeCoreSession{first, second, third}
+	dials, captures := 0, 0
+	client := (coreClient{program: "/fake-core", runner: observedCore(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		captures++
+		if string(spec.Stdin) != `{"version":1,"operation":"capabilities","input":{}}` {
+			t.Fatalf("unexpected one-shot call: %q", spec.Stdin)
+		}
+		return ports.Bounded{Stdout: []byte(`{"session":{"framing":"ndjson"}}`)}, nil
+	})}).persistent(func(context.Context, string) (coreLineSession, error) {
+		if dials == len(sessions) {
+			t.Fatal("unexpected new session")
+		}
+		session := sessions[dials]
+		dials++
+		return session, nil
+	})
+	defer client.session.close()
+
+	for _, row := range []struct {
+		operation, code string
+		dials           int
+		firstClosed     bool
+	}{
+		{"first", "STORAGE_BUSY", 1, false},
+		{"failed-write", "CORE_UNAVAILABLE", 1, true},
+		{"stale", "API_SESSION_STALE", 2, true},
+		{"after-stale", "", 3, true},
+	} {
+		_, failure := client.api(t.Context(), row.operation, struct{}{})
+		code := ""
+		if failure != nil {
+			code = failure.Code
+		}
+		if code != row.code || captures != 1 || dials != row.dials || first.closed != row.firstClosed {
+			t.Fatalf("%s: code=%q captures=%d dials=%d first closed=%t", row.operation, code, captures, dials, first.closed)
+		}
+	}
+	if len(first.sent) != 2 || len(second.sent) != 1 || len(third.sent) != 1 || !second.closed {
+		t.Fatalf("unexpected session lifecycle: %d, %d, %d, stale closed=%t",
+			len(first.sent), len(second.sent), len(third.sent), second.closed)
+	}
+}
+
+func TestPersistentCoreAPIFallsBackOnlyWhenFramingIsAbsent(t *testing.T) {
+	var captures []string
+	client := (coreClient{program: "/fake-core", runner: observedCore(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		captures = append(captures, string(spec.Stdin))
+		return ports.Bounded{Stdout: []byte(`{"version":1}`)}, nil
+	})}).persistent(func(context.Context, string) (coreLineSession, error) {
+		t.Fatal("older Core must not start a persistent child")
+		return nil, nil
+	})
+	for _, operation := range []string{"first", "second"} {
+		if _, failure := client.api(t.Context(), operation, struct{}{}); failure != nil {
+			t.Fatalf("%s: %+v", operation, failure)
+		}
+	}
+	want := []string{
+		`{"version":1,"operation":"capabilities","input":{}}`,
+		`{"version":1,"operation":"first","input":{}}`,
+		`{"version":1,"operation":"second","input":{}}`,
+	}
+	if !slices.Equal(captures, want) {
+		t.Fatalf("one-shot captures = %q, want %q", captures, want)
+	}
+}
