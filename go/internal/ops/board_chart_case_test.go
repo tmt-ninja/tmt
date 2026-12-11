@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -298,5 +299,73 @@ func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
 		app.idleEditor = editor
 	}
 	app.modal = app.idleEditor != nil
+	return app
+}
+
+// bindingCase is settings::tests::host_action::capture_case: the binding
+// editor over a selected member with a task field and a tmux pane.
+func bindingCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	target := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &target
+	for room := range app.view.home.workspace.SquadLooks {
+		app.view.home.workspace.SquadLooks[room] = look
+	}
+	row := app.view.home.workspace.Rows[target]
+	fields, _ := row.Get("fields").(*Object)
+	if fields == nil {
+		fields = &Object{}
+		row.Set("fields", fields)
+	}
+	fields.Set("task", "Review literal $(id); two words")
+	pane, _ := Decode([]byte(`{"id":"%3","location":{"host":"tmux","session":"work","window":"board"}}`))
+	row.Set("pane", pane)
+	parameters, _ := Decode([]byte(`{"runningDriver":"codex","driverSupport":"full","resume":{"observedModel":{"model":"gpt-6.1-sol","observedAtMs":1791600000000}}}`))
+	if app.references.agents == nil {
+		app.references.agents = map[string]inventoryAgent{}
+	}
+	app.references.agents[sceneMember] = inventoryAgent{parameters: parameters.(*Object)}
+	path := filepath.Join(t.TempDir(), "binding-capture.toml")
+	if err := os.WriteFile(path, []byte("[bind]\nz='jump'\n\".\"='copy {row:/fields/task}'\n[bind.tmux]\n\".\"='copy {name}'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := openHostActionOverlay(config, app.hostActionSelection(), ptr("%9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay.displayPath = "/fixture/ops.toml"
+	app.settings, app.modal = overlay, true
+	switch scene {
+	case "bindings-punctuation":
+		overlay.ui.list.Select("bind..")
+	case "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-inventory-scrolled":
+		overlay.ui.list.Select("bind..")
+		overlay.editBinding()
+		text := "run echo {row:/fields/task} {ops:/runningDriver} {board_pane}"
+		if scene == "bindings-unavailable" {
+			text = "run echo {row:/fields/missing}"
+		}
+		overlay.editing.text, overlay.editing.cursor = text, len(text)
+		if scene == "bindings-masked" {
+			// Down to the scope row, Right to the next destination.
+			overlay.bindingScope = true
+			overlay.host.cycleDestination(config, true)
+			overlay.previewBinding()
+		}
+		overlay.previewBinding()
+	case "bindings-j-preset":
+		overlay.ui.list.Select("pick:host-left")
+		overlay.editBinding()
+	}
+	if scene == "bindings-inventory-scrolled" {
+		// Down to the scope row, one frame for the viewport, then End.
+		overlay.bindingScope = true
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		overlay.prompt.list.Scroll.Step(tui.BottomStep())
+	}
 	return app
 }

@@ -29,21 +29,52 @@ type settingsEdit struct {
 	cursor     int // byte offset
 }
 
+// settingsNotice is the overlay's held result line.
+type settingsNotice struct {
+	message string
+	mark    clistyle.Mark
+}
+
+// display abbreviates the config path and budgets the leading word.
+func (n *settingsNotice) display(width uint16, path string) string {
+	file := "ops.toml"
+	if index := strings.LastIndex(path, "/"); index >= 0 && index+1 < len(path) {
+		file = path[index+1:]
+	}
+	message := n.message
+	if path != "" {
+		message = strings.ReplaceAll(message, path, file)
+	}
+	split := strings.IndexFunc(message, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' })
+	if split < 0 {
+		split = len(message)
+	}
+	first := message[:split]
+	budget := int(satSub16(width, uint16(clistyle.DisplayWidth(n.mark.Symbol()))+2))
+	if clistyle.DisplayWidth(clistyle.Escape(first)) <= budget {
+		return n.mark.Symbol() + " " + message
+	}
+	return n.mark.Symbol() + " " + tui.FitLine(first, uint16(budget), tui.MiddleFlow(), clistyle.AlignLeft) + message[split:]
+}
+
 type settingsOverlay struct {
-	editing     *settingsEdit
-	prompt      *pickerState
-	providers   *providerSection
-	settings    *BoardSettings
-	config      *Config
-	displayPath string
-	picks       []settingsPick
-	overrides   map[string]bool
-	rebound     map[string]bool
-	fromMenu    bool
-	revealIdle  bool
-	ui          *pickerState
-	template    *tui.SurfaceTemplate[struct{}]
-	templateKey string
+	host         *hostAction
+	bindingScope bool
+	notice       *settingsNotice
+	editing      *settingsEdit
+	prompt       *pickerState
+	providers    *providerSection
+	settings     *BoardSettings
+	config       *Config
+	displayPath  string
+	picks        []settingsPick
+	overrides    map[string]bool
+	rebound      map[string]bool
+	fromMenu     bool
+	revealIdle   bool
+	ui           *pickerState
+	template     *tui.SurfaceTemplate[struct{}]
+	templateKey  string
 }
 
 // settingName is a key's group and its name within it.
@@ -280,14 +311,21 @@ func (o *settingsOverlay) entry(key string) *BoardSetting {
 	return nil
 }
 
-func settingsTemplate(keyWidth, sourceWidth int, role string, squadTitle *string) *tui.SurfaceTemplate[struct{}] {
+func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTitle *string) *tui.SurfaceTemplate[struct{}] {
 	title := "settings · Enter edit · * read-only"
 	if squadTitle != nil {
 		title = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(*squadTitle)
 	}
+	query := `<tmt-text bind="$.query" token="dim" class="truncate-middle"/>`
+	reference := `<tmt-text token="dim" class="truncate">Full values: tmt ops sq config show --json (--squad/--tab)</tmt-text>`
+	saved := ""
+	if hostTitle != nil {
+		title, query, saved = *hostTitle, "", `<tmt-text bind="$.saved_path" token="dim" class="truncate-middle"/>`
+		reference = `<tmt-text token="dim" wrap="true">Parameters: {row:/pane/id} · {ops:/runningDriver} · {board_pane}; {{ }} for braces</tmt-text>`
+	}
 	grid := fmt.Sprintf("grid grid-cols-[1_1_%d_1fr_%d] gap-x-1 shrink-0", keyWidth, sourceWidth)
 	list := `<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="` + grid + `"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[11_1fr_8] gap-x-1 shrink-0"><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="` + grid + `"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>`
-	markup := `<tmt-view version="1"><tmt-modal id="settings" title="` + title + `" placement="body"><tmt-scroll id="body"><tmt-text bind="$.query" token="dim" class="truncate-middle"/><tmt-repeat each="$.overrides" as="override"><tmt-text bind="override.text" token="muted" class="truncate"/></tmt-repeat><tmt-text token="dim" class="truncate">Full values: tmt ops sq config show --json (--squad/--tab)</tmt-text><tmt-repeat each="$.notes" as="note"><tmt-text bind="note.text" token="waiting" wrap="true"/></tmt-repeat><tmt-list id="choices" bind="$.rows" empty="(no settings)">` + list + `</tmt-list></tmt-scroll><tmt-text slot="status" bind="$.status" token="` + role + `" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`
+	markup := `<tmt-view version="1"><tmt-modal id="settings" title="` + title + `" placement="body"><tmt-scroll id="body">` + query + `<tmt-repeat each="$.overrides" as="override"><tmt-text bind="override.text" token="muted" class="truncate"/></tmt-repeat>` + reference + `<tmt-repeat each="$.notes" as="note"><tmt-text bind="note.text" token="waiting" wrap="true"/></tmt-repeat><tmt-list id="choices" bind="$.rows" empty="(no settings)">` + list + `</tmt-list>` + saved + `</tmt-scroll><tmt-text slot="status" bind="$.status" token="` + role + `" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`
 	scalarRows := func(fields ...string) tui.Schema {
 		row := map[string]tui.Schema{}
 		for _, field := range fields {
@@ -316,6 +354,10 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	if o == nil {
 		return
 	}
+	if o.editing != nil && o.host != nil {
+		a.renderHostPreview(buffer, body)
+		return
+	}
 	if o.editing != nil {
 		a.renderSettingsPrompt(buffer, body)
 		return
@@ -342,9 +384,13 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	var rows []any
 	grouped := false
 	empty := []any{}
+	choose := "choose"
+	if o.host != nil {
+		choose = hostActionKey + " presets"
+	}
 	for _, pick := range o.picks {
 		if pick.id != "actions" && !grouped {
-			rows = append(rows, map[string]any{"id": "group:choose", "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": "choose"}}})
+			rows = append(rows, map[string]any{"id": "group:choose", "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": choose}}})
 			grouped = true
 		}
 		id := "pick:" + pick.id
@@ -352,6 +398,9 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		mark, cursor, source := "", "", pick.hint
 		if overridden {
 			mark, source = "≠", "this squad · r reset"
+		}
+		if o.host != nil && pick.value != "" {
+			mark = "●"
 		}
 		if selected == id {
 			cursor = "›"
@@ -362,8 +411,12 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	previous := ""
 	for index, entry := range o.settings.Entries {
 		group, short := settingName(entry.Key)
+		heading := group
+		if o.host != nil {
+			heading = "Bindings"
+		}
 		if index == 0 || group != previous {
-			rows = append(rows, map[string]any{"id": "group:" + group, "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": group}}})
+			rows = append(rows, map[string]any{"id": "group:" + group, "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": heading}}})
 			previous = group
 		}
 		value := settingDisplay(entry.Value)
@@ -371,6 +424,9 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		switch typed := entry.Value.(type) {
 		case nil:
 			value = "unset"
+			if o.host != nil {
+				value = "unassigned"
+			}
 		case []any:
 			structured = true
 			if len(typed) == 0 {
@@ -393,7 +449,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		switch {
 		case rebound:
 			source = entry.Source + " · r reset"
-		case overridden:
+		case overridden && o.host == nil:
 			source = "this squad · r reset"
 		}
 		var lines []any
@@ -424,12 +480,23 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		}
 		squadTitle = ptr("Squad settings: " + safe(context))
 	}
-	key := fmt.Sprintf("%d|%d|%v", keyWidth, sourceWidth, squadTitle != nil)
+	var hostTitle *string
+	if o.host != nil {
+		hostTitle = ptr(o.host.title("Bindings"))
+	}
+	role := "dim"
+	if o.notice != nil {
+		role = noticeRole(o.notice.mark)
+	}
+	key := fmt.Sprintf("%d|%d|%s|%v|%v", keyWidth, sourceWidth, role, squadTitle, hostTitle)
 	if squadTitle != nil {
 		key += *squadTitle
 	}
+	if hostTitle != nil {
+		key += "|" + *hostTitle
+	}
 	if o.template == nil || o.templateKey != key {
-		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, "dim", squadTitle), key
+		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, role, hostTitle, squadTitle), key
 	}
 	context := "board defaults"
 	if o.settings.Context != nil {
@@ -450,7 +517,12 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		reset = "r reset · "
 	}
 	footer := "↑↓ select · " + space + "Enter edit · " + reset + "PgUp/PgDn page · Esc close"
-	if strings.HasPrefix(selected, "provider:") {
+	switch {
+	case o.host != nil && reset != "":
+		footer = "↑↓ choose · Enter edit · r reset · Esc close"
+	case o.host != nil:
+		footer = "↑↓ choose · Enter edit · Esc close"
+	case strings.HasPrefix(selected, "provider:"):
 		footer = "↑↓ select · PgUp/PgDn page · Esc close"
 	}
 	overrides := empty
@@ -459,7 +531,11 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		if count == 1 {
 			differ = "setting differs"
 		}
-		overrides = []any{map[string]any{"text": strconv.Itoa(count) + " " + differ + " from all boards"}}
+		text := strconv.Itoa(count) + " " + differ + " from all boards"
+		if o.host != nil {
+			text = strconv.Itoa(count) + " authored bindings · source at right"
+		}
+		overrides = []any{map[string]any{"text": text}}
 	}
 	notes := empty
 	for index, text := range o.settings.Notices {
@@ -468,7 +544,11 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	if rows == nil {
 		rows = empty
 	}
-	value := map[string]any{"rows": rows, "overrides": overrides, "query": query, "notes": notes, "status": "",
+	status := ""
+	if o.notice != nil {
+		status = o.notice.display(uint16(width), o.settings.Path)
+	}
+	value := map[string]any{"rows": rows, "overrides": overrides, "query": query, "notes": notes, "status": status,
 		"saved_path": "Saved to " + o.displayPath, "footer": footer}
 	o.ui.render(settingsFile, o.template, value, buffer, a.look, body)
 	// Opened from the Workspace menu: show the idle alert rows and their hint whole.
@@ -552,4 +632,16 @@ func (o *settingsOverlay) finishProviders(providers []settingsProvider, unavaila
 	o.providers = &providerSection{providers: providers, unavailable: unavailable}
 	o.ui.reconcile(settingsListRows(o.settings, o.picks, o.providers))
 	return true
+}
+
+func noticeRole(mark clistyle.Mark) string {
+	switch mark {
+	case clistyle.MarkFailed:
+		return clistyle.RoleBlocked.String()
+	case clistyle.MarkWarning:
+		return clistyle.RoleWaiting.String()
+	case clistyle.MarkDone:
+		return clistyle.RoleWorking.String()
+	}
+	return clistyle.RoleDim.String()
 }

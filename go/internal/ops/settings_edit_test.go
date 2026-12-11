@@ -103,7 +103,7 @@ func TestBindingLabelsSpellKeysAsTomlEdit(t *testing.T) {
 	if got := (BindingLocation{}).label("."); got != `bind."."` {
 		t.Fatal(got)
 	}
-	if got := (BindingLocation{"tmux"}).label("/"); got != `bind.tmux."/"` {
+	if got := (BindingLocation{Host: "tmux"}).label("/"); got != `bind.tmux."/"` {
 		t.Fatal(got)
 	}
 }

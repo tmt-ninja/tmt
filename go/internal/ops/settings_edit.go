@@ -255,18 +255,45 @@ func (c *Config) SetSetting(squad *string, key, text string) (bool, *SquadError)
 	return c.publish(draft)
 }
 
-// BindingLocation is where a binding is authored: [bind] ("") or a host.
-type BindingLocation struct{ Host string }
+// BindingLocation is where a binding is authored: [bind] (zero), a host,
+// or a squad section's bind table.
+type BindingLocation struct {
+	Host    string
+	Section *SectionLocation
+}
+
+// SectionLocation is one squad section by index.
+type SectionLocation struct {
+	Squad string
+	Index int
+}
+
+func (l BindingLocation) equal(other BindingLocation) bool {
+	if (l.Section == nil) != (other.Section == nil) {
+		return false
+	}
+	return l.Host == other.Host && (l.Section == nil || *l.Section == *other.Section)
+}
 
 // label names the binding as ops.toml spells it.
 func (l BindingLocation) label(event string) string {
-	if l.Host == "" {
+	switch {
+	case l.Section != nil:
+		return "squad." + l.Section.Squad + ".section[" + strconv.Itoa(l.Section.Index) + "].bind." + defaultKeyRepr(event)
+	case l.Host == "":
 		return "bind." + defaultKeyRepr(event)
 	}
 	return "bind." + l.Host + "." + defaultKeyRepr(event)
 }
 
 func (c *Config) bindingAt(location BindingLocation, event string) (*Action, *SquadError) {
+	if location.Section != nil {
+		sections, err := c.Sections(location.Section.Squad)
+		if err != nil || location.Section.Index >= len(sections) {
+			return nil, err
+		}
+		return sections[location.Section.Index].Bind[event], nil
+	}
 	if location.Host == "" {
 		bindings, err := c.ConfiguredBindings()
 		if err != nil {
@@ -323,7 +350,8 @@ func (c *Config) PreviewBinding(location BindingLocation, event string, text *st
 			return c.draftConfigFrom(c.original)
 		}
 	}
-	if location.Host != "" && !validHost(location.Host) {
+	// Section binding writes join with the board's binding editor input.
+	if location.Section != nil || location.Host != "" && !validHost(location.Host) {
 		return nil, invalidConfig("Invalid binding location.")
 	}
 	document, err := c.editDraft()
