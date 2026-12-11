@@ -83,11 +83,17 @@ jobs:
         if: always() && inputs.scope == 'full' && steps.toolchain.outcome == 'success'
         working-directory: rust
         run: |
-          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" doctests cargo test --locked --workspace --doc
+          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" doctests cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc
       - name: Build workspace development binaries
         if: inputs.scope == 'full'
         working-directory: rust
-        run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace
+        run: node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" dev-build cargo build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys
+      # The retired CLI crates leave the workspace run (#6938), but their architecture test
+      # checks every workspace crate's dependencies, so it keeps running on its own.
+      - name: Test the workspace architecture
+        if: inputs.scope == 'full'
+        working-directory: rust
+        run: cargo test --locked -p tmt-cli --test architecture
       - name: Test Ops and architecture
         if: inputs.scope == 'ops'
         working-directory: rust

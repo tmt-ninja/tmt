@@ -86,6 +86,28 @@ func TestForegroundLaunchAdmissionMatchesNativeOutcomes(t *testing.T) {
 			t.Fatalf("%s stderr = %q", tc.name, stderr.String())
 		}
 	}
+	t.Run("stopped owner retained as Unknown", func(t *testing.T) {
+		// Native admission.rs:172-186 retains a stopped launch owner as
+		// Unknown, and run.rs:548-605 still refuses a duplicate.
+		retained := binding
+		retained.Session.RuntimeState = "unknown"
+		entry := bindingEntry{identity: &identity, binding: &retained}
+		store := &unconfirmedFenceStore{fence: func(core.Binding) (*core.Binding, error) {
+			t.Fatal("duplicate launch tried to rewrite the retained owner")
+			return nil, nil
+		}}
+		observe := func(_ context.Context, pid int) (runtime.Observation, error) {
+			if pid != exact.PID {
+				t.Fatalf("observed pid %d, want %d", pid, exact.PID)
+			}
+			return runtime.Observation{State: runtime.Suspended, Incarnation: exact}, nil
+		}
+		var stderr bytes.Buffer
+		admit, failure := foregroundLaunchAdmissionWith(t.Context(), observe, store, &entry, false, &stderr)
+		if admit || failure == nil || failure.Status != 5 || failure.Message != attached || stderr.Len() != 0 {
+			t.Fatalf("duplicate = %t, %+v, stderr %q", admit, failure, stderr.String())
+		}
+	})
 	changed := &unconfirmedFenceStore{fence: func(core.Binding) (*core.Binding, error) { return nil, nil }}
 	entry := bindingEntry{identity: &identity, binding: &binding}
 	unknown := func(context.Context, int) (runtime.Observation, error) { return runtime.Observation{}, nil }

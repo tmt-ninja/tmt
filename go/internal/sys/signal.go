@@ -26,3 +26,6 @@ func ProcessGone(pid int) bool {
 func TerminateProcess(process *os.Process) error {
 	return process.Signal(syscall.SIGTERM)
 }
+
+// SuspendSignal is the terminal's job-control stop signal.
+const SuspendSignal = syscall.SIGTSTP
