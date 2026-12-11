@@ -130,11 +130,11 @@ func TestTabsAndSectionsValidateLikeNative(t *testing.T) {
 	}
 	for text, message := range map[string]string{
 		"[tabs]\norder = [\"tab:gone\"]":          "`tabs.order` references undefined `tabs.gone`.",
-		"[tabs]\nhide = [\"x\", \"x\"]":            "`tabs.hide` names `x` twice.",
+		"[tabs]\nhide = [\"x\", \"x\"]":           "`tabs.hide` names `x` twice.",
 		"[tabs.colors]\nwaiting = \"orange\"":     "`tabs.colors.waiting` must be " + lookNames() + ".",
 		"[tabs.leads]\nbind = { esc = \"jump\" }": "`tabs.leads.bind.esc`: Esc is reserved for stepping back; use `q` to quit",
-		"me = \"\"":                               "`me` must be a non-empty identity name.",
-		"[board]\nview = \"huge\"":                "`board.view` must be members, team, focus, notes, detail or wide.",
+		"me = \"\"":                "`me` must be a non-empty identity name.",
+		"[board]\nview = \"huge\"": "`board.view` must be members, team, focus, notes, detail or wide.",
 	} {
 		if _, err := configAt(t, text); err == nil || err.Message != message {
 			t.Errorf("%q: %v", text, err)
