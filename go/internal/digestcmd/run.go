@@ -44,7 +44,7 @@ func Run(args []string, stdout, stderr *os.File) int {
 		}
 		return 0
 	case selected.version:
-		return writeExit(stdout, "tmt digest "+Version+"\n", 0)
+		return writeExit(stdout, "digest "+Version+"\n", 0)
 	case selected.route == skillRoute:
 		return writeExit(stdout, skill, 0)
 	}

@@ -48,6 +48,12 @@ func TestDigestExecutableOfflineMatchesNative(t *testing.T) {
 			if got := run("skill"); got != (executableResult{stdout: string(wantSkill)}) {
 				t.Fatalf("skill exit = %d, stderr = %q, canonical bytes = %t", got.code, got.stderr, got.stdout == string(wantSkill))
 			}
+			wantVersion := executableResult{stdout: "digest " + Version + "\n"}
+			for _, flag := range []string{"--version", "-V"} {
+				if got := run(flag); got != wantVersion {
+					t.Fatalf("%s = %+v, want %+v", flag, got, wantVersion)
+				}
+			}
 			help := run("--help")
 			for _, phrase := range []string{"Usage: tmt digest", "default to remove it", "Run tmt digest tick once a minute", "Examples:"} {
 				if help.code != 0 || help.stderr != "" || !strings.Contains(help.stdout, phrase) {
