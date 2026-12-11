@@ -5,6 +5,8 @@ package process
 import (
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -82,4 +84,20 @@ func PruneDetachedLogs(root *os.Root, directory string, isLogName func(string) b
 			return
 		}
 	}
+}
+
+// StartDetached starts one absolute executable with null streams and its own
+// process group. The command owns its lifetime after successful startup.
+func StartDetached(path string, args, env []string) error {
+	if !filepath.IsAbs(path) {
+		return ErrChildNotStarted
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Env = append([]string{}, env...)
+	sys.OwnProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	return nil
 }

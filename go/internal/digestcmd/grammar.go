@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 )
 
 type route string
@@ -21,8 +23,6 @@ const (
 	usageRoute     route = "usage"
 	reportRoute    route = "usage report"
 )
-
-const safeMillis uint64 = 9_007_199_254_740_991
 
 type options struct {
 	route    route
@@ -48,7 +48,7 @@ var optionsByRoute = map[route][]option{
 	globalRoute: autoCaps,
 	tickRoute: {
 		{"component-lease", "COMPONENT_LEASE", nil},
-		{"component-until-ms", "COMPONENT_UNTIL_MS", countInRange(1, safeMillis)},
+		{"component-until-ms", "COMPONENT_UNTIL_MS", countInRange(1, settings.MaxMillis)},
 	},
 	statusRoute: {
 		{"window", "WINDOW", oneOf("24h", "7d", "30d", "lifetime")},
@@ -271,7 +271,7 @@ func countInRange(minimum, maximum uint64) func(string) error {
 }
 
 func checkMaxWait(value string) error {
-	ms, ok := durationMillis(value)
+	ms, ok := settings.DurationMillis(value)
 	if !ok || ms < 30_000 || ms > 3_600_000 {
 		return errors.New("The longest wait must be a duration from 30s to 1h (3600s)")
 	}
@@ -289,7 +289,7 @@ func checkInterval(value string) error {
 	if value == "auto" || value == "off" {
 		return errors.New("auto and off cannot be recomputed; give a duration such as 20m")
 	}
-	if _, ok := durationMillis(value); !ok {
+	if _, ok := settings.DurationMillis(value); !ok {
 		return errors.New("Use a positive duration in ms/s/m/h/d, auto, off or default")
 	}
 	return nil
@@ -304,58 +304,4 @@ func checkInstant(value string) error {
 		return errors.New("Use an RFC 3339 instant such as 2026-12-01T00:00:00+08:00")
 	}
 	return nil
-}
-
-// durationMillis accepts only exact positive whole milliseconds, as settings.rs does.
-func durationMillis(value string) (uint64, bool) {
-	number, unit := value, uint64(1000)
-	for _, candidate := range []struct {
-		suffix string
-		ms     uint64
-	}{{"ms", 1}, {"s", 1000}, {"m", 60_000}, {"h", 3_600_000}, {"d", 86_400_000}} {
-		if prefix, ok := strings.CutSuffix(value, candidate.suffix); ok {
-			number, unit = prefix, candidate.ms
-			break
-		}
-	}
-	whole, fraction, decimal := strings.Cut(number, ".")
-	if !decimalDigits(whole) || (decimal && (len(fraction) > 9 || !decimalDigits(fraction))) {
-		return 0, false
-	}
-	base, err := strconv.ParseUint(whole, 10, 64)
-	if err != nil || base > safeMillis/unit {
-		return 0, false
-	}
-	milliseconds := base * unit
-	if decimal {
-		digits, err := strconv.ParseUint(fraction, 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		scale := uint64(1)
-		for range len(fraction) {
-			scale *= 10
-		}
-		digits *= unit
-		if digits%scale != 0 {
-			return 0, false
-		}
-		milliseconds += digits / scale
-	}
-	if milliseconds == 0 || milliseconds > safeMillis {
-		return 0, false
-	}
-	return milliseconds, true
-}
-
-func decimalDigits(text string) bool {
-	if text == "" {
-		return false
-	}
-	for _, digit := range text {
-		if digit < '0' || digit > '9' {
-			return false
-		}
-	}
-	return true
 }
