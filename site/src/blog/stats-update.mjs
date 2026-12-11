@@ -11,7 +11,13 @@ import { validateStats } from "./stats.mjs";
 
 // The measured period starts with the oldest local session logs; both plans bill on the 27th.
 export const since = "2026-09-27";
-export const monthlyUsd = 400;
+// Monthly charges on the billing day, from the date each plan mix took effect: Claude $200 with
+// Codex Pro $200, then Codex Pro Lite $100 from the 27 November charge.
+export const billing = [
+  { from: "2026-09-27", usd: 400 },
+  { from: "2026-11-27", usd: 300 },
+];
+export const monthlyUsd = billing.at(-1).usd;
 // Two timestamps further apart than this end an active interval.
 export const idleGapSeconds = 300;
 // Files whose lines are not written by hand: lockfiles, generated output, binary or recorded
@@ -159,7 +165,13 @@ export function subscriptionsPaid(asOf) {
   const [startYear, startMonth, billingDay] = since.split("-").map(Number);
   const [year, month, day] = asOf.split("-").map(Number);
   const months = (year - startYear) * 12 + month - startMonth + (day >= billingDay ? 1 : 0);
-  return Math.max(months, 0) * monthlyUsd;
+  let paid = 0;
+  for (let index = 0; index < months; index += 1) {
+    const charge = new Date(Date.UTC(startYear, startMonth - 1 + index, billingDay));
+    const date = charge.toISOString().slice(0, 10);
+    paid += billing.findLast((period) => period.from <= date).usd;
+  }
+  return paid;
 }
 
 const grouped = (value) => Math.round(value).toLocaleString("en-US");
@@ -196,7 +208,7 @@ export function snapshot({ asOf, paidUsd, loopSeconds, agentSeconds, mergedPrs, 
       { id: "prs", value: grouped(mergedPrs), label: "pull requests merged" },
       { id: "code", value: millions(linesAdded), label: "lines of hand-written code added" },
     ],
-    note: `${longDate(since)} to ${longDate(asOf)} ${year}, from our agent session logs and git history. Subscriptions: one Claude and one Codex plan at $${monthlyUsd / 2} a month each, $${grouped(paidUsd)} paid in total. Loop hours count time with at least one agent active; agent-hours add up every agent. Lockfiles, generated files, fixtures and docs are not counted as code.`,
+    note: `${longDate(since)} to ${longDate(asOf)} ${year}, from our agent session logs and git history. Subscriptions: one Claude plan at $200 a month and one Codex plan at $200 a month, $100 from 27 November; $${grouped(paidUsd)} paid in total. Loop hours count time with at least one agent active; agent-hours add up every agent. Lockfiles, generated files, fixtures and docs are not counted as code.`,
   });
 }
 
