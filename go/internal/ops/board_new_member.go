@@ -1,0 +1,717 @@
+package ops
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The New member form and its launch templates (board/new_member). The
+// template read, the confirmed launch and the template save join with the
+// input port's action lane, which hands their outcomes here.
+
+type memberStage int
+
+const (
+	memberStageForm memberStage = iota
+	memberStageHosts
+	memberStageTemplate
+	memberStageLaunching
+	memberStageSaving
+	memberStageResult
+)
+
+type memberDestination int
+
+const (
+	destinationMember memberDestination = iota
+	destinationSettings
+)
+
+// memberFocus is where the form's keys go: a field, the More line or a button.
+type memberFocus struct {
+	kind string // slot, more, cancel, discard, create
+	slot memberSlot
+}
+
+func focusSlot(slot memberSlot) memberFocus { return memberFocus{kind: "slot", slot: slot} }
+
+var (
+	focusMore    = memberFocus{kind: "more"}
+	focusCancel  = memberFocus{kind: "cancel"}
+	focusDiscard = memberFocus{kind: "discard"}
+	focusCreate  = memberFocus{kind: "create"}
+)
+
+type memberControl int
+
+const (
+	controlFirst memberControl = iota
+	controlDiscard
+	controlApply
+)
+
+// memberList is a field's open list: typing filters it, and its free-form
+// row takes the filter text.
+type memberList struct {
+	slot   memberSlot
+	filter tui.Editor
+	row    int
+}
+
+// formDialogWidth: as wide as the widest row or button row plus the frame,
+// between 40 and 100 columns.
+func formDialogWidth(content int) uint16 { return uint16(min(max(content+4, 40), 100)) }
+
+type newMemberForm struct {
+	destination memberDestination
+	draft       memberDraft
+	loaded      *launchLoaded
+	stage       memberStage
+	result      string
+	shown       bool
+	reopened    bool
+	review      *memberReview
+	focus       int
+	at          memberFocus
+	list        *memberList
+	more        bool
+	template    tui.Editor
+	notice      *string
+	readable    bool
+	scroll      tui.ScrollState
+}
+
+// discards: Discard shows on a reopened draft beside the first button.
+func (c *newMemberForm) discards() bool {
+	return c.reopened && (c.stage == memberStageTemplate || c.stage == memberStageForm && c.list == nil)
+}
+
+func (c *newMemberForm) templateControls() []memberControl {
+	controls := []memberControl{controlFirst}
+	if c.discards() {
+		controls = append(controls, controlDiscard)
+	}
+	return append(controls, controlApply)
+}
+
+// rowsShown: the shown fields, the rarely changed ones folded into one More
+// row until it is expanded.
+func (c *newMemberForm) rowsShown() []memberFocus {
+	var rows []memberFocus
+	folded := false
+	for _, slot := range c.draft.visible(c.loaded) {
+		if slot.folded() && !c.more {
+			folded = true
+			continue
+		}
+		rows = append(rows, focusSlot(slot))
+	}
+	if folded {
+		rows = append(rows, focusMore)
+	}
+	return rows
+}
+
+func (c *newMemberForm) listChoices(slot memberSlot) []memberChoice {
+	if c.loaded == nil {
+		return nil
+	}
+	return c.draft.choices(slot, c.loaded)
+}
+
+// rows are the open list's choices under its filter.
+func (c *newMemberForm) rows() []memberChoice {
+	if c.list == nil {
+		return nil
+	}
+	filter := strings.ToLower(c.list.filter.String())
+	var rows []memberChoice
+	for _, choice := range c.listChoices(c.list.slot) {
+		if choice.value != nil && !strings.Contains(strings.ToLower(choice.label), filter) {
+			continue
+		}
+		if choice.value == nil && filter != "" {
+			choice.label = "Use “" + c.list.filter.String() + "”"
+		}
+		rows = append(rows, choice)
+	}
+	return rows
+}
+
+func (c *newMemberForm) openList(slot memberSlot) {
+	if c.loaded == nil {
+		return
+	}
+	current := c.draft.text(slot)
+	row := 0
+	for index, choice := range c.listChoices(slot) {
+		if choice.value != nil && *choice.value == current {
+			row = index
+			break
+		}
+	}
+	c.list = &memberList{slot: slot, row: row}
+}
+
+func (c *newMemberForm) beginTemplate() {
+	if c.loaded == nil {
+		return
+	}
+	host := c.draft.text(slotHost)
+	argv, err := c.loaded.config.LaunchOverride(host)
+	if err != nil {
+		argv = nil
+	}
+	if argv == nil {
+		for _, h := range c.loaded.hosts {
+			if h.Name == host {
+				argv = h.Argv
+				break
+			}
+		}
+	}
+	if argv == nil {
+		argv = []string{}
+	}
+	encoded, _ := json.Marshal(argv)
+	c.template, c.stage, c.focus, c.notice = tui.NewEditor(string(encoded)), memberStageTemplate, 0, nil
+}
+
+// openNewMember opens the form, or shows the kept one again.
+func (a *boardApp) openNewMember() { a.openMemberForm(destinationMember) }
+
+func (a *boardApp) openMemberForm(destination memberDestination) {
+	if c := a.newMember; c != nil && !c.shown {
+		c.shown = true
+		var control *memberControl
+		if c.stage == memberStageTemplate && c.focus > 0 && c.focus-1 < len(c.templateControls()) {
+			control = &c.templateControls()[c.focus-1]
+		}
+		c.reopened = c.stage == memberStageForm || c.stage == memberStageTemplate
+		if control != nil {
+			for index, each := range c.templateControls() {
+				if each == *control {
+					c.focus = index + 1
+				}
+			}
+		}
+		return
+	}
+	if destination == destinationMember && a.tab != TabAgents || a.input != nil || a.searching {
+		a.say("Close the current input or overlay before opening this form.")
+		return
+	}
+	stage := memberStageForm
+	if destination == destinationSettings {
+		stage = memberStageHosts
+	}
+	a.newMember = &newMemberForm{destination: destination, draft: a.newMemberDraft(a.loginShell()), stage: stage, shown: true, at: focusSlot(slotName)}
+}
+
+// finishedNewMemberLoad takes the host templates read for the open form.
+func (a *boardApp) finishedNewMemberLoad(loaded *launchLoaded, err *SquadError) {
+	c := a.newMember
+	if c == nil {
+		return
+	}
+	if err != nil {
+		c.notice = &err.Message
+		return
+	}
+	if c.draft.text(slotHost) == "" {
+		if host := defaultHost(loaded); host != nil {
+			c.draft.set(slotHost, host.Name)
+		}
+	}
+	c.loaded = loaded
+	c.stage = memberStageForm
+	if c.destination == destinationSettings {
+		c.stage = memberStageHosts
+	}
+}
+
+// newMemberClose: a loaded form or template hides and keeps its draft; a
+// running launch or save hides and keeps going; anything else closes.
+func (a *boardApp) newMemberClose() {
+	c := a.newMember
+	if c == nil {
+		return
+	}
+	running := ""
+	switch {
+	case c.stage == memberStageLaunching:
+		running = "Launching"
+	case c.stage == memberStageSaving:
+		running = "Saving the launch template"
+	case (c.stage == memberStageForm || c.stage == memberStageTemplate) && c.loaded != nil:
+		c.shown, c.list = false, nil
+		return
+	default:
+		a.newMember = nil
+		return
+	}
+	c.shown = false
+	text := "⠋ " + running + ". " + a.newMemberReopenHint()
+	if name := c.draft.text(slotName); name != "" {
+		text = "⠋ " + running + " · " + name + ". " + a.newMemberReopenHint()
+	}
+	a.say(text)
+}
+
+func (a *boardApp) newMemberReopenHint() string {
+	key := a.effectiveKey(a.bindings(), isUI("NewMember"), "n")
+	if key == "" {
+		return "Open New member on the Agents tab to reopen this new member."
+	}
+	return "Press " + key + " to reopen this new member."
+}
+
+func (a *boardApp) loginShell() string { return a.shell }
+
+const memberLabel = 10
+
+func (c *newMemberForm) bodyLines() []string {
+	switch c.stage {
+	case memberStageSaving:
+		return []string{"Saving launch template…", "Member draft kept."}
+	case memberStageLaunching:
+		if r := c.review; r != nil {
+			if r.host == builtInHost {
+				return []string{"Starting " + r.name + " in the built-in terminal…"}
+			}
+			return []string{"Starting " + r.name + " in " + hostLabel(r.host) + " / " + r.session + "…"}
+		}
+		return nil
+	case memberStageResult:
+		return strings.Split(c.result, "\n")
+	}
+	return nil
+}
+
+// runsLine is the command the form runs: `Runs  <command>  e edit`.
+func (c *newMemberForm) runsLine() (string, string, bool) {
+	if c.loaded == nil {
+		return "", "", false
+	}
+	review, problem := c.draft.review(c.loaded)
+	if problem != "" {
+		return "", "", false
+	}
+	suffix := "copy only"
+	if review.outer != nil {
+		suffix = "e edit"
+	}
+	return safe(ShellLine(review.displayCommand)), suffix, true
+}
+
+func (c *newMemberForm) moreSummary() string {
+	visible := c.draft.visible(c.loaded)
+	var parts []string
+	for _, slot := range []memberSlot{slotHost, slotSession, slotKeep, slotEffort} {
+		if !containsSlot(visible, slot) {
+			continue
+		}
+		switch slot {
+		case slotHost:
+			shown, ok := c.draft.shown(slot)
+			if !ok {
+				shown = "choose host"
+			}
+			parts = append(parts, shown)
+		case slotSession:
+			text := c.draft.text(slot)
+			if text == "" {
+				text = "default"
+			}
+			parts = append(parts, text+" session")
+		case slotKeep:
+			if c.draft.saved {
+				parts = append(parts, "saved")
+			} else {
+				parts = append(parts, "temporary")
+			}
+		case slotEffort:
+			if effort, ok := c.draft.shown(slot); ok {
+				parts = append(parts, effort+" effort")
+			} else {
+				parts = append(parts, "default effort")
+			}
+		}
+	}
+	return safe(strings.Join(parts, " · "))
+}
+
+func containsSlot(slots []memberSlot, slot memberSlot) bool {
+	for _, each := range slots {
+		if each == slot {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *newMemberForm) formHeight() int {
+	rows := len(c.rowsShown())
+	if c.list != nil {
+		rows += len(c.rows())
+	}
+	if _, _, ok := c.runsLine(); ok && c.list == nil {
+		rows += 2
+	}
+	return rows
+}
+
+func (c *newMemberForm) formWidth() int {
+	widest := 0
+	for _, row := range c.rowsShown() {
+		switch {
+		case row == focusMore:
+			widest = max(widest, clistyle.DisplayWidth(c.moreSummary())+2)
+		case row.kind == "slot" && row.slot == slotKeep:
+			widest = max(widest, 21)
+		case row.kind == "slot":
+			widest = max(widest, max(clistyle.DisplayWidth(c.draft.text(row.slot)), 18)+2)
+		}
+	}
+	for _, choice := range c.rows() {
+		widest = max(widest, clistyle.DisplayWidth(choice.label)+2)
+	}
+	if command, suffix, ok := c.runsLine(); ok {
+		widest = max(widest, clistyle.DisplayWidth(command)+2+clistyle.DisplayWidth(suffix))
+	}
+	return memberLabel + widest
+}
+
+func (c *newMemberForm) contentHeight(width uint16) int {
+	switch {
+	case c.stage == memberStageForm && c.loaded != nil:
+		return c.formHeight()
+	case (c.stage == memberStageForm || c.stage == memberStageHosts) && c.loaded == nil:
+		return 1
+	case c.stage == memberStageHosts:
+		return 2 + len(c.loaded.hosts)
+	case c.stage == memberStageTemplate:
+		return 2 + len(*c.template.Layout(width).Lines)
+	}
+	total := 0
+	for _, line := range c.bodyLines() {
+		total += len(noteWrap(safe(line), int(width)))
+	}
+	return max(total, 1)
+}
+
+func (c *newMemberForm) hint(unavailable bool) string {
+	switch {
+	case (c.stage == memberStageForm || c.stage == memberStageHosts) && unavailable:
+		return "Esc close"
+	case c.stage == memberStageForm && c.list != nil:
+		return "↑↓ choose · ⏎ pick · Esc back"
+	case c.stage == memberStageForm:
+		return "↑↓ move · ←→ change · Esc cancel"
+	case c.stage == memberStageTemplate:
+		return "Ctrl-R reset · Esc close"
+	}
+	return "Esc close"
+}
+
+func (c *newMemberForm) footerWidth() int {
+	buttons := 16
+	if c.reopened {
+		buttons = 26
+	}
+	return buttons + 2 + clistyle.DisplayWidth(c.hint(false))
+}
+
+func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
+	c := a.newMember
+	if c == nil || !c.shown {
+		return
+	}
+	look := a.look
+	c.readable = false
+	title := "New member"
+	switch c.stage {
+	case memberStageTemplate:
+		title = "Launch template"
+	case memberStageHosts:
+		title = "Launch templates"
+	}
+	modal := tui.Modal{Title: title, Placement: tui.PlacementCenter}
+	unavailable := c.loaded == nil && (c.stage == memberStageForm || c.stage == memberStageHosts)
+	status := c.notice != nil && !unavailable
+	wide := uint16(100)
+	if c.stage == memberStageForm && c.loaded != nil {
+		wide = formDialogWidth(max(c.formWidth(), c.footerWidth()))
+	}
+	probe := modal.Areas(body, [2]uint16{wide, 29}, true, status)
+	demand := c.contentHeight(probe.Content.Width)
+	statusRows := 0
+	if status {
+		statusRows = 1
+	}
+	areas := modal.Areas(body, [2]uint16{wide, uint16(min(demand+4+statusRows, 0xffff))}, true, status)
+	content := areas.Content
+	complete := content.Width >= 34 && body.Height >= 10 && !unavailable
+	if c.stage == memberStageForm || c.stage == memberStageHosts || c.stage == memberStageTemplate {
+		complete = complete && int(content.Height) >= demand
+	}
+	copyOnly := false
+	if c.loaded != nil {
+		if review, problem := c.draft.review(c.loaded); problem == "" {
+			copyOnly = review.outer == nil
+		}
+	}
+	cancel, apply := "", ""
+	var focus *memberControl
+	control := func(value memberControl) *memberControl { return &value }
+	switch {
+	case c.stage == memberStageForm && unavailable:
+		cancel = "Cancel"
+	case c.stage == memberStageForm && c.list != nil:
+		cancel, apply, focus = "Back", "Choose", control(controlApply)
+	case c.stage == memberStageForm:
+		cancel, apply = "Cancel", "Create"
+		if copyOnly {
+			apply = "Copy commands"
+		}
+		switch c.at {
+		case focusCancel:
+			focus = control(controlFirst)
+		case focusDiscard:
+			focus = control(controlDiscard)
+		case focusCreate:
+			focus = control(controlApply)
+		}
+	case c.stage == memberStageHosts && unavailable:
+		cancel = "Close"
+	case c.stage == memberStageHosts:
+		cancel, apply, focus = "Close", "Edit template", control(controlApply)
+	case c.stage == memberStageTemplate:
+		cancel, apply = "Back", "Save template"
+		if c.focus > 0 && c.focus-1 < len(c.templateControls()) {
+			focus = control(c.templateControls()[c.focus-1])
+		}
+	case c.stage == memberStageResult:
+		cancel, focus = "Close", control(controlFirst)
+	}
+	var controls []memberControl
+	var buttons []tui.Button
+	if apply != "" {
+		controls, buttons = append(controls, controlApply), append(buttons, tui.PrimaryButton(apply).WithEnabled(complete))
+	}
+	if cancel != "" {
+		controls, buttons = append(controls, controlFirst), append(buttons, tui.SecondaryButton(cancel))
+	}
+	if c.discards() && !unavailable {
+		controls, buttons = append(controls, controlDiscard), append(buttons, tui.SecondaryButton("Discard"))
+	}
+	index := len(controls)
+	for i, each := range controls {
+		if focus != nil && each == *focus {
+			index = i
+		}
+	}
+	state := tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons, Index: index}}
+	kind := tui.DialogForm
+	if c.list != nil {
+		kind = tui.DialogList
+	}
+	dialog := tui.Dialog{Title: title, Kind: kind, Placement: tui.PlacementCenter, Hints: c.hint(unavailable), Buttons: buttons}
+	dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	paint := func(text string, row int, role clistyle.Role) {
+		if row < int(content.Height) {
+			tui.PaintLeft(buffer, tui.NewRect(content.X, content.Y+uint16(row), content.Width, 1), tui.StyledLine(safe(text), look.role(role)))
+		}
+	}
+	loadingText := "Loading host templates…"
+	if c.notice != nil {
+		loadingText = "Host templates unavailable. Close and reopen to retry."
+	}
+	switch {
+	case c.stage == memberStageForm && c.loaded == nil:
+		paint(loadingText, 0, clistyle.RoleMuted)
+	case c.stage == memberStageForm:
+		a.paintMemberForm(buffer, c, content)
+	case c.stage == memberStageHosts && c.loaded == nil:
+		paint(loadingText, 0, clistyle.RoleMuted)
+	case c.stage == memberStageHosts:
+		paint("Host templates · Enter edit · Ctrl-R in the editor resets", 0, clistyle.RoleMuted)
+		for index, host := range c.loaded.hosts {
+			selected := host.Name == c.draft.text(slotHost)
+			cursor, role, copyNote := " ", clistyle.RoleText, ""
+			if selected {
+				cursor, role = "›", clistyle.RoleAccent
+			}
+			if host.Argv == nil {
+				copyNote = " · copy only"
+			}
+			paint(cursor+" "+hostLabel(host.Name)+" · "+host.State+copyNote, index+2, role)
+		}
+	case c.stage == memberStageTemplate:
+		paint(hostLabel(c.draft.text(slotHost))+" · JSON argv; whole {session} / {command} slots", 0, clistyle.RoleMuted)
+		area := tui.NewRect(content.X, content.Y+2, content.Width, satSub16(content.Height, 2))
+		layout := c.template.Layout(area.Width)
+		layout.Paint(buffer, area, 0, c.template.Selection(), look.role(clistyle.RoleText), look.selection())
+	default:
+		var lines []string
+		for _, line := range c.bodyLines() {
+			lines = append(lines, noteWrap(safe(line), int(content.Width))...)
+		}
+		c.scroll.Update(content, len(lines), nil)
+		for row := 0; row < int(content.Height) && c.scroll.Offset()+row < len(lines); row++ {
+			paint(lines[c.scroll.Offset()+row], row, clistyle.RoleText)
+		}
+		complete = complete && c.scroll.Offset()+int(content.Height) >= len(lines)
+		if position, ok := c.scroll.OverflowPosition(); ok {
+			tui.PaintLeft(buffer, areas.Position, tui.StyledLine("Read · "+position, look.role(clistyle.RoleMuted)))
+		}
+	}
+	if c.notice != nil && !unavailable {
+		tui.PaintLeft(buffer, areas.Status, tui.StyledLine(safe(*c.notice), look.role(clistyle.RoleWaiting)))
+	}
+	c.readable = complete
+}
+
+func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content tui.Rect) {
+	look := a.look
+	label := uint16(memberLabel)
+	valueWidth := satSub16(content.Width, label)
+	paint := func(text string, row int, role clistyle.Role) {
+		if row < int(content.Height) {
+			tui.PaintLeft(buffer, tui.NewRect(content.X, content.Y+uint16(row), content.Width, 1), tui.StyledLine(safe(text), look.role(role)))
+		}
+	}
+	listSlot := memberSlot(-1)
+	if c.list != nil {
+		listSlot = c.list.slot
+	}
+	y := 0
+	for _, row := range c.rowsShown() {
+		if y >= int(content.Height) {
+			y++
+			continue
+		}
+		at := content.Y + uint16(y)
+		area := tui.NewRect(content.X+label, at, valueWidth, 1)
+		focus := c.at == row && c.list == nil
+		if row == focusMore {
+			paint("More", y, clistyle.RoleMuted)
+			style := look.role(clistyle.RoleMuted)
+			if focus {
+				style = look.selection()
+			}
+			tui.PaintLeft(buffer, area, tui.StyledLine(c.moreSummary()+" ▸", style))
+			y++
+			continue
+		}
+		slot := row.slot
+		paint(slot.label(), y, clistyle.RoleMuted)
+		switch {
+		case slot == slotKeep:
+			text := "● Saved   ○ Temporary"
+			if !c.draft.saved {
+				text = "○ Saved   ● Temporary"
+			}
+			style := look.role(clistyle.RoleText)
+			if focus {
+				style = look.selection()
+			}
+			tui.PaintLeft(buffer, area, tui.StyledLine(text, style))
+			y++
+			continue
+		case slot == slotSquad && !c.draft.saved:
+			tui.PaintLeft(buffer, area, tui.StyledLine("Common pool", look.role(clistyle.RoleMuted)))
+			y++
+			continue
+		case slot == listSlot:
+			list := c.list
+			layout := list.filter.Layout(area.Width)
+			layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+			typed := uint16(clistyle.DisplayWidth(list.filter.String()))
+			tui.PaintLeft(buffer, tui.NewRect(area.X+typed+2, at, satSub16(area.Width, typed+2), 1), tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
+			y++
+			for index, choice := range c.rows() {
+				if y >= int(content.Height) {
+					y++
+					continue
+				}
+				cursor, role := " ", clistyle.RoleText
+				if index == list.row {
+					cursor, role = "›", clistyle.RoleAccent
+				}
+				tui.PaintLeft(buffer, tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1), tui.StyledLine(cursor+" "+safe(choice.label), look.role(role)))
+				y++
+			}
+			continue
+		}
+		var typedWidth int
+		if slot.typed() {
+			editor := &c.draft.fields[slot]
+			textArea := area
+			if slot.listed() {
+				textArea.Width = satSub16(area.Width, 2)
+			}
+			role := clistyle.RoleText
+			if focus {
+				role = clistyle.RoleAccent
+			}
+			layout := editor.Layout(textArea.Width)
+			layout.Paint(buffer, textArea, 0, editor.Selection(), look.role(role), look.selection())
+			if editor.IsEmpty() {
+				placeholder := "session"
+				switch slot {
+				case slotName:
+					placeholder = "agent name"
+				case slotTool:
+					placeholder = "choose or type a tool"
+				case slotModel:
+					placeholder = providerDefault
+				case slotSquad:
+					placeholder = "Common pool"
+				case slotCommand:
+					placeholder = c.draft.shell + " (your shell)"
+				}
+				tui.PaintLeft(buffer, textArea, tui.StyledLine(placeholder, look.role(clistyle.RoleMuted)))
+				typedWidth = clistyle.DisplayWidth(placeholder)
+			} else {
+				typedWidth = clistyle.DisplayWidth(c.draft.text(slot))
+			}
+		} else {
+			shown, ok := c.draft.shown(slot)
+			if !ok {
+				shown = providerDefault
+				if slot == slotHost {
+					shown = "choose host"
+				}
+			}
+			style := look.role(clistyle.RoleText)
+			if focus {
+				style = look.selection()
+			}
+			tui.PaintLeft(buffer, area, tui.StyledLine(shown, style))
+			typedWidth = clistyle.DisplayWidth(shown)
+		}
+		if slot.listed() && area.Width >= 2 {
+			x := min(uint16(typedWidth)+1, satSub16(area.Width, 1))
+			tui.PaintLeft(buffer, tui.NewRect(area.X+x, at, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
+		}
+		y++
+	}
+	if command, suffix, ok := c.runsLine(); c.list == nil && ok {
+		y++
+		paint("Runs", y, clistyle.RoleMuted)
+		if y < int(content.Height) {
+			area := tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1)
+			width := int(area.Width)
+			suffixWidth := clistyle.DisplayWidth(suffix) + 2
+			line := fit(command, width)
+			if width > suffixWidth {
+				line = fit(command, width-suffixWidth) + "  " + suffix
+			}
+			tui.PaintLeft(buffer, area, tui.StyledLine(line, look.role(clistyle.RoleDim)))
+		}
+	}
+}
