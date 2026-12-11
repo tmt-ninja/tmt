@@ -672,6 +672,11 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
+		// remote/remote.db owns a separate migration ledger. The standalone
+		// TestRemoteMigrationSQLMatchesNative checks all 18 entries byte for byte.
+		if relative == storagePath+"remotestore/migrations.go" {
+			return nil
+		}
 		switch {
 		case strings.HasSuffix(path, ".sql"):
 			want[relative] = true
