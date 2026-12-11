@@ -10,8 +10,29 @@ func waitsOnYou(row any) bool {
 	return len(requests) > 0
 }
 
-// AttentionDocument counts distinct waiting and blocked rows of a squad document.
-func AttentionDocument(document *Object) *Object {
+// Attention counts distinct rows waiting on you and blocked.
+type Attention struct{ Waiting, Blocked int }
+
+// State is waiting, blocked or normal.
+func (a Attention) State() string {
+	switch {
+	case a.Waiting > 0:
+		return "waiting"
+	case a.Blocked > 0:
+		return "blocked"
+	}
+	return "normal"
+}
+
+// Document is the public attention object.
+func (a Attention) Document() *Object {
+	return Obj("state", a.State(), "waiting", Num(int64(a.Waiting)), "blocked", Num(int64(a.Blocked)))
+}
+
+// AttentionDocument is a squad document's attention object.
+func AttentionDocument(document *Object) *Object { return attentionOf(document).Document() }
+
+func attentionOf(document *Object) Attention {
 	waiting, blocked := map[string]bool{}, map[string]bool{}
 	visit := func(row any) {
 		id, ok := Str(Path(row, "id"))
@@ -37,12 +58,5 @@ func AttentionDocument(document *Object) *Object {
 			visit(row)
 		}
 	}
-	state := "normal"
-	switch {
-	case len(waiting) > 0:
-		state = "waiting"
-	case len(blocked) > 0:
-		state = "blocked"
-	}
-	return Obj("state", state, "waiting", Num(int64(len(waiting))), "blocked", Num(int64(len(blocked))))
+	return Attention{len(waiting), len(blocked)}
 }

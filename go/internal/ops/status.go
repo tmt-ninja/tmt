@@ -215,6 +215,11 @@ func shapeSections[T Row](all []T, sections []Section, compare func(SortKey, T, 
 func StatusDocument(squad *Squad, layout Layout, states *States, sections []Section, rows *Rows, members []*Member) *Object {
 	applySources(rows, members, nowMS())
 	applyColors(rows, states, members)
+	return preparedDocument(squad, layout, states, sections, members)
+}
+
+// preparedDocument is status.rs prepared_document over prepared members.
+func preparedDocument(squad *Squad, layout Layout, states *States, sections []Section, members []*Member) *Object {
 	var leads, others []*Member
 	for _, member := range members {
 		if member.IsLead() {

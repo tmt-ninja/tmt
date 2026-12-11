@@ -14,7 +14,7 @@ func TestLsListsSquadsThroughCore(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	global := filepath.Join(root, "config", "config.toml")
 	os.MkdirAll(filepath.Dir(global), 0o700)
-	os.WriteFile(filepath.Join(root, "config", "ops.toml"), []byte("[squad.product]\nlayout = \"crew\"\n[squad.product.reminders]\nenabled = true\n"), 0o600)
+	os.WriteFile(filepath.Join(root, "config", "ops.toml"), []byte("[squad.product]\nlayout = \"crew\"\n[squad.product.reminders]\nenabled = true\n[tabs.mine]\nfilter = \"pending\"\n"), 0o600)
 	room := "33333333-3333-4333-8333-333333333333"
 	core := fakeTMT(t, `log=`+root+`/calls; echo "$*" >> "$log"
 if [ "$1" = api ]; then
@@ -33,7 +33,7 @@ fi
 case "$*" in
   "config show --json") printf '{"paths":{"global":"`+global+`"}}\n';;
   "room list --json") printf '{"rooms":[{"id":"`+room+`","name":"squad-product"},{"id":"x","name":"general"}]}\n';;
-  "ls --room `+room+` --json") printf '{"identities":[{"id":"W1","presence":"active","pane":"%%5","target":"s:1.0","cwd":"/w"}]}\n';;
+  "ls --json"|"ls --room `+room+` --json") printf '{"identities":[{"id":"W1","presence":"active","pane":"%%5","target":"s:1.0","cwd":"/w"}]}\n';;
   "inbox --identity 99999999-9999-4999-8999-999999999999 --limit 200 --json") printf '{"items":[{"requestId":"q1","from":{"identityId":"W1"},"preview":"which branch?","preparedAtMs":1}],"more":false}\n';;
   *) printf '{"error":{"code":"UNKNOWN","message":"unexpected %s"}}\n' "$*"; exit 1;;
 esac`)
@@ -70,6 +70,34 @@ esac`)
 	text := StatusText(document, plain)
 	if !strings.HasPrefix(text, "squad product · lead sol · layout crew\n\nLEAD\n") || !strings.Contains(text, "◆  zed  working  cache reads") {
 		t.Fatalf("%q", text)
+	}
+	leads, err := TabDocument(core, config, "leads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Encode(Path(leads, "sections")); !strings.Contains(got, `"name":"sol"`) || !strings.Contains(got, `"squad":"product"`) || Encode(leads.Get("tab")) != `"leads"` {
+		t.Fatal(Encode(leads))
+	}
+	all, err := TabDocument(core, config, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Encode(Path(all, "sections")); got != `[{"title":null,"rows":[{"name":"product","squad":"product","state":"waiting","fields":{"squad":"product","lead":"sol","members":"1","waiting":"1","blocked":"0"}}]}]` {
+		t.Fatal(got)
+	}
+	mine, err := TabDocument(core, config, "tab:mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := Path(Path(mine, "sections").([]any)[0], "rows").([]any)
+	if len(rows) != 1 || Encode(Path(rows[0], "name")) != `"zed"` || Encode(Path(rows[0], "digest", "heldCount")) != "1" || Encode(Path(mine, "squad", "attention", "waiting")) != "1" {
+		t.Fatal(Encode(mine))
+	}
+	if text := StatusText(all, plain); !strings.HasPrefix(text, "tab all\n\nMEMBERS 1\n") {
+		t.Fatalf("%q", text)
+	}
+	if _, err := TabDocument(core, config, "nope"); err == nil || err.Message != "Tab 'nope' does not exist." {
+		t.Fatal(err)
 	}
 	cached, _ := filepath.Glob(filepath.Join(root, "cache", "tmt-ops", "staleness", "*-"+room+".json"))
 	if len(cached) != 1 {

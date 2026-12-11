@@ -946,3 +946,22 @@ func (c *Config) Rows(squad string) (Rows, *SquadError) {
 	}
 	return rows, nil
 }
+
+func leadsRows() Rows {
+	return withOneLine([]Column{
+		sizedColumn("squad", "SQUAD", &Basis{Cells: 14}),
+		sizedColumn("member", "LEAD", &Basis{Cells: 14}),
+		sizedColumn("state", "STATE", &Basis{Cells: 10}),
+		sizedColumn("task", "TASK", nil),
+	})
+}
+
+func overviewRows() Rows {
+	return withOneLine([]Column{
+		sizedColumn("squad", "SQUAD", &Basis{Cells: 14}),
+		sizedColumn("lead", "LEAD", &Basis{Cells: 14}),
+		sizedColumn("members", "MEMBERS", &Basis{Cells: 8}),
+		sizedColumn("waiting", "WAITING", &Basis{Cells: 8}),
+		sizedColumn("blocked", "BLOCKED", nil),
+	})
+}

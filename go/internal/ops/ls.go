@@ -162,9 +162,6 @@ func lsDocument(core *Core, config *Config, explicit *string) (*Object, *SquadEr
 
 // runLs dispatches `tmt ops squad ls`.
 func (a *app) runLs(sub *Matches, bare bool) int {
-	if sub.Present("tab") {
-		return notPorted(a.streams, "ls --tab")
-	}
 	if sub.Flag("refresh-fields") {
 		return notPorted(a.streams, "ls --refresh-fields")
 	}
@@ -179,6 +176,9 @@ func (a *app) runLs(sub *Matches, bare bool) int {
 		}
 		if err := MigrateMe(core, config); err != nil {
 			return nil, err
+		}
+		if tab, ok := sub.Value("tab"); ok {
+			return TabDocument(core, config, tab)
 		}
 		var explicit *string
 		if name, ok := sub.Value("squad"); ok {
