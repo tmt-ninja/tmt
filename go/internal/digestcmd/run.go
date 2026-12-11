@@ -1,0 +1,80 @@
+// Package digestcmd implements the separately installed tmt-digest executable.
+package digestcmd
+
+import (
+	_ "embed"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+// Version is substituted by the extension archive build.
+var Version = "0.1.0-dev"
+
+// The extension skill in extensions/tmt-digest is the source for this embedded
+// copy. The hosted executable pair verifies that the exact bytes agree.
+//
+//go:generate cp ../../../extensions/tmt-digest/skills/tmt-digest/SKILL.md skill.md
+//go:embed skill.md
+var skill string
+
+// Run owns argument admission before any Core lookup or state access.
+func Run(args []string, stdout, stderr *os.File) int {
+	selected, err := parse(args)
+	if err != nil {
+		spec := commandHelp()[selected.route]
+		if _, err := fmt.Fprintf(stderr, "error: %s\n\nUsage: %s", err, spec.Program); err != nil {
+			return 1
+		}
+		if spec.Usage != "" {
+			if _, err := fmt.Fprint(stderr, " "+spec.Usage); err != nil {
+				return 1
+			}
+		}
+		return writeExit(stderr, "\n\nFor more information, try '--help'.\n", 2)
+	}
+	switch {
+	case selected.help:
+		spec := commandHelp()[selected.route]
+		if err := clistyle.WriteHelp(stdout, clistyle.OutputTerminal(stdout, false, nil), spec); err != nil {
+			return 1
+		}
+		return 0
+	case selected.version:
+		return writeExit(stdout, "tmt digest "+Version+"\n", 0)
+	case selected.route == skillRoute:
+		return writeExit(stdout, skill, 0)
+	}
+	return runOnline(selected, stdout, stderr)
+}
+
+func writeExit(out io.Writer, text string, code int) int {
+	if _, err := io.WriteString(out, text); err != nil {
+		return 1
+	}
+	return code
+}
+
+type operationError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func writeFailure(selected options, stdout, stderr *os.File, failure operationError) int {
+	if selected.has("json") {
+		document := struct {
+			Version int            `json:"version"`
+			Error   operationError `json:"error"`
+		}{1, failure}
+		if data, err := output.Marshal(document); err == nil {
+			_, _ = stdout.Write(append(data, '\n'))
+		}
+	} else {
+		text := fmt.Sprintf("%s (%s)", failure.Message, failure.Code)
+		_ = clistyle.WriteError(stderr, clistyle.DiagnosticTerminal(stderr, nil), text, "")
+	}
+	return 1
+}
