@@ -78,8 +78,11 @@ export function expectedFiles(directory) {
 function assetVersion(files) {
   const digest = createHash('sha256');
   const length = Buffer.alloc(8);
-  // Match App::set_asset_version: ASCII routes in byte order, with u64-BE lengths.
-  for (const route of [...files.keys()].filter((name) => name.startsWith('/assets/')).sort()) {
+  // Match App::set_asset_version: every /assets/ file and the renderer shell (#7449), ASCII routes
+  // in byte order, with u64-BE lengths.
+  for (const route of [...files.keys()]
+    .filter((name) => name.startsWith('/assets/') || name === '/renderer.html')
+    .sort()) {
     const bytes = files.get(route);
     length.writeBigUInt64BE(BigInt(Buffer.byteLength(route)));
     digest.update(length).update(route);

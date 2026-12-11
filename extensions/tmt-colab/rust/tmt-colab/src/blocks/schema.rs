@@ -431,7 +431,23 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             // tall as its content (#7244).
             PropSpec::opt("height", Prop::Int(0, 100_000)),
             PropSpec::opt("toolbarLabels", Prop::Text(512)),
-            PropSpec::req("markup", Prop::Custom(markup, "string (<=64KiB markup)")),
+            // One of `markup` or `screens` (#7449).
+            PropSpec::opt(
+                "markup",
+                Prop::Custom(markup, "string (<=64KiB markup); this or screens"),
+            ),
+            PropSpec::opt(
+                "screens",
+                Prop::Custom(
+                    screens,
+                    "1-8 {markup, label?, preset?, width?, theme?}; this or markup",
+                ),
+            ),
+            PropSpec::opt_default(
+                "layout",
+                Prop::Enum(&["carousel", "grid", "single"]),
+                "carousel",
+            ),
         ],
         example: BlockExample {
             props: Some(
@@ -782,6 +798,24 @@ fn chart(map: &Map<String, Value>) -> Result<()> {
 fn markup(value: &Value) -> Result<()> {
     multiline(value, 64 * 1024).map(drop)
 }
+/// A mockup's screens (#7449): one to eight, each its own markup and how it opens.
+fn screens(value: &Value) -> Result<()> {
+    let screens = list(value, 8)?;
+    require(!screens.is_empty())?;
+    for screen in screens {
+        keys(screen, &["markup"], &["label", "preset", "width", "theme"])?;
+        markup(&screen["markup"])?;
+        for (key, kind) in [
+            ("label", Prop::Text(64)),
+            ("preset", Prop::Enum(&["auto", "390", "1440", "custom"])),
+            ("width", Prop::Int(1, 4000)),
+            ("theme", Prop::Enum(&["light", "dark", "both"])),
+        ] {
+            screen.get(key).map(|v| check_prop(&kind, v)).transpose()?;
+        }
+    }
+    Ok(())
+}
 
 /// One prop's value against its kind.
 fn check_prop(kind: &Prop, value: &Value) -> Result<()> {
@@ -807,10 +841,10 @@ pub fn validate_props(block_type: &str, props: &Value) -> Result<()> {
             .ok_or(Invalid)?;
         check_prop(&prop.kind, value)?;
     }
-    // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
-    // nothing without its kind, title and data.
+    // A mockup draws its markup or its screens, one of the two; a work card nothing without its
+    // page, and a chart nothing without its kind, title and data.
     match block_type {
-        "mockup" => require(map.contains_key("markup")),
+        "mockup" => require(map.contains_key("markup") != map.contains_key("screens")),
         // A topic is an H2 (#7243).
         "heading" if map.get("topic") == Some(&Value::Bool(true)) => {
             require(map.get("level").is_none_or(|level| level == 2))

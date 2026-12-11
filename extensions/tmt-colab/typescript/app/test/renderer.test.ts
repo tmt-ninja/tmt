@@ -162,6 +162,18 @@ test('native mounts and the local preview use their own renderer', () => {
     'https://door.example.test/r/abcd/x/colab/renderer.html',
   );
   expect(rendererUrl('http://127.0.0.1:4179/')).toBe('http://127.0.0.1:4179/renderer.html');
+  // An app loaded from a build's versioned path reads that build's shell, which the browser keeps
+  // (#7449); a dev or copied module reads the shell beside the base.
+  const version = 'a1'.repeat(32);
+  expect(
+    rendererUrl(
+      'https://door.example.test/r/abcd/x/colab/read',
+      `https://door.example.test/r/abcd/x/colab/assets/${version}/colab-module.js`,
+    ),
+  ).toBe(`https://door.example.test/r/abcd/x/colab/assets/${version}/renderer.html`);
+  expect(
+    rendererUrl('http://127.0.0.1:4179/', 'http://127.0.0.1:4179/assets/colab-module.js'),
+  ).toBe('http://127.0.0.1:4179/renderer.html');
 });
 const runtime = { scripts: ['window.tmt = Object.freeze({});', 'window.ui = 1;'], style: '' };
 const bound = (frame: ReturnType<typeof bootstrap>, extra: Record<string, unknown>) =>

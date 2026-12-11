@@ -263,12 +263,15 @@ for (let run = 1; run <= 2; run++) {
       await context.addCookies([{ name: 'owner', value: '1', url: server.origin }]);
       const response = await page.goto(server.origin + mount);
       expect(response!.status()).toBe(200);
+      // The asset version covers every /assets/ file and the renderer shell (#7449), routes in byte
+      // order, as the native server hashes them.
       const files = (await readdir(app + '/assets')).sort();
+      const routes = [...files.map((name) => `/assets/${name}`), '/renderer.html'].sort();
       const digest = createHash('sha256');
       const size = Buffer.alloc(8);
-      for (const name of files) {
-        const route = Buffer.from(`/assets/${name}`);
-        const bytes = await readFile(app + '/assets/' + name);
+      for (const name of routes) {
+        const route = Buffer.from(name);
+        const bytes = await readFile(app + name);
         size.writeBigUInt64BE(BigInt(route.length));
         digest.update(size).update(route);
         size.writeBigUInt64BE(BigInt(bytes.length));

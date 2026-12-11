@@ -863,7 +863,13 @@ each runtime chunk `/assets/colab-runtime-<name>-<hash>.js` for a non-reserved v
 digits, `/assets/colab-runtime.css` and `/assets/recovery.js`, plus the native `/assets/chrome.css` stylesheet,
 which is also available without an app build. They are public static bytes with no secret and no API. Every
 other asset request without owner context, including `/index.html`, `/reader.html`,
-`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. `/read` has no trailing
+`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. The renderer shell is also
+served at `/assets/<version>/renderer.html` (#7449), with or without owner context, as the same bytes
+under the renderer policy: when `<version>` (64 lowercase hex digits) is the build's asset version,
+whose digest covers `renderer.html` and every `/assets/` file, the response is
+`Cache-Control: private, max-age=31536000, immutable`, so a page of many frames reads the shell once;
+any other version gets the current shell with `no-store`, so a page left open across an upgrade still
+draws. An app loaded from a versioned module path asks for that build's shell. `/read` has no trailing
 slash so the entry's relative `./assets/` and `./renderer.html` references resolve under the mount. Unknown paths and owner
 non-GET static requests return 404. Invalid context is rejected by the existing
 HTTP admission. Dot path segments, backslashes, doubled leading slashes, percent
@@ -895,7 +901,7 @@ URLs and revokes them when the descriptor or access changes or the page closes. 
 that blocks blob images uses validated data URL copies and drops them from the page cache at the
 same lifecycle boundaries.
 
-The exact owner-only `/renderer.html` route uses its own response policy instead
+The exact owner-only `/renderer.html` route, and its versioned path, use their own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:
 
 ```text
@@ -3193,7 +3199,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                                                                                         |
 | `code`        | plain | `language`, `filename`                                                                                                                                                                                                                 |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`                                                                                   |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`                                                                           |
+| `mockup`      | none  | `markup` (64 KiB) or `screens` (one of the two), `layout` `carousel\|grid\|single`, `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`                    |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                                                                                                      |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`                                                                           |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                                                                                        |
@@ -3229,6 +3235,25 @@ page's language, one comma list in the order Auto, Light, Dark, Both, Full scree
 Mockup settings (the toolbar's name), This mockup sets its own colours: all eight or none, so any
 other count keeps English. The toolbar changes only the viewer's view and
 never writes the page.
+
+Before a stage first draws (#7449) it reserves the height it drew last in this browser, kept in local
+storage as a number only, under a one-way hash of the block, its screen, stage, size and theme (the 500
+most recent; a value outside 16 to 8192 px is ignored), else the height the markup declares on its first
+`data-tmt-ds-scope` element's `style`, else a stored `height`, else a first guess of 240 px. The leaf's busy mark sits centred in that box
+until the frame draws, then the frame fades in. Full screen lifts the same block into the top layer: the
+frames it holds keep their pages and are not bound again, the rest of the page takes no input, and Escape,
+in the toolbar or in a frame, or Close full screen ends it. A size or theme change also goes into the open
+frames.
+
+A mockup holds several screens (#7449) in `screens` instead of `markup`: one to eight
+`{markup, label?, preset?, width?, theme?}`, each with the rules of a one-markup block's same-named
+props. The props cap of 72 KiB covers them all. `layout` sets them out as an image block sets its images:
+`carousel` (the default) is a sideways strip, each screen most of its width; `grid` is tiles, two to a row
+while each keeps 280 px; `single` shows one at a time. A strip or one-at-a-time draws a screen's frame
+when it is first shown (most in view, or chosen with Previous or Next) and keeps it; tiles draw as they
+come near the viewport. The toolbar's size and theme change the screen shown; tiles keep their own
+settings and each tile opens full screen on itself. Full screen shows one screen at a time and moves
+between them with Previous, Next and the arrow keys.
 
 A `diagram` (#6746) holds its Mermaid source as plain text. The block stores any text, so typing through
 a half-written source is never refused; the page draws a source only when its first line that is neither
@@ -3459,7 +3484,7 @@ Two blocks have a side effect that the batch carries in the same publication:
   card or section, or is absent, as with a legacy HTML entry. Eviction removes registration
   metadata only. It preserves live entries, answer records and threads.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
-- A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
+- A `mockup` block's `markup`, and each of its `screens`' markup, passes the page check (`tmt colab page check`) when the batch adds or
   changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
   markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
   `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage with no
@@ -8129,7 +8154,7 @@ also carries `pageType:"shell"`; ordinary HTML exports omit it. A [page of
 blocks](#structured-pages-6004) exports `blocks.json`, its canonical `blocks` value, first and then
 `page.html`, a deterministic rendering of its live blocks (deleted blocks left out, siblings in
 `(pos, id)` order, adjacent list items nested, every authored string escaped, a mockup's markup as
-stored, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
+stored, one `<div data-mockup>` per screen with its label as `data-label`, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
 `pageType:"blocks"`. The native `blocks::html` and the browser's `renderBlocks` produce the same
 bytes and run [`blocks-html-v1.json`](vectors/blocks-html-v1.json); the rendering passes the page
 check. A rendering starts with a `tmt-starter` layer `<style>` (the same marker a page's starter

@@ -1,5 +1,6 @@
-//! A mockup block draws its `markup` in a frame, so the markup must pass the page check as a page's
-//! source does: the mockups a batch adds, or whose markup it changes, are checked with
+//! A mockup block draws its `markup`, or each of its `screens` (#7449), in a frame, so the markup must
+//! pass the page check as a page's source does: the mockups a batch adds, or whose markup it changes,
+//! are checked with
 //! `page_check::check` and refused when it has any finding. The markup is checked as the frame
 //! draws it, pinned to the block's `system` and `lock` (`mockupSource` in the app's
 //! `block-parts.ts`), so the design-system checks run too: for the built-in system, an unknown
@@ -9,11 +10,18 @@
 use super::ops::Refusal;
 use serde_json::Value;
 
-/// The markup and the source the frame draws from it, for a mockup that is not deleted.
-fn markup(block: &Value) -> Option<&str> {
-    (block["type"] == "mockup" && block.get("deleted").is_none())
-        .then(|| block["props"]["markup"].as_str())
-        .flatten()
+/// The markups a mockup that is not deleted draws: its `markup`, or each of its `screens` (#7449).
+fn markups(block: &Value) -> Vec<&str> {
+    if block["type"] != "mockup" || block.get("deleted").is_some() {
+        return Vec::new();
+    }
+    match block["props"]["screens"].as_array() {
+        Some(screens) => screens
+            .iter()
+            .filter_map(|screen| screen["markup"].as_str())
+            .collect(),
+        None => block["props"]["markup"].as_str().into_iter().collect(),
+    }
 }
 
 /// The frame's source: the markup with the block's pin written in (`pinContent` and `writePin` in
@@ -61,19 +69,25 @@ pub fn check(before: &Value, next: &Value) -> Result<(), Refusal> {
         return Ok(());
     };
     for (id, block) in next {
-        let Some(source) = markup(block) else {
-            continue;
-        };
         let previous = before.get(id);
-        if previous.and_then(markup) == Some(source)
-            && previous.map(|block| pinned(block, source)) == Some(pinned(block, source))
-        {
-            continue;
-        }
-        let report =
-            crate::page_check::check(&pinned(block, source)).map_err(|_| Refusal::Capacity)?;
-        if !report.findings.is_empty() {
-            return Err(Refusal::Markup);
+        // A markup the block already drew under the same pin was admitted then.
+        let drawn: Vec<String> = previous
+            .map(|previous| {
+                markups(previous)
+                    .into_iter()
+                    .map(|source| pinned(previous, source))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for source in markups(block) {
+            let source = pinned(block, source);
+            if drawn.contains(&source) {
+                continue;
+            }
+            let report = crate::page_check::check(&source).map_err(|_| Refusal::Capacity)?;
+            if !report.findings.is_empty() {
+                return Err(Refusal::Markup);
+            }
         }
     }
     Ok(())
@@ -100,6 +114,26 @@ mod tests {
         // A stored mockup stays admitted when only something else changes.
         let bad = page("<tmt-question data-id=\"nope\" data-kind=\"single\"></tmt-question>");
         assert_eq!(check(&bad, &bad), Ok(()));
+    }
+
+    #[test]
+    fn every_screen_is_checked_and_a_screen_drawn_before_is_not_rechecked() {
+        let screens = |first: &str, second: &str| {
+            json!({"m": {"type": "mockup", "parent": "root", "pos": "V", "props": {"screens": [
+                {"markup": first, "label": "Desktop"},
+                {"markup": second, "label": "Phone"},
+            ]}}})
+        };
+        let bad = "<tmt-question data-id=\"nope\" data-kind=\"single\"></tmt-question>";
+        assert_eq!(check(&json!({}), &screens("<p>a</p>", "<p>b</p>")), Ok(()));
+        // A flagged markup on any screen refuses the batch (#7449).
+        assert_eq!(
+            check(&json!({}), &screens("<p>a</p>", bad)),
+            Err(Refusal::Markup)
+        );
+        // A stored screen stays admitted when another screen changes.
+        let stored = screens("<p>a</p>", bad);
+        assert_eq!(check(&stored, &screens("<p>c</p>", bad)), Ok(()));
     }
 
     #[test]

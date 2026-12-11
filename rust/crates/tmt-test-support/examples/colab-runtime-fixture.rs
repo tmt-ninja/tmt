@@ -21,7 +21,7 @@ const CSS: &str = "body { color: blue; }\n";
 const MODULE: &str = "export const fixture = true;\n";
 const NOTICES: &str = "Tiny app attribution\n";
 // Golden version for the CSS, JS and module bytes above, independent of the verifier.
-const ASSET_VERSION: &str = "3fbb2b730689bda89e4c70291f8f0ab9f4cdff08f4aab470da89947b3a3db53a";
+const ASSET_VERSION: &str = "f7de90b7429d01bb72cf1d831c33fccfaf605bc3952f4f8ff1fc77e596c179c9";
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();

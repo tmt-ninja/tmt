@@ -5,6 +5,7 @@ import {
   ImageBlock,
   MarkedText,
   MockupBlock,
+  MockupLoading,
   PageView,
   QuestionBlock,
   QuestionBlockEditor,
@@ -223,6 +224,33 @@ ${entry('ImageViewer')}<Dialog open onOpenChange={(open) => !open && close()}>
               <h3>Release 0.4.2</h3>
               <p>2 checks</p>
             </div>
+          </MockupBlock>
+        ),
+      ],
+      [
+        'Several screens in a carousel, each drawn when first shown',
+        () => (
+          <MockupBlock
+            screens={[
+              { label: 'Desktop', size: 1440 },
+              { label: 'Desktop, dark', size: 1440, theme: 'dark' },
+              { label: 'Phone', size: 390 },
+            ]}
+          >
+            {({ screen }) => (
+              <div style={{ padding: 'var(--tmt-ui-space-m)' }}>
+                <h3>Release 0.4.2</h3>
+                <p>{['Desktop', 'Desktop, dark', 'Phone'][screen]}</p>
+              </div>
+            )}
+          </MockupBlock>
+        ),
+      ],
+      [
+        'While its content loads: MockupLoading in the reserved box',
+        () => (
+          <MockupBlock heightHint={180}>
+            <MockupLoading />
           </MockupBlock>
         ),
       ],

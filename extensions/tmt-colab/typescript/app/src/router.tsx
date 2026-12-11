@@ -2712,6 +2712,7 @@ function OpenPage({
       onReady?: () => void,
       fit?: boolean,
       onFitWidth?: (width: number) => void,
+      onEscape?: () => void,
     ) =>
       mountRenderer(frameHost, source, {
         signal,
@@ -2725,6 +2726,14 @@ function OpenPage({
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
+        // Escape in a full-screen mockup's frame leaves full screen (#7449).
+        ...(onEscape
+          ? {
+              onKey: (key) => {
+                if (key === 'Escape') onEscape();
+              },
+            }
+          : {}),
         designSystem: {
           release: async (system, lock) => designSystems?.release(system, lock),
           draft: async (system) => {

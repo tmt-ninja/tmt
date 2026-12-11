@@ -218,9 +218,12 @@ function sameFrameDesign(
  * update or the end of the render replaced it. */
 export type SourceUpdate = 'applied' | 'remount' | 'superseded';
 
-/** The renderer resolves against the mounted app. */
-export function rendererUrl(baseUri: string): string {
-  return new URL('./renderer.html', baseUri).href;
+/** The renderer resolves against the mounted app, at the build's versioned path when the app runs
+ * from one (`assets/<version>/`, #7449): the serve lets the browser keep that shell, so a page of
+ * many frames reads it once. `moduleUrl` is where this code was loaded from. */
+export function rendererUrl(baseUri: string, moduleUrl: string = import.meta.url): string {
+  const version = /\/assets\/([0-9a-f]{64})\/[^/]+$/.exec(new URL(moduleUrl).pathname)?.[1];
+  return new URL(version ? `./assets/${version}/renderer.html` : './renderer.html', baseUri).href;
 }
 
 /** Only plaintext HTML and render metadata enter the opaque frame. Page scripts

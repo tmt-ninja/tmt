@@ -73,10 +73,12 @@ export type {
 } from './work-bundle.js';
 export { ChartBlock, chartBlockValue } from './chart-block.js';
 export type { ChartBlockKind, ChartBlockProps, ChartBlockSeries } from './chart-block.js';
-export { MockupBlock } from './mockup-block.js';
+export { MockupBlock, MockupLoading } from './mockup-block.js';
 export type {
   MockupBlockProps,
   MockupLabels,
+  MockupLayout,
+  MockupScreen,
   MockupSize,
   MockupStageInfo,
   MockupTheme,
