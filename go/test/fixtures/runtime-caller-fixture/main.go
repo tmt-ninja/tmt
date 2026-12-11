@@ -154,11 +154,11 @@ func executeNeutral(control *net.UnixConn, args []string) error {
 		return err
 	}
 	defer input.Close()
-	cmd := exec.Command(args[1], args[2:]...)
-	if cmd.Err != nil {
-		return cmd.Err
-	}
-	return process.Replace(cmd.Path, cmd.Args, cmd.Environ(), input)
+	return replaceNeutral(args[1:], input)
+}
+
+func replaceNeutral(args []string, input *os.File) error {
+	return process.ReplaceOnPath(args, os.Environ(), os.Getenv("PATH"), input)
 }
 
 // Read only the acknowledgement, leaving any already-buffered data in the

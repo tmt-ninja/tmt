@@ -2,8 +2,12 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 )
 
 func TestAcknowledgementLeavesBufferedInput(t *testing.T) {
@@ -23,5 +27,26 @@ func TestAcknowledgementRefusesInvalidAndIncompleteInput(t *testing.T) {
 		if err := acknowledge(strings.NewReader(input)); err == nil {
 			t.Fatalf("accepted %q", input)
 		}
+	}
+}
+
+func TestNeutralPathPreservesAccessAndMissingErrors(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+t.TempDir())
+	const name = "scenario-command"
+	path := filepath.Join(bin, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := replaceNeutral([]string{name}, nil)
+	if _, code, _ := process.ErrorNumber(err); code != "EACCES" {
+		t.Errorf("denied command = %v (%s), want EACCES", err, code)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	err = replaceNeutral([]string{name}, nil)
+	if _, code, _ := process.ErrorNumber(err); code != "ENOENT" {
+		t.Errorf("missing command = %v (%s), want ENOENT", err, code)
 	}
 }

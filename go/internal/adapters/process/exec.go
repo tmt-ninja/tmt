@@ -14,6 +14,11 @@ func Replace(path string, args, env []string, input *os.File) error {
 	return sys.ExecWithInput(path, args, env, input)
 }
 
+// ReplaceOnPath replaces the fixture caller using its declared executable search path.
+func ReplaceOnPath(args, env []string, path string, input *os.File) error {
+	return sys.ExecOnPathWithInput(args, env, path, input)
+}
+
 // OwnProcessGroup configures a child to lead a new group in the same session.
 func OwnProcessGroup(cmd *exec.Cmd) {
 	sys.OwnProcessGroup(cmd)
