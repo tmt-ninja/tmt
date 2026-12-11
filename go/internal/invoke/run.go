@@ -263,6 +263,15 @@ func startChild(program string, args []string, launch LaunchOptions) (*child, *E
 			parent, childEnds = append(parent, r), append(childEnds, w)
 		}
 	}
+	// The bounds rest on pipe deadlines: a pipe without them is refused
+	// before the child starts rather than read past the deadline.
+	for _, f := range parent {
+		if err := f.SetDeadline(time.Time{}); err != nil {
+			closeAll(parent)
+			closeAll(childEnds)
+			return nil, &Error{Kind: FailureIO, Phase: PhaseOpenPipes, Cause: err}
+		}
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = childEnds[0], childEnds[1], childEnds[2]
 	err := cmd.Start()
 	closeAll(childEnds)
