@@ -72,6 +72,8 @@ type boardApp struct {
 	localZone *time.Location
 	// versions are the CLI and Ops versions once read.
 	versions *boardVersions
+	// help is the open `?` panel.
+	help *boardHelp
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

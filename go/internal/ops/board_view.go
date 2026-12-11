@@ -148,6 +148,8 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
+	// Help is the lowest overlay: dialogs opened from it paint above.
+	a.renderHelp(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderChartControls(buffer)
 	if a.modal {
