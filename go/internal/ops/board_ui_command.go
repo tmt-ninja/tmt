@@ -3,8 +3,8 @@ package ops
 import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 // runUI is `tmt ops ui`: the board for a person at a terminal, otherwise
-// the member list `ls` prints (main.rs). --popup, --reload-all and a
-// terminal-less --squad list stay unported.
+// the member list `ls` prints (main.rs). --reload-all and a terminal-less
+// --squad list stay unported.
 func (a *app) runUI(sub *Matches) int {
 	if sub.Flag("reload-all") {
 		return notPorted(a.streams, "ui --reload-all")
@@ -40,14 +40,14 @@ func (a *app) runUI(sub *Matches) int {
 	}
 	view, _ := sub.Value("view")
 	tab, _ := sub.Value("tab")
-	if a.ui == nil || sub.Flag("popup") {
-		return notPorted(a.streams, "ui --popup")
+	if a.ui == nil {
+		return notPorted(a.streams, "ui")
 	}
 	core, err := discoverCore()
 	if err != nil {
 		return a.finish(nil, err, nil)
 	}
-	board, err := OpenBoard(core, BoardOptions{Squads: sub.Values("squad"), Layer: view, Tab: tab, ResetView: sub.Flag("reset-view")})
+	board, err := OpenBoard(core, BoardOptions{Squads: sub.Values("squad"), Layer: view, Tab: tab, ResetView: sub.Flag("reset-view"), Popup: sub.Flag("popup")})
 	if err != nil {
 		return a.finish(nil, err, nil)
 	}

@@ -44,6 +44,8 @@ type BoardOptions struct {
 	// Layer is the view layer (default view.json); Tab an explicit startup tab.
 	Layer, Tab string
 	ResetView  bool
+	// Popup closes the board after a successful jump.
+	Popup bool
 }
 
 // resolveLaunch is Squad::resolve_launch: a squad by name through its room.
@@ -110,6 +112,10 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	opener, err := config.configProgram("opener")
+	if err != nil {
+		return nil, err
+	}
 	refresh, _, err := config.RefreshSetting("")
 	if err != nil {
 		return nil, err
@@ -123,6 +129,8 @@ func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
 		follow:    true,
 		driver:    CurrentKeyDriver().Table(),
 		clipboard: clipboard,
+		opener:    opener,
+		popup:     options.Popup,
 		nowMS:     nowMS(),
 	}
 	// A real session lists built-in members' terminals on its own.
@@ -268,6 +276,13 @@ func (b *BoardSession) ViewJob(now time.Time) (LaneJob, bool) {
 		return LaneJob{}, false
 	}
 	return b.view.tick(b.app, now)
+}
+
+// WantsReload: the person asked for a refresh since the last call.
+func (b *BoardSession) WantsReload() bool {
+	wanted := b.app.refreshWanted
+	b.app.refreshWanted = false
+	return wanted
 }
 
 // Close writes the latest view once, after the lanes joined.
