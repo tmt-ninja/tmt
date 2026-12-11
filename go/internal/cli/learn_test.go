@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
@@ -58,10 +59,15 @@ func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
 	}
 }
 
+// Native's side is recorded (nativegolden): the bundled skills changed after
+// the pinned Rust release, so its binary no longer carries this tree's text.
 func TestLearnMatchesNativeBundledGuidance(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires nativecompat")
+	}
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("requires nativecompat and TMT_GO_PARITY_NATIVE")
+	if nativegolden.Recording() && native == "" {
+		t.Fatal("recording native output needs TMT_GO_PARITY_NATIVE")
 	}
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
@@ -72,7 +78,9 @@ func TestLearnMatchesNativeBundledGuidance(t *testing.T) {
 		t.Helper()
 		args = append([]string{"learn"}, args...)
 		got := runSetupFixtureCommand(t, world, env, "", 0, args...)
-		want := runSetupFixtureCommand(t, world, env, native, 0, args...)
+		want := nativegolden.Bytes(t, strings.Join(args, " "), world, func() []byte {
+			return runSetupFixtureCommand(t, world, env, native, 0, args...)
+		})
 		if !bytes.Equal(got, want) {
 			t.Fatalf("%q differs from native (%d Go bytes, %d native bytes)", args, len(got), len(want))
 		}
