@@ -116,7 +116,9 @@ func Main(argv []string, streams Streams) int {
 		_, err := io.WriteString(streams.Stdout, skillText(reference))
 		return exitOf(err, 0)
 	}
-	_ = bare
+	if command == "ls" {
+		return a.runLs(sub, bare)
+	}
 	if command == "limits" {
 		// One local cache file: no Core, config or storage discovery.
 		document := limitsHistory(cacheDirectory("limits"))
