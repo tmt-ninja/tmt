@@ -236,6 +236,11 @@ func (c *Core) API(operation string, input any) (any, *SquadError) {
 	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
 }
 
+// APIWithin is one versioned `tmt api` request bounded by within.
+func (c *Core) APIWithin(operation string, input any, within time.Duration) (any, *SquadError) {
+	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), within)
+}
+
 // APIWrite attributes its originator: an identity, or anonymous.
 func (c *Core) APIWrite(operation string, input any, identity string) (any, *SquadError) {
 	request := Obj("version", Num(1), "operation", operation, "input", input)
