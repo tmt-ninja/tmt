@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const peerRoot = "TMT_GO_COLAB_STORE_ROOT"
@@ -44,12 +43,21 @@ func TestColabStoreReopensAcrossNativeExecutables(t *testing.T) {
 		{"Go-to-Rust", false, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			root := t.TempDir()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			run := func(native bool, operation string) []byte {
 				t.Helper()
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 				defer cancel()
-				env := tmuxtest.Env()
+				env := []string{
+					"HOME=" + root,
+					"TMPDIR=" + root,
+					"TMT_HOME=" + filepath.Join(root, "native"),
+					"TMT_GO_HOME=" + filepath.Join(root, "go"),
+					"LC_ALL=C",
+				}
 				var cmd *exec.Cmd
 				if native {
 					cmd = exec.CommandContext(ctx, rust, root, operation)
@@ -107,15 +115,6 @@ func TestColabStoreReopensAcrossNativeExecutables(t *testing.T) {
 			}
 		})
 	}
-}
-
-func storeBytes(t *testing.T, path string) []byte {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 func runGoStorePeer(t *testing.T, root, operation string) {
