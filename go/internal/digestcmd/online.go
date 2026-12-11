@@ -44,7 +44,7 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		return writeFailure(selected, stdout, stderr, *failure)
 	}
 	if selected.route == globalRoute || selected.route == memberRoute {
-		client := coreClient{program: path, runner: process.Runner{}}
+		client := newCoreClient(path)
 		var message string
 		if selected.route == globalRoute {
 			message, failure = client.globalSettings(context.Background(), selected, time.Now, func() bool {
@@ -68,7 +68,8 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		ctx, stop := interrupt.NotifyTermination(context.Background())
 		defer stop()
-		client := coreClient{program: path, runner: process.Runner{}}
+		client := newCoreClient(path).persistent(dialCoreSession)
+		defer client.session.close()
 		if failure := client.verifyClock(ctx, selected.values["component-lease"], os.Getppid()); failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}

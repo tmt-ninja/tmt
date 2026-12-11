@@ -5,14 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const (
@@ -23,8 +20,24 @@ const (
 // coreClient talks only to Core's public command and API surfaces.
 type coreClient struct {
 	program string
-	runner  ports.Process
+	run     func(invoke.Request, func() bool) (*invoke.Output, *invoke.Error)
 	session *persistentAPI
+}
+
+func newCoreClient(path string) coreClient {
+	return coreClient{program: path, run: invoke.Run}
+}
+
+func coreDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(coreCallTimeout)
+	if caller, ok := ctx.Deadline(); ok && caller.Before(deadline) {
+		return caller
+	}
+	return deadline
+}
+
+func coreStop(ctx context.Context) func() bool {
+	return func() bool { return errors.Is(ctx.Err(), context.Canceled) }
 }
 
 func (c coreClient) api(ctx context.Context, operation string, input any) (json.RawMessage, *operationError) {
@@ -54,21 +67,20 @@ func (c coreClient) api(ctx context.Context, operation string, input any) (json.
 }
 
 func (c coreClient) capture(ctx context.Context, args []string, input []byte) (json.RawMessage, *operationError) {
-	result, err := c.runner.Run(ctx, ports.ProcessSpec{
-		Path:    c.program,
-		Args:    args,
-		Env:     os.Environ(),
-		Stdin:   input,
-		Timeout: coreCallTimeout,
-		MaxOut:  coreFrameBytes,
-	})
+	result, err := c.run(invoke.Request{
+		Program:        c.program,
+		Args:           args,
+		Input:          input,
+		Deadline:       coreDeadline(ctx),
+		MaxStreamBytes: coreFrameBytes,
+	}, coreStop(ctx))
 	if err != nil {
-		return nil, &operationError{"CORE_UNAVAILABLE", invocationFailure(err)}
+		return nil, &operationError{"CORE_UNAVAILABLE", err.Error()}
 	}
 	if !validCoreDocument(result.Stdout) {
 		return nil, invalidCoreDocument()
 	}
-	if result.ExitCode == 0 && result.Signal == 0 {
+	if result.Status.Success() {
 		return result.Stdout, nil
 	}
 	return nil, coreReplyError(result.Stdout, true)
@@ -98,26 +110,4 @@ func coreReplyError(data []byte, requireError bool) *operationError {
 		_ = json.Unmarshal(raw, &failure.Message)
 	}
 	return &failure
-}
-
-func invocationFailure(err error) string {
-	kind := "Io(Communicate)"
-	switch {
-	case errors.Is(err, process.ErrChildNotStarted):
-		kind = "Spawn"
-	case errors.Is(err, context.DeadlineExceeded):
-		kind = "Deadline"
-	case errors.Is(err, context.Canceled):
-		kind = "Interrupted"
-	case errors.Is(err, process.ErrOutputLimit):
-		kind = "OutputLimit(Stdout)"
-		if strings.Contains(err.Error(), "stderr:") {
-			kind = "OutputLimit(Stderr)"
-		}
-	}
-	message := "Invocation failed: " + kind
-	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		message += " (cleanup unconfirmed; outcome unknown)"
-	}
-	return message
 }
