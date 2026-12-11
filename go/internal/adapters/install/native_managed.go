@@ -419,7 +419,11 @@ func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInst
 		}
 		return receipt, nil
 	}
-	if receipt.Archive != "tmt-cli-"+target+".tar.gz" {
+	// Native receipt.rs records the archive the installer verified under the
+	// name it was staged with (handoff.rs) and fixes no published name; PR
+	// evidence below checks its own.
+	if !validExtensionArchiveName(receipt.Archive) ||
+		!flavor.NativeCompatible && receipt.Archive != "tmt-cli-"+target+".tar.gz" {
 		return receipt, errors.New("Native receipt digest or target metadata is invalid.")
 	}
 	if flavor.NativeCompatible {

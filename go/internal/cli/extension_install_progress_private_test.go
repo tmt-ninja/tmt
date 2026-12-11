@@ -59,7 +59,7 @@ func TestLocalExtensionInstallPlainOutputMatchesNative(t *testing.T) {
 				t.Setenv(key, value)
 			}
 			// The in-process arm must not carry the host tmux server
-			// (AGENTS.md host tmux safety): restore on cleanup, then unset.
+			// (the repository's host tmux safety rule): restore on cleanup, then unset.
 			for _, key := range []string{"TMUX", "TMUX_PANE"} {
 				t.Setenv(key, "")
 				if err := os.Unsetenv(key); err != nil {

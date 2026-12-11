@@ -187,7 +187,7 @@ func isCompinitLine(raw string) bool {
 	return false
 }
 
-const bashCompletion = `# Dynamic identity discovery uses TMT's grammar; command arguments belong to the
+var bashCompletion = `# Dynamic identity discovery uses TMT's grammar; command arguments belong to the
 # selected command's completion, never to a second provider list here.
 _tmt_go_complete() {
     local line offset spec function_name command_name quoted before open_quote
@@ -218,7 +218,8 @@ _tmt_go_complete() {
         ` + flavor.Binary + ` __complete -- "${query_words[@]:1:query_cword}" 2>/dev/null
     )
     case "${result[0]}" in
-        root|static) _tmt_go_static "$query_cword" "${query_words[@]}";;
+        root) ` + clapStaticFunction + ` "$@"; COMPREPLY+=("${result[@]:1}") ;;
+        static) _tmt_go_static "$query_cword" "${query_words[@]}";;
         files)
             COMPREPLY=()
             while IFS= read -r line; do
@@ -286,12 +287,16 @@ _tmt_go_static() {
 }
 `
 
-const zshCompletion = `_tmt_go_complete() {
+var zshCompletion = `_tmt_go_complete() {
     local -a result
     local offset
     result=("${(@f)$(` + flavor.Binary + ` __complete -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
     case $result[1] in
-        root|static)
+        root)
+            ` + clapStaticFunction + ` "$@"
+            compadd -V extensions -- "${(@)result[2,-1]}"
+            ;;
+        static)
             _tmt_go_static
             ;;
         candidates) compadd -V extensions -- "${(@)result[2,-1]}" ;;
@@ -362,6 +367,11 @@ func writeCompletionScript(w io.Writer, shell string) error {
 	script := scripts[shell]
 	if shell == "bash" || shell == "zsh" {
 		var generated strings.Builder
+		if shell == "bash" {
+			writeClapBashRoot(&generated)
+		} else {
+			writeClapZshRoot(&generated)
+		}
 		writeStaticCompletionOptions(&generated, shell == "zsh")
 		script = generated.String() + script
 		if flavor.NativeCompatible {
