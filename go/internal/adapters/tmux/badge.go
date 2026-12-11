@@ -46,14 +46,15 @@ func (c Client) updateBindingBadge(ctx context.Context, binding core.Binding, id
 	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	condition := bindingCondition(binding, raw)
-	target := " -t " + pane.PaneID + " "
-	command := "set-option -p -u" + target + BadgeOption
+	// Native binding.rs refresh_pane_cosmetics: one plain set-option for the
+	// badge after the marker check, so a refused write stops the border too.
+	args := []string{"set-option", "-p", "-t", pane.PaneID, BadgeOption}
 	if update.enabled {
-		label := bindingBadgeLabel(string(identity.Name), binding.Session.RuntimeState)
-		command = "set-option -p" + target + BadgeOption + " " + tmuxCommandWord([]byte(label))
+		args = append(args, bindingBadgeLabel(string(identity.Name), binding.Session.RuntimeState))
+	} else {
+		args = []string{"set-option", "-p", "-u", "-t", pane.PaneID, BadgeOption}
 	}
-	applied, err := c.writeBadgeOptions(ctx, pane, condition, command)
-	if err != nil || !applied {
+	if _, err := c.run(ctx, pane.Server, 1024, nil, args...); err != nil {
 		return false, badgeCleanupError(err)
 	}
 	if err := c.updateBadgeBorder(ctx, pane, condition, update.enabled); err != nil {
@@ -98,15 +99,13 @@ func (c Client) updateBadgeBorder(ctx context.Context, pane ports.PaneRef, condi
 	if err != nil || inherited == nil || strings.Contains(*inherited, BadgeOption) {
 		return err
 	}
+	// Native border.rs set_border_option: -o refuses a local override made
+	// since the read; ownership is published only after the format write.
 	format := badgeBorderPart + *inherited
-	value := tmuxCommandWord([]byte(format))
-	applied, err := c.writeBadgeOptions(ctx, pane, andFormats(condition, formatEqual(badgeBorder, *inherited)),
-		"set-option -p -o"+target+badgeBorder+" "+value)
-	if err != nil || !applied {
+	if _, err := c.run(ctx, pane.Server, 1024, nil, "set-option", "-p", "-o", "-t", pane.PaneID, badgeBorder, format); err != nil {
 		return err
 	}
-	_, err = c.writeBadgeOptions(ctx, pane, andFormats(condition, formatEqual(badgeBorder, format)),
-		"set-option -p -o"+target+badgeBorderOwner+" "+value)
+	_, err = c.run(ctx, pane.Server, 1024, nil, "set-option", "-p", "-t", pane.PaneID, badgeBorderOwner, format)
 	return err
 }
 
