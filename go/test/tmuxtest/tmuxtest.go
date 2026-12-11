@@ -1,5 +1,5 @@
 // Package tmuxtest starts a private tmux server for one test. It is the only
-// way Go tests reach tmux (AGENTS.md host tmux safety): TMUX and TMUX_PANE are
+// way Go tests reach tmux (the repository's host tmux safety rule): TMUX and TMUX_PANE are
 // removed, the socket lives in t.TempDir(), it is asserted not to be the host
 // default before any server command, and only this server is ever killed.
 // Owner: tmt-go-lead.
