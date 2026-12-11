@@ -65,6 +65,8 @@ func OpenBoard(core *Core) (*BoardSession, *SquadError) {
 		clipboard: clipboard,
 		nowMS:     nowMS(),
 	}
+	// A real session lists built-in members' terminals on its own.
+	app.terminals.automatic = true
 	return &BoardSession{app: app, refresh: refresh}, nil
 }
 
@@ -118,6 +120,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil
 			}
+			a.pruneMemberPlacement()
 		}
 	}}, true
 }
