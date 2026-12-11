@@ -820,6 +820,46 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 				`","stage":"membership","status":"Not applied","error":{"code":"ROOM_BUSY","message":"room busy"}}}`))
 			app.finishedDeleteSquad(document, nil)
 		}
+	case "leads-publication-preview", "leads-publication-empty", "leads-publication-conflict", "leads-publication-denied", "leads-publication-pending":
+		after, ids := `[{"identityId":"`+sceneMember+`","name":"worker"}]`, `["`+sceneMember+`"]`
+		if scene == "leads-publication-empty" {
+			after, ids = "[]", "[]"
+		}
+		publication := `{"status":"preview","preview":{"schemaVersion":1,"configurationRevision":7,"previewAtMs":1791600000000,"timeZone":"Asia/Tokyo",
+			"mutation":{"kind":"leads.set","identityIds":` + ids + `},"before":{},"after":{},"changes":[],"validUntilMs":null,
+			"requiresConsent":true,"previewDigest":"` + strings.Repeat("a", 64) + `"},
+			"before":[{"identityId":"33333333-3333-4333-8333-333333333333","name":"external-lead"}],"after":` + after + `}`
+		clears := after == "[]"
+		// review(): a Leave squad form reshaped into the reviewed lead change.
+		app.workspaceBegin(kindRemove)
+		draft := app.form
+		room := roomTarget{id: sceneRoom, name: "product", revision: 2}
+		var member *string
+		lead := `{"id":"` + sceneMember + `","name":"worker"}`
+		if !clears {
+			member = ptr(sceneMember)
+		} else {
+			lead = "null"
+		}
+		draft.kind, draft.values = kindLead, []string{"typed text is not an action label"}
+		draft.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: member}}
+		draft.stage = stagePending
+		document, _ := Decode([]byte(`{"squad":"product","lead":` + lead + `,"coreLeads":` + publication + `}`))
+		app.finishedWorkspace(document, true, nil)
+		switch scene {
+		case "leads-publication-conflict", "leads-publication-denied":
+			app.form.stage = stagePending
+			code, message := "ORCH_CONFLICT", "Core configuration changed; preview again."
+			if scene == "leads-publication-denied" {
+				// Permission can refuse while preparing the offer, before any confirmation.
+				app.form.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: ptr(sceneMember)}}
+				code, message = "ORCH_NOT_PERMITTED", "Only a person or a current Core lead may publish leads."
+			}
+			failed, _ := Decode([]byte(`{"coreLeads":{"status":"failed","error":{"code":"` + code + `","message":"` + message + `"}}}`))
+			app.finishedWorkspace(failed, false, nil)
+		case "leads-publication-pending":
+			app.form.stage = stagePending
+		}
 	case "crud-moving", "crud-moving-pool":
 		app.tab = TabAgents
 		app.workspace.Expanded[sceneRoom] = true
