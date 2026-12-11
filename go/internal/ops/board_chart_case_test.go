@@ -1130,3 +1130,38 @@ func switchCase(t *testing.T, scene string, look Look) *boardApp {
 	app.modal = app.switchTool != nil && app.switchTool.shown
 	return app
 }
+
+// offlineCase is offline_resume/scenes.rs capture_case.
+func offlineCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if !app.offlineResumeStart() {
+		t.Fatal("the capture read starts once")
+	}
+	members := []capturedMember{{"11111111-1111-4111-8111-111111111111", "core-1", "resumable"},
+		{"22222222-2222-4222-8222-222222222222", "night-1", "resumable"},
+		{"33333333-3333-4333-8333-333333333333", "gui-2", "no_remembered_session"},
+		{"44444444-4444-4444-8444-444444444444", "docs-1", "folder_missing"}}
+	app.offlineResumeCaptured(members, nil)
+	switch scene {
+	case "offline-resume-pending":
+		app.offlineResumeKey("a")
+		if _, _, ok := app.offlineResumeOffer(); !ok {
+			t.Fatal("core-1 starts")
+		}
+	case "offline-resume-results":
+		app.offlineResumeKey("a")
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[0].identity, relaunchResume, nil)
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[1].identity, relaunchResume, newError("TERMINAL_RELAUNCH_REFUSED", "night-1 has no recorded folder in the built-in capture; nothing started"))
+		app.offlineResumeKey("down")
+		app.offlineResumeKey("down")
+		app.offlineResumeKey("n")
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[2].identity, relaunchNew, nil)
+		app.offlineResumeKey("up")
+	}
+	app.modal = true
+	return app
+}
