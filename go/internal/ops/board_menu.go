@@ -1,0 +1,220 @@
+package ops
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The board's action menu (app.menu drawn on menu_surface.rs's Actions
+// presentation): a titled list of keyed entries, centred or anchored under
+// a control, with semantic leading chips. Choosing and keys join with the
+// input port; the menu's builders hold the entries.
+
+const (
+	menuFile   = "squad.menu.xml"
+	menuFooter = "Enter runs · Esc closes"
+)
+
+// menuChoiceKind names what an entry does where drawing depends on it.
+type menuChoiceKind int
+
+const (
+	choiceAction menuChoiceKind = iota
+	choiceRule
+	choiceHeading
+	choiceUnavailable
+	choiceLinkCopy
+	choiceLinkOpen
+	choiceLinkShow
+	choiceCommandShow
+)
+
+type menuChip struct {
+	glyph string
+	role  clistyle.Role
+}
+
+type boardMenuEntry struct {
+	chip      *menuChip
+	separator bool
+	key       string
+	label     string
+	kind      menuChoiceKind
+	// id names the choice for the input port.
+	id string
+}
+
+type boardMenu struct {
+	title    string
+	entries  []boardMenuEntry
+	selected int
+	anchor   *tui.Rect
+	surface  *menuSurface
+}
+
+type menuSurface struct {
+	template     *tui.SurfaceTemplate[struct{}]
+	rows         []tui.ListRow
+	state        *pickerState
+	footer       *string
+	heading      int
+	link         bool
+	leadingChips bool
+}
+
+func menuRowID(index int) string { return "entry-" + strconv.Itoa(index) }
+
+func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menuSurface {
+	const width = 48
+	placement := "center"
+	if anchored {
+		placement = "body"
+	}
+	surface := &menuSurface{}
+	for _, entry := range entries {
+		surface.leadingChips = surface.leadingChips || entry.chip != nil
+		surface.link = surface.link || entry.kind == choiceLinkCopy || entry.kind == choiceLinkOpen || entry.kind == choiceLinkShow
+	}
+	if len(entries) > 0 && entries[0].kind == choiceHeading {
+		surface.heading = 1
+	}
+	if anchored {
+		footer := menuFooter
+		copies, shows := true, false
+		for _, entry := range entries {
+			copies = copies && entry.kind == choiceLinkCopy
+			shows = shows || entry.kind == choiceCommandShow
+		}
+		switch {
+		case copies:
+			footer = "Enter copies · Esc back"
+		case shows:
+			footer = "⏎ opens Run · Esc closes"
+		}
+		surface.footer = &footer
+	}
+	cursorWidth := 1
+	if surface.footer != nil {
+		cursorWidth = 2
+	}
+	keyWidth := 1
+	for _, entry := range entries {
+		keyWidth = max(keyWidth, clistyle.DisplayWidth(entry.key))
+	}
+	escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(clistyle.Escape(title))
+	if strings.TrimSpace(escaped) == "" {
+		escaped = "actions"
+	}
+	keyRole := "accent"
+	if anchored {
+		keyRole = "text"
+	}
+	headingNode := ""
+	if surface.heading == 1 {
+		headingNode = `<tmt-text id="heading" bind="$.heading" token="muted"/>`
+	}
+	row := fmt.Sprintf(`<tmt-row class="flex-row gap-0"><tmt-cell bind="row.key" class="w-%d shrink-0" token="%s"/><tmt-cell bind="row.cursor" class="w-%d shrink-0" token="text"/><tmt-cell bind="row.label" class="truncate"/></tmt-row>`, keyWidth, keyRole, cursorWidth)
+	if surface.leadingChips {
+		row = `<tmt-row class="flex-row gap-0"><tmt-cell bind="row.cursor" class="w-2 shrink-0" token="text"/><tmt-cell bind="row.key" class="w-2 shrink-0" token="accent"/><tmt-cell bind="row.label" class="truncate"/></tmt-row>`
+	}
+	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="action-menu" title="%s" placement="%s" class="w-%d h-%d"><tmt-scroll id="body">%s<tmt-list id="choices" bind="$.rows" empty="(no actions)">%s</tmt-list></tmt-scroll><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`,
+		escaped, placement, width, len(entries)+4, headingNode, row)
+	var scene []string
+	if surface.heading == 1 {
+		scene = []string{"heading"}
+	}
+	surface.template = compilePicker(menuFile, markup, pickerSchema([]string{"key", "cursor", "label"}, scene))
+	for index := surface.heading; index < len(entries); index++ {
+		kind := entries[index].kind
+		surface.rows = append(surface.rows, tui.ListRow{ID: menuRowID(index), Disabled: kind == choiceRule || kind == choiceHeading})
+	}
+	surface.state = newPickerState(surface.rows)
+	return surface
+}
+
+func (s *menuSurface) render(entries []boardMenuEntry, selected int, buffer *tui.Buffer, look Look, body tui.Rect) {
+	id := menuRowID(selected)
+	if current, ok := s.state.list.Selected(); !ok || current != id {
+		s.state.list.Select(id)
+	}
+	current, _ := s.state.list.Selected()
+	rows := []any{}
+	for index := s.heading; index < len(entries); index++ {
+		entry, row := entries[index], s.rows[index-s.heading]
+		label := entry.label
+		switch {
+		case entry.separator:
+			label = strings.Repeat("─", int(satSub16(body.Width, 8)))
+		case s.leadingChips:
+			label = "    " + entry.label
+		}
+		cursor := ""
+		if current == row.ID {
+			cursor = "›"
+		}
+		rows = append(rows, map[string]any{"id": row.ID, "disabled": entry.kind == choiceUnavailable || entry.kind == choiceHeading || entry.separator,
+			"key": entry.key, "cursor": cursor, "label": label})
+	}
+	footer := menuFooter
+	if s.footer != nil {
+		footer = *s.footer
+	}
+	value := map[string]any{"rows": rows, "query": "", "footer": footer, "status": "", "notes": []any{}}
+	if s.heading == 1 {
+		value["heading"] = entries[0].label
+	}
+	s.state.render(menuFile, s.template, value, buffer, look, body)
+	frame := s.state.frame
+	if frame == nil || frame.List == nil {
+		return
+	}
+	// The position line says nothing while every row is in view.
+	if s.link && len(frame.List.Geometry) >= len(s.rows) {
+		area := frame.Areas.Position
+		for y := area.Y; y < area.Bottom(); y++ {
+			for x := area.X; x < area.Right(); x++ {
+				if cell := buffer.At(x, y); cell != nil {
+					cell.SetSymbol(" ")
+				}
+			}
+		}
+	}
+	if !s.leadingChips {
+		return
+	}
+	for _, row := range frame.List.Geometry {
+		index, err := strconv.Atoi(strings.TrimPrefix(row.ID, "entry-"))
+		if err != nil || index >= len(entries) || entries[index].chip == nil {
+			continue
+		}
+		area := tui.NewRect(satAdd16(row.Visible.X, 4), row.Visible.Y, 3, 1)
+		if area.Intersect(row.Visible) != area || area.Intersect(frame.List.Viewport) != area {
+			continue
+		}
+		chip := entries[index].chip
+		tui.PaintLeft(buffer, area, tui.LineFromSpans(roleChip(chip.glyph, chip.role, look)))
+	}
+}
+
+// renderMenu draws the open menu, anchored under its control or centred.
+func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
+	menu := a.menu
+	if menu == nil {
+		return
+	}
+	if menu.anchor != nil {
+		area := menuArea(body, *menu.anchor, uint16(len(menu.entries)+4))
+		if area == nil {
+			return
+		}
+		body = *area
+	}
+	if menu.surface == nil {
+		menu.surface = newMenuSurface(menu.title, menu.entries, menu.anchor != nil)
+	}
+	menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
+}

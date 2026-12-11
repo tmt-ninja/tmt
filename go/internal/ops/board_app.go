@@ -86,8 +86,11 @@ type boardApp struct {
 	// the last tree row this frame painted.
 	idleEditor *idleEditor
 	// notice is the held footer notice.
-	notice  *boardNotice
-	rowsEnd uint16
+	notice *boardNotice
+	// menu is the open action menu; labelDraft the label definition being edited.
+	menu       *boardMenu
+	labelDraft *labelDraft
+	rowsEnd    uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

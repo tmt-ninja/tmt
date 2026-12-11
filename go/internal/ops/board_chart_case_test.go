@@ -409,5 +409,18 @@ func labelCase(t *testing.T, scene string, look Look) *boardApp {
 		}
 	}
 	workspace.ShellCounts = workspace.Roster.counts(nil)
+	// l opens the label menu; e its definitions; Enter on PR its draft.
+	switch scene {
+	case "agents-label-menu":
+		app.openMemberLabel()
+	case "agents-label-editor":
+		app.openMemberLabel()
+		app.openLabelEditor()
+	case "agents-label-form":
+		app.openMemberLabel()
+		app.openLabelEditor()
+		app.openLabelDefinition("pr")
+	}
+	app.modal = app.menu != nil
 	return app
 }
