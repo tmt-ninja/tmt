@@ -193,12 +193,7 @@ func plainWord(word string) bool {
 	return !strings.HasPrefix(word, "-") && strings.TrimSpace(word) == word && strings.IndexFunc(word, isControl) < 0
 }
 
-func agentRuntime(agent inventoryAgent) *string {
-	if text, ok := Str(agent.parameters.Get("runningDriver")); ok {
-		return &text
-	}
-	return nil
-}
+func agentRuntime(agent inventoryAgent) *string { return agent.runtime }
 
 func observedModel(agent inventoryAgent) *string {
 	if text, ok := Str(Path(agent.parameters, "resume", "observedModel", "model")); ok && text != "" {

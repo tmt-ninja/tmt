@@ -968,3 +968,73 @@ func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
 	app.modal = app.newMember != nil && app.newMember.shown
 	return app
 }
+
+// editCase is new_member/edit/captures.rs case.
+func editCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if strings.HasPrefix(scene, "edit-squad-") {
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+		app.openMemberEdit()
+		app.finishedNewMemberLoad(newMemberLoaded(t), nil)
+	} else {
+		listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","pane":"%old","driverSupport":"full","runningDriver":"codex",
+			"location":{"host":"tmux","session":"work"},
+			"resume":{"driver":"codex","session":"thread-worker","model":"gpt-6.1-sol","observedModel":{"model":"gpt-6.1-sol","observedAtMs":100}}}]}`))
+		app.references = inventoryFromListed(listed.(*Object))
+		app.openMemberEdit()
+		codex := "codex"
+		app.finishedMemberEditLoad(newMemberLoaded(t), &launchPreset{executable: &codex, associated: true}, "")
+	}
+	c := app.newMember
+	if c == nil || c.edit == nil {
+		t.Fatalf("%s: Edit did not open: %v", scene, app.notice)
+	}
+	switch scene {
+	case "edit-member-rename", "edit-squad-rename", "edit-member-rename-review":
+		c.edit.rename = true
+		name := "worker-two"
+		if scene == "edit-squad-rename" {
+			name = "product-two"
+		}
+		c.draft.set(slotName, name)
+		if scene == "edit-member-rename-review" {
+			c.draft.set(slotModel, "gpt-6.1-terra")
+			c.reopened = true
+		}
+	case "edit-member-changes", "edit-member-copy-only":
+		c.draft.set(slotName, "worker-two")
+		c.draft.set(slotModel, "gpt-6.1-terra")
+		c.draft.set(slotEffort, "high")
+		if scene == "edit-member-copy-only" {
+			for index := range c.loaded.hosts {
+				if c.loaded.hosts[index].Name == "tmux" {
+					c.loaded.hosts[index].Argv = nil
+				}
+			}
+		}
+	case "edit-member-list":
+		c.openList(slotModel)
+	case "edit-member-kept":
+		c.draft.set(slotName, "worker-two")
+		c.reopened = true
+	case "edit-member-pending":
+		c.stage = memberStageLaunching
+	case "edit-member-partial":
+		c.stage, c.result = memberStageResult, "✓ Applied · Name: worker-two\n? Unknown · Runtime launch: no new container was observed.\n— Not run · Remaining steps. Close and refresh before reviewing again; nothing is retried automatically."
+	case "edit-member-stale":
+		app.references.agents = map[string]inventoryAgent{}
+	case "edit-squad-changes":
+		c.draft.set(slotName, "product-two")
+		c.edit.enabled = !c.edit.enabled
+		c.edit.after = tui.NewEditor("2h")
+		c.edit.hidden = true
+	case "edit-squad-invalid":
+		c.edit.after = tui.NewEditor("later")
+	case "edit-squad-after-list":
+		c.openAfterList()
+	}
+	app.modal = true
+	return app
+}
