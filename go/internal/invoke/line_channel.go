@@ -98,7 +98,16 @@ func (l *LineChannel) Receive(deadline time.Time, stop func() bool) ([]byte, *Er
 	if l.child == nil {
 		return nil, ioFailure(io.ErrClosedPipe)
 	}
-	return l.communicate(nil, false, deadline, stopped)
+	frame, err := l.communicate(nil, false, deadline, stopped)
+	if err != nil {
+		// Native leaves this to the channel's Drop; Go has none, so a failed
+		// receive closes and reaps here, like a failed exchange.
+		c := l.child
+		l.child = nil
+		err.Cleanup, err.CleanupErr = c.cleanup()
+		return nil, err
+	}
+	return frame, nil
 }
 
 func (l *LineChannel) readStderr(buffer []byte) *Error {
@@ -197,7 +206,8 @@ func (l *LineChannel) communicate(payload []byte, request bool, deadline time.Ti
 }
 
 // Close ends stdin, then drains and reaps the child within the deadline;
-// stderr in the output is everything the channel kept.
+// stderr in the output is everything the channel kept. Like native's
+// close_inner, a streamed tail still held for Receive is not returned.
 func (l *LineChannel) Close(deadline time.Time, stop func() bool) (*Output, *Error) {
 	stopped := func() bool { return stop != nil && stop() }
 	c := l.child
