@@ -106,13 +106,35 @@ func paintBlockBorder(area Rect, buffer *Buffer, frame OutlineFrame, borderStyle
 	if title != nil && len(title.Spans) > 0 {
 		esc := escapeLine(*title)
 		esc.Style = titleStyle.Patch(esc.Style)
-		PaintLeft(buffer, innerTop, esc)
+		patchLine(buffer, innerTop, innerTop.X, esc)
 	}
 	if note != nil && len(note.Spans) > 0 {
 		esc := escapeLine(*note)
 		esc.Style = titleStyle.Patch(esc.Style)
-		PaintRight(buffer, innerTop, esc)
+		patchLine(buffer, innerTop, innerTop.Right()-uint16(min(esc.Width(), int(innerTop.Width))), esc)
 	}
+}
+
+// patchLine writes a title over the border cells from start, clipped to
+// area, patching each cell's style as ratatui Block titles do: the border's
+// modifiers survive where the title does not override them.
+func patchLine(buffer *Buffer, area Rect, start uint16, line Line) {
+	x := max(start, area.X)
+	for _, span := range line.Spans {
+		width := uint16(min(span.Width(), int(satSubU16(area.Right(), x))))
+		if width == 0 {
+			continue
+		}
+		buffer.SetString(x, area.Y, FitLine(span.Content, width, ClipFlow(), clistyle.AlignLeft), line.Style.Patch(span.Style))
+		x += width
+	}
+}
+
+func satSubU16(a, b uint16) uint16 {
+	if a < b {
+		return 0
+	}
+	return a - b
 }
 
 // Outline paints a single-line frame with a styled title in its top edge without clearing inside.
