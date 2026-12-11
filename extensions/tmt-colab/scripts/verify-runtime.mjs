@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BUILTIN_LIBRARIES } from '../../../design/systems/compiler.mjs';
 
 // A chunk's raw bytes: the bound the frame enforces on each script it is handed at bind (#6085).
 const MAX_CHUNK_BYTES = 1024 * 1024;
@@ -18,11 +19,18 @@ const manifest = JSON.parse(read(join(app, 'package.json')));
 const installed = (name) =>
   JSON.parse(read(join(app, 'node_modules', name, 'package.json'))).version;
 const packages = Object.fromEntries(
-  ['react', 'react-dom', 'htm', '@tailwindcss/browser', 'lucide-react'].map((name) => [
+  ['react', 'react-dom', 'htm', '@tailwindcss/browser', 'lucide-react', 'dayjs'].map((name) => [
     name,
     installed(name),
   ]),
 );
+for (const { version } of Object.values(BUILTIN_LIBRARIES)) {
+  const [name, expected] = version.split('@');
+  const actual = name === 'radix-ui'
+    ? JSON.parse(read(join(app, 'node_modules/@tmt/browser-ui/node_modules/radix-ui/package.json'))).version
+    : packages[name];
+  if (actual !== expected) throw new Error(`Built-in library ${name}: expected ${expected}, installed ${actual}`);
+}
 const { builtChunks, wasmChunk, chunkVector, gzipLength } = await import('./runtime-chunks.mjs');
 const assets = readdirSync(join(directory, 'assets'));
 const themeBytes = readFileSync(join(directory, 'assets/colab-runtime.css'));

@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vite-plus/test';
+import { buildBundle, validateLibraryManifest } from '../../../../../design/systems/compiler.mjs';
+import { runtimeChunkNames, runtimeHasLibraries } from '../src/runtime-chunks.js';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   bundleHash,
   frameDesignSystem,
@@ -43,6 +46,91 @@ function load(value: DesignSystemBundle, host: { ui?: object; sharedParts?: obje
   });
   return defined;
 }
+
+it('locks the library version independently of runtime chunks and loads only declared groups', async () => {
+  const prefix = 'demo';
+  const built = await buildBundle(
+    'test',
+    {
+      schema: 1,
+      kind: 'design-system',
+      name: 'Library fixture',
+      prefix,
+      runtime: '5',
+      version: '1.0.0',
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+    },
+    [
+      {
+        schema: 1,
+        kind: 'component',
+        tag: 'date',
+        props: {},
+        slots: ['default'],
+        libraries: ['dates'],
+        source: 'export default () => () => null;',
+        css: '',
+      },
+    ],
+    async (text) => createHash('sha256').update(text).digest('hex'),
+  );
+  expect(built.libraries).toEqual([{ name: 'dates', version: 'dayjs@1.11.23' }]);
+  expect(Object.keys(built)).toEqual([
+    'schema',
+    'system',
+    'name',
+    'version',
+    'runtime',
+    'prefix',
+    'tokensCss',
+    'principles',
+    'libraries',
+    'components',
+    'hash',
+  ]);
+  expect(await bundleHash(built)).toBe(built.hash);
+  expect(runtimeHasLibraries(built.libraries)).toBe(true);
+  const foreign = { ...built, libraries: [{ name: 'dates', version: 'dayjs@1.0.0' }] };
+  expect(() => validateLibraryManifest(foreign)).not.toThrow();
+  expect(await bundleHash(foreign)).not.toBe(built.hash);
+  expect(runtimeHasLibraries(foreign.libraries)).toBe(false);
+  expect(() => validateLibraryManifest({ ...built, libraries: [] })).toThrow(
+    'Invalid built-in library manifest',
+  );
+  expect(runtimeChunkNames(built.components, prefix, new Set(['demo-date']))).toEqual([
+    'base',
+    'react',
+    'dates',
+  ]);
+  expect(runtimeChunkNames(built.components, prefix, new Set(['demo-other']))).toEqual([
+    'base',
+    'react',
+  ]);
+});
+
+it('preserves four-digit ISO years and rejects invalid UTC date inputs', async () => {
+  let installed: unknown;
+  vi.stubGlobal('window', {
+    __colabRuntimeChunk: (_name: string, parts: { libraries: { dates: unknown } }) => {
+      installed = parts.libraries.dates;
+    },
+  });
+  try {
+    await import('../src/runtime/chunks/dates.js');
+    const { parse, addDays } = installed as {
+      parse(iso: string): string | null;
+      addDays(iso: string, days: number): string | null;
+    };
+    expect(parse('0001-02-03')).toBe('0001-02-03T00:00:00.000Z');
+    expect(parse('2023-02-29')).toBeNull();
+    expect(parse('2024-02-29T24:00:00Z')).toBeNull();
+    expect(addDays('9999-12-31', 1)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('design-system shared parts', () => {
   it('allows a declared part on runtime 3 and keeps runtime 2 bundles working', () => {

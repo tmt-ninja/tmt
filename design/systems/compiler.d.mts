@@ -14,6 +14,14 @@ export interface PropSpec {
   type?: 'boolean' | 'string';
   default?: string;
 }
+export const BUILTIN_LIBRARIES: Readonly<Record<string, {
+  readonly version: string;
+  readonly chunks: readonly string[];
+}>>;
+export interface LibraryVersion {
+  readonly name: string;
+  readonly version: string;
+}
 export interface ComponentDoc {
   schema: number;
   kind: 'component';
@@ -23,6 +31,7 @@ export interface ComponentDoc {
   parts?: string[];
   data?: string[];
   uiParts?: string[];
+  libraries?: string[];
   requires?: string[];
   examples?: { title: string; markup: string; widths?: number[] }[];
   source: string;
@@ -67,11 +76,13 @@ export interface Bundle {
     parts?: string[];
     data?: string[];
     uiParts?: string[];
+  libraries?: string[];
     requires?: string[];
     examples: { title: string; markup: string }[];
     css: string;
     code: string;
   }[];
+  libraries?: LibraryVersion[];
   hash: string;
 }
 export interface Finding {
@@ -112,6 +123,7 @@ export function validateCapabilities(
       parts?: readonly string[];
       data?: readonly string[];
       uiParts?: readonly string[];
+      libraries?: readonly string[];
       requires?: readonly string[];
     }[];
   },
@@ -123,6 +135,11 @@ export function buildBundle(
   components: ComponentDoc[],
   sha256Hex: (text: string) => Promise<string>
 ): Promise<Bundle>;
+export function validateLibraryManifest(bundle: {
+  readonly runtime: string;
+  readonly components: readonly { readonly tag: string; readonly libraries?: readonly string[] }[];
+  readonly libraries?: readonly LibraryVersion[];
+}): void;
 /** Every `--tmt-ui-*` property a release's CSS defines or reads. */
 export function releaseTokens(bundle: Pick<Bundle, 'tokensCss' | 'components'>): Set<string>;
 export function checkElements(

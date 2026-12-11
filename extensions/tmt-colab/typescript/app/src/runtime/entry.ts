@@ -10,12 +10,14 @@ import type { ChunkParts } from './register.js';
  * before any author or design-system script runs. */
 export const ui: Record<string, unknown> = {};
 export const sharedParts: Record<string, unknown> = {};
+export const libraries: Record<string, unknown> = Object.create(null);
 const loadedChunks = new Set<string>();
 window.__colabRuntimeChunk = (name: string, parts: ChunkParts) => {
   if (loadedChunks.has(name)) return;
   loadedChunks.add(name);
   Object.assign(ui, parts.ui);
   Object.assign(sharedParts, parts.parts);
+  Object.assign(libraries, parts.libraries);
 };
 window.__colabRuntimeSeal = () => {
   delete window.__colabRuntimeChunk;
@@ -24,4 +26,5 @@ window.__colabRuntimeSeal = () => {
   delete (window as { __colabRequire?: unknown }).__colabRequire;
   Object.freeze(ui);
   Object.freeze(sharedParts);
+  Object.freeze(libraries);
 };
