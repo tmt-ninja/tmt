@@ -1,0 +1,684 @@
+{
+  "dist_version": "0.32.0",
+  "announcement_tag": "v5.0.0-alpha.779",
+  "announcement_tag_is_implicit": false,
+  "announcement_is_prerelease": true,
+  "announcement_title": "v5.0.0-alpha.779",
+  "releases": [
+    {
+      "app_name": "tmt-cli",
+      "app_version": "5.0.0-alpha.779",
+      "env": {
+        "install_dir_env_var": "TMT_CLI_INSTALL_DIR",
+        "unmanaged_dir_env_var": "TMT_CLI_UNMANAGED_INSTALL",
+        "disable_update_env_var": "TMT_CLI_DISABLE_UPDATE",
+        "no_modify_path_env_var": "TMT_CLI_NO_MODIFY_PATH",
+        "print_quiet_env_var": "TMT_CLI_PRINT_QUIET",
+        "print_verbose_env_var": "TMT_CLI_PRINT_VERBOSE",
+        "download_url_env_var": "TMT_CLI_DOWNLOAD_URL",
+        "github_base_url_env_var": "TMT_CLI_INSTALLER_GITHUB_BASE_URL",
+        "ghe_base_url_env_var": "TMT_CLI_INSTALLER_GHE_BASE_URL",
+        "github_token_env_var": "TMT_CLI_GITHUB_TOKEN"
+      },
+      "display_name": "tmt-cli",
+      "display": true,
+      "artifacts": [
+        "sha256.sum",
+        "tmt-cli-x86_64-unknown-linux-musl.tar.gz",
+        "tmt-cli-x86_64-unknown-linux-musl.tar.gz.sha256",
+        "tmt-cli-aarch64-unknown-linux-musl.tar.gz",
+        "tmt-cli-aarch64-unknown-linux-musl.tar.gz.sha256",
+        "tmt-cli-aarch64-apple-darwin.tar.gz",
+        "tmt-cli-aarch64-apple-darwin.tar.gz.sha256"
+      ]
+    }
+  ],
+  "artifacts": {
+    "sha256.sum": {
+      "name": "sha256.sum",
+      "kind": "unified-checksum"
+    },
+    "tmt-cli-aarch64-apple-darwin.tar.gz": {
+      "name": "tmt-cli-aarch64-apple-darwin.tar.gz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "aarch64-apple-darwin"
+      ],
+      "assets": [
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "unknown"
+        },
+        {
+          "name": "NATIVE-INSTALL.md",
+          "path": "NATIVE-INSTALL.md",
+          "kind": "unknown"
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "path": "THIRD-PARTY-NOTICES.txt",
+          "kind": "unknown"
+        },
+        {
+          "id": "tmt-cli-aarch64-apple-darwin-exe-tmt",
+          "name": "tmt",
+          "path": "tmt",
+          "kind": "executable"
+        },
+        {
+          "name": "tmt-driver-herdr",
+          "path": "tmt-driver-herdr",
+          "kind": "unknown"
+        }
+      ],
+      "checksum": "tmt-cli-aarch64-apple-darwin.tar.gz.sha256",
+      "checksums": {
+        "sha256": "f7a04c87c61ff453ee2adf3cb3a328835d40611b5c523c75dcfcc716dddbc59e"
+      }
+    },
+    "tmt-cli-aarch64-apple-darwin.tar.gz.sha256": {
+      "name": "tmt-cli-aarch64-apple-darwin.tar.gz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "aarch64-apple-darwin"
+      ]
+    },
+    "tmt-cli-aarch64-unknown-linux-musl.tar.gz": {
+      "name": "tmt-cli-aarch64-unknown-linux-musl.tar.gz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "aarch64-unknown-linux-musl"
+      ],
+      "assets": [
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "unknown"
+        },
+        {
+          "name": "NATIVE-INSTALL.md",
+          "path": "NATIVE-INSTALL.md",
+          "kind": "unknown"
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "path": "THIRD-PARTY-NOTICES.txt",
+          "kind": "unknown"
+        },
+        {
+          "id": "tmt-cli-aarch64-unknown-linux-musl-exe-tmt",
+          "name": "tmt",
+          "path": "tmt",
+          "kind": "executable"
+        },
+        {
+          "name": "tmt-driver-herdr",
+          "path": "tmt-driver-herdr",
+          "kind": "unknown"
+        }
+      ],
+      "checksum": "tmt-cli-aarch64-unknown-linux-musl.tar.gz.sha256",
+      "checksums": {
+        "sha256": "1aece3a5c46ebba548e6b03ea7d12512d809588f4d7b0b10f4573e1e6887c2e9"
+      }
+    },
+    "tmt-cli-aarch64-unknown-linux-musl.tar.gz.sha256": {
+      "name": "tmt-cli-aarch64-unknown-linux-musl.tar.gz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "aarch64-unknown-linux-musl"
+      ]
+    },
+    "tmt-cli-x86_64-unknown-linux-musl.tar.gz": {
+      "name": "tmt-cli-x86_64-unknown-linux-musl.tar.gz",
+      "kind": "executable-zip",
+      "target_triples": [
+        "x86_64-unknown-linux-musl"
+      ],
+      "assets": [
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "kind": "unknown"
+        },
+        {
+          "name": "NATIVE-INSTALL.md",
+          "path": "NATIVE-INSTALL.md",
+          "kind": "unknown"
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "path": "THIRD-PARTY-NOTICES.txt",
+          "kind": "unknown"
+        },
+        {
+          "id": "tmt-cli-x86_64-unknown-linux-musl-exe-tmt",
+          "name": "tmt",
+          "path": "tmt",
+          "kind": "executable"
+        },
+        {
+          "name": "tmt-driver-herdr",
+          "path": "tmt-driver-herdr",
+          "kind": "unknown"
+        }
+      ],
+      "checksum": "tmt-cli-x86_64-unknown-linux-musl.tar.gz.sha256",
+      "checksums": {
+        "sha256": "112d43321ad5509abfbe6d92bfa63bff7f9fedae3267c92acfef61190799419b"
+      }
+    },
+    "tmt-cli-x86_64-unknown-linux-musl.tar.gz.sha256": {
+      "name": "tmt-cli-x86_64-unknown-linux-musl.tar.gz.sha256",
+      "kind": "checksum",
+      "target_triples": [
+        "x86_64-unknown-linux-musl"
+      ]
+    }
+  },
+  "systems": {
+    "plan:all:": {
+      "id": "plan:all:",
+      "cargo_version_line": "cargo 1.97.0 (c980f4866 2026-06-30)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 39
+          }
+        }
+      }
+    },
+    "plan:all:aarch64-apple-darwin": {
+      "id": "plan:all:aarch64-apple-darwin",
+      "cargo_version_line": "cargo 1.97.0 (c980f4866 2026-06-30)",
+      "build_environment": {
+        "macos": {
+          "os_version": "15.8.3"
+        }
+      }
+    },
+    "plan:all:aarch64-unknown-linux-musl": {
+      "id": "plan:all:aarch64-unknown-linux-musl",
+      "cargo_version_line": "cargo 1.97.0 (c980f4866 2026-06-30)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 39
+          }
+        }
+      }
+    },
+    "plan:all:x86_64-unknown-linux-musl": {
+      "id": "plan:all:x86_64-unknown-linux-musl",
+      "cargo_version_line": "cargo 1.97.0 (c980f4866 2026-06-30)",
+      "build_environment": {
+        "linux": {
+          "glibc_version": {
+            "major": 2,
+            "series": 39
+          }
+        }
+      }
+    }
+  },
+  "publish_prereleases": false,
+  "force_latest": false,
+  "linkage": [],
+  "upload_files": [],
+  "tmt_application_schema": {
+    "schema_version": 1,
+    "product": "cli",
+    "source_sha": "8b5b76dd445653d8b52b3d1641ea9fd316abe6ca",
+    "databases": [
+      {
+        "domain": "tmt-core-db",
+        "version": 103
+      }
+    ],
+    "source_files": [
+      {
+        "path": "go/internal/adapters/storage/hook_queue_bootstrap.go",
+        "sha256": "fdbcc9271b73213a7229ce8f383b816f4a515f4084a2a00e2ffb516aa2c2b2fa"
+      },
+      {
+        "path": "go/internal/adapters/storage/hook_queue_schema.go",
+        "sha256": "57eb017a9281c3c87561bdfd5d6e22b9163ddf8f8a7b7653660546b939b29826"
+      },
+      {
+        "path": "go/internal/adapters/storage/migration_names.go",
+        "sha256": "2242134f7086a00281c9634985141dcef209a936595bc9f7d7c3ce3b818220d0"
+      },
+      {
+        "path": "go/internal/adapters/storage/migration_rebuilds.go",
+        "sha256": "4b515983127784879db5a6c02068b96fc93efbbcc5c1b146523ef1b107eaf387"
+      },
+      {
+        "path": "go/internal/adapters/storage/migrations.go",
+        "sha256": "d43c78241190c46e2bb70c3ec78c0fc4c059cd8b808b1bda88b5ab1e72e3f514"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema.go",
+        "sha256": "ef3207e415e3bc4bf83f27136da32bc9791735be3385c5ff9eca936d8af387e2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/001.sql",
+        "sha256": "4923468b77d2c97076673a0cf226f33e722d78d6f931d37295307a9d1d50256c"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/002.sql",
+        "sha256": "0bcae50180ca21ca3b79cfabc90ac5771b46dcb74d18ff79481daec137b06d14"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/003.sql",
+        "sha256": "8cc16907fed1c78e34d91783241e1ac249be35282a55baf795e994c8895aa7b5"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/004.sql",
+        "sha256": "21aaa97ec00849f920861233cc647eb3371d3b296b937ead2a19ebdf2056a58c"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/005.sql",
+        "sha256": "a615e7b3909a0d396645b5aa9a268bfea4be8b6275df9468ffd13f9e3c909927"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/006_columns.sql",
+        "sha256": "65b6b8ea030baae69d3647a589b283514cd1e18f7567429d4d88ffb645562f10"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/006_indexes.sql",
+        "sha256": "8acf3d53c788493d23c72783c3aede44dffe0aa06e88d251b815f0e7cc44eadb"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/007.sql",
+        "sha256": "8d9466b5fe9aadff9615c0225617334644bb0148d4052c1eb05d775fa9160b32"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/008.sql",
+        "sha256": "f4163e5a730427db57791adde53a8f4557b5b523832a9a6584636e0ae42a051a"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/009.sql",
+        "sha256": "461f9a4fc593bd7d4b3b38483fd8b0b10b513c45f27e21481423d34b000e62f6"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/010.sql",
+        "sha256": "2bf6aa1a187a5db33f76b45e0bb243e29e02b07568691091408faa17caa6bcb6"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/011.sql",
+        "sha256": "135e3b52dc4ee00c9f242a83dcab0d049e822a576874460b2d876fc69d53bbe7"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/012.sql",
+        "sha256": "131da16db3a05a6a9b5e61a68e4433b4184a1baae652b08b8cf0cc3d71b7a1a3"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/013.sql",
+        "sha256": "5bdf64ff3d18880c65758256bc8538d66730d0d342d4193aa62ea88327757651"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/014.sql",
+        "sha256": "0a7076fb2429e43d97d482b1e07f6dbb9861354bb9da6118d040ef4797feef7b"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/015.sql",
+        "sha256": "08979247a5c713ffd8b167b931e959c42fac15fa7e539727f3f22373c55b67fe"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/016.sql",
+        "sha256": "9b2423c0d2cffa431e9c06d10791ab74876221df2266c481e15365c2d3f4cdd3"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/017.sql",
+        "sha256": "10529f6edf04725a886b798ab117d83876ebf53b717d6c25ca5fbe8e8915d5f6"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/018.sql",
+        "sha256": "caf4bc69eedf389622d1d0a5bb4d37049d00a913361bbc73f7980475d419c8e4"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/019.sql",
+        "sha256": "0bde15258b26ab3a032280e93ff09723b3395dc67398920a8349638901a8a8c4"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/020.sql",
+        "sha256": "a74b3113b21d54f8bc104bba488b0fb95e699adff20274a5a82715e492ec25c2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/021.sql",
+        "sha256": "7fcba75432e275c5bd23cbf7d4d832655bb1725c0f1c011865f339ebbfa4b0cb"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/022.sql",
+        "sha256": "8eb2b65f5d9f6a92a85cc2b6083eb55e0e05aabd0665e7e68625b99fdd10d475"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/023.sql",
+        "sha256": "b4bcd3b351a1efc28f937ff1dc4e1ba92cc9e7d4c5bdf2f78a9fd00b2d8bdeff"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/024.sql",
+        "sha256": "b8f189b29d937e6e1b657201b4733bd89daad49df2f5cf150f1ac311ce0e322a"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/025.sql",
+        "sha256": "8bc1954b45fe0ecf2c5d2f22a9b50f2c6827bfae45884387a0e46a80279b768e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/026.sql",
+        "sha256": "7e63559f5a904392c5d592a254bc843c0f924481d3634f18d5962f5cd51a7ab6"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/027.sql",
+        "sha256": "2856b3463b50a951a6c85a00e78b8ee8110984f0e742621f73315100a9cea9f2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/028.sql",
+        "sha256": "1cbcbd900c62da3d07577ea5bc775333f43d63cdc0d462e4daa5fa9511f39427"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/029.sql",
+        "sha256": "2398e32741872b71e078e08b995e864326fc2d623de08ffe3461128ac0b3d3d5"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/030.sql",
+        "sha256": "0bbc9702f18e83acc668a5c11f66c72219513c11b43be5bb55287fddd2998b02"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/031.sql",
+        "sha256": "cd3b82b6e99ec49484c7282f470b03e47e4b8503e57ab869c926ae1ce69e3798"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/032.sql",
+        "sha256": "f29ab077f3bf248cae2f8b77811dec87635045c59cc80b4eb06523f1f6c5775f"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/033.sql",
+        "sha256": "e04118606b2117f86faba4ba7a97018632c3bccd0425dc9bd001cd6a004f3617"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/034.sql",
+        "sha256": "ffabea763e0b37220c5a00da57708d9d109778c3d3b71e618da7ce931f859da7"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/035.sql",
+        "sha256": "7c16f26dc1b0bf11b00fddaa386a11925126e81cdcf9b150d75d5ee16c8edb20"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/036.sql",
+        "sha256": "05096c30fb17a8195015f4e47c249cac99ab46ce408bc9f466f268fd94db59f2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/037.sql",
+        "sha256": "0885f74c951df20a9a5a9fcf76cfd7652975867cdf0de377f6e7de555f94b348"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/038.sql",
+        "sha256": "ca3cbdf9f73a6043bd70699652d4525668d79fdda2237da803f4b7fe2e2c585c"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/039.sql",
+        "sha256": "d1a2c713f9d074cb94c83aac0caedb62a9fde1a80f43c823b1a5a9dd83f78af2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/040.sql",
+        "sha256": "8ad93ae6fe77ec51ecf68397affb060861759f6e44f4353cdef86f56b54b4481"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/041.sql",
+        "sha256": "4be3581b67bbb1b7a195980e28f55eb6c7cf5eeec1a435f0990df6781dae3007"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/042.sql",
+        "sha256": "787d4ec42d6cd3a007b2d0c697c06f931b4997c79b153deb1cc42890ad729a8c"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/043.sql",
+        "sha256": "8a65491e83d363271f48cb3cf807e66ba7af16a8a2184020fc8d68711da66a35"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/044.sql",
+        "sha256": "3da69b1b88eea5b59a708646aef6ea48899547c04b2ccb30766c9dff309f9fc5"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/045.sql",
+        "sha256": "38eb876f22890ca75da2f57dc0482c362360b9e516e3738a55dcd2a490f821e0"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/046.sql",
+        "sha256": "d06477a99c344a7f11a261bc8d7123a0ad47820b37b4c6fc1374a6c59f32dd46"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/047.sql",
+        "sha256": "a433a682dc6183c6d02844da17ac8dd2adaadcf738014641aad3a89c9338945d"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/048.sql",
+        "sha256": "227a9578a684146a79842b7d4516f4465b537512bf6037328356c5024287734e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/049.sql",
+        "sha256": "4e3cc60b5e663ad119cf5a54e100a91c6307683289c8ceeb8f0d7fbf942dc549"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/050.sql",
+        "sha256": "06a3e468d3dd360645960c01c7b9d168e85d0de8c1c0d44198e56007582f4b42"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/051.sql",
+        "sha256": "036bae808ec8a9ea7d19fc853f6f376aea393b4c385a243bbc851a5b36e5de3c"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/052.sql",
+        "sha256": "4d4c3632a98e3acb1f8e66b82e8e4c61c1cb6f0e2fb4864ad6f94311ce8f54ee"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/053.sql",
+        "sha256": "44202c2d409c735b8f96e490ec05f6dc9573a4a183f48c2fc60c33648634a25a"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/054.sql",
+        "sha256": "2139195937e4810040d666e8a5a179600d4d083196d2649b7c1b7d42de4ebb1a"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/055.sql",
+        "sha256": "67bae1586ce6fcf8d01cfe0778607e27659806e28e63d35bbaf6cdfb3ecb8cda"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/056.sql",
+        "sha256": "0a1be0c210fa5284298860b8d58d4b82c39ae1646357eeb75bb8a0913c0253a0"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/057.sql",
+        "sha256": "b66491f826d9239d6ebb9d16cd847eeccb4884107845fb823778c2a0c67cc914"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/058.sql",
+        "sha256": "e643781251cf9491c39e0628804eeb2146918f38067355b6a7d27a900d169635"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/059.sql",
+        "sha256": "9a39710d10b8a7d0a8bfc6a73ef6bf868cbd206102ce9276e977963656f41f81"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/060.sql",
+        "sha256": "e64fde2a52fefb8dba1350ddd2d3e897e483fce3fd19568bd91e7ad91782c3ba"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/061.sql",
+        "sha256": "fe8bbfef13824edbf9841be08178119d07ff3008419fbc896126e137c06591c5"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/062.sql",
+        "sha256": "3d2054f8b4f639a406c1cc947aeabecd4a45135f21db4d7bf71621d4385e7844"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/063.sql",
+        "sha256": "5e7a7bd99e8a9dcec64d302bedb292a9c06f5a36a1339ccf98a4026ad0ec1cfe"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/064.sql",
+        "sha256": "a5d9edfe071b5dac6a077d4fb7a552acf07df499dd873a536dee92c8ba396136"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/065.sql",
+        "sha256": "d1406d59bb4497509baa023a0cf8a0fc023567ed7fb41c4409ffbbc67d85d74d"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/066.sql",
+        "sha256": "8dd4df67f9984d2790ea2c4aa7c8ff2311882e93eaa0985315faa3d77ef93b88"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/067.sql",
+        "sha256": "bdb670690b53d758ef933350707dd511e08f52c4f21feb02032b331e6aad0e66"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/068.sql",
+        "sha256": "f395f9170431f35081b87458557326817e8fd0be4e1502f68c5c4279c3e7c045"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/069.sql",
+        "sha256": "4d8a05d02589df83c36b3c78bb39583c43781ab2a5a556cd6e1524a24c28f9c8"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/070.sql",
+        "sha256": "d987a0b76b6a7e15629eabbd9c7d1860eaa7fefed1668e7866177ebf9081d412"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/071.sql",
+        "sha256": "999a09cc0321f2fa1e0320132671638129616fcf44dc18db410b6f5d5c27d090"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/072.sql",
+        "sha256": "3d92db119807c8a95433eed9b9c9f86b225a47b45ace1db428ceea294b43e0ef"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/073.sql",
+        "sha256": "951824fb8cf6d442244234993545ef2eaee6a3c447db4af8176fa1275986fbd5"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/074.sql",
+        "sha256": "af2235a79f947cf884116237667226f262da97db37abf516f54f387b092dcd27"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/075.sql",
+        "sha256": "a4a5c6566de2982e16e0cb039237bd3e97cb6108ae259f718899ad41882c5a4d"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/076.sql",
+        "sha256": "034a7d3ae04a43b4b92ec3bfb52337541317a2d9fe54032710b3460898c9da0d"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/077.sql",
+        "sha256": "d118e0b4ec4a581dd32cf6cfefc032deddf7ca6baa3eadd383cd2f96932fd893"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/078.sql",
+        "sha256": "df3cf7a66b3fd083c561dad9db690c0b1bb0b3a160d25744e0e1733f3db1b6e4"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/079.sql",
+        "sha256": "0c218d89d3efc02d9e9c0c9468f296f83b9034c3c55f755e110c972f9651a520"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/080.sql",
+        "sha256": "404d303dea98df7b5da159ee939204e496f9320114568e88b782f9fdb96b777f"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/081.sql",
+        "sha256": "04038b1aaaa819ae89c6655f969c3378635fc556bf8c036df5cb91dc4343e56d"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/082.sql",
+        "sha256": "174bbfbc53d0899389e1cc9675cef442e5609907620a38400a601de54230e043"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/083.sql",
+        "sha256": "58b9123f48366b6af5eddf339cbeb639f4be6e35f7aecbd9ee6998c37ad7d8e2"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/084.sql",
+        "sha256": "29c7fd8e40225e4d62b1a0dc845fc77723827cffb2c9b799c26d1497594c0293"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/085.sql",
+        "sha256": "f563352e980d42b90384b54206b9718fd449336a1fb85b202d573c896cf58a64"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/086.sql",
+        "sha256": "86e9236801a3c25e7886a99105017ad83dc652e4eb6ba6de5893c1db6312378e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/087.sql",
+        "sha256": "82c2f858b212f6c68b40dbb7eae50d685690c0a1322224653fb7071da32f9cec"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/088.sql",
+        "sha256": "c835db696f0e05548136a6bd9f7961af09f765d06f77879a2b55ce4ba16d9201"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/089.sql",
+        "sha256": "0945e94c0c9f86b13b0e3326ba524a744d4d513db1078bdfcfd7648c3bb5b9dc"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/090.sql",
+        "sha256": "7315e67cc619ce155c6db82cb8875d275612f5f5208a485f71c12572ca7e7517"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/091.sql",
+        "sha256": "1ea74dd962fd8eb1fdab29bc8bddd8d7a0633def9767ada8c46041eeb9030ca9"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/092.sql",
+        "sha256": "89e7a0d36151c851e6e68de9db1a4b778ce8142d2543ed7195f1653bde55ee35"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/093.sql",
+        "sha256": "27bcc543319bbe243a8bd6168a94437c0600d398b840f55cfbf0f43b291d9acd"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/094.sql",
+        "sha256": "4679324e63ffc3b19152f246db6293ff666398364ca86e4e4c8a0194119e6069"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/095.sql",
+        "sha256": "e5bd80da23ea448ddd571dd7c25a70ab16d69e91b6bee962a2cf7d0ae8b4e246"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/096.sql",
+        "sha256": "1d5519d364098f975de42ef48b45eb89768769a33abdc1594ad025992474ae0e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/097.sql",
+        "sha256": "da1a3c8a93bf941b31a9a222b02d165152920ffb378fc61748eacbc4d8e2361e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/098.sql",
+        "sha256": "9e2e244e472d964d578de7014896b57529cc05a3ed1d999e9d9fbf591b0e560e"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/099.sql",
+        "sha256": "88b1a3ced1a30a8a22ff80fc35ae6081f30815aad6436141070345755c0f4223"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/100.sql",
+        "sha256": "ab7fee66d77568cbef685399c405b67bad73e90cf0fb2d44ca000c412169e602"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/101.sql",
+        "sha256": "15054e1a2fb62c532c953318e082f851321149613e3b7192e8c368d57d69692b"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/102.sql",
+        "sha256": "a72a87e57f78a48fbc6ddf672bab9e9c4e875112dc617fee7841ff7ba1214f48"
+      },
+      {
+        "path": "go/internal/adapters/storage/schema/103.sql",
+        "sha256": "89f4f50d4ce3bab64f7837e52d675de54884530161c5c5f2716eeabea6483065"
+      }
+    ]
+  }
+}

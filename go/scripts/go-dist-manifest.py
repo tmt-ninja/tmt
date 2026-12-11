@@ -4,9 +4,9 @@
 Usage: go-dist-manifest.py <plan.json> <distrib-dir>
 
 cargo-dist cannot build the Go executable, so it cannot write the release
-manifest from its own builds. This takes cargo-dist's plan for the same tag
-(`dist plan --tag v<version> --output-format=json --no-local-paths`) as the
-manifest's skeleton: its releases, artifact names, kinds, target triples and
+manifest from its own builds. This takes the plan for the same tag, which
+go-dist-plan.py writes as cargo-dist's `dist plan` did, as the manifest's
+skeleton: its releases, artifact names, kinds, target triples and
 archive assets stay as cargo-dist planned them. For every planned archive it
 requires the Go archive in <distrib-dir>, checks that its entries are exactly
 the top directory and the planned assets, checks its .sha256 file, and fills

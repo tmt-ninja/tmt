@@ -107,6 +107,7 @@ jobs:
           go vet -tags nativecompat,trial ./...
           sh scripts/check-schema-copy.sh
           node --test scripts/colab-parity-identities.test.mjs
+          node --test scripts/go-dist-plan.test.mjs
           # Each native-leg key input changes the key; a go/-only change does not.
           python3 -I -B scripts/typescript-native-legs.py check
           # A selection row listed twice makes the exact-count check want its
