@@ -141,10 +141,7 @@ func (c *newMemberForm) cycle(slot memberSlot, back bool) {
 func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 	c := a.newMember
 	if c.edit != nil {
-		// Edit's own keys join with its apply job.
-		if key.Code.Kind == tui.KeyEsc {
-			a.newMemberClose()
-		}
+		a.memberEditKey(key)
 		return
 	}
 	if key.Code.Kind == tui.KeyEsc {
