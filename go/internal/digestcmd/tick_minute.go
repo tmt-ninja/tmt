@@ -90,7 +90,7 @@ func (row tickObservation) rule(now uint64) string {
 type minuteObserver interface {
 	observe(context.Context) ([]tickObservation, *operationError)
 	deliverIfCurrent(context.Context, string) *operationError
-	notDue(tickObservation)
+	notDue(context.Context, tickObservation)
 }
 
 type minuteClock struct {
@@ -116,7 +116,7 @@ func runTickMinute(ctx context.Context, clock minuteClock, minute tickMinute, po
 						return failure
 					}
 				} else {
-					port.notDue(row)
+					port.notDue(ctx, row)
 					next = min(next, deadline)
 				}
 			}
