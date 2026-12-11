@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes(t *testing.T) {
@@ -348,7 +349,13 @@ esac
 		if native == "" {
 			t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
 		}
-		if want := runFixture(t, native); !slices.Equal(got, want) {
+		// The skills tree is the guidance's source of truth; the rest is native's.
+		guidance := nativeguidance.Replacer(t, native)
+		want := runFixture(t, native)
+		for i := range want {
+			want[i] = guidance.Replace(want[i])
+		}
+		if !slices.Equal(got, want) {
 			t.Fatalf("worker documents differ\nGo: %q\nRust: %q", got, want)
 		}
 	})
@@ -471,7 +478,13 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				if native == "" {
 					t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
 				}
-				if want := runFixture(t, native); !slices.Equal(got, want) {
+				// The skills tree is the guidance's source of truth; the rest is native's.
+				guidance := nativeguidance.Replacer(t, native)
+				want := runFixture(t, native)
+				for i := range want {
+					want[i] = guidance.Replace(want[i])
+				}
+				if !slices.Equal(got, want) {
 					t.Fatalf("retirement reports differ\nGo: %q\nRust: %q", got, want)
 				}
 			})
@@ -574,7 +587,13 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 		t.Logf("go: %q", got)
 		return
 	}
-	if want := runFixture(t, native); !slices.Equal(got, want) {
+	// The skills tree is the guidance's source of truth; the rest is native's.
+	guidance := nativeguidance.Replacer(t, native)
+	want := runFixture(t, native)
+	for i := range want {
+		want[i] = guidance.Replace(want[i])
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("worker documents or trees differ\n    go: %q\nnative: %q", got, want)
 	}
 }

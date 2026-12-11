@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
@@ -68,11 +69,13 @@ func TestLearnMatchesNativeBundledGuidance(t *testing.T) {
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
+	// The skills tree is the guidance's source of truth; the rest is native's.
+	guidance := nativeguidance.Replacer(t, native)
 	compare := func(t *testing.T, args ...string) {
 		t.Helper()
 		args = append([]string{"learn"}, args...)
 		got := runSetupFixtureCommand(t, world, env, "", 0, args...)
-		want := runSetupFixtureCommand(t, world, env, native, 0, args...)
+		want := []byte(guidance.Replace(string(runSetupFixtureCommand(t, world, env, native, 0, args...))))
 		if !bytes.Equal(got, want) {
 			t.Fatalf("%q differs from native (%d Go bytes, %d native bytes)", args, len(got), len(want))
 		}

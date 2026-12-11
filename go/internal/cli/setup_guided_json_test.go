@@ -2,8 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidedSetupCurrentJSONProjection(t *testing.T) {
@@ -208,20 +207,13 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
 		t.Fatal("Go current setup changed the private fixture")
 	}
-	if !flavor.NativeCompatible {
-		// The isolated flavor renders different launcher and home names into
-		// its bundled guidance. Give native its own exact generation links.
-		digest := sha256.New()
-		for _, name := range skills.Names() {
-			body, err := os.ReadFile(filepath.Join("..", "..", "..", "skills", name, "SKILL.md"))
-			must(err)
-			digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(body))))
-			digest.Write(body)
-		}
+	// Native links its own bundle: the pinned release's guidance, which may
+	// differ from this tree's. Give native its own exact generation links.
+	if generation := nativeguidance.NativeGeneration(t, native); filepath.Join(root.Dir, "skill-assets", generation) != source {
 		for _, name := range skills.Names() {
 			target := filepath.Join(skillRoot, name)
 			must(os.Remove(target))
-			must(os.Symlink(filepath.Join(root.Dir, "skill-assets", fmt.Sprintf("%x", digest.Sum(nil)), name), target))
+			must(os.Symlink(filepath.Join(root.Dir, "skill-assets", generation, name), target))
 		}
 	}
 	setPairedInstallFixtureRoot(env, root.Dir, true)

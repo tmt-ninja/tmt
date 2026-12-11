@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -320,9 +321,11 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
+	// The skills tree is the guidance's source of truth; the rest is native's.
+	guidance := nativeguidance.Replacer(t, native)
 	for _, json := range []bool{false, true} {
 		for i, goRow := range results["go"][json] {
-			if nativeRow := results["native"][json][i]; goRow != nativeRow {
+			if nativeRow := guidance.Replace(results["native"][json][i]); goRow != nativeRow {
 				t.Errorf("json=%t row %d differs\n    go: %s\nnative: %s", json, i, goRow, nativeRow)
 			}
 		}

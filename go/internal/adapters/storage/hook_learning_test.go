@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 func hookLearningFixture(t *testing.T) (*Storage, core.HookCaptureLearning, core.ProcessIncarnation) {
@@ -101,10 +103,11 @@ func TestPrepareHookDiagnosticMatchesNative(t *testing.T) {
 	learning.Provider, learning.Detail = "agy", new(detail)
 	editResumeFixture(t, store, "UPDATE launch_observations SET driver='agy'")
 	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='agy',remembered_harness='agy'")
-	peer := os.Getenv("TMT_GO_HOOK_DIAGNOSTIC_ORACLE")
-	if peer == "" {
-		t.Log("native diagnostic oracle not configured; checking the Go projection")
-	}
+	// Native's side is recorded (nativegolden): the peer links the native
+	// hook queue. A recording run compares native's event with Go's as is; a
+	// replay compares them with each run's UUIDs numbered by first use.
+	peer := nativegolden.Peer(t, "TMT_GO_HOOK_DIAGNOSTIC_ORACLE")
+	calls := 0
 	fixtureHome := t.TempDir()
 	readVersion := func() int {
 		t.Helper()
@@ -127,28 +130,32 @@ func TestPrepareHookDiagnosticMatchesNative(t *testing.T) {
 			!equalOptionalText(event.DiagnosticFence.Batch, batch) {
 			t.Fatalf("diagnostic event = %+v, %v, expected batch %v", event, err, batch)
 		}
-		if peer != "" {
-			body, err := json.Marshal(input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: peer, Args: []string{"diagnostic", root.Database, string(body)}, Dir: fixtureHome,
-				Env: []string{"HOME=" + fixtureHome, "XDG_CONFIG_HOME=" + fixtureHome,
-					flavor.EnvHome + "=" + filepath.Join(fixtureHome, "state")},
-				Timeout: 3 * time.Second, MaxOut: 4096,
+		if flavor.NativeCompatible {
+			calls++
+			stdout := nativegolden.Bytes(t, fmt.Sprintf("event-%d", calls), nil, func() []byte {
+				body, err := json.Marshal(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+					Path: peer, Args: []string{"diagnostic", root.Database, string(body)}, Dir: fixtureHome,
+					Env: []string{"HOME=" + fixtureHome, "XDG_CONFIG_HOME=" + fixtureHome,
+						flavor.EnvHome + "=" + filepath.Join(fixtureHome, "state")},
+					Timeout: 3 * time.Second, MaxOut: 4096,
+				})
+				if err != nil || result.ExitCode != 0 {
+					t.Fatalf("native diagnostic probe = %+v, %v", result, err)
+				}
+				return result.Stdout
 			})
-			if err != nil || result.ExitCode != 0 {
-				t.Fatalf("native diagnostic probe = %+v, %v", result, err)
-			}
 			if refused {
-				if string(result.Stdout) != "refused\n" {
-					t.Fatalf("native accepted a refused diagnostic: %q", result.Stdout)
+				if string(stdout) != "refused\n" {
+					t.Fatalf("native accepted a refused diagnostic: %q", stdout)
 				}
 			} else {
 				var native, got map[string]any
-				if err := json.Unmarshal(result.Stdout, &native); err != nil {
-					t.Fatalf("native event = %q: %v", result.Stdout, err)
+				if err := json.Unmarshal(stdout, &native); err != nil {
+					t.Fatalf("native event = %q: %v", stdout, err)
 				}
 				if id, _ := native["id"].(string); !core.ValidUUID(id) {
 					t.Fatalf("native event ID = %v", native["id"])
@@ -162,8 +169,9 @@ func TestPrepareHookDiagnosticMatchesNative(t *testing.T) {
 				}
 				delete(native, "id")
 				delete(got, "id")
-				if !reflect.DeepEqual(native, got) {
-					t.Fatalf("diagnostic event differs: Go %s, native %s", output, result.Stdout)
+				if nativegolden.Recording() && !reflect.DeepEqual(native, got) ||
+					numberUUIDs(t, native) != numberUUIDs(t, got) {
+					t.Fatalf("diagnostic event differs: Go %s, native %s", output, stdout)
 				}
 			}
 		}
@@ -509,4 +517,23 @@ func TestHookInputStageFollowsNativeStage(t *testing.T) {
 	stage(true, `["intent","input","not_admitted",null]`)
 	editResumeFixture(t, store, "UPDATE launch_observations SET status='settled'")
 	stage(true, `["settled","input","not_admitted",null]`)
+}
+
+var anyUUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// numberUUIDs encodes a document with each distinct UUID replaced by its
+// order of first use, so two runs' documents compare by shape and sharing.
+func numberUUIDs(t *testing.T, document map[string]any) string {
+	t.Helper()
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	return anyUUID.ReplaceAllStringFunc(string(encoded), func(id string) string {
+		if _, ok := seen[id]; !ok {
+			seen[id] = fmt.Sprintf("<uuid-%d>", len(seen)+1)
+		}
+		return seen[id]
+	})
 }

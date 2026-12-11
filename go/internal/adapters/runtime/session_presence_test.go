@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 const presenceSession = "11111111-1111-4111-8111-111111111111"
@@ -165,7 +166,8 @@ func TestPiSessionPresenceMatchesNative(t *testing.T) {
 func TestAgySessionPresenceMatchesNative(t *testing.T) {
 	world := t.TempDir()
 	t.Chdir(world)
-	oracle := os.Getenv("TMT_GO_AGY_PRESENCE_ORACLE")
+	// Native's side is recorded (nativegolden): the peer links agy.rs.
+	oracle := nativegolden.Peer(t, "TMT_GO_AGY_PRESENCE_ORACLE")
 	const fallback = ".gemini/antigravity-cli"
 	for _, tc := range []struct {
 		name, configured, shape string
@@ -259,18 +261,24 @@ func TestAgySessionPresenceMatchesNative(t *testing.T) {
 				t.Fatalf("invalid Agy session = %v, want unknown", got)
 			}
 			t.Run("native", func(t *testing.T) {
-				if oracle == "" {
-					t.Skip("TMT_GO_AGY_PRESENCE_ORACLE not configured")
+				if !flavor.NativeCompatible {
+					t.Skip("native's recorded side is the nativecompat build's")
 				}
 				want := [...]string{"Unknown", "Present", "Missing", "Unreadable"}[tc.want]
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: oracle, Args: []string{presenceSession, configured}, Dir: world,
-					Env: []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home,
-						flavor.EnvHome + "=" + filepath.Join(home, "state")},
-					Timeout: 3 * time.Second, MaxOut: 4096,
+				got := nativegolden.Bytes(t, "presence", nil, func() []byte {
+					result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: oracle, Args: []string{presenceSession, configured}, Dir: world,
+						Env: []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home,
+							flavor.EnvHome + "=" + filepath.Join(home, "state")},
+						Timeout: 3 * time.Second, MaxOut: 4096,
+					})
+					if err != nil || result.ExitCode != 0 {
+						t.Fatalf("native presence = %+v (%v)", result, err)
+					}
+					return result.Stdout
 				})
-				if err != nil || result.ExitCode != 0 || strings.TrimSpace(string(result.Stdout)) != want {
-					t.Fatalf("native presence = %+v (%v), want %s", result, err, want)
+				if strings.TrimSpace(string(got)) != want {
+					t.Fatalf("native presence = %q, want %s", got, want)
 				}
 			})
 		})

@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { acceptanceCasesPerShard } from './colab-parity-identities.mjs';
+import { acceptanceCasesPerShard, declaredSkipCount } from './colab-parity-identities.mjs';
 
 const arms = ['native', 'go'];
 const suites = ['native', 'e2e'];
@@ -167,7 +167,7 @@ function verifyColab(directory, count) {
       const expected = expectedCounts[shard - 1];
       check(proof.shard === shard &&
         proof.identities === expected &&
-        (proof.skipped === 0 || proof.skipped === 1) &&
+        Number.isInteger(proof.skipped) && proof.skipped >= 0 && proof.skipped <= declaredSkipCount &&
         proof.passed === expected - proof.skipped &&
         verdict.run?.status === 'passed' &&
         Array.isArray(verdict.tests) &&
@@ -189,7 +189,7 @@ function verifyColab(directory, count) {
       proofs[0].skipped + ' declared skips on each arm.');
     reportCompanionHashes(shard, arms.map((arm) => join(directory, name(shard, arm))));
   }
-  check(totalSkips === 1, 'Expected exactly one declared Colab skip per arm');
+  check(totalSkips === declaredSkipCount, 'Expected exactly ' + declaredSkipCount + ' declared Colab skips per arm');
 }
 
 try {

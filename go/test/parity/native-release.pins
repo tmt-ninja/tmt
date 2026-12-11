@@ -1,0 +1,19 @@
+# The published releases that stand in for native's Rust builds (#6938): the
+# tmt CLI that native oracles and the rollback row run, and the extensions the
+# Colab parity legs run beside it. Digests are the archive sha256 values each
+# release's dist-manifest.json lists. One owner: this file.
+#
+# tmt v5.0.0-alpha.771 was built from b19c19b59a; rust/ is unchanged since but
+# for one tmt-test-support example, one Cargo.lock line and one architecture
+# policy row. tmt-colab v0.1.0-alpha.617 was built from main 51ba50842e, whose
+# extensions/ tree matches this branch's; tmt-remote v0.1.0-alpha.389 was built
+# from main ead8dd7ecf, and extensions/tmt-remote is unchanged since.
+#
+# product release goos/goarch archive sha256
+tmt v5.0.0-alpha.771 darwin/arm64 tmt-cli-aarch64-apple-darwin.tar.gz 70ccd030f2bc786dbffa26e2cb1e3bece6edd9691b4d39a55c8e25edabf5515d
+tmt v5.0.0-alpha.771 linux/arm64 tmt-cli-aarch64-unknown-linux-musl.tar.gz c7016ab89e5259319cadd9841b90a33aeec2d60240976a25dabcc9c7d4f390ae
+tmt v5.0.0-alpha.771 linux/amd64 tmt-cli-x86_64-unknown-linux-musl.tar.gz dc1867d9c2ae310c6a5df42bc8dc267cf187b322d19ba02cee60d83e8f8950d8
+tmt-colab tmt-colab-v0.1.0-alpha.617 linux/arm64 tmt-colab-aarch64-unknown-linux-musl.tar.gz 410a4aa3bd7a5d8872d49888941c1ce01da93d1c1a2800581b9facebb79006f1
+tmt-colab tmt-colab-v0.1.0-alpha.617 linux/amd64 tmt-colab-x86_64-unknown-linux-musl.tar.gz c6ebbecbb58af57bba7c6648255f60bedb2147e746837f2139a3a86b86e25647
+tmt-remote tmt-remote-v0.1.0-alpha.389 linux/arm64 tmt-remote-aarch64-unknown-linux-musl.tar.gz a87f7dc5bcbbf5a9780d4c1e442147156a213d3e572ca2891ec369f959d07399
+tmt-remote tmt-remote-v0.1.0-alpha.389 linux/amd64 tmt-remote-x86_64-unknown-linux-musl.tar.gz 080c3cc35177287020f5dbbc9b477ab9ff97b3626648fd5c43f9915aabb5924f

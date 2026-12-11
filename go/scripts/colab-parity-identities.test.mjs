@@ -8,13 +8,14 @@ const complete = { state: 'completed', exitCode: 0 };
 const held = 'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)';
 const rootDir = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/acceptance/', import.meta.url));
 
-function spec(title, expectedStatus = 'passed') {
+function spec(title, expectedStatus = 'passed', annotations = expectedStatus === 'skipped' ? [{ type: 'fixme' }] : []) {
   return {
     file: 'ask.spec.ts',
     title,
     tests: [{
       projectName: '',
       expectedStatus,
+      annotations,
       status: expectedStatus === 'skipped' ? 'skipped' : 'expected',
       results: [],
     }],
@@ -111,7 +112,29 @@ test('keeps the shared four-shard assignment and partitions every file once with
   assert.deepEqual(six.flat().sort(), listAcceptanceFiles().map((file) => 'acceptance/' + file));
   assert.throws(() => acceptancePartitions(5), /four or six/);
   for (const count of [4, 6]) {
-    assert.equal(acceptanceCasesPerShard(count).reduce((sum, cases) => sum + cases, 0), 260);
+    assert.equal(acceptanceCasesPerShard(count).reduce((sum, cases) => sum + cases, 0), 264);
     assert.throws(() => plan(reports().discovery, 1, count), /differs from the source spec inventory/);
   }
+});
+
+test('takes each declared skip only with its exact reason', () => {
+  const mockup = (title, annotations) => ({
+    title: 'mockup-load.spec.ts',
+    specs: [{ ...spec(title, 'skipped', annotations), file: 'mockup-load.spec.ts' }],
+  });
+  const reason = [{ type: 'skip', description: 'Set COLAB_PERF_DIR to measure' }];
+  const { discovery } = reports();
+  discovery.suites.push(mockup('a page of 1 mockup: open, open again and full screen', reason));
+  assert.deepEqual([...identities(discovery, false).cases.values()], ['passed', 'skipped', 'skipped']);
+  for (const annotations of [[], [{ type: 'skip', description: 'another reason' }], [{ type: 'fixme' }]]) {
+    const changed = reports().discovery;
+    changed.suites.push(mockup('a page of 1 mockup: open, open again and full screen', annotations));
+    assert.throws(() => identities(changed, false), /Unexpected declared/);
+  }
+  const other = reports().discovery;
+  other.suites.push(mockup('a page of 2 mockups: open, open again and full screen', reason));
+  assert.throws(() => identities(other, false), /Unexpected declared/);
+  const held = reports();
+  held.run.suites[0].suites[0].specs[1].tests[0].annotations = [];
+  assert.throws(() => verify(held.plan, held.run, complete), /Unexpected declared/);
 });

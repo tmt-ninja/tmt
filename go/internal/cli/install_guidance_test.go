@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -135,10 +136,12 @@ func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
 		t.Fatalf("registry differs: Go %v, native %v", goRegistry, nativeRegistry)
 	}
 	if flavor.NativeCompatible {
+		// The skills tree is the guidance's source of truth; the rest is native's.
+		guidance := nativeguidance.Replacer(t, native)
 		for _, name := range skills.Names() {
 			goBytes, goErr := os.ReadFile(filepath.Join(target, name, "SKILL.md"))
 			nativeBytes, nativeErr := os.ReadFile(filepath.Join(nativeTarget, name, "SKILL.md"))
-			if goErr != nil || nativeErr != nil || !bytes.Equal(goBytes, nativeBytes) {
+			if goErr != nil || nativeErr != nil || !bytes.Equal(goBytes, []byte(guidance.Replace(string(nativeBytes)))) {
 				t.Fatalf("installed %s bytes differ from main Rust: %v, %v", name, goErr, nativeErr)
 			}
 		}

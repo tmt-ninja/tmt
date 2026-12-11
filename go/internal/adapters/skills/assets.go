@@ -103,7 +103,6 @@ func BundledSourceRoot(root home.Root) (string, error) {
 }
 
 func bundledGeneration() (string, [len(names)][]byte, error) {
-	digest := sha256.New()
 	var content [len(names)][]byte
 	for i, name := range names {
 		guide, err := ReadGuide(name)
@@ -111,10 +110,19 @@ func bundledGeneration() (string, [len(names)][]byte, error) {
 			return "", content, err
 		}
 		content[i] = guide
-		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(content[i]))))
-		digest.Write(content[i])
 	}
-	return fmt.Sprintf("%x", digest.Sum(nil)), content, nil
+	return Generation(content[:]), content, nil
+}
+
+// Generation names the skill-assets directory of a bundle: the sha256 of each
+// guide's length and bytes, in publication order (Names).
+func Generation(guides [][]byte) string {
+	digest := sha256.New()
+	for _, guide := range guides {
+		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(guide))))
+		digest.Write(guide)
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
 func verify(store *os.Root, generation string, content [len(names)][]byte) error {

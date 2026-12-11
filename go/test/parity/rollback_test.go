@@ -27,15 +27,49 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// The published Rust CLI a rollback returns to (tmt-lead condition 3,
-// #6938): v5.0.0-alpha.771, pinned by the archive digests its
-// dist-manifest.json lists.
-const rollbackRelease = "v5.0.0-alpha.771"
+// nativeReleasePins reads native-release.pins: the published Rust CLI a
+// rollback returns to (tmt-lead condition 3, #6938) and, per target, its
+// archive and the sha256 its dist-manifest.json lists.
+func nativeReleasePins(t *testing.T) (release string, archives map[string][2]string) {
+	t.Helper()
+	pins := readNativeReleasePins(t)
+	archives = map[string][2]string{}
+	for _, pin := range pins {
+		if pin.product != "tmt" {
+			continue
+		}
+		if release != "" && pin.release != release {
+			t.Fatalf("native-release.pins names tmt releases %s and %s", release, pin.release)
+		}
+		release = pin.release
+		archives[pin.target] = [2]string{pin.archive, pin.sha256}
+	}
+	if release == "" || len(archives) == 0 {
+		t.Fatal("native-release.pins names no tmt release or archive")
+	}
+	return release, archives
+}
 
-var rollbackArchives = map[string]string{
-	"darwin/arm64": "tmt-cli-aarch64-apple-darwin.tar.gz:70ccd030f2bc786dbffa26e2cb1e3bece6edd9691b4d39a55c8e25edabf5515d",
-	"linux/arm64":  "tmt-cli-aarch64-unknown-linux-musl.tar.gz:c7016ab89e5259319cadd9841b90a33aeec2d60240976a25dabcc9c7d4f390ae",
-	"linux/amd64":  "tmt-cli-x86_64-unknown-linux-musl.tar.gz:dc1867d9c2ae310c6a5df42bc8dc267cf187b322d19ba02cee60d83e8f8950d8",
+type nativeReleasePin struct{ product, release, target, archive, sha256 string }
+
+func readNativeReleasePins(t *testing.T) []nativeReleasePin {
+	t.Helper()
+	body, err := os.ReadFile("native-release.pins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pins []nativeReleasePin
+	for _, line := range strings.Split(string(body), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 5 || strings.Join(fields, " ") != line {
+			t.Fatalf("malformed pin line %q", line)
+		}
+		pins = append(pins, nativeReleasePin{fields[0], fields[1], fields[2], fields[3], fields[4]})
+	}
+	return pins
 }
 
 // A store the shipped Go tmt wrote stays readable by the Rust release it
@@ -204,12 +238,13 @@ func storeRows(t *testing.T, database string) map[string][]string {
 // digest and returns its tmt.
 func fetchRollbackRelease(t *testing.T, dir string) string {
 	t.Helper()
-	pinned, ok := rollbackArchives[runtime.GOOS+"/"+runtime.GOARCH]
+	release, archives := nativeReleasePins(t)
+	pinned, ok := archives[runtime.GOOS+"/"+runtime.GOARCH]
 	if !ok {
-		t.Skipf("no %s archive for %s/%s", rollbackRelease, runtime.GOOS, runtime.GOARCH)
+		t.Skipf("no %s archive for %s/%s", release, runtime.GOOS, runtime.GOARCH)
 	}
-	name, digest, _ := strings.Cut(pinned, ":")
-	url := "https://github.com/tmt-ninja/tmt/releases/download/" + rollbackRelease + "/" + name
+	name, digest := pinned[0], pinned[1]
+	url := "https://github.com/tmt-ninja/tmt/releases/download/" + release + "/" + name
 	var body []byte
 	var err error
 	for attempt := range 3 {
@@ -271,4 +306,38 @@ func download(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(response.Body, 128<<20))
+}
+
+// native-release.pins is the one owner of the pinned Rust release: the
+// rollback row and go/scripts/native-release-oracle.sh both read it, so it
+// names one release and a sha256 for each native target.
+func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
+	release, archives := nativeReleasePins(t)
+	if !strings.HasPrefix(release, "v") {
+		t.Fatalf("release %q", release)
+	}
+	for _, key := range []string{"darwin/arm64", "linux/arm64", "linux/amd64"} {
+		if _, ok := archives[key]; !ok {
+			t.Errorf("no tmt pin for %s", key)
+		}
+	}
+	if len(archives) != 3 {
+		t.Errorf("pins name %d tmt targets", len(archives))
+	}
+	// The Colab parity legs run the extensions on Linux runners only.
+	seen := map[string]bool{}
+	for _, pin := range readNativeReleasePins(t) {
+		prefix := map[string]string{"tmt": "tmt-cli-", "tmt-colab": "tmt-colab-", "tmt-remote": "tmt-remote-"}[pin.product]
+		if _, err := hex.DecodeString(pin.sha256); prefix == "" || err != nil || len(pin.sha256) != 64 ||
+			!strings.HasPrefix(pin.archive, prefix) || !strings.HasSuffix(pin.archive, ".tar.gz") ||
+			pin.product != "tmt" && !strings.HasPrefix(pin.release, pin.product+"-v") || seen[pin.product+" "+pin.target] {
+			t.Errorf("pin %+v", pin)
+		}
+		seen[pin.product+" "+pin.target] = true
+	}
+	for _, key := range []string{"tmt-colab linux/arm64", "tmt-colab linux/amd64", "tmt-remote linux/arm64", "tmt-remote linux/amd64"} {
+		if !seen[key] {
+			t.Errorf("no pin for %s", key)
+		}
+	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -112,7 +113,11 @@ func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
 					t.Logf("go: %+v", got)
 					return
 				}
-				if want := arm(native); got != want {
+				// The skills tree is the guidance's source of truth; the rest is native's.
+				guidance := nativeguidance.Replacer(t, native)
+				want := arm(native)
+				want.stdout, want.stderr, want.tree = guidance.Replace(want.stdout), guidance.Replace(want.stderr), guidance.Replace(want.tree)
+				if got != want {
 					t.Fatalf("differs\n    go: %+v\nnative: %+v", got, want)
 				}
 			})

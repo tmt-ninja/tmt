@@ -11,8 +11,8 @@ import {
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
-  if (count === ACCEPTANCE_SHARDS) return [43, 123, 48, 46];
-  if (count === 6) return [63, 34, 49, 40, 42, 32];
+  if (count === ACCEPTANCE_SHARDS) return [42, 121, 52, 49];
+  if (count === 6) return [62, 31, 52, 43, 43, 33];
   throw new Error('Expected four or six Colab acceptance shards');
 }
 
@@ -25,12 +25,28 @@ export function acceptancePartitions(count) {
   return splitAcceptanceFiles(listAcceptanceFiles(), count, weights)
     .map(({ files }) => files.map((file) => 'acceptance/' + file));
 }
-const declaredSkip = JSON.stringify([
-  'acceptance/ask.spec.ts',
-  '',
-  'Ask agent real-binary acceptance (#1110)',
-  'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)',
-]);
+// Each declared skip is keyed to its exact case and to the annotation that
+// skips it. mockup-load.spec.ts (#7456) measures only when COLAB_PERF_DIR
+// names its output, which no CI job sets, so both arms skip it alike.
+const mockupLoad = 'Set COLAB_PERF_DIR to measure';
+const declaredSkips = new Map([
+  [['acceptance/ask.spec.ts', '', 'Ask agent real-binary acceptance (#1110)',
+    'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)'],
+  { type: 'fixme' }],
+  [['acceptance/mockup-load.spec.ts', '', 'a page of 1 mockup: open, open again and full screen'],
+    { type: 'skip', description: mockupLoad }],
+  [['acceptance/mockup-load.spec.ts', '', 'a page of 5 mockups: open, open again and full screen'],
+    { type: 'skip', description: mockupLoad }],
+].map(([identity, reason]) => [JSON.stringify(identity), reason]));
+
+// How many acceptance cases every complete run skips on each arm.
+export const declaredSkipCount = declaredSkips.size;
+
+function declaredSkip(identity, annotations) {
+  const reason = declaredSkips.get(identity);
+  return reason !== undefined && Array.isArray(annotations) &&
+    annotations.some((note) => note?.type === reason.type && note?.description === reason.description);
+}
 
 function requireShape(ok, message) {
   if (!ok) throw new Error(message);
@@ -64,7 +80,7 @@ export function identities(report, execution) {
         requireShape(typeof test.projectName === 'string', 'Missing project identity');
         const identity = JSON.stringify([file, test.projectName, ...parents, spec.title]);
         requireShape(!cases.has(identity), 'Duplicate Playwright case identity');
-        const expected = identity === declaredSkip ? 'skipped' : 'passed';
+        const expected = declaredSkip(identity, test.annotations) ? 'skipped' : 'passed';
         requireShape(test.expectedStatus === expected, 'Unexpected declared Playwright outcome');
         if (execution) {
           requireShape(
@@ -119,7 +135,9 @@ export function plan(discovery, shard, count) {
     'Acceptance counts for ' + count + ' shards changed to ' + foundCounts.join('/') +
       '. Inspect the Playwright discovery list, then update counts in go/scripts/colab-parity-identities.mjs.'
   );
-  requireShape(cases.has(declaredSkip), 'The exact declared acceptance skip was not discovered');
+  for (const identity of declaredSkips.keys()) {
+    requireShape(cases.get(identity) === 'skipped', 'A declared acceptance skip was not discovered with its reason');
+  }
   requireShape(selected[shard - 1], 'Invalid acceptance shard');
   return { selected: selected[shard - 1], discoverySha256: identityDigest(cases.keys()) };
 }
@@ -131,7 +149,7 @@ export function verify(expected, report, receipt) {
   requireShape(selected.size === expected.length, 'Duplicate case identity in the plan');
   const { cases } = identities(report, true);
   equalSets(selected, new Set(cases.keys()), 'Executed acceptance identities differ from discovery');
-  const skipped = cases.has(declaredSkip) ? 1 : 0;
+  const skipped = [...cases.values()].filter((expected) => expected === 'skipped').length;
   const passed = cases.size - skipped;
   requireShape(
     report.stats?.expected === passed && report.stats?.skipped === skipped &&

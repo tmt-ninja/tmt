@@ -1,0 +1,6 @@
+Native output recorded by nativegolden (#6938, phase 2); do not edit by hand.
+source 90dd03664ffe48c1b1a9dd01b16615a8914a8bc3 (throwaway recording branch; its rust/ tree c4e3df14c075d54a146964f4d7449b204b08fb13 is the one in this commit's history)
+run https://github.com/tmt-ninja/tmt/actions/runs/48733441849
+peers python3 go/scripts/pair-oracles.py (rustc against cargo build --locked -p tmt-cli, dev profile)
+command TMT_GO_GOLDEN_RECORD=<dir> go test -tags nativecompat -run <row> with each peer's TMT_GO_*_ORACLE
+native version 5.0.0-dev

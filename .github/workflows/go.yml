@@ -329,7 +329,7 @@ jobs:
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
-  # Nativecompat pairs compare against the native oracle built once on this ref.
+  # Nativecompat pairs compare against the pinned published native release.
   native-pairs-oracles:
     if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
@@ -345,29 +345,17 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: native oracle
-        working-directory: rust
+        # The published Rust release pinned in test/parity/native-release.pins,
+        # checked against its digest; no Rust is built. The pairs that compare
+        # Go with a Rust function no tmt command reaches replay native's
+        # recorded bytes (test/nativegolden) instead of a source-built peer.
         run: |
           start=$(date +%s)
-          # No debuginfo: fixtures install this binary as a release file, and
-          # native receipts bound each file at 128 MiB (artifact EXPANDED_LIMIT).
-          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json > "$RUNNER_TEMP/pair-cargo.json"
-          ls -l target/debug/tmt
-          ./target/debug/tmt --version
-          echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
-      - name: native pair oracles
-        # Some pairs compare Go with a native function that no tmt command
-        # reaches, through a small Rust peer under the package's testdata
-        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
-        # built here against the crates the step above compiled. Its Cargo
-        # output names the archives and link directories, and
-        # pair-oracles.py refuses a crate with none or with more than one.
-        working-directory: rust
-        run: |
-          start=$(date +%s)
-          python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles" < "$RUNNER_TEMP/pair-cargo.json"
-          rm "$RUNNER_TEMP/pair-oracles/env.sh"
-          cp target/debug/tmt "$RUNNER_TEMP/pair-oracles/tmt"
-          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/pair-oracles"
+          tmt=$(sh scripts/native-release-oracle.sh "$RUNNER_TEMP/native-release")
+          cp "$tmt" "$RUNNER_TEMP/pair-oracles/tmt"
+          "$RUNNER_TEMP/pair-oracles/tmt" --version
+          echo "native release: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - *parity-workspace-version
       - name: Discover the full nativecompat test inventory
         run: |
@@ -434,7 +422,7 @@ jobs:
         id: oracle-inputs
         run: |
           python3 scripts/pairs-shards.py setup "$RUNNER_TEMP/pair-plan/pair-plan.json" \
-            "$RUNNER_TEMP/pair-oracles" "$GITHUB_WORKSPACE/rust/target/debug/tmt"
+            "$RUNNER_TEMP/pair-oracles" "$RUNNER_TEMP/native/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" >> "$GITHUB_ENV"
       - name: nativecompat pairs
@@ -2249,8 +2237,6 @@ jobs:
       shards: ${{ steps.colab-matrix.outputs.shards }}
     env:
       CGO_ENABLED: '0'
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
@@ -2273,23 +2259,25 @@ jobs:
           start=$(date +%s)
           trap 'echo "compile (Colab app): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Install pinned Rust toolchain
-        working-directory: .
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-      - name: Restore shared Rust dependencies without saving
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: rust
-          shared-key: native-rust
-          save-if: false
-      - name: Build the unified native package set once
-        working-directory: .
+      - name: Fetch the pinned native releases and build the provider fixture
+        # tmt, tmt-colab and tmt-remote are the published releases pinned in
+        # test/parity/native-release.pins, each checked against its digest;
+        # no Rust is built. Both arms run the Core at the pinned tmt version.
         run: |
           start=$(date +%s)
-          trap 'echo "compile and fixture (Colab native packages): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
-          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
-      - *parity-workspace-version
+          trap 'echo "fetch and fixture (Colab native set): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          set -eu
+          native="$RUNNER_TEMP/colab-parity-stage/native"
+          releases="$RUNNER_TEMP/colab-native-releases"
+          mkdir -p "$native/examples"
+          for product in tmt tmt-colab tmt-remote; do
+            cp "$(sh scripts/native-release-oracle.sh "$releases" "$product")" "$native/$product"
+          done
+          go build -trimpath -o "$native/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
+          version=$(sed -n 's/^tmt v\([^ ]*\) .*/\1/p' test/parity/native-release.pins | sort -u)
+          test "$(printf '%s\n' "$version" | wc -l)" -eq 1
+          test "$("$native/tmt" --version)" = "$version"
+          echo "COLAB_CLI_VERSION=$version" >> "$GITHUB_ENV"
       - name: Build the nativecompat Go CLI
         shell: bash
         run: |
@@ -2298,19 +2286,19 @@ jobs:
           set -euo pipefail
           arm="$RUNNER_TEMP/colab-parity-stage/go"
           mkdir -p "$arm"
-          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt
-          test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
+          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$COLAB_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt
+          test "$("$arm/tmt" --version)" = "$COLAB_CLI_VERSION"
       - name: Pack and checksum the common files and separate CLIs
         run: |
           set -euo pipefail
           start=$(date +%s)
           trap 'echo "pack (Colab bundles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          native="$GITHUB_WORKSPACE/rust/target/debug"
           stage="$RUNNER_TEMP/colab-parity-stage"
+          native="$stage/native"
           bundles="$RUNNER_TEMP/colab-parity-bundles"
           mkdir -p "$stage/bin/examples" "$bundles"/{common,native,go}
           test -s "$TMT_COLAB_APP_DIR/index.html"
-          test "$("$native/tmt" --version)" = "$PARITY_CLI_VERSION"
+          test "$("$native/tmt" --version)" = "$COLAB_CLI_VERSION"
           cp "$native/tmt-remote" "$native/tmt-colab" "$stage/bin/"
           cp "$native/examples/provider-script-fixture" "$stage/bin/examples/"
           tar -cf - -C "$stage" bin -C "$(dirname "$TMT_COLAB_APP_DIR")" dist \
@@ -2365,8 +2353,6 @@ jobs:
         arm: [native, go]
     env:
       CGO_ENABLED: '0'
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
       PARITY_ARM: ${{ matrix.arm }}
       PARITY_SHARD: ${{ matrix.shard }}
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
@@ -2420,8 +2406,7 @@ jobs:
           done
           base="$RUNNER_TEMP/colab-parity"
           common="$base/common"
-          native="$GITHUB_WORKSPACE/rust/target/debug"
-          if [ "$PARITY_ARM" = native ]; then dir="$native"; else dir="$base/go-bin"; fi
+          if [ "$PARITY_ARM" = native ]; then dir="$base/native-bin"; else dir="$base/go-bin"; fi
           mkdir -p "$common" "$dir"
           zstd -dc "$bundles/common/bundle.tar.zst" | tar -xf - -C "$common"
           test ! -e "$common/bin/tmt" && test ! -L "$common/bin/tmt"
@@ -2443,11 +2428,10 @@ jobs:
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - *parity-workspace-version
       - name: Verify the selected Colab executable set
         run: |
           base="$RUNNER_TEMP/colab-parity"
-          native="$GITHUB_WORKSPACE/rust/target/debug"
+          native="$base/native-bin"
           if [ "$PARITY_ARM" = native ]; then
             dir="$native"
           else
@@ -2457,7 +2441,8 @@ jobs:
             fi
             dir="$base/go-bin"
           fi
-          test "$("$dir/tmt" --version)" = "$PARITY_CLI_VERSION"
+          version=$(sed -n 's/^tmt v\([^ ]*\) .*/\1/p' "$GITHUB_WORKSPACE/go/test/parity/native-release.pins" | sort -u)
+          test "$("$dir/tmt" --version)" = "$version"
           mkdir -p "$base/reports"
           (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$base/reports/binaries.sha256"
       - name: Run this Colab acceptance shard on the selected arm
@@ -2488,7 +2473,7 @@ jobs:
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
           arm="$PARITY_ARM"
-          if [ "$arm" = native ]; then dir="$GITHUB_WORKSPACE/rust/target/debug"; else dir="$base/go-bin"; fi
+          if [ "$arm" = native ]; then dir="$base/native-bin"; else dir="$base/go-bin"; fi
           # Raw Playwright output stays private, as in colab-browser.yml; only the
           # report script's outcome rows are published.
           private="$base/$arm/colab-acceptance-private"
