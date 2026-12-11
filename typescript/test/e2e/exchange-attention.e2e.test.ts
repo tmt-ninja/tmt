@@ -689,9 +689,11 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
         { withoutTmux: true }
       );
       await fixture.waitFor(
-        () => listenerWaitIsReady(fixture, listener.pid),
+        () =>
+          processGroupIsRunning(listener.pid) &&
+          processHasOpenFile(listener.pid, path.join(fixture.globalDir, 'tmt.db')),
         2_000,
-        'interruptible listener wait readiness'
+        'interruptible listener database open'
       );
       listener.kill('SIGINT');
       const interrupted = await listener.result;
