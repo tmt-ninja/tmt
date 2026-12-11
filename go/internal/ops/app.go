@@ -118,6 +118,9 @@ func Main(argv []string, streams Streams) int {
 	case "init", "me", "add", "set", "lead", "rm", "delete", "rename", "jump", "back", "open", "copy":
 		return a.runMembership(command, sub)
 	}
+	if command == "checklist" {
+		return a.runChecklist(sub)
+	}
 	if command == "layout" {
 		return a.runLayout(sub)
 	}
