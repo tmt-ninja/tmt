@@ -90,6 +90,8 @@ func (b *BoardSession) Input(event tui.Event) {
 		b.app.key(event.Key)
 	case tui.EventMouse:
 		b.app.mouse(event.Mouse)
+	case tui.EventPaste:
+		b.app.paste(event.Paste)
 	}
 }
 
