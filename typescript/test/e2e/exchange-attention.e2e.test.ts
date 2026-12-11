@@ -713,4 +713,6 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
       ]);
     });
   }, 15_000);
+
+  // #7462: TestExchangeListenerActsAfterItsInitialEmptyRead/retired_identity pins exact retirement and replacement isolation.
 });

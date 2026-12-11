@@ -993,6 +993,8 @@ export const MAIN_FULL_JOBS = [
   'native-rust',
   'unit-tooling',
   'unit-shell',
+  'go-checks',
+  'go-tests',
   'unit-tests',
   'docker-e2e-shard-1',
   'docker-e2e-shard-2',

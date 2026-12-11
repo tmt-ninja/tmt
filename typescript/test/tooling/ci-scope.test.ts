@@ -3432,7 +3432,16 @@ describe('required CI gate', () => {
       expect(consumer).toContain('overwrite: true');
       expect(consumer).toContain('if: always()');
     }
-    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell]');
+    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell, go-checks, go-tests]');
+    // The Go suites gate on full native scope and are skipped otherwise.
+    for (const [variable, expression] of [
+      ['GO_CHECKS', 'needs.go-checks.result'],
+      ['GO_TESTS', 'needs.go-tests.result'],
+    ])
+      expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
+    expect(gate).toContain(
+      'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
+    );
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
       ['SHELL_RESULT', 'needs.unit-shell.result'],
