@@ -206,7 +206,6 @@ export function admitPartition(cases, inventory, index, total) {
   return expected;
 }
 
-/** Cargo builds non-test examples that nextest does not automatically archive. */
 /**
  * The Rust CLI crates are no longer the product after the Go cutover (#6938): they stay
  * in the tree only as go.yml's pair oracle until they are deleted, so main CI neither
@@ -225,6 +224,7 @@ export const WORKSPACE_SELECTION = Object.freeze([
   ...RETIRED_CLI_PACKAGES.flatMap((name) => ['--exclude', name]),
 ]);
 
+/** Cargo builds non-test examples that nextest does not automatically archive. */
 export function exampleExecutables(artifacts, targetDirectory) {
   assert.ok(path.isAbsolute(targetDirectory), 'target directory must be absolute');
   const executables = artifacts
