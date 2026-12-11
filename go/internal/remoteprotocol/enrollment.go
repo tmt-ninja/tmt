@@ -63,10 +63,15 @@ func CancellationBytes(enrollment []byte, mac [sha256.Size]byte) ([]byte, error)
 }
 
 func remoteID(value string) bool {
-	if len(value) != 36 || value[14] != '4' || !strings.ContainsRune("89ab", rune(value[19])) {
+	return canonicalID(value) && value[14] == '4' && strings.ContainsRune("89ab", rune(value[19]))
+}
+
+func canonicalID(value string) bool {
+	if len(value) != 36 || value == "00000000-0000-0000-0000-000000000000" {
 		return false
 	}
-	for i, ch := range []byte(value) {
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
 		switch i {
 		case 8, 13, 18, 23:
 			if ch != '-' {
