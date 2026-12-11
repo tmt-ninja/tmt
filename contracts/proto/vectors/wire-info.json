@@ -1,0 +1,5 @@
+{
+  "method": "tmt.wire.v1.WireService/Info",
+  "request": {},
+  "response": { "wire": 1, "minPeer": 1 }
+}

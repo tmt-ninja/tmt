@@ -1,0 +1,22 @@
+{
+  "method": "tmt.identity.v1.IdentityService/Status",
+  "request": { "identityIds": ["0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6d"] },
+  "response": {
+    "identities": [
+      {
+        "id": "0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6d",
+        "found": true,
+        "status": {
+          "activity": "Done for today",
+          "updatedAtMs": "1796900000000",
+          "expiresAtMs": "1796903600000",
+          "stale": true
+        },
+        "canPassthrough": { "reason": "not_running" },
+        "session": { "activity": { "state": "ended", "lastActivityMs": "1796900500000" } },
+        "plainProgram": "bash",
+        "ended": { "code": 0 }
+      }
+    ]
+  }
+}

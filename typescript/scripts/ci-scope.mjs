@@ -859,6 +859,27 @@ export function selectBrowserUi(paths) {
   );
 }
 
+// The browser<->tmt wire step (buf lint/breaking, Go+TS drift, @tmt/wire) follows its
+// contracts, generators, generated code, dependency manifests and its own CI wiring.
+export function selectWireContracts(paths) {
+  return paths.some(
+    (path) =>
+      [
+        '.github/workflows/ci.yml',
+        'go/scripts/proto.sh',
+        'go/go.mod',
+        'go/go.sum',
+        'typescript/pnpm-lock.yaml',
+      ].includes(path) ||
+      [
+        'contracts/proto/',
+        'go/internal/wire/',
+        'go/tools/proto/',
+        'typescript/packages/wire/',
+      ].some((root) => path.startsWith(root))
+  );
+}
+
 // Renderer proof follows its component inputs and its own CI/build selection wiring.
 export function selectRendererProof(paths) {
   return paths.some(
@@ -1473,6 +1494,8 @@ export function runCiScope(
   const rendererProof =
     !seed && (full || Boolean(fallback) || selectRendererProof(selection.paths));
   const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
+  const wireContracts =
+    !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));
   const browserUi = !seed && (full || selectBrowserUi(selection.paths));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
   const evidence =
@@ -1501,6 +1524,7 @@ export function runCiScope(
       `colab_chrome=${colabChrome}\n` +
       `browser_ui=${browserUi}\n` +
       `renderer_proof=${rendererProof}\n` +
+      `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +
       `remote_runtime_proof=${remoteRuntimeProof}\ncolab_runtime_proof=${colabRuntimeProof}\n` +
       `native_scope=${nativeScope}\n` +

@@ -196,9 +196,11 @@ func TestLayerRules(t *testing.T) {
 			target, internal := internalOf(imp)
 			fail := func(rule string) { t.Errorf("%s imports %s: %s", f.path, imp, rule) }
 
-			// The SQLite ABI boundary may use unsafe, but not raw system calls.
+			// The SQLite ABI boundary may use unsafe, but not raw system calls;
+			// protoc-gen-go output reads its embedded descriptor through unsafe.
 			if imp == "unsafe" || imp == "syscall" || strings.HasPrefix(imp, "golang.org/x/sys") {
-				if !under(f.pkg, "internal/sys") && !(imp == "unsafe" && f.pkg == sqliteOpenPackage) &&
+				generatedWire := imp == "unsafe" && under(f.pkg, "internal/wire/gen") && !f.test
+				if !under(f.pkg, "internal/sys") && !(imp == "unsafe" && f.pkg == sqliteOpenPackage) && !generatedWire &&
 					!(f.test && under(f.pkg, "test")) {
 					fail("unsafe requires internal/sys or sqliteopen; syscall and x/sys require internal/sys")
 				}
@@ -258,6 +260,10 @@ func TestLayerRules(t *testing.T) {
 				if !internal && !stdlib(imp) {
 					fail("ports imports only the standard library")
 				}
+			case under(f.pkg, "internal/wire"):
+				if internal && !under(target, "internal/wire") {
+					fail("the generated wire imports no other TMT package")
+				}
 			case under(f.pkg, "internal/flavor"):
 				if internal || !stdlib(imp) {
 					fail("flavor is a leaf with no imports")
@@ -297,7 +303,10 @@ func TestLayerRules(t *testing.T) {
 }
 
 // Dependencies outside the standard library need the lead's OK; this list is the record.
-var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golang.org/x/term", "golang.org/x/text", "github.com/rivo/uniseg", "github.com/coder/websocket", "github.com/pelletier/go-toml/v2"}
+var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golang.org/x/term", "golang.org/x/text", "github.com/rivo/uniseg", "github.com/coder/websocket", "github.com/pelletier/go-toml/v2",
+	// The browser<->tmt wire (#6938, Connect foundation; tmt-lead OK 12-11): the
+	// generated messages and Connect handlers under internal/wire.
+	"google.golang.org/protobuf/", "connectrpc.com/connect"}
 
 func TestApprovedDependencies(t *testing.T) {
 	for _, f := range load(t) {

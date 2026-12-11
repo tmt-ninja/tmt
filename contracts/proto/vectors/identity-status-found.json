@@ -1,0 +1,27 @@
+{
+  "method": "tmt.identity.v1.IdentityService/Status",
+  "request": {
+    "identityIds": ["0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b", "0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6c"]
+  },
+  "response": {
+    "identities": [
+      {
+        "id": "0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6b",
+        "found": true,
+        "status": {
+          "activity": "Reviewing the renderer",
+          "mood": "focused",
+          "updatedAtMs": "1796990000000",
+          "expiresAtMs": "1796993600000"
+        },
+        "canPassthrough": { "available": true },
+        "session": {
+          "activity": { "state": "working", "sinceMs": "1796990001000", "lastActivityMs": "1796990002000" }
+        },
+        "paused": true,
+        "foreground": "vim"
+      },
+      { "id": "0190a3b2-5c4d-7e8f-9a0b-1c2d3e4f5a6c" }
+    ]
+  }
+}

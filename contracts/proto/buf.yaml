@@ -1,0 +1,15 @@
+# The browser<->tmt wire (#6938, Connect foundation). One buf v2 module; each
+# area is a tmt.<area>.v1 package with one Service. Connect JSON is the codec
+# on every browser path. Signed canonical bytes travel as opaque bytes fields;
+# the Yjs stream stays outside proto.
+version: v2
+modules:
+  - path: .
+    excludes:
+      - vectors
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

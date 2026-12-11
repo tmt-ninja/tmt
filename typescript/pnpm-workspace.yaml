@@ -4,6 +4,7 @@ packages:
   - ../extensions/tmt-colab/typescript/colab-client
   - ../extensions/tmt-remote/typescript/remote-client
   - ../extensions/tmt-remote/typescript/browser-addon
+  - packages/wire
 
 # Native SQLite is an independent test oracle; esbuild belongs to retained
 # Vitest tooling. No arbitrary dependency lifecycle scripts are authorized.

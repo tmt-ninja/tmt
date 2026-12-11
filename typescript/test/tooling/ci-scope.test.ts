@@ -55,6 +55,7 @@ import {
   selectColabChrome,
   selectBrowserUi,
   selectRendererProof,
+  selectWireContracts,
   selectColabServed,
   selectNativeNotices,
 } from '../../scripts/ci-scope.mjs';
@@ -120,6 +121,36 @@ it('selects the wasm renderer proof for its inputs and CI wiring only', () => {
   );
   expect(workflow).toContain("if: needs.changes.outputs.renderer_proof == 'true'");
   expect(workflow).toContain('b51f0208fdff83515a787bd8ab9ac5865ed84dabb66d0c709957bb59793c645f');
+});
+
+it('selects the wire contract checks for their inputs and CI wiring only', () => {
+  for (const file of [
+    'contracts/proto/tmt/identity/v1/identity.proto',
+    'contracts/proto/vectors/wire-info.json',
+    'go/internal/wire/gen/tmt/wire/v1/wire.pb.go',
+    'go/tools/proto/go.sum',
+    'go/scripts/proto.sh',
+    'go/go.mod',
+    'go/go.sum',
+    'typescript/packages/wire/test/vectors.test.ts',
+    'typescript/pnpm-lock.yaml',
+    '.github/workflows/ci.yml',
+  ])
+    expect(selectWireContracts([file]), file).toBe(true);
+  expect(selectWireContracts([])).toBe(false);
+  for (const file of [
+    'contracts/extension-api.md',
+    'go/internal/cli/cli.go',
+    'typescript/packages/wired/x.ts',
+  ])
+    expect(selectWireContracts([file]), file).toBe(false);
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/ci.yml', import.meta.url),
+    'utf8'
+  );
+  expect(workflow).toContain(
+    "if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+  );
 });
 
 it('keeps rehearsal proofs runnable after a skipped declaration without bypassing direct dependencies', () => {
@@ -2299,6 +2330,7 @@ describe('CI diff and command integration', () => {
         browser_ui: 'false',
         native_scope: 'ops',
         renderer_proof: 'false',
+        wire_contracts: 'false',
         native_notices: 'false',
         remote_runtime_proof: 'false',
         colab_runtime_proof: 'false',
@@ -2861,7 +2893,12 @@ describe('CI diff and command integration', () => {
       git(['update-ref', 'refs/remotes/origin/main', docs]);
       const empty = select(['merge-group', docs]);
       git(['update-ref', 'refs/remotes/origin/main', base]);
-      expect(empty.outputs).toEqual({ ...full, native_notices: 'true', renderer_proof: 'true' });
+      expect(empty.outputs).toEqual({
+        ...full,
+        native_notices: 'true',
+        renderer_proof: 'true',
+        wire_contracts: 'true',
+      });
       expect(empty.evidence).toContain('diff is empty; using full verification');
       for (const args of [
         ['merge-group', '0'.repeat(40)],
@@ -2874,6 +2911,7 @@ describe('CI diff and command integration', () => {
           ...full,
           native_notices: 'true',
           renderer_proof: 'true',
+          wire_contracts: 'true',
         });
         expect(fallback.evidence).toContain('diff unreadable; using full verification');
       }
@@ -2953,6 +2991,7 @@ describe('CI diff and command integration', () => {
         ...full,
         native_notices: 'true',
         renderer_proof: 'true',
+        wire_contracts: 'true',
       });
       expect(absentTarget.evidence).toContain('diff unreadable; using full verification');
       git(['update-ref', 'refs/remotes/origin/main', base]);
@@ -2974,7 +3013,12 @@ describe('CI diff and command integration', () => {
         shallow,
       ]);
       const fallback = select(['merge-group', core], shallow);
-      expect(fallback.outputs).toEqual({ ...full, native_notices: 'true', renderer_proof: 'true' });
+      expect(fallback.outputs).toEqual({
+        ...full,
+        native_notices: 'true',
+        renderer_proof: 'true',
+        wire_contracts: 'true',
+      });
       expect(fallback.evidence).toContain('diff unreadable; using full verification');
     } finally {
       rmSync(root, { recursive: true, force: true });

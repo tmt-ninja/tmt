@@ -41,6 +41,7 @@ jobs:
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
       renderer_proof: ${{ steps.mainfull.outputs.renderer_proof || steps.scope.outputs.renderer_proof || steps.queue.outputs.renderer_proof || 'false' }}
+      wire_contracts: ${{ steps.mainfull.outputs.wire_contracts || steps.scope.outputs.wire_contracts || steps.queue.outputs.wire_contracts || 'false' }}
       remote_runtime_proof: ${{ steps.mainfull.outputs.remote_runtime_proof || steps.scope.outputs.remote_runtime_proof || steps.queue.outputs.remote_runtime_proof || 'false' }}
       colab_runtime_proof: ${{ steps.mainfull.outputs.colab_runtime_proof || steps.scope.outputs.colab_runtime_proof || steps.queue.outputs.colab_runtime_proof || 'false' }}
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
@@ -117,6 +118,46 @@ jobs:
       - name: Check PR commit author and committer emails
         if: github.event_name == 'pull_request'
         run: node typescript/scripts/pr-commit-email-check.mjs
+      - name: Set up Go for the wire contracts
+        if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/tools/proto/go.mod
+          cache: false
+      # A cold build of the pinned tools takes ~2 min. Only main saves the entry
+      # (#7096 quota); pull requests and merge groups restore it.
+      - name: Restore the wire tools' Go cache
+        id: wire-tools
+        if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: wire-tools-${{ runner.os }}-${{ hashFiles('go/tools/proto/go.mod', 'go/tools/proto/go.sum') }}
+      - name: Lint, breaking-check and drift-check the wire contracts
+        if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        run: |
+          set -euo pipefail
+          # contracts/proto is the browser<->tmt wire (#6938); buf is pinned in go/tools/proto,
+          # protoc-gen-es in @tmt/wire, whose check and vector test run here too.
+          (cd typescript && pnpm --filter @tmt/wire install --frozen-lockfile --ignore-scripts)
+          sh go/scripts/proto.sh lint
+          if git cat-file -e origin/main:contracts/proto/buf.yaml 2>/dev/null; then
+            sh go/scripts/proto.sh breaking origin/main
+          else
+            echo 'origin/main has no contracts/proto yet: nothing to check breaking changes against.'
+          fi
+          sh go/scripts/proto.sh check
+          (cd typescript && pnpm --filter @tmt/wire --fail-if-no-match check && pnpm --filter @tmt/wire --fail-if-no-match test)
+      - name: Save the wire tools' Go cache on main only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.wire-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.wire-tools.outputs.cache-primary-key }}
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
