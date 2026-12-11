@@ -21,7 +21,7 @@ func InstallNativePRHandoff(ctx context.Context, root home.Root, input []byte, p
 	if err != nil {
 		return nil, err
 	}
-	if err := release.CheckNativeGoExecutable(bytes.NewReader(transfer.artifact.files["tmt"])); err != nil {
+	if err := release.CheckNativeCLIExecutable(bytes.NewReader(transfer.artifact.files["tmt"])); err != nil {
 		return nil, err
 	}
 	return activateNativePRTransfer(ctx, transfer, func(ctx context.Context) (uint32, error) {

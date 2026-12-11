@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"debug/elf"
+	"debug/macho"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -493,18 +495,30 @@ func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCan
 	if err != nil {
 		return NativeCandidate{}, err
 	}
-	if err := CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
+	if err := CheckNativeCLIExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return NativeCandidate{}, err
 	}
 	return NativeCandidate{metadata: metadata, files: files, executable: executable, archive: body}, nil
 }
 
-// CheckNativeGoExecutable identifies the TMT Go command and this binary's
-// target and flavor without launching candidate code.
-func CheckNativeGoExecutable(binary io.ReaderAt) error {
+// CheckNativeCLIExecutable identifies the CLI executable of a verified
+// archive or installed release without launching candidate code. A Go
+// binary must be this command for this target and flavor. A binary without
+// Go build information is the Rust CLI that native releases up to the switch
+// shipped (Ben, 2026-12-11, #6938): only the native-compatible build installs
+// or keeps it, so a rollback to a Rust release and an upgrade from one work,
+// and only as an executable for this target. The release manifest cannot tell
+// the two apart, since the Go manifest keeps cargo-dist's shape; checksums,
+// inventory and the version policy are checked as for any release.
+func CheckNativeCLIExecutable(binary io.ReaderAt) error {
 	info, err := buildinfo.Read(binary)
-	if err != nil || info.Path != "github.com/tmt-ninja/tmt/go/cmd/tmt" ||
-		info.Main.Path != "github.com/tmt-ninja/tmt/go" {
+	if err != nil {
+		if flavor.NativeCompatible && nativeRustExecutableForThisTarget(binary) {
+			return nil
+		}
+		return errors.New("Native archive does not contain the TMT Go executable. Nothing was changed.")
+	}
+	if info.Path != "github.com/tmt-ninja/tmt/go/cmd/tmt" || info.Main.Path != "github.com/tmt-ninja/tmt/go" {
 		return errors.New("Native archive does not contain the TMT Go executable. Nothing was changed.")
 	}
 	var osName, architecture, tags string
@@ -523,6 +537,31 @@ func CheckNativeGoExecutable(binary io.ReaderAt) error {
 		return errors.New("Native archive contains a Go executable for a different target or flavor. Nothing was changed.")
 	}
 	return nil
+}
+
+// nativeRustExecutableForThisTarget reports an executable image for the
+// running OS and CPU: Mach-O on macOS, ELF on Linux, the native targets'
+// arm64 or amd64.
+func nativeRustExecutableForThisTarget(binary io.ReaderAt) bool {
+	switch runtime.GOOS {
+	case "darwin":
+		file, err := macho.NewFile(binary)
+		if err != nil {
+			return false
+		}
+		defer file.Close()
+		return file.Type == macho.TypeExec &&
+			(runtime.GOARCH == "arm64" && file.Cpu == macho.CpuArm64 || runtime.GOARCH == "amd64" && file.Cpu == macho.CpuAmd64)
+	case "linux":
+		file, err := elf.NewFile(binary)
+		if err != nil {
+			return false
+		}
+		defer file.Close()
+		return (file.Type == elf.ET_EXEC || file.Type == elf.ET_DYN) &&
+			(runtime.GOARCH == "arm64" && file.Machine == elf.EM_AARCH64 || runtime.GOARCH == "amd64" && file.Machine == elf.EM_X86_64)
+	}
+	return false
 }
 
 // nativeArchiveInventory is native artifact.rs inventory_bytes (:236-287)

@@ -39,7 +39,7 @@ func InstallOfflineCLI(ctx context.Context, archive, manifest, prefix, target st
 	if _, err := planOfflineNativeVersion(nil, candidate.version, channel, pin, unpin); err != nil {
 		return report, err
 	}
-	if err := release.CheckNativeGoExecutable(bytes.NewReader(candidate.files["tmt"])); err != nil {
+	if err := release.CheckNativeCLIExecutable(bytes.NewReader(candidate.files["tmt"])); err != nil {
 		return report, err
 	}
 	if err := ctx.Err(); err != nil {

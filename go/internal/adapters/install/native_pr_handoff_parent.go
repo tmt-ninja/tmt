@@ -119,7 +119,7 @@ func activateNativePRHandoffParent(ctx context.Context, runner ports.Process, en
 	if err != nil {
 		return result, err
 	}
-	if err := release.CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
+	if err := release.CheckNativeCLIExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return result, err
 	}
 	before, err := current.receipt.prEvidence()

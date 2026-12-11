@@ -519,7 +519,7 @@ func verifyNativeFileDigest(directory *os.File, name, expected string, limit int
 		return errNativeFileDigest
 	}
 	if checkGoBinary {
-		return release.CheckNativeGoExecutable(file)
+		return release.CheckNativeCLIExecutable(file)
 	}
 	return nil
 }
