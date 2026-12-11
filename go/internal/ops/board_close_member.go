@@ -31,6 +31,11 @@ type closeDialog struct {
 	closeAndDelete bool
 	// squad is set when this dialog deletes a squad rather than one member.
 	squad *frozenSquad
+	// viewer is who opened the review; another viewer cannot submit it.
+	viewer *string
+	// painted are the actions the last paint drew, slot for slot with hits.
+	painted []closeAct
+	hits    tui.DialogHits
 }
 
 type closeAct int
@@ -281,6 +286,7 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	}
 	draft.scroll.Update(areas.Content, len(lines), nil)
 	hits := dialog.Paint(areas, &review, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	draft.close.painted, draft.close.hits = acts, hits
 	for i := 0; i < int(areas.Content.Height) && draft.scroll.Offset()+i < len(lines); i++ {
 		line := lines[draft.scroll.Offset()+i]
 		tui.PaintLeft(buffer, tui.NewRect(areas.Content.X, areas.Content.Y+uint16(i), areas.Content.Width, 1), tui.StyledLine(line.text, look.role(line.role)))
