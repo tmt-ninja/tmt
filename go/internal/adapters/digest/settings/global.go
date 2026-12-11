@@ -19,16 +19,26 @@ const fileLimit = 1 << 20
 
 // SaveGlobal updates the native document under the native writer lock.
 func SaveGlobal(path string, edit GlobalEdit) (Config, *Failure) {
+	return updateSettings(path, func(original []byte, current Config) ([]byte, *Failure) {
+		fields, failure := edit.rootFields(current)
+		if failure != nil {
+			return nil, failure
+		}
+		next, err := rewriteRoot(original, fields)
+		if err != nil {
+			return nil, invalid(err.Error())
+		}
+		return next, nil
+	})
+}
+
+func updateSettings(path string, edit func([]byte, Config) ([]byte, *Failure)) (Config, *Failure) {
 	original, failure := read(path)
 	if failure != nil {
 		return Config{}, failure
 	}
-	current, failure := parse(original)
-	if failure != nil {
-		return Config{}, failure
-	}
 	// Refuse malformed input before preparing the lock directory.
-	if _, failure = edit.rootFields(current); failure != nil {
+	if _, failure = parse(original); failure != nil {
 		return Config{}, failure
 	}
 	directory := filepath.Dir(path)
@@ -48,17 +58,13 @@ func SaveGlobal(path string, edit GlobalEdit) (Config, *Failure) {
 	if failure != nil {
 		return Config{}, failure
 	}
-	current, failure = parse(original)
+	current, failure := parse(original)
 	if failure != nil {
 		return Config{}, failure
 	}
-	fields, failure := edit.rootFields(current)
+	next, failure := edit(original, current)
 	if failure != nil {
 		return Config{}, failure
-	}
-	next, err := rewriteRoot(original, fields)
-	if err != nil {
-		return Config{}, invalid(err.Error())
 	}
 	if len(next) > fileLimit {
 		return Config{}, invalid("Updated digest.toml exceeds 1 MiB")
@@ -73,6 +79,15 @@ func SaveGlobal(path string, edit GlobalEdit) (Config, *Failure) {
 		}
 	}
 	return result, nil
+}
+
+// Load reads and validates the current Digest configuration without a write lock.
+func Load(path string) (Config, *Failure) {
+	data, failure := read(path)
+	if failure != nil {
+		return Config{}, failure
+	}
+	return parse(data)
 }
 
 func read(path string) ([]byte, *Failure) {
@@ -219,6 +234,10 @@ func rewriteRoot(source []byte, fields []field) ([]byte, error) {
 	if added.Len() != 0 {
 		changes = append(changes, change{insert, insert, added.String()})
 	}
+	return applyChanges(source, changes), nil
+}
+
+func applyChanges(source []byte, changes []change) []byte {
 	slices.SortStableFunc(changes, func(a, b change) int { return a.start - b.start })
 	var result bytes.Buffer
 	cursor := 0
@@ -228,7 +247,7 @@ func rewriteRoot(source []byte, fields []field) ([]byte, error) {
 		cursor = change.end
 	}
 	result.Write(source[cursor:])
-	return result.Bytes(), nil
+	return result.Bytes()
 }
 
 func endOfLine(data []byte, after int) int {
