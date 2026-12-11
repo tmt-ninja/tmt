@@ -1041,6 +1041,12 @@ jobs:
           go build ./...
       - name: Architecture tests
         run: env -u TMUX -u TMUX_PANE go test -count=1 ./internal/archtest
+      - name: Go script tests
+        # The release plan writer against recorded manifests and dist-workspace.toml, and the
+        # Colab parity identities; go.yml runs only on dispatch.
+        run: |
+          node --test scripts/go-dist-plan.test.mjs
+          node --test scripts/colab-parity-identities.test.mjs
       - name: Install tmux
         uses: ./.github/actions/apt-install
         with:

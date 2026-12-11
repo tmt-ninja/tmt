@@ -7,6 +7,7 @@ import { test } from 'node:test';
 
 const script = new URL('go-dist-plan.py', import.meta.url).pathname;
 const fixtures = new URL('testdata/dist-plan/', import.meta.url);
+const repository = new URL('../../', import.meta.url);
 const run = (...args) => execFileSync('python3', ['-I', script, ...args], { encoding: 'utf8', stdio: 'pipe' });
 
 // What the release run added to cargo-dist's plan, and the run's host facts nothing reads.
@@ -34,6 +35,42 @@ for (const name of recorded) {
     assert.equal(JSON.stringify(written), JSON.stringify(planOf(manifest)));
   });
 }
+
+// While cargo-dist still plans the other products, dist-workspace.toml declares the targets and
+// included files; the writer's copies must equal it (delete with that file).
+test('keeps the targets and included files of dist-workspace.toml', () => {
+  const toml = readFileSync(new URL('dist-workspace.toml', repository), 'utf8');
+  const list = (key) => {
+    const match = new RegExp(`^${key} = \\[([^\\]]*)\\]$`, 'm').exec(toml);
+    assert.ok(match, `dist-workspace.toml declares ${key}`);
+    return [...match[1].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
+  };
+  const constants = JSON.parse(
+    execFileSync(
+      'python3',
+      [
+        '-I',
+        '-c',
+        [
+          'import importlib.util, json, sys',
+          'spec = importlib.util.spec_from_file_location("plan", sys.argv[1])',
+          'plan = importlib.util.module_from_spec(spec)',
+          'spec.loader.exec_module(plan)',
+          'print(json.dumps({"targets": plan.TARGETS, "includes": plan.INCLUDES}))',
+        ].join('\n'),
+        script,
+      ],
+      { encoding: 'utf8', stdio: 'pipe' }
+    )
+  );
+  assert.equal(new Set(constants.targets).size, constants.targets.length);
+  assert.deepEqual([...constants.targets].sort(), [...list('targets')].sort());
+  // The archive keeps each included file under its base name, in the declared order.
+  assert.deepEqual(
+    constants.includes,
+    list('include').map((path) => path.split('/').at(-1))
+  );
+});
 
 test('marks only a version with a prerelease part as a prerelease', () => {
   assert.equal(JSON.parse(run('v5.0.0')).announcement_is_prerelease, false);

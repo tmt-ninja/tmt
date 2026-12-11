@@ -119,4 +119,5 @@ def main():
     print(json.dumps(plan(sys.argv[1], targets), indent=2))
 
 
-main()
+if __name__ == "__main__":
+    main()
