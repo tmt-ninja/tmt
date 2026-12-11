@@ -81,6 +81,8 @@ type memberEdit struct {
 	hidden      bool
 	more        bool
 	dialog      tui.DialogState
+	// hits are the form geometry the last paint drew.
+	hits tui.DialogHits
 }
 
 // editPlan is the frozen changed-only work a Save runs.
@@ -634,11 +636,12 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	c := a.newMember
 	e := c.edit
 	look := a.look
+	c.readable = false
 	minimum := tui.Dialog{Title: e.title(), Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Cancel")}}.Areas(body, [2]uint16{100, 30}, false)
 	if body.Width < 34 || minimum.Content.Height < 3 {
 		dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogReadOnly, Placement: tui.PlacementCenter}
 		areas := dialog.Areas(body, [2]uint16{100, 4}, false)
-		dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+		e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 		note := areas.Content
 		if note.IsEmpty() {
 			note = areas.Position
@@ -757,7 +760,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		lines = append(lines, noteWrap("Kept draft · Discard starts a fresh review", width)...)
 	}
 	areas := dialog.Areas(body, [2]uint16{wide, uint16(min(len(lines)+4, 0xffff))}, false)
-	dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 	var selected *tui.LineRange
 	if c.stage == memberStageForm {
 		if e.dialog.Focus.Kind == tui.FocusField {
@@ -849,6 +852,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		fitted := strings.TrimRight(clistyle.Fit(text, int(satSub16(value.Width, 2)), clistyle.AlignLeft, clistyle.TruncateEnd), " ")
 		tui.PaintLeft(buffer, value, tui.StyledLine(fitted+" ▾", selection(focused, clistyle.RoleText)))
 	}
+	c.readable = content.Width >= 34 && offset+int(content.Height) >= len(lines)
 	if position, ok := c.scroll.OverflowPosition(); ok {
 		tui.PaintLeft(buffer, areas.Position, tui.StyledLine("Read · "+position, look.role(clistyle.RoleMuted)))
 	}
