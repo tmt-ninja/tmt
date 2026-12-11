@@ -99,6 +99,8 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// switchTool is the Switch AI tool dialog, shown or kept.
+	switchTool *switchTool
 	// newMember is the New member form, shown or kept.
 	newMember *newMemberForm
 	// shell is the board's $SHELL, which a blank plain Command runs.
