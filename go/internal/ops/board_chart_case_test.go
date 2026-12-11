@@ -1319,7 +1319,15 @@ func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
 		app.modal = true
 	}
 	if scene == "terminals-panel-selected" {
-		// A real drag over the painted "On branch", as the native capture_at does.
+		dragOverBranch(t, app)
+	}
+	return app
+}
+
+// dragOverBranch drags over the painted "On branch", as the native capture_at does.
+func dragOverBranch(t *testing.T, app *boardApp) {
+	t.Helper()
+	{
 		buffer := tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1]))
 		app.renderFrame(buffer)
 		x, y, found := uint16(0), uint16(0), false
@@ -1342,5 +1350,4 @@ func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
 			app.mouse(tui.MouseEvent{Kind: step.kind, Button: tui.MouseLeft, Column: step.column, Row: y})
 		}
 	}
-	return app
 }
