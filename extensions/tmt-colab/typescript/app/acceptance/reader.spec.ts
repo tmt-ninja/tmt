@@ -665,6 +665,10 @@ const frozenStreams = (world: AcceptanceWorld) =>
     execFileSync(
       'sqlite3',
       [
+        '-readonly',
+        // Match the native store's reader busy timeout while the middle check is live.
+        '-cmd',
+        '.timeout 5000',
         path.join(world.dataRoot, 'colab', 'space.db'),
         'SELECT count(*) FROM streams WHERE frozen=1',
       ],
@@ -734,8 +738,8 @@ test('two sessions of one editor link race for its stream: the loser is told, se
     await save(second).click();
     await expect(second.page.getByText(copy.linkEditRaced)).toBeVisible({ timeout: 30_000 });
     await expect(second.page.locator('#source-edit')).toHaveValue(draft);
-    hold.on = false;
     expect(frozenStreams(world)).toBe(0);
+    hold.on = false;
     // Its session reconnects without a reload, learns the stream, and the same Save now seals at
     // the new head: the owner's page ends with both edits.
     await expect(save(second)).toBeEnabled({ timeout: 30_000 });
@@ -750,6 +754,9 @@ test('two sessions of one editor link race for its stream: the loser is told, se
       await expect(frame.locator('#a')).toHaveText('Alpha by one', { timeout: 30_000 });
       await expect(frame.locator('#b')).toHaveText('Bravo by two', { timeout: 30_000 });
     }
+    // The owner can still settle the save after both frames paint. Stop the owned writer
+    // before the final store check, when there is no further live behavior to exercise.
+    await door.colab.stop();
     expect(frozenStreams(world)).toBe(0);
   });
 });
