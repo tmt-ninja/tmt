@@ -119,3 +119,19 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 		tui.PaintLeft(buffer, footer, tui.StyledLine(plainRule("", int(footer.Width)), look.role(clistyle.RoleDim)))
 	}
 }
+
+// renderFrame paints a loaded workspace frame (board/view.rs render_frame):
+// shell, tabs, body and footer, then the selection ink pass.
+func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	a.ink, a.tinted = nil, false
+	header, tabs, body, footer := workspaceBands(buffer.Area)
+	a.paintShell(buffer, header)
+	a.paintTabs(buffer, tabs)
+	a.renderWorkspace(buffer, body)
+	a.paintFooter(buffer, footer)
+	if a.modal {
+		a.look.selectedWords(buffer, nil, a.tinted)
+	} else {
+		a.look.selectedWords(buffer, a.ink, a.tinted)
+	}
+}

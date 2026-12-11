@@ -58,6 +58,9 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		workspace: OpsWorkspace{Selected: &selected, Expanded: map[string]bool{room: true}},
 		look:      look,
 		chart:     newUsageChart(),
+		scrolls:   scrollOffsets{},
+		follow:    true,
+		driver:    "tmux",
 		nowMS:     1_791_600_000_000,
 	}
 }
@@ -92,14 +95,16 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 				for _, height := range []uint16{36, 8} {
 					app := sceneCase(t, scene, look.look)
 					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-					header, tabs, body, footer := workspaceBands(buffer.Area)
-					app.paintShell(buffer, header)
-					app.paintTabs(buffer, tabs)
-					app.paintFooter(buffer, footer)
+					app.renderFrame(buffer)
+					_, _, body, _ := workspaceBands(buffer.Area)
 					rows := []int{0, 1, int(height) - 1}
 					if layout, ok := app.agentsBody(body); ok && layout.column == body {
-						app.renderUsagePanel(buffer, layout.usage, app.nowMS)
-						for y := layout.usage.Y; y < layout.usage.Bottom(); y++ {
+						end := layout.usage.Bottom()
+						// The overview list shares its column with the composer (S5).
+						if list := layout.placement.list; scene == "empty" && list != nil && list.Width == body.Width {
+							end = list.Bottom()
+						}
+						for y := layout.usage.Y; y < end; y++ {
 							rows = append(rows, int(y))
 						}
 					}

@@ -1,0 +1,401 @@
+package ops
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The Agents list (board/workspace/render.rs tree), the column divider
+// (board/divider.rs) and the focused rule (board/pane_chrome.rs). Moving,
+// terminal rows, provider forms, live token cells, activity cells and the
+// HELD count join with their owners; until then those cells keep their
+// empty values.
+
+func paintDivider(buffer *tui.Buffer, area tui.Rect, look Look) {
+	if area.Width == 0 {
+		return
+	}
+	for y := area.Y; y < area.Bottom(); y++ {
+		tui.PaintLeft(buffer, tui.NewRect(area.X, y, 1, 1), tui.StyledLine("│", look.role(clistyle.RoleDim)))
+	}
+}
+
+func joinDivider(buffer *tui.Buffer, x, y uint16, look Look) {
+	area := buffer.Area
+	if !area.Contains(tui.Position{X: x, Y: y}) {
+		return
+	}
+	rule := func(x uint16) bool { symbol := buffer.At(x, y).Symbol; return symbol == "─" || symbol == "━" }
+	left := x > area.X && rule(x-1)
+	right := x+1 < area.Right() && rule(x+1)
+	glyph := ""
+	switch {
+	case left && right:
+		glyph = "┼"
+	case left:
+		glyph = "┤"
+	case right:
+		glyph = "├"
+	default:
+		return
+	}
+	tui.PaintLeft(buffer, tui.NewRect(x, y, 1, 1), tui.StyledLine(glyph, look.role(clistyle.RoleDim)))
+}
+
+func (a *boardApp) markFocusedRule(buffer *tui.Buffer, list, detail *tui.Rect) {
+	var rect *tui.Rect
+	switch focused := a.focused(); {
+	case focused == PaneRows && list != nil:
+		rect = list
+	case focused == PaneReplies && detail != nil:
+		rect = detail
+	default:
+		return
+	}
+	area := rect.Intersect(buffer.Area)
+	if area.IsEmpty() || buffer.At(area.X, area.Y).Symbol != "─" {
+		return
+	}
+	marker := "━"
+	if a.asciiGlyphs {
+		marker = ">"
+	}
+	for x := area.X; x < area.Right(); x++ {
+		cell := buffer.At(x, area.Y)
+		switch {
+		case x == area.X:
+			cell.SetSymbol(marker)
+			cell.SetStyle(a.role(clistyle.RoleText).WithModifier(tui.ModifierBold))
+		case cell.Symbol == "─":
+			cell.SetSymbol("━")
+			cell.SetStyle(a.role(clistyle.RoleText))
+		}
+	}
+}
+
+// continues is whether a row at depth or deeper follows before the tree
+// steps out of it.
+func continues(rows []OpsTreeRow, from, depth int) bool {
+	for _, row := range rows[min(from, len(rows)):] {
+		if row.Depth < depth {
+			return false
+		}
+		if row.Depth == depth {
+			return true
+		}
+	}
+	return false
+}
+
+// searchCounts counts identities, not memberships or collapsed rows.
+func (w *OpsWorkspace) searchCounts(roster *OpsRoster, preferences OpsPreferences) (int, int) {
+	query := strings.ToLower(w.Query)
+	unrestricted := len(w.Visibility.Scope) == 0 && (w.Visibility.RevealHidden || func() bool {
+		for _, squad := range roster.Squads {
+			if preferences.Hidden[squad.RoomID] {
+				return false
+			}
+		}
+		return true
+	}())
+	if query == "" && roster.complete() && unrestricted {
+		return len(roster.Members), len(roster.Members)
+	}
+	total, matched := map[string]bool{}, map[string]bool{}
+	admit := func(member *OpsMember, group bool) {
+		total[member.ID] = true
+		if query != "" && (group || strings.Contains(strings.ToLower(member.Name), query)) {
+			matched[member.ID] = true
+		}
+	}
+	if len(w.Visibility.Scope) == 0 {
+		group := strings.Contains("common pool", query)
+		for _, member := range roster.pool() {
+			admit(member, group)
+		}
+	}
+	for index := range roster.Squads {
+		squad := &roster.Squads[index]
+		if len(w.Visibility.Scope) != 0 && !w.Visibility.shows(squad.RoomID, preferences) {
+			continue
+		}
+		group := strings.Contains(strings.ToLower(squad.Name), query)
+		for _, member := range roster.squadMembers(squad) {
+			admit(member, group)
+		}
+	}
+	if query == "" {
+		return len(total), len(total)
+	}
+	return len(matched), len(total)
+}
+
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
+}
+
+// memberOpenHint is `z open` beside the selected live member.
+func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
+	if !a.stripEnabled() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
+		return nil
+	}
+	snapshot := a.snapshot()
+	if snapshot == nil || !snapshot.Roster.contains(target) || snapshot.Rows[target] == nil {
+		return nil
+	}
+	row := snapshot.Rows[target]
+	if presence, _ := Str(row.Get("presence")); presence != "active" {
+		return nil
+	}
+	host, _ := Str(Path(row, "pane", "location", "host"))
+	if a.driver != "hosted" && host != builtInHost {
+		if id, _ := Str(row.Get("id")); host != a.driver || id == "" {
+			return nil
+		}
+	}
+	keys := a.contextKeys(&target, ScopeMember, host)
+	bindings := Bindings{}
+	for event, action := range keys.Bindings {
+		if action.Verb != "jump" || len(action.Args) == 0 {
+			bindings[event] = action
+		}
+	}
+	key := a.configuredKey(bindings, a.bindingSources(ScopeMember), func(action *Action) bool { return action.Verb == "jump" }, hostActionKey)
+	if key == "" {
+		return nil
+	}
+	line := tui.LineFromSpans(a.controlSpan(keyLabel(key), ""), tui.StyledSpan("open", a.role(clistyle.RoleMuted)))
+	return &line
+}
+
+func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return
+	}
+	look := a.look
+	ruleHeight, headerHeight := uint16(0), uint16(0)
+	if area.Height >= 4 {
+		ruleHeight = 1
+	}
+	if area.Height >= 3 {
+		headerHeight = 1
+	}
+	slotArea := area
+	slotArea.Y += ruleHeight
+	if split {
+		slotArea.Width = satSub16(slotArea.Width, 1)
+	}
+	slots := agentsSlots(slotArea, snapshot.LabelsPresent)
+	var totals tui.Line
+	switch {
+	case a.workspace.Query == "":
+		squads := 0
+		for _, squad := range snapshot.Roster.Squads {
+			if a.workspace.Visibility.shows(squad.RoomID, snapshot.Preferences) {
+				squads++
+			}
+		}
+		_, agents := a.workspace.searchCounts(&snapshot.Roster, snapshot.Preferences)
+		totals = tui.StyledLine(strconv.Itoa(squads)+" "+plural(squads, "squad", "squads")+" · "+strconv.Itoa(agents)+" "+plural(agents, "agent", "agents"), look.role(clistyle.RoleMuted))
+	case a.searching:
+		matched, total := a.workspace.searchCounts(&snapshot.Roster, snapshot.Preferences)
+		totals = tui.StyledLine(strconv.Itoa(matched)+" of "+strconv.Itoa(total)+" agents", look.role(clistyle.RoleMuted))
+	}
+	a.paintControlsRule(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: ruleHeight})
+	a.paintAgentsHeader(buffer, tui.Rect{X: area.X, Y: area.Y + ruleHeight, Width: area.Width, Height: headerHeight}, slots)
+	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
+	rows := a.rows()
+	if a.follow && a.workspace.Selected != nil {
+		for index, row := range rows {
+			if row.Target == *a.workspace.Selected {
+				a.revealTableRange(PaneRows, index, index+1, body)
+				break
+			}
+		}
+	}
+	stale := false // A complete, fresh read; the read clock joins with refresh.
+	a.showTable(buffer, PaneRows, body, len(rows), func(viewport tui.Rect, offset int) {
+		for at := offset; at < len(rows) && at-offset < int(viewport.Height); at++ {
+			y := viewport.Y + uint16(at-offset)
+			stripe := tui.NewRect(viewport.X, y, viewport.Width, 1)
+			row := &rows[at]
+			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
+			if row.Target.Kind == TargetHidden {
+				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
+				continue
+			}
+			stateSlot, _ := slotOf(slots, FieldState)
+			stateWidth := int(stateSlot.Width)
+			var state tui.Line
+			var primaryWidth *int
+			var attention []bool
+			if row.Activity != nil {
+				label := row.Activity.label(stale, a.nowMS)
+				if a.tab == TabAgents {
+					label.task = nil
+				}
+				if label.state == "working" && label.at != nil {
+					age := turnAge(a.nowMS, *label.at)
+					label.age = &age
+				}
+				primary, task := a.activityProjection(row, label, stateWidth)
+				width := 0
+				spans := primary
+				for _, span := range primary {
+					width += span.Width()
+				}
+				if task != nil {
+					spans = append(spans, *task)
+				}
+				for _, span := range spans {
+					attention = append(attention, span.Style == look.role(clistyle.RoleUnread) || span.Style == look.role(clistyle.RoleWaiting) || span.Style == look.role(clistyle.RoleBlocked))
+				}
+				state, primaryWidth = tui.LineFromSpans(spans...), &width
+			} else {
+				var squad *OpsSquad
+				if row.Target.Kind == TargetSquad {
+					for index := range snapshot.Roster.Squads {
+						if snapshot.Roster.Squads[index].RoomID == row.Target.Room {
+							squad = &snapshot.Roster.Squads[index]
+						}
+					}
+				}
+				var ids []string
+				if squad != nil {
+					ids = squad.Members
+				} else {
+					for _, member := range snapshot.Roster.pool() {
+						ids = append(ids, member.ID)
+					}
+				}
+				var members []stripMember
+				for _, id := range ids {
+					entry := stripMember{id: id}
+					if member := snapshot.Roster.Members[id]; member != nil {
+						activity := MemberActivity{Activity: member.Activity, Waiting: member.Waiting}
+						if squad != nil {
+							if membership, ok := squad.MemberStates[id]; ok {
+								activity.Waiting, activity.IdleOver = membership.Waiting, membership.IdleOver
+							}
+						}
+						label := activity.label(stale, a.nowMS)
+						entry.state, entry.over = &label.state, label.idleOver
+					}
+					members = append(members, entry)
+				}
+				if len(members) == 0 && snapshot.Roster.Observation != ObservationComplete {
+					state = tui.StyledLine("—", look.role(clistyle.RoleMuted))
+				} else {
+					var lead *string
+					if squad != nil {
+						lead = squad.Lead
+					}
+					state, _ = teamStrip(members, lead, stateWidth, look, a.glyphs(), false)
+				}
+				width := state.Width()
+				primaryWidth = &width
+			}
+			expanded := at+1 < len(rows) && rows[at+1].Depth > row.Depth
+			switch row.Target.Kind {
+			case TargetSquad:
+				expanded = expanded || a.workspace.Expanded[row.Target.Room]
+			case TargetPool:
+				expanded = expanded || a.workspace.PoolExpanded
+			}
+			inConversation := selected && row.Target.Kind == TargetMember && a.focused() == PaneReplies
+			session := ""
+			var label *BoardLabel
+			if row.Target.Kind == TargetMember {
+				// Session evidence joins with the agent inventory; none reads `—`.
+				session = "—"
+				if id, ok := snapshot.Preferences.Labels.Members[row.Target.Identity]; ok {
+					for index := range snapshot.Preferences.Labels.Definitions {
+						if snapshot.Preferences.Labels.Definitions[index].ID == id {
+							label = &snapshot.Preferences.Labels.Definitions[index]
+						}
+					}
+				}
+			}
+			a.tinted = a.tinted || inConversation
+			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
+				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
+				folds: row.Target.Kind == TargetMember && expanded, state: state, statePrimaryWidth: primaryWidth,
+				stateAttention: attention, tokens: "—", session: sanitize(session), selected: selected,
+				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
+			}, look)
+			for _, rect := range []*tui.Rect{painted.state, painted.task} {
+				if rect != nil {
+					a.ink = append(a.ink, *rect)
+				}
+			}
+		}
+		if len(rows) == 0 && offset == 0 {
+			message, action := "No agents in this view", (*[2]string)(nil)
+			if a.workspace.Query != "" {
+				message, action = "No matching agents.", &[2]string{"Esc", "clear filter"}
+			}
+			paintEmptyState(buffer, viewport, message, action, look)
+		}
+	})
+	if body.Height >= 2 {
+		paintTotals(buffer, tui.NewRect(body.X, body.Bottom()-1, body.Width, 1), totals)
+	}
+}
+
+func paintTotals(buffer *tui.Buffer, line tui.Rect, totals tui.Line) {
+	if totals.Width() == 0 || int(line.Width) < totals.Width()+40 {
+		return
+	}
+	tui.PaintRight(buffer, tui.NewRect(line.X, line.Y, satSub16(line.Width, 1), 1), totals)
+}
+
+func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) []tui.Span {
+	squads := 0
+	if row.Count != nil {
+		squads = *row.Count
+	}
+	spans := []tui.Span{tui.StyledSpan("Hidden", a.role(clistyle.RoleText)), tui.StyledSpan(" · "+strconv.Itoa(squads)+" squad"+plural(squads, "", "s"), a.role(clistyle.RoleMuted))}
+	counts := snapshot.HiddenAttention
+	if !a.workspace.Visibility.RevealHidden && counts.Blocked > 0 {
+		mark, atLeast := "✕", ""
+		if a.asciiGlyphs {
+			mark = "x"
+		}
+		if !counts.Complete || a.err != nil {
+			atLeast = "≥"
+		}
+		spans = append(spans, tui.StyledSpan(" · ", a.role(clistyle.RoleMuted)), tui.StyledSpan(mark+" "+atLeast+strconv.Itoa(counts.Blocked)+" blocked", a.role(clistyle.RoleBlocked)))
+	}
+	return spans
+}
+
+// renderWorkspace paints the Agents body: the Usage band, the list and
+// its divider; the conversation pane joins with agents_focus.
+func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
+	layout, ok := a.agentsBody(area)
+	if !ok || a.tab != TabAgents {
+		return
+	}
+	a.renderUsagePanel(buffer, layout.usage, a.nowMS)
+	place := layout.placement
+	list, detail, split := place.columns()
+	if split {
+		paintDivider(buffer, tui.NewRect(list.Right(), detail.Y, 1, detail.Height), a.look)
+	}
+	if place.list != nil {
+		a.paintTree(buffer, *place.list, split)
+	}
+	if split {
+		for _, y := range []uint16{detail.Y, list.Y} {
+			joinDivider(buffer, list.Right(), y, a.look)
+		}
+	}
+	a.markFocusedRule(buffer, place.list, place.conversation)
+}
