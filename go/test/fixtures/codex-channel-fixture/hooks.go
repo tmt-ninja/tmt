@@ -26,8 +26,9 @@ func hook(session, source, model string) error {
 }
 
 func activity(session string) error {
+	turn := newID()
 	if err := runHook(session, "prompt-hook", object{
-		"hook_event_name": "UserPromptSubmit", "session_id": session, "turn_id": newID(), "prompt": "fixture turn",
+		"hook_event_name": "UserPromptSubmit", "session_id": session, "turn_id": turn, "prompt": "fixture turn",
 	}); err != nil {
 		return err
 	}
@@ -44,7 +45,9 @@ func activity(session string) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return runHook(session, "stop-hook", object{"hook_event_name": "Stop", "session_id": session, "transcript_path": nil})
+	return runHook(session, "stop-hook", object{
+		"hook_event_name": "Stop", "session_id": session, "turn_id": turn, "transcript_path": nil,
+	})
 }
 
 func peerCommand(args ...string) (*exec.Cmd, error) {
