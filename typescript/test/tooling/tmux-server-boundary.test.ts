@@ -26,6 +26,8 @@ const SKIPPED = new Set([
 const GUARD = 'the private-tmux guard itself';
 const FIXTURE = "the e2e fixture's tmux wrapper (unsets TMUX, refuses a foreign socket)";
 const HOOK = 'the host-tmux hook: it detects the verbs to refuse them on the host server';
+const GO_API_FIXTURE =
+  'Go API parity fixture: mux() asserts its -S socket is not the host default and lies in its temp root before every command';
 
 /** Every file allowed to name the verbs, with the reason; each must still do so. */
 const ALLOWED: Record<string, string> = {
@@ -43,6 +45,14 @@ const ALLOWED: Record<string, string> = {
   'typescript/test/e2e/harness/fixture.ts': FIXTURE,
   'typescript/test/e2e/multi-server.e2e.test.ts': FIXTURE,
   'typescript/test/e2e/workspace-snapshot.e2e.test.ts': FIXTURE,
+  'go/internal/adapters/api/testdata/native_dispatch_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_forms_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_identity_action_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_identity_status_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_send_now_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_shell_run_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_skills_inventory_wire.py': GO_API_FIXTURE,
+  'go/internal/adapters/api/testdata/native_terminal_auxiliary_wire.py': GO_API_FIXTURE,
 };
 
 function files(directory: string): string[] {
