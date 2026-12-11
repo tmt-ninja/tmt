@@ -26,6 +26,7 @@ ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 # Remove only those adapter executables before copying current source.
 RUN mkdir -p target/debug/deps /usr/local/cargo/registry \
     && cargo chef cook --locked --recipe-path /recipe.json --examples -p tmt-adapters \
+    && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-cli \
     && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-ops \
     && cargo chef cook --locked --recipe-path /recipe.json --profile dev -p tmt-remote \
     && cargo chef cook --locked --recipe-path /recipe.json --profile test --tests -p tmt-adapters \

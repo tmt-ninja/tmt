@@ -30,6 +30,9 @@ COPY contracts/ ../contracts/
 ARG TMT_NATIVE_PROFILE=dev
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
+# 1 also builds the Rust CLI, only for go.yml's native parity arm: it stays the pair oracle
+# until phase 2 (#6938). ci.yml's Docker E2E tests the Go tmt and leaves it 0.
+ARG TMT_E2E_NATIVE_CLI=0
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
@@ -37,7 +40,11 @@ RUN cargo build --locked --example tmux-probe --example runtime-caller-fixture -
   && case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
-  && mkdir /native-artifacts \
+  && mkdir -p /native-artifacts/cli \
+  && if [ "$TMT_E2E_NATIVE_CLI" = 1 ]; then \
+    cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-cli \
+      && cp "target/$native_output/tmt" /native-artifacts/cli/tmt; \
+  fi \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
   && cp target/debug/examples/runtime-caller-fixture /native-artifacts/codex \
   && cp target/debug/examples/claude-hook-fixture /native-artifacts/claude \
@@ -91,6 +98,8 @@ COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
+# Empty unless TMT_E2E_NATIVE_CLI=1: the Rust oracle at its native developer path.
+COPY --from=native-tests /native-artifacts/cli/ /workspace/rust/target/debug/
 # Ops suites find the Ops companion beside the selected CLI, as in a release.
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops
