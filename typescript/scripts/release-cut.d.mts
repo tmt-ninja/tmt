@@ -1,4 +1,4 @@
-import type { CargoWorkspace } from './cargo-workspace.mjs';
+import type { ReleaseWorkspace } from './ci-scope.mjs';
 import type { ComponentMap } from './ci-scope.mjs';
 export interface CutCommit {
   sha: string;
@@ -55,7 +55,7 @@ export function attributeCutCommits(
   commits: CutCommit[],
   map: ComponentMap,
   product: string,
-  workspace?: CargoWorkspace
+  workspace?: ReleaseWorkspace
 ): CutCommit[];
 export function nextAlphaVersion(version: string): string;
 export function renderCutNotes(input: {
@@ -86,7 +86,7 @@ export function releaseCutHistory(input: {
 export function planReleaseCuts(input: {
   metadata: CutMetadata;
   map: ComponentMap;
-  workspace?: CargoWorkspace;
+  workspace?: ReleaseWorkspace;
   git: (args: string[]) => string;
   date?: string;
   /** Owner-dispatched product versions; native publication authorization remains independent. */

@@ -60,6 +60,7 @@ import {
   selectColabAcceptance,
   selectsColabFull,
   readGoTmtSources,
+  goTmtSourcesInclude,
   selectNativeNotices,
 } from '../../scripts/ci-scope.mjs';
 
@@ -5179,5 +5180,125 @@ describe('browser UI gallery gate', () => {
     expect(gate).toContain('gate "$BROWSER_UI_SELECTED" "$BROWSER_UI_RESULT"');
     expect(job('complete-main')).toContain('      - browser-ui\n');
     expect(MAIN_FULL_JOBS).toContain('browser-ui');
+  });
+});
+
+describe('release attribution of the Go-built CLI (#6938)', () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  const map = parseComponentMap(readFileSync(`${root}.github/components.json`, 'utf8'));
+  const cargo = readCargoWorkspace(root);
+  // A synthetic Go tmt closure: one command package, one library package and one embedded tree.
+  const goTmt = {
+    packages: ['go/cmd/tmt', 'go/internal/cli'],
+    embedded: ['go/internal/cli/guides/tmt'],
+  };
+  const released = (path: string, workspace?: Parameters<typeof releasedComponentsForPath>[2]) =>
+    releasedComponentsForPath(path, map, workspace).map(({ name }) => name);
+
+  it('counts go/ and rust/crates for the CLI only through its Go closure, build inputs or Herdr', () => {
+    const workspace = { ...cargo, goTmt };
+    // The path rule: a commit touching only these roots cuts a CLI alpha only when the shipped
+    // archive reads the path (lead and Infra approval, 2026-12-12).
+    expect(map.components.find(({ name }) => name === 'cli')?.go?.closureOnly).toEqual([
+      'go',
+      'rust/crates',
+    ]);
+    expect(released('go/cmd/tmt/main.go', workspace)).toEqual(['cli']);
+    expect(released('go/internal/cli/root.go', workspace)).toEqual(['cli']);
+    expect(released('go/internal/cli/guides/tmt/SKILL.md', workspace)).toEqual(['cli']);
+    expect(released('go/VERSION', workspace)).toEqual(['cli']);
+    expect(released('go/scripts/go-native-artifact.sh', workspace)).toEqual(['cli']);
+    expect(released('go/internal/cli/root_test.go', workspace)).toEqual([]);
+    expect(released('go/internal/cli/sub/x.go', workspace)).toEqual([]);
+    expect(released('go/cmd/tmt-ops/main.go', workspace)).toEqual([]);
+    expect(released('go/PORTING.md', workspace)).toEqual([]);
+    expect(released('rust/crates/tmt-core/src/lib.rs', workspace)).toEqual([]);
+    expect(released('rust/crates/tmt-driver-protocol/src/lib.rs', workspace).sort()).toEqual(
+      expect.arrayContaining(['cli', 'driver-herdr'])
+    );
+    expect(released('drivers/herdr/rust/tmt-driver-herdr/src/main.rs', workspace)).toEqual(
+      expect.arrayContaining(['cli', 'driver-herdr'])
+    );
+    // Outside the closure-only roots the CLI keeps its owned roots.
+    expect(released('rust/Cargo.lock', workspace)).toContain('cli');
+    expect(released('skills/tmt/SKILL.md', workspace)).toEqual(['cli']);
+    // Callers without a workspace keep the owned roots, as before.
+    expect(released('go/PORTING.md')).toEqual(['cli']);
+    expect(released('rust/crates/tmt-core/src/lib.rs')).toEqual(['cli']);
+    // A release workspace without the Go closure is refused rather than guessed.
+    expect(() => released('go/VERSION', cargo)).toThrow('Missing the Go tmt closure of cli.');
+    expect(goTmtSourcesInclude(goTmt, 'go/internal/cli/guides/tmt/references/a.md')).toBe(true);
+  });
+
+  it('keeps the CLI go block in step with the release targets and its archive build', () => {
+    const go = map.components.find(({ name }) => name === 'cli')!.go!;
+    const toml = readFileSync(`${root}dist-workspace.toml`, 'utf8');
+    const targets = JSON.parse(/^targets = (\[.*\])$/m.exec(toml)![1]) as string[];
+    const platform = (target: string) =>
+      `${target.includes('apple-darwin') ? 'darwin' : 'linux'}/${target.startsWith('x86_64') ? 'amd64' : 'arm64'}`;
+    expect([...go.platforms].sort()).toEqual(targets.map(platform).sort());
+    for (const file of go.files) expect(existsSync(`${root}${file}`), file).toBe(true);
+    const artifact = readFileSync(`${root}go/scripts/go-native-artifact.sh`, 'utf8');
+    expect(artifact).toContain('tags=nativecompat');
+    expect(artifact).toContain('./cmd/tmt');
+    for (const companion of go.cargoCompanions)
+      expect(artifact).toContain(`cargo build --locked -p ${companion} `);
+  });
+
+  it('refuses a go block outside the CLI or with unknown fields or platforms', () => {
+    const parse = (name: string, go: unknown) =>
+      parseComponentMap(
+        JSON.stringify({ components: { [name]: { package: `tmt-${name}`, owns: ['x'], go } } })
+      );
+    const valid = { platforms: ['linux/amd64'], files: ['go/go.mod'], closureOnly: ['go'] };
+    expect(parse('cli', valid).components[0].go).toEqual({ ...valid, cargoCompanions: [] });
+    expect(() => parse('ops', valid)).toThrow('only the CLI');
+    expect(() => parse('cli', { ...valid, command: './cmd/tmt' })).toThrow('only the CLI');
+    expect(() => parse('cli', { ...valid, platforms: ['windows/amd64'] })).toThrow(
+      'unknown platform'
+    );
+    expect(() => parse('cli', { ...valid, closureOnly: [] })).toThrow();
+  });
+
+  it('reads the Go tmt closure offline for each release platform and unions it', () => {
+    const calls: { env: NodeJS.ProcessEnv }[] = [];
+    const sources = readGoTmtSources(
+      root,
+      (_command, _args, options) => {
+        calls.push({ env: options.env });
+        const dir = options.env.GOOS === 'darwin' ? 'internal/darwinonly' : 'internal/linuxonly';
+        return [
+          {
+            Dir: `${realpathSync(root)}/go/cmd/tmt`,
+            Module: { Path: 'github.com/tmt-ninja/tmt/go' },
+          },
+          {
+            Dir: `${realpathSync(root)}/go/${dir}`,
+            Module: { Path: 'github.com/tmt-ninja/tmt/go' },
+          },
+        ]
+          .map((entry) => JSON.stringify(entry))
+          .join('\n');
+      },
+      ['linux/amd64', 'darwin/arm64']
+    );
+    expect(
+      calls.map(({ env }) => [
+        env.GOOS,
+        env.GOARCH,
+        env.CGO_ENABLED,
+        env.GOPROXY,
+        env.GOTOOLCHAIN,
+        env.GOFLAGS,
+      ])
+    ).toEqual([
+      ['linux', 'amd64', '0', 'off', 'local', '-mod=readonly'],
+      ['darwin', 'arm64', '0', 'off', 'local', '-mod=readonly'],
+    ]);
+    expect(sources.packages).toEqual([
+      'go/cmd/tmt',
+      'go/internal/linuxonly',
+      'go/internal/darwinonly',
+    ]);
   });
 });

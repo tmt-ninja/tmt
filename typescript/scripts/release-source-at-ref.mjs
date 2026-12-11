@@ -1,10 +1,10 @@
 // Git owns the exact source ref; callers retain Cargo and component-map ownership.
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCargoWorkspace } from './cargo-workspace.mjs';
-import { parseComponentMap } from './ci-scope.mjs';
+import { parseComponentMap, readGoTmtSources } from './ci-scope.mjs';
 import { runPackedCommand } from './packed-command.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -47,14 +47,15 @@ export function withReleaseSourceAtRef(
   }
 }
 
-/** One exact-ref export and one offline Cargo read for cut, publication and Project consumers. */
+/** One exact-ref export and offline Cargo and Go reads for cut, publication and Project consumers. */
 export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
   return withReleaseSourceAtRef(
     sha,
     (root) => {
-      if (warm) {
+      const execute = options.execute ?? runPackedCommand;
+      if (warm)
         // Cargo fetch resolves/downloads locked dependencies; it never runs captured build scripts.
-        (options.execute ?? runPackedCommand)(
+        execute(
           'cargo',
           [
             '+1.97.0',
@@ -66,14 +67,27 @@ export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
           ],
           { cwd: root, env: process.env, timeoutMs: 120_000 }
         );
-      }
+      const map = parseComponentMap(readFileSync(join(root, '.github/components.json'), 'utf8'), {
+        historical: true,
+      });
+      const go = map.components.find((component) => component.go)?.go;
+      // Module download checks go.sum and fetches sources; it runs no captured code. A module
+      // without go.sum has no dependency to fetch (go would only say so on stderr).
+      if (warm && go && existsSync(join(root, 'go/go.sum')))
+        execute('go', ['mod', 'download'], {
+          cwd: join(root, 'go'),
+          env: { ...process.env, GOFLAGS: '-mod=readonly', GOTOOLCHAIN: 'local', GOWORK: 'off' },
+          timeoutMs: 120_000,
+        });
+      const workspace = options.execute
+        ? readCargoWorkspace(root, { runner: options.execute })
+        : readCargoWorkspace(root);
+      // The CLI's Go tmt closure over its release platforms, read offline after the download.
       return {
-        map: parseComponentMap(readFileSync(join(root, '.github/components.json'), 'utf8'), {
-          historical: true,
-        }),
-        workspace: options.execute
-          ? readCargoWorkspace(root, { runner: options.execute })
-          : readCargoWorkspace(root),
+        map,
+        workspace: go
+          ? { ...workspace, goTmt: readGoTmtSources(root, execute, go.platforms) }
+          : workspace,
       };
     },
     options

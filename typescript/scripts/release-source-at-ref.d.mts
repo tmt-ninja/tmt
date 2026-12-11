@@ -1,5 +1,4 @@
-import type { ComponentMap } from './ci-scope.mjs';
-import type { CargoWorkspace } from './cargo-workspace.mjs';
+import type { ComponentMap, ReleaseWorkspace } from './ci-scope.mjs';
 export interface ReleaseSourceOptions {
   root?: string;
   execute?: (
@@ -24,5 +23,5 @@ export function readReleaseSourceAtRef(
   options?: ReleaseSourceOptions & { warm?: boolean }
 ): {
   map: ComponentMap;
-  workspace: CargoWorkspace;
+  workspace: ReleaseWorkspace;
 };

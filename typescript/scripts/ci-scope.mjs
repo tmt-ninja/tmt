@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { posix, resolve } from 'node:path';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
@@ -212,6 +212,35 @@ function parseGenerated(name, value) {
   return entries;
 }
 
+const GO_PLATFORMS = new Set(['linux/amd64', 'linux/arm64', 'darwin/arm64']);
+/** The CLI's Go tmt release-closure inputs; absent for Cargo-built components. */
+function parseGo(name, go) {
+  if (go === undefined) return undefined;
+  const label = `components.${name}.go`;
+  const known = ['platforms', 'files', 'cargoCompanions', 'closureOnly'];
+  if (
+    name !== 'cli' ||
+    !go ||
+    typeof go !== 'object' ||
+    Object.keys(go).some((key) => !known.includes(key))
+  )
+    throw new Error(
+      `${label} is only the CLI's platforms, files, cargoCompanions and closureOnly.`
+    );
+  const platforms = nonEmptyStrings(go.platforms, `${label}.platforms`);
+  if (platforms.some((platform) => !GO_PLATFORMS.has(platform)))
+    throw new Error(`${label}.platforms names an unknown platform.`);
+  return {
+    platforms,
+    files: nonEmptyStrings(go.files, `${label}.files`),
+    cargoCompanions:
+      go.cargoCompanions === undefined
+        ? []
+        : nonEmptyStrings(go.cargoCompanions, `${label}.cargoCompanions`),
+    closureOnly: nonEmptyStrings(go.closureOnly, `${label}.closureOnly`),
+  };
+}
+
 /**
  * Parses and validates the component map. A malformed map throws, so the
  * selector job fails visibly instead of selecting the wrong work.
@@ -222,6 +251,7 @@ export function parseComponentMap(text, { historical = false } = {}) {
   const components = Object.entries(map.components ?? {}).map(([name, component]) => ({
     name,
     package: component.package,
+    go: parseGo(name, component.go),
     skills: component.skills,
     release: component.release,
     releaseStatus: component.releaseStatus,
@@ -395,18 +425,31 @@ export function componentMap() {
 
 const within = (root, path) => root === '.' || path === root || path.startsWith(`${root}/`);
 
-/** Released roots plus Cargo normal/build workspace closure; CI selection remains independent. */
+const inCargoClosure = (workspace, name, path) =>
+  workspace.closure(name, ['normal', 'build']).some((crate) => within(crate.dir, path));
+
+/**
+ * Released roots plus the build closure; CI selection remains independent. A Cargo-built
+ * component adds its package's normal/build workspace closure. A Go-built one (`go`) owns a
+ * path under a `closureOnly` root only through its Go closure, its build inputs or a shipped
+ * Cargo companion's closure (#6938). Without a workspace only the owned roots count.
+ */
 export function releasedComponentsForPath(path, map = componentMap(), workspace) {
-  return map.components.filter(
-    (component) =>
-      component.package &&
-      component.release !== false &&
-      ((component.owns.some((root) => within(root, path)) &&
-        !component.excludes.some((root) => within(root, path))) ||
-        workspace
-          ?.closure(component.package, ['normal', 'build'])
-          .some((crate) => within(crate.dir, path)))
-  );
+  return map.components.filter((component) => {
+    if (!component.package || component.release === false) return false;
+    const owned =
+      component.owns.some((root) => within(root, path)) &&
+      !component.excludes.some((root) => within(root, path));
+    if (!workspace) return owned;
+    if (!component.go) return owned || inCargoClosure(workspace, component.package, path);
+    if (!workspace.goTmt) throw new Error(`Missing the Go tmt closure of ${component.name}.`);
+    return (
+      (owned && !component.go.closureOnly.some((root) => within(root, path))) ||
+      component.go.files.includes(path) ||
+      goTmtSourcesInclude(workspace.goTmt, path) ||
+      component.go.cargoCompanions.some((name) => inCargoClosure(workspace, name, path))
+    );
+  });
 }
 
 /** Names of released components a path changes: owned or closure roots plus declared private-leaf consumers. */
@@ -864,13 +907,7 @@ export function selectColabAcceptance(paths, map = componentMap(), tmtSources = 
   let closure;
   const inGoTmt = (path) => {
     closure ??= tmtSources() ?? { failed: true };
-    if (closure.failed) return true;
-    if (closure.embedded.some((root) => within(root, path))) return true;
-    return (
-      path.endsWith('.go') &&
-      !path.endsWith('_test.go') &&
-      closure.packages.includes(posix.dirname(path))
-    );
+    return closure.failed || goTmtSourcesInclude(closure, path);
   };
   return paths.some(
     (path) =>
@@ -881,15 +918,59 @@ export function selectColabAcceptance(paths, map = componentMap(), tmtSources = 
   );
 }
 
-/** The repository directories and embedded paths `go build -tags nativecompat ./cmd/tmt` reads. */
-export function readGoTmtSources(cwd, run = runPackedCommand) {
-  const go = resolve(cwd, 'go');
-  const output = run(
-    'go',
-    ['list', '-deps', '-tags', 'nativecompat', '-json=Dir,Standard,Module,EmbedFiles', './cmd/tmt'],
-    { cwd: go, env: process.env, timeoutMs: 120_000 }
+/** Whether the Go tmt build reads a path: a non-test Go file of a package, or an embedded path. */
+export function goTmtSourcesInclude(closure, path) {
+  if (closure.embedded.some((root) => within(root, path))) return true;
+  return (
+    path.endsWith('.go') &&
+    !path.endsWith('_test.go') &&
+    closure.packages.includes(posix.dirname(path))
   );
-  const packages = [];
+}
+
+/** The offline, toolchain-pinned environment of a cross-platform Go read; nothing is fetched. */
+function goReadEnvironment(platform) {
+  const [goos, goarch] = platform.split('/');
+  return {
+    ...process.env,
+    CGO_ENABLED: '0',
+    GOOS: goos,
+    GOARCH: goarch,
+    GOFLAGS: '-mod=readonly',
+    GOPROXY: 'off',
+    GOTOOLCHAIN: 'local',
+    GOWORK: 'off',
+  };
+}
+
+/**
+ * The repository directories and embedded paths `go build -tags nativecompat ./cmd/tmt` reads,
+ * for the host or, given release platforms, their union read offline (release attribution).
+ */
+export function readGoTmtSources(cwd, run = runPackedCommand, platforms) {
+  // go reports real directories; an exported cut under a symlinked temp root (macOS /var) is one.
+  const go = platforms ? realpathSync(resolve(cwd, 'go')) : resolve(cwd, 'go');
+  const output = (platforms ?? [undefined])
+    .map((platform) =>
+      run(
+        'go',
+        [
+          'list',
+          '-deps',
+          '-tags',
+          'nativecompat',
+          '-json=Dir,Standard,Module,EmbedFiles',
+          './cmd/tmt',
+        ],
+        {
+          cwd: go,
+          env: platform ? goReadEnvironment(platform) : process.env,
+          timeoutMs: 120_000,
+        }
+      )
+    )
+    .join('\n');
+  const packages = new Set();
   const embedded = [];
   for (const text of output.split(/\n(?=\{)/)) {
     const entry = JSON.parse(text);
@@ -897,14 +978,14 @@ export function readGoTmtSources(cwd, run = runPackedCommand) {
     if (entry.Dir !== go && !entry.Dir.startsWith(`${go}/`))
       throw new Error(`Go package outside the module: ${entry.Dir}`);
     const dir = posix.join('go', entry.Dir.slice(go.length + 1));
-    packages.push(dir);
+    packages.add(dir);
     // Files in an embedded subdirectory count by directory, so an added one is covered too;
     // files embedded from the package directory itself count one by one.
     for (const file of entry.EmbedFiles ?? [])
       embedded.push(posix.join(dir, file.includes('/') ? posix.dirname(file) : file));
   }
-  if (!packages.includes('go/cmd/tmt')) throw new Error('go list did not report ./cmd/tmt.');
-  return { packages, embedded: [...new Set(embedded)] };
+  if (!packages.has('go/cmd/tmt')) throw new Error('go list did not report ./cmd/tmt.');
+  return { packages: [...packages], embedded: [...new Set(embedded)] };
 }
 
 // The cross-screen chrome spec mounts the real router and pages (its fixture imports most of the

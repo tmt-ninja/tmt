@@ -716,7 +716,8 @@ successful smoke. After changing component eligibility or extension/driver Cargo
 uses `ci-scope.releasedComponentsForPath` (`owns`/`excludes` plus each released package's
 transitive Cargo normal/build workspace dependency directories; dev-only edges never
 attribute) over `cargo-workspace.mjs::readCargoWorkspace(root, {runner})` (`cargo metadata
---offline --locked`, no Git logic); workflows run `cargo fetch --locked` from `rust/` first.
+--offline --locked`, no Git logic), plus the CLI's Go tmt closure read offline with `go list`
+(`readGoTmtSources`); workflows run `cargo fetch --locked` from `rust/` and `go mod download` first.
 Bounds per run:
 200 GraphQL attempts, including at most 30 exact-release batches of 25 tags, 30 pages
 per closing-PR batch, and 2,000 merged closing PRs. Project discovery derives its page

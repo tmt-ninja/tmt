@@ -84,11 +84,12 @@
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
           "name:Install the pinned metadata toolchain",
+          "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
           "id:gates",
           "id:colab"
         ],
-        "sha256": "26cd215ab304101c21352e3a6deb919759d58871592a7a7d951bbf51bb6350af",
+        "sha256": "a3f73d862173639db07743d888b20844ebc573b3d34c1ae077d154e236101299",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -277,10 +278,11 @@
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
           "name:Install the pinned metadata toolchain",
+          "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
           "name:Evaluate the gates for the candidate without a draft"
         ],
-        "sha256": "406bfd15d4d983c0219dd964dcb0b7e43d36d389697b392916bab44c4b6c6d77",
+        "sha256": "61c3c0acb0d11ccc06476efa8a25334757da7af76b7c7c236dc5d43be3bd99c8",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -437,11 +439,12 @@
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed release parsing and rendering dependencies",
           "name:Install the pinned metadata toolchain",
+          "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "845e2fc4fded2bbc60af515601edea4975e8e6c63711884e97d0d3f6c57923fc",
+        "sha256": "f39251ffa53613d85c43ff2cffda6fef84501daca80afd035f39592e198a8ef1",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },

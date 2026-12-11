@@ -49,7 +49,11 @@ packaged consumers of private components. Registration alone never authorizes ac
 `typescript/scripts/ci-scope.mjs` owns map validation, path ownership, conservative
 CI selection and final gate validation. Its `releasedComponentsForPath` is the
 shared release-attribution owner: released roots plus each binary's transitive
-Cargo normal/build workspace dependencies; dev edges do not count. Explicit
+Cargo normal/build workspace dependencies; dev edges do not count. The CLI is the
+Go tmt (#6938): its `go` block makes `go/` and `rust/crates/` count for it only
+through the `go build -tags nativecompat ./cmd/tmt` closure on its release platforms
+(`readGoTmtSources`), its listed build inputs, or the Herdr companion's Cargo closure,
+so a commit touching only other Rust crates or Go code no longer cuts a CLI alpha. Explicit
 private non-Rust consumers are additive. `cargo-workspace.mjs` supplies resolved
 Cargo metadata; version inheritance/editing has its own private release-tool owner.
 CI scope, ownership, binary consumption and version inheritance are separate contracts.
