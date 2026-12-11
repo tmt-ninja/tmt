@@ -783,6 +783,11 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	if err != nil {
 		panic(err)
 	}
+	for _, hit := range hits {
+		if len(hit.ID) > 0 && strings.HasPrefix(hit.ID[len(hit.ID)-1], "quota-") {
+			a.addHit(tui.NewRect(uint16(hit.Rect.X), uint16(hit.Rect.Y), uint16(hit.Rect.Width), 1), hitQuota, 0)
+		}
+	}
 	column := a.markSelected(layer, hits, from, selected)
 	for _, hit := range hits {
 		if len(hit.ID) == 0 || hit.ID[len(hit.ID)-1] != "time-ticks" || hit.Rect.Width == 0 {
