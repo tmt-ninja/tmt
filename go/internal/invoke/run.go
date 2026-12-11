@@ -289,7 +289,8 @@ type capped struct {
 // poll reads what the stream has within one slice; a chunk past the limit
 // fails it.
 func (c *capped) poll(buffer []byte) {
-	if c.done {
+	if c.done || c.file == nil {
+		c.done = true
 		return
 	}
 	_ = c.file.SetReadDeadline(time.Now().Add(slice))
@@ -316,7 +317,7 @@ func (c *child) observe(input []byte, deadline time.Time, limit int, stopped fun
 	out := &capped{file: c.stdout, limit: limit}
 	errs := &capped{file: c.stderr, limit: limit}
 	buffer := make([]byte, 64*1024)
-	pending, writing := input, true
+	pending, writing := input, c.stdin != nil
 	for writing || !out.done || !errs.done {
 		if _, err := budget(deadline, stopped()); err != nil {
 			return nil, err
