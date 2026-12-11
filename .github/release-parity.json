@@ -136,6 +136,7 @@
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
           "name:Set up Node.js and pnpm",
+          "name:Set up Go for the CLI",
           "name:Install native build dependencies",
           "name:Install pinned Rust",
           "name:Cache Rust dependencies",
@@ -148,7 +149,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "60b19f4fa792aa000c002c4b5f13cd51a794526a15fcf29a87be1e851b1b8a49",
+        "sha256": "d17635eeb40d9d37cec9a892b15c1c1603edae58146ad7cf5a91d1e16eca4b61",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -181,7 +182,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "1098aa8c764445420cbbb4921ba0ba2d08fd78b350fd774a4fa48e44228636b6",
+        "sha256": "b997b45560273561b279db4e5334dda1d3c583d2d4f42280c8ae254507f8ea33",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

@@ -1,0 +1,4 @@
+["admitted","storage","in_progress","stopped:turn:Stop:unbound_session"]
+["admitted",null,null,null]
+["admitted","storage","not_admitted","digest_stop:capture_failed"]
+["settled","decode","worker_error","refused:turn:Stop"]

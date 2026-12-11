@@ -1,0 +1,96 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+var errMemberInputRefused = errors.New("the supervisor refused terminal input")
+
+// DeliverMember submits one literal message on the exact live built-in
+// terminal. The channel fence runs before any possible terminal input.
+func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding,
+	text string, beforeSubmit time.Duration,
+) (ports.DeliveryOutcome, error) {
+	if len(text) > ptyprotocol.MaxPayload {
+		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
+	}
+	pasted, err := pasteMember(ctx, root, identity, binding, text)
+	if err != nil {
+		return pasted, err
+	}
+	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
+		return pasted, err
+	}
+	// Match native: no output subscriber stays open during the delay. Recheck
+	// the binding on the connection that will carry the one Enter.
+	submit, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := openMemberInput(submit, root, identity, binding)
+	if err != nil {
+		return pasted, err
+	}
+	defer client.Close()
+	if err := submit.Err(); err != nil {
+		return pasted, err
+	}
+	if err := sendMemberInput(submit, client, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
+		return ports.DeliveryUncertain, err
+	}
+	return ports.DeliveryDelivered, nil
+}
+
+func pasteMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string) (ports.DeliveryOutcome, error) {
+	if text == "" {
+		return ports.DeliveryNotStarted, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := openMemberInput(ctx, root, identity, binding)
+	if err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	defer client.Close()
+	if err := ctx.Err(); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	return ports.DeliveryUncertain, sendMemberInput(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
+}
+
+func openMemberInput(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (*TerminalConnection, error) {
+	client, err := openTerminal(ctx, root, identity, binding, true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := delivery.CheckChannelEvidence(ctx, process.Runner{}, root, channel.PaneAddress{
+		Server: binding.Server, PaneID: binding.PaneID, PanePID: binding.PanePID,
+	}, binding.ID); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return client, nil
+}
+
+func sendMemberInput(ctx context.Context, client *TerminalConnection, control ptyprotocol.Control) error {
+	return client.withDeadline(ctx, func() error {
+		reply, err := client.control(control)
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return errMemberInputRefused
+		}
+		return nil
+	})
+}

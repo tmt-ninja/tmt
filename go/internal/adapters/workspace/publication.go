@@ -1,0 +1,437 @@
+package workspace
+
+import (
+	"bytes"
+	"crypto/rand"
+	json "encoding/json/v2"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const recentGenerations = 5
+
+// PublishRecorded commits a new capture to an existing socket store. The
+// authoritative catalogue moves only after its immutable bytes are durable.
+func PublishRecorded(root home.Root, snapshot Snapshot) (bool, error) {
+	socket := snapshot.Server.Socket
+	store, err := openPublicationStore(root, socket)
+	if err != nil {
+		return false, err
+	}
+	defer store.close()
+	previous, catalogue, err := store.previous(socket)
+	if err != nil {
+		return false, err
+	}
+	return store.commitCapture(snapshot, previous, catalogue)
+}
+
+func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Document, catalogue *Catalogue) (bool, error) {
+	socket := snapshot.Server.Socket
+	body, err := EncodeSnapshot(snapshot)
+	if err != nil {
+		return false, err
+	}
+	if previous != nil {
+		sameCapture := previous.Snapshot
+		sameCapture.CapturedAtMs = snapshot.CapturedAtMs
+		old, err := EncodeSnapshot(sameCapture)
+		if err != nil || bytes.Equal(old, body) {
+			return false, err
+		}
+	}
+	if catalogue != nil {
+		// Native publish_with (generations.rs :203-211): only a changed
+		// snapshot's publication checks the retained generations and reads
+		// the protected one, so an unchanged capture spends none of its
+		// budget on them.
+		if err := store.verifyRetained(catalogue); err != nil {
+			return false, err
+		}
+	}
+	if catalogue == nil {
+		catalogue = &Catalogue{}
+		if previous != nil {
+			entry, err := store.retain(previous.Bytes, previous.Snapshot.CapturedAtMs, len(previous.Snapshot.Panes), previous.Snapshot.agentCount())
+			if err != nil {
+				return false, err
+			}
+			catalogue.append(entry)
+		}
+	}
+	entry, err := store.retain(body, snapshot.CapturedAtMs, len(snapshot.Panes), snapshot.agentCount())
+	if err != nil {
+		return false, err
+	}
+	catalogue.append(entry)
+	return store.commitGeneration(catalogue, body, func(name string) (string, error) {
+		document, err := acquireSnapshot(store.directory, socket, name)
+		return document.Digest, err
+	})
+}
+
+// AcceptRestoredGeneration moves the protected generation only if an explicit
+// successful restore observed the same baseline as the current writer.
+func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedProtected *string) (bool, error) {
+	store, err := openPublicationStore(root, socket)
+	if err != nil {
+		return false, err
+	}
+	defer store.close()
+	return store.acceptRestoredGeneration(selected, expectedProtected)
+}
+
+func (store *publicationStore) acceptRestoredGeneration(selected string, expectedProtected *string) (bool, error) {
+	catalogue, err := readCatalogue(store.directory)
+	if err != nil || catalogue == nil {
+		return false, err
+	}
+	if catalogue.Protected == nil || expectedProtected == nil {
+		if catalogue.Protected != expectedProtected {
+			return false, nil
+		}
+	} else if *catalogue.Protected != *expectedProtected {
+		return false, nil
+	}
+	if _, found := catalogue.Find(selected); !found {
+		return false, nil
+	}
+	if catalogue.Protected != nil && *catalogue.Protected == selected {
+		return true, nil
+	}
+	catalogue.Protected = &selected
+	err = store.commitCatalogue(catalogue)
+	return err == nil, err
+}
+
+func (s *publicationStore) commitCatalogue(catalogue *Catalogue) error {
+	index, err := json.Marshal(struct {
+		Version   uint64       `json:"version"`
+		Protected *string      `json:"protected"`
+		Entries   []Generation `json:"entries"`
+	}{Version: 1, Protected: catalogue.Protected, Entries: catalogue.Entries})
+	if err != nil {
+		return err
+	}
+	return s.publishFile("generations.json", index, publishReplace)
+}
+
+// previous refuses unreadable legacy bytes even when the index is usable. The
+// latest committed generation wins over the legacy projection after a crash.
+// It reads what native read_previous reads (workspace.rs :477-509):
+// latest.json, the index and the latest generation; verifyRetained has the
+// rest, for a publication.
+func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error) {
+	s.socket = socket
+	legacy, err := acquireSnapshot(s.directory, socket, "latest.json")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
+	}
+	hasLegacy := err == nil
+	catalogue, err := readCatalogue(s.directory)
+	if err != nil {
+		return nil, nil, err
+	}
+	if catalogue == nil {
+		if hasLegacy {
+			return &legacy, nil, nil
+		}
+		return nil, nil, nil
+	}
+	last := catalogue.Entries[len(catalogue.Entries)-1]
+	document, err := acquireGeneration(s.directory, socket, catalogue, last)
+	return &document, catalogue, err
+}
+
+// verifyRetained never lets a publication replace a missing or foreign
+// retained generation or forget a damaged pin: every retained file is a
+// private regular file and the protected generation, when it is not the
+// latest one previous has verified, reads back as its index entry.
+func (s *publicationStore) verifyRetained(catalogue *Catalogue) error {
+	if err := s.verifyRetainedFiles(catalogue); err != nil {
+		return err
+	}
+	last := catalogue.Entries[len(catalogue.Entries)-1]
+	if catalogue.Protected != nil && *catalogue.Protected != last.ID {
+		protected, _ := catalogue.Find(*catalogue.Protected)
+		if _, err := acquireGeneration(s.directory, s.socket, catalogue, protected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *publicationStore) verifyRetainedFiles(catalogue *Catalogue) error {
+	for _, entry := range catalogue.Entries {
+		info, err := s.root.Lstat("auto-" + entry.ID[2:] + ".json")
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || !privateOwned(info) {
+			return errCatalogue
+		}
+	}
+	return nil
+}
+
+func (s *publicationStore) retain(body []byte, capturedAtMs uint64, panes, agents int) (Generation, error) {
+	entry := Generation{ID: "g:" + digestHex(body), CapturedAtMs: capturedAtMs,
+		Panes: uint16(panes), Agents: uint16(agents)}
+	name := "auto-" + entry.ID[2:] + ".json"
+	err := s.publishFile(name, body, publishImmutable)
+	if errors.Is(err, ErrSnapshotExists) {
+		existing, readErr := readPrivateDocument(s.directory, name, errCatalogue)
+		if readErr != nil {
+			return Generation{}, readErr
+		}
+		if !bytes.Equal(existing, body) {
+			return Generation{}, errCatalogue
+		}
+		err = nil
+	}
+	return entry, err
+}
+
+func (s *publicationStore) commitGeneration(catalogue *Catalogue, body []byte, readDigest func(string) (string, error)) (bool, error) {
+	if err := s.commitCatalogue(catalogue); err != nil {
+		return false, err
+	}
+	if err := s.publishFile("latest.json", body, publishReplace); err != nil {
+		return false, err
+	}
+	if err := s.prune(catalogue, readDigest); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (c *Catalogue) append(entry Generation) {
+	var previous Generation
+	if len(c.Entries) != 0 {
+		previous = c.Entries[len(c.Entries)-1]
+	}
+	if c.Protected != nil {
+		previous, _ = c.Find(*c.Protected)
+	}
+	shrink := previous.Panes > 0 && entry.Panes <= previous.Panes/2 ||
+		previous.Agents > 0 && entry.Agents <= previous.Agents/2
+	c.appendJudged(entry, shrink)
+}
+
+func (c *Catalogue) appendJudged(entry Generation, shrink bool) {
+	if _, exists := c.Find(entry.ID); exists {
+		return
+	}
+	entry.Shrink = shrink
+	if !entry.Shrink {
+		c.Protected = &entry.ID
+	}
+	c.Entries = append(c.Entries, entry)
+	older := max(len(c.Entries)-recentGenerations, 0)
+	retained := make([]Generation, 0, recentGenerations+1)
+	if c.Protected != nil {
+		for _, generation := range c.Entries[:older] {
+			if generation.ID == *c.Protected {
+				retained = append(retained, generation)
+			}
+		}
+	}
+	c.Entries = append(retained, c.Entries[older:]...)
+}
+
+// Prune only private, valid, unreferenced content addressed snapshots. Never
+// delete a named file or a similarly named file with different bytes.
+func (s *publicationStore) prune(catalogue *Catalogue, readDigest func(string) (string, error)) error {
+	entries, err := s.directory.ReadDir(257)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(entries) > 256 {
+		return errCatalogue
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		digest, found := strings.CutPrefix(name, "auto-")
+		digest, suffix := strings.CutSuffix(digest, ".json")
+		id := "g:" + digest
+		if !found || !suffix || !validGenerationID(id) {
+			continue
+		}
+		if _, retained := catalogue.Find(id); retained {
+			continue
+		}
+		actual, err := readDigest(name)
+		if err != nil || actual != digest {
+			continue
+		}
+		if err := s.root.Remove(name); err != nil {
+			return err
+		}
+	}
+	return s.directory.Sync()
+}
+
+type publicationStore struct {
+	directory *os.File
+	root      *os.Root
+	lock      *os.File
+	// socket is the one previous read with; verifyRetained reads the
+	// protected generation under the same check.
+	socket string
+}
+
+func ensureWorkspaceStore(root home.Root, key string) error {
+	base, err := os.OpenRoot(root.Dir)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	if err := base.Mkdir("workspace", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	parent, err := base.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	pinned, err := openPrivateDirectory(parent, "workspace")
+	if err != nil {
+		return err
+	}
+	defer pinned.Close()
+	workspace, err := base.OpenRoot("workspace")
+	if err != nil {
+		return err
+	}
+	defer workspace.Close()
+	original, err := pinned.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := workspace.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return errPrivateDirectory
+	}
+	if err := workspace.Mkdir(key, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
+func openPublicationStore(homeRoot home.Root, socket string) (*publicationStore, error) {
+	if socket == "" {
+		return nil, errCatalogue
+	}
+	return openPublicationKey(homeRoot, digestHex([]byte(socket)))
+}
+
+func openPublicationKey(homeRoot home.Root, key string) (_ *publicationStore, err error) {
+	store := &publicationStore{}
+	defer func() {
+		if err != nil {
+			store.close()
+		}
+	}()
+	store.directory, err = openStoreKey(homeRoot, key)
+	if err != nil {
+		return nil, err
+	}
+	// Bind the mutation root to the same private directory verified by
+	// openSocketStore, even if the pathname was replaced in between.
+	store.root, err = os.OpenRoot(filepath.Join(homeRoot.Dir, "workspace", key))
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := store.directory.Stat()
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := store.root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(pinned, resolved) {
+		return nil, errPrivateDirectory
+	}
+	store.lock, err = sys.OpenEntryNoFollow(store.directory, "publication.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := store.lock.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !privateOwned(info) {
+		return nil, errors.New("Publication lock is not a private regular file.")
+	}
+	locked, err := sys.TryLockExclusive(store.lock)
+	if err != nil {
+		return nil, err
+	}
+	if !locked {
+		return nil, ErrSnapshotBusy
+	}
+	return store, nil
+}
+
+func (s *publicationStore) close() {
+	if s.lock != nil {
+		_ = s.lock.Close()
+	}
+	if s.root != nil {
+		_ = s.root.Close()
+	}
+	if s.directory != nil {
+		_ = s.directory.Close()
+	}
+}
+
+type publicationMode uint8
+
+const (
+	publishImmutable publicationMode = iota
+	publishReplace
+	publishEphemeral
+)
+
+func (s *publicationStore) publishFile(destination string, data []byte, mode publicationMode) error {
+	staging := "." + destination + "." + rand.Text() + ".tmp"
+	file, err := sys.OpenEntryNoFollow(s.directory, staging, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer s.root.Remove(staging)
+	_, err = file.Write(data)
+	if err == nil && mode != publishEphemeral {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if mode != publishImmutable {
+		if err := s.root.Rename(staging, destination); err != nil || mode == publishEphemeral {
+			return err
+		}
+		return s.directory.Sync()
+	}
+	if err := s.root.Link(staging, destination); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return ErrSnapshotExists
+		}
+		return err
+	}
+	if err := s.root.Remove(staging); err != nil {
+		return err
+	}
+	return s.directory.Sync()
+}

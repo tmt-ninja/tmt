@@ -2,11 +2,11 @@
 
 Install the native alpha using the [README](../README.md) command, then run
 `tmt install`. Use the installer asset from a published release. No plugin, marketplace
-or separate slash-command package is required. The native executable embeds the
+or separate slash-command package is required. The released Go executable `tmt` embeds the
 canonical [tmt skill](tmt/SKILL.md), focused
 [tmt-inbox skill](tmt-inbox/SKILL.md) in one versioned core-only bundle.
 
-The native runtime needs no Node.js, Rust toolchain or source checkout; tmux is
+The native runtime needs no Go toolchain, Node.js or source checkout; tmux is
 still required for pane operations. Native bindings are temporary by default:
 use `-s`/`--save` to keep one, and `tmt rm <name>` to retire a temporary identity
 (`--force` is required for a saved identity). Native schema migrations are forward-only;

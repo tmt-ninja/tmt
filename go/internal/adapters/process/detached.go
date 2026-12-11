@@ -1,0 +1,85 @@
+//go:build darwin || linux
+
+package process
+
+import (
+	"errors"
+	"os"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const detachedLogRetention = 14 * 24 * time.Hour
+const detachedLogPruneLimit = 64
+
+// EnterDetachedSession is the worker's child-only entry before opening state.
+func EnterDetachedSession() error { return sys.NewDetachedSession() }
+
+// DetachedStartupErrorKind returns the native worker log's error-kind token.
+func DetachedStartupErrorKind(err error) string { return sys.IOErrorKind(err) }
+
+// PruneDetachedLogs mirrors tmt-adapters process/detached.rs::prune_failed_logs.
+// The caller supplies the native worker's generated-name rule. It removes
+// at most 64 regular owned logs strictly older than 14 days, visiting them
+// in directory order inside the exact root and never following log links.
+func PruneDetachedLogs(root *os.Root, directory string, isLogName func(string) bool) {
+	if root == nil || isLogName == nil {
+		return
+	}
+	info, err := root.Lstat(directory)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	exact, err := root.OpenRoot(directory)
+	if err != nil {
+		return
+	}
+	defer exact.Close()
+	current, err := exact.Stat(".")
+	if err != nil || !os.SameFile(current, info) {
+		return
+	}
+	listing, err := exact.Open(".")
+	if err != nil {
+		return
+	}
+	defer listing.Close()
+
+	cutoff := time.Now().Add(-detachedLogRetention)
+	removed := 0
+	for {
+		entries, readErr := listing.ReadDir(detachedLogPruneLimit)
+		for _, entry := range entries {
+			name := entry.Name()
+			if !utf8.ValidString(name) || !isLogName(name) {
+				continue
+			}
+			info, err := exact.Lstat(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return
+			}
+			if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			err = exact.Remove(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return
+			}
+			removed++
+			if removed == detachedLogPruneLimit {
+				return
+			}
+		}
+		if readErr != nil {
+			return
+		}
+	}
+}

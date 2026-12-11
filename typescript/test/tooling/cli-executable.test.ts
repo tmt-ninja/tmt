@@ -128,7 +128,7 @@ async function isolatedDefaultSelector(root: string) {
   const module = path.join(root, 'typescript/test/support/cli-executable.mjs');
   fs.mkdirSync(path.dirname(module), { recursive: true });
   fs.copyFileSync(fileURLToPath(new URL('../support/cli-executable.mjs', import.meta.url)), module);
-  const binaryDirectory = path.join(root, 'rust/target/debug');
+  const binaryDirectory = path.join(root, 'go/bin');
   fs.mkdirSync(binaryDirectory, { recursive: true });
   return { ...(await import(pathToFileURL(module).href)), binaryDirectory };
 }
@@ -148,7 +148,7 @@ describe('CLI executable descriptors', () => {
       'tmt',
       `${setup}printf '%s\\n' '{"error":{"code":"TEST_ISOLATION"}}'\nexit 1\n`
     );
-    const rebuild = 'cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli --bin tmt';
+    const rebuild = 'sh go/scripts/build-cli.sh go/bin/tmt';
 
     expect(() => resolve({})).toThrow(rebuild);
     expect(() => resolve({})).toThrow(rebuild);
@@ -179,7 +179,7 @@ describe('CLI executable descriptors', () => {
 
   it('uses the repository native executable by default for both invocation roles', () => {
     const executables = resolveCliExecutables({});
-    const expected = fileURLToPath(new URL('../../../rust/target/debug/tmt', import.meta.url));
+    const expected = fileURLToPath(new URL('../../../go/bin/tmt', import.meta.url));
 
     expect(path.isAbsolute(executables.cli.executable)).toBe(true);
     expect(executables.cli.executable).toBe(expected);
@@ -189,7 +189,7 @@ describe('CLI executable descriptors', () => {
   });
 
   it('fails clearly when the repository native executable is unavailable', () => {
-    const expected = fileURLToPath(new URL('../../../rust/target/debug/tmt', import.meta.url));
+    const expected = fileURLToPath(new URL('../../../go/bin/tmt', import.meta.url));
     const stat = vi.spyOn(fs, 'statSync').mockImplementation(() => {
       throw new Error('native executable intentionally unavailable');
     });
@@ -197,9 +197,7 @@ describe('CLI executable descriptors', () => {
       expect(() => resolveCliExecutables({})).toThrow(
         `TMT_TEST_CLI executable is unavailable or not executable: ${expected}`
       );
-      expect(() => resolveCliExecutables({})).toThrow(
-        'cargo build --manifest-path rust/Cargo.toml --locked'
-      );
+      expect(() => resolveCliExecutables({})).toThrow('sh go/scripts/build-cli.sh go/bin/tmt');
     } finally {
       stat.mockRestore();
     }

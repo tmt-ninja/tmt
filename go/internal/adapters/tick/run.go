@@ -1,0 +1,138 @@
+package tick
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+type RunOptions struct {
+	Executable       string
+	Build            string
+	Foreground       bool
+	WorkspaceCapture bool
+}
+
+var errClockStorage = errors.New("Clock storage is unavailable.")
+
+// Run owns one clock lifetime. Component children finish before storage and
+// the clock lease are closed. Only the foreground caller supplies cancellation.
+func Run(ctx context.Context, root home.Root, options RunOptions, emit func(MinuteReport) error) (bool, error) {
+	return runClock(ctx, root, options, systemClock{start: time.Now()}, process.Runner{},
+		func(err error) bool { return errors.Is(err, process.ErrChildCleanupUnconfirmed) }, emit)
+}
+
+func runClock(ctx context.Context, root home.Root, options RunOptions, clock clockTime, runner ports.Process,
+	cleanupUnconfirmed func(error) bool, emit func(MinuteReport) error) (complete bool, err error) {
+	if !filepath.IsAbs(options.Executable) {
+		return false, ErrInvalid
+	}
+	mode := "once"
+	if options.Foreground {
+		mode = "run"
+	}
+	pane := leasePane(os.Getenv("TMUX_PANE"))
+	lease, err := Acquire(root, mode, options.Build, pane, clock.now().wallMs)
+	if err != nil {
+		return false, err
+	}
+	var closeStore func() error
+	defer func() { err = finishClock(err, closeStore, lease.Close) }()
+
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return false, errors.Join(errClockStorage, err)
+	}
+	closeStore = store.Close
+	digest, err := extcmd.Resolve("digest", os.Getenv("PATH"))
+	if err != nil {
+		return false, err
+	}
+	env := childEnv(root)
+	jobs := ScheduledJobs{
+		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
+		Executable: options.Executable, Env: env,
+	}
+	work := clockWork{
+		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
+		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
+		cleanupUnconfirmed: cleanupUnconfirmed,
+		jobPass: func(ctx context.Context, window *Window, runner ports.Process, now uint64, within func() bool) (JobPassReport, error) {
+			bound := jobs
+			bound.Runner = runner
+			return window.runScheduledJobs(ctx, bound, now, within)
+		},
+	}
+	return work.run(ctx, options.Foreground, emit)
+}
+
+// Native tick/clock.rs closes storage before releasing the lease and
+// gives release errors precedence. A failed open retains its own error,
+// matching native Lease::Drop.
+// leaseDiagnostics is the process's stderr.
+var leaseDiagnostics io.Writer = os.Stderr
+
+func finishClock(workErr error, closeStore, releaseLease func() error) error {
+	if closeStore == nil {
+		// Native drops the unreleased lease here; a release that fails is
+		// told on stderr with its code (tick/lease.rs :191-198).
+		if err := releaseLease(); err != nil {
+			code, _, _ := Failure(err)
+			_, _ = fmt.Fprintf(leaseDiagnostics, "Tick lease cleanup unconfirmed: %s\n", code)
+		}
+		return workErr
+	}
+	closeErr := closeStore()
+	if err := releaseLease(); err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return errors.Join(errClockStorage, closeErr)
+	}
+	return workErr
+}
+
+// Failure maps the clock's stable native errors for its CLI entry points.
+func Failure(err error) (code, message string, status int) {
+	var busy *BusyError
+	switch {
+	case errors.Is(err, errClockChildCleanup):
+		return "TICK_COMPONENT_UNCONFIRMED", errClockChildCleanup.Error(), 1
+	case errors.As(err, &busy):
+		return "TICK_CLOCK_RUNNING", busy.Error(), 5
+	case errors.Is(err, ErrLeaseLost):
+		return "TICK_LEASE_LOST", ErrLeaseLost.Error(), 5
+	case errors.Is(err, errSchemaChanged):
+		return "TICK_SCHEMA_CHANGED", errSchemaChanged.Error(), 5
+	case errors.Is(err, ErrInvalid):
+		return "TICK_INPUT_INVALID", ErrInvalid.Error(), 1
+	case errors.Is(err, errClockStorage):
+		return "TICK_STORAGE_UNAVAILABLE", errClockStorage.Error(), 1
+	default:
+		return "TICK_IO", fmt.Sprintf("Tick I/O failed: %v", err), 1
+	}
+}
+
+// leasePane is native tick/lease.rs :137-139: the pane is recorded only when
+// TMUX_PANE is UTF-8, not empty, at most 128 bytes and without a control
+// character; any other value acquires the lease without a pane.
+func leasePane(value string) *string {
+	if value == "" || !safeText(value, 128) {
+		return nil
+	}
+	return &value
+}
+
+// childEnv is the environment of tick's own children, the core's api call
+// for a scheduled job and the Digest command.
+func childEnv(root home.Root) []string { return home.ChildEnv(os.Environ(), root) }

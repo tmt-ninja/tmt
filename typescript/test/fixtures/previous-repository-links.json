@@ -32,6 +32,8 @@
     "extensions/tmt-ops/rust/tmt-ops/src/board/overview/capture.rs": 1,
     "extensions/tmt-ops/skills/tmt-ops/references/appearance.md": 2,
     "extensions/tmt-remote/rust/tmt-remote/src/reads/tests.rs": 2,
+    "go/internal/adapters/release/native_index_test.go": 1,
+    "go/internal/adapters/skills/guides/tmt/SKILL.md": 4,
     "rust/Cargo.toml": 1,
     "rust/archive/NATIVE-INSTALL.md": 2,
     "rust/crates/tmt-adapters/src/native_install/fixtures/pr-rc-v1-README.md": 2,

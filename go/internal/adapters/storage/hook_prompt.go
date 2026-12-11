@@ -1,0 +1,213 @@
+package storage
+
+import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+// promptBoundary is the already-admitted first event of a turn.
+type promptBoundary struct {
+	binding core.Binding
+	driver  core.DriverName
+	runtime core.ProcessIncarnation
+	session string
+	turn    *string
+	now     uint64
+	// read is when this event's own usage reading that holds a consumption
+	// was taken, nil without one.
+	read *uint64
+}
+
+func beginPromptBatch(r records, boundary promptBoundary) (string, error) {
+	id := boundary.binding.IdentityID
+	batch, err := newStorageUUID()
+	if err != nil {
+		return "", err
+	}
+	if _, err := r.exec("UPDATE capture_batches SET closed_ms=?2 WHERE identity_id=?1 AND closed_ms IS NULL",
+		id, boundary.now); err != nil {
+		return "", err
+	}
+	if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms)
+		VALUES(?,?,?,?,?,?,?,?,?)`, batch, id, boundary.binding.ID, boundary.driver, boundary.session, boundary.runtime.PID,
+		boundary.runtime.StartIdentity, boundary.turn, boundary.now); err != nil {
+		return "", err
+	}
+	return batch, pruneCaptureTimeline(r, id, boundary.now)
+}
+
+func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID) error {
+	if prompt == nil {
+		_, err := beginPromptBatch(r, boundary)
+		return err
+	}
+	id, now := boundary.binding.IdentityID, boundary.now
+	bound, err := bindPassthroughPrompt(r, id, boundary.session, boundary.turn, *prompt, now)
+	if err != nil {
+		return err
+	}
+	opened, err := openPromptRequestTurns(r, id, now)
+	if err != nil {
+		return err
+	}
+	batch, err := beginPromptBatch(r, boundary)
+	if err != nil {
+		return err
+	}
+	if err := attachPromptInputs(r, id, batch, now); err != nil {
+		return err
+	}
+	if !bound && keepOwner != nil && core.HasKeepPromptPrefix(*prompt) {
+		if err := reservePromptKeep(r, *keepOwner, batch, now); err != nil {
+			return err
+		}
+	}
+	if err := confirmDigestPromptInputs(r, id, batch, *prompt, now); err != nil {
+		return err
+	}
+	if err := endDigestContinuation(r, id, now); err != nil {
+		return err
+	}
+	if opened {
+		return openWakeTurn(r, id, now, boundary.read)
+	}
+	return nil
+}
+
+func bindPassthroughPrompt(r records, id core.IdentityID, session string, turn *string, prompt string, now uint64) (bool, error) {
+	// Native release_unseen_ends first releases captures whose session or
+	// age rules out a matching end, then captures overtaken by this turn.
+	const recipient = "request_id IN (SELECT request_id FROM request_attempts WHERE recipient_identity_id=?1)"
+	if _, err := r.exec(`UPDATE request_passthrough SET state='no_answer',settled_at_ms=?3
+		WHERE state='bound' AND `+recipient+` AND (bound_session<>?2 OR bound_at_ms<?4)`,
+		id, session, now, now-min(now, core.DeliveryTurnWindowMs)); err != nil {
+		return false, err
+	}
+	if _, err := r.exec(`UPDATE request_passthrough SET state='no_answer',settled_at_ms=?3
+		WHERE state='bound' AND `+recipient+` AND bound_session=?2 AND (?4 IS NULL OR bound_turn IS NULL OR bound_turn<>?4)`,
+		id, session, now, turn); err != nil {
+		return false, err
+	}
+	if turn != nil {
+		var bound bool
+		if err := r.one(`SELECT EXISTS(SELECT 1 FROM request_passthrough
+			WHERE state IN ('bound','answered','no_answer') AND bound_session=? AND bound_turn=?)`, session, *turn).Scan(&bound); err != nil || bound {
+			return false, err
+		}
+	}
+	request, err := oldestMatchingPassthroughPrompt(r, id, prompt, now)
+	if err != nil || request == "" {
+		return false, err
+	}
+	return affectedOne(r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?
+		WHERE request_id=? AND state='pending'`, session, turn, now, request))
+}
+
+var promptNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func normalizedPassthroughPrompt(text string) string {
+	return strings.TrimSpace(delivery.PaneInputText(promptNewlines.Replace(text)))
+}
+
+func oldestMatchingPassthroughPrompt(r records, id core.IdentityID, prompt string, now uint64) (core.RequestID, error) {
+	wanted := normalizedPassthroughPrompt(prompt)
+	if wanted == "" {
+		return "", nil
+	}
+	rows, err := r.query(`SELECT p.request_id,COALESCE(p.prompt_text,a.message_text) FROM request_passthrough p
+		JOIN request_attempts a ON a.request_id=p.request_id
+		WHERE a.recipient_identity_id=? AND p.state='pending' AND p.delivered_at_ms>=?
+		ORDER BY p.delivered_at_ms,p.request_id`, id, now-min(now, core.DeliveryBindWindowMs))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var request core.RequestID
+		var text *string
+		if err := rows.Scan(&request, &text); err != nil {
+			return "", err
+		}
+		if text != nil && normalizedPassthroughPrompt(*text) == wanted {
+			return request, rows.Err()
+		}
+	}
+	return "", rows.Err()
+}
+
+// handoverPendingFrom is native PENDING_FROM (storage/requests/turns.rs
+// :7-13): the requests handed to identity ?1 that the turn starting at ?2
+// accompanies, ?3 the floor of the bound window. The prompt's write and the
+// read before it share it, so they cannot select differently.
+const handoverPendingFrom = `FROM request_attempts a
+		WHERE a.recipient_identity_id=?1 AND a.route_kind='inbox' AND a.request_kind='request'
+			AND a.wake_state='sent' AND a.withdrawn_at_ms IS NULL AND a.prepared_at_ms BETWEEN ?3 AND ?2
+			AND NOT EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
+			AND NOT EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id)
+			AND NOT EXISTS (SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id)`
+
+// handoverPending is native has_pending (turns.rs :23-35).
+func handoverPending(r records, id core.IdentityID, now uint64) (bool, error) {
+	var pending bool
+	err := r.one("SELECT EXISTS(SELECT 1 "+handoverPendingFrom+")", id, now, now-min(now, core.DeliveryTurnWindowMs)).Scan(&pending)
+	return pending, err
+}
+
+func openPromptRequestTurns(r records, id core.IdentityID, now uint64) (bool, error) {
+	result, err := r.exec(`INSERT INTO request_turns(request_id,started_ms)
+		SELECT a.request_id,?2 `+handoverPendingFrom,
+		id, now, now-min(now, core.DeliveryTurnWindowMs))
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count > 0, err
+}
+
+func attachPromptInputs(r records, id core.IdentityID, batch string, now uint64) error {
+	const selected = `SELECT a.request_id FROM request_attempts a WHERE a.recipient_identity_id=?1 AND (
+		EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id AND p.state='bound' AND p.bound_at_ms=?2)
+		OR EXISTS (SELECT 1 FROM request_turns t WHERE t.request_id=a.request_id AND t.started_ms=?2))`
+	if _, err := r.exec(`INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,source,delivery,created_ms)
+		SELECT ?1,?3,'input',request_id,'incoming','delivered',?2 FROM (`+selected+`
+		ORDER BY a.prepared_at_ms,a.request_id) WHERE true ON CONFLICT DO NOTHING`, id, now, batch); err != nil {
+		return err
+	}
+	_, err := r.exec(`UPDATE capture_entries SET batch_id=?3
+		WHERE identity_id=?1 AND kind='input' AND source='incoming' AND request_id IN (`+selected+`)`, id, now, batch)
+	return err
+}
+
+func reservePromptKeep(r records, owner core.IdentityID, batch string, now uint64) error {
+	_, err := r.exec(`UPDATE capture_batches SET kept_owner_identity_id=?1
+		WHERE id=?4 AND closed_ms IS NULL
+			AND EXISTS (SELECT 1 FROM identities i JOIN identity_metadata m ON m.identity_id=i.id
+				WHERE i.id=?1 AND i.retired_at_ms IS NULL AND m.key='user' AND m.value='true')
+			AND NOT EXISTS (SELECT 1 FROM capture_entries e WHERE e.batch_id=?4 AND e.kind='input')
+			AND `+keptReplyCountSQL+` < ?5`, owner, now, int64(now)-core.ResponseAcceptanceWindowMs, batch, keptReplyBudget)
+	return err
+}
+
+func confirmDigestPromptInputs(r records, id core.IdentityID, batch, prompt string, now uint64) error {
+	confirmed, err := scanRows(r, `UPDATE focus_checklists AS c SET confirmed_at_ms=?3
+		WHERE c.identity_id=?1 AND c.projection='full' AND c.state='delivered'
+			AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL
+			AND EXISTS (SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id AND instr(?2,i.request_id)>0)
+		RETURNING id`, func(row scanner) (string, error) {
+		var checklist string
+		err := row.Scan(&checklist)
+		return checklist, err
+	}, id, prompt, now)
+	if err != nil {
+		return err
+	}
+	for _, checklist := range confirmed {
+		if _, err := r.exec(`UPDATE capture_entries SET batch_id=?3 WHERE identity_id=?1 AND checklist_id=?2 AND kind='input'`,
+			id, checklist, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}

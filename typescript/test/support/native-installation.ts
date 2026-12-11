@@ -17,8 +17,7 @@ import { createArtifact, type ArtifactFixture } from './native-artifact.js';
 
 /** Installation and upgrade tests use a real, mechanically injected synthetic alpha CLI. */
 export function withReleaseSandbox<T>(callback: (sandbox: Sandbox) => T | Promise<T>): Promise<T> {
-  const target =
-    process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL('../../../rust/target', import.meta.url));
+  const bin = fileURLToPath(new URL('../../../go/bin', import.meta.url));
   return withSandbox(
     async (sandbox) => {
       const version = await runCli(sandbox, ['--version']);
@@ -28,7 +27,7 @@ export function withReleaseSandbox<T>(callback: (sandbox: Sandbox) => T | Promis
     },
     {
       TMT_TEST_CLI: JSON.stringify({
-        executable: path.join(target, 'debug/native-release-fixture/tmt'),
+        executable: path.join(bin, 'native-release-fixture/tmt'),
         args: [],
       }),
     }

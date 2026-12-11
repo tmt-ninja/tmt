@@ -14,8 +14,10 @@ force-push or repoint a long-lived line. Keep v4 fixes on that line unless an
 explicitly scoped backport is requested. Use its available checks and record
 coverage gaps rather than requiring contexts that branch cannot produce.
 
-`rust/Cargo.toml` owns the CLI version exposed through Cargo. Keep retained
-developer-package versions and public instructions consistent on version changes;
+The CLI reads the version injected into the Go binary by the release workflow.
+The retained release metadata and extension version inheritance use
+`rust/Cargo.toml`. Keep metadata, packaged `tmt --version` and public guidance
+consistent;
 the embedded native skill has no separate plugin version. The nested v5 TypeScript
 package is private tooling; npm publishing or a download wrapper needs a separately
 scoped distribution decision. Historical v4 publishing follows that branch's rules.
@@ -94,6 +96,11 @@ Already-versioned reruns require zero source/lock changes.
 The helper reads stdin from a temporary file descriptor, never a pipe write: a macOS runner
 intermittently stalled a pipe transfer above 64 KiB (the full `Cargo.lock`) for the whole 60s bound
 (#1646); every call logs its input bytes and duration.
+For the CLI, the matching-host producer passes the exact selected version to
+the Go package as linker metadata and checks the packaged executable against the
+same plan and manifest. Cargo version injection below continues to serve Rust
+extension and Herdr builds and the retained release-planning metadata.
+
 Review `release-injection-<product>-<target>` artifacts and job summaries. No release
 secrets or publication privileges enter PR jobs. The runtime producer transfers
 the private TOML binary separately for ordinary tooling fixtures.
@@ -160,8 +167,9 @@ bounded read/write timeouts, including Darwin. Only Colab loads the app proof,
 keeping the minimal CLI verifier image independent. Preserve complete readiness JSON
 publication and fixture-owned GitHub output/summary destinations.
 
-For wiring changes, build CLI/Herdr, `tmt-release-tool` and the Rust
-`colab-runtime-fixture` example in the worktree's single Cargo target. Set absolute
+For wiring changes, build the nativecompat Go CLI and build Herdr,
+`tmt-release-tool` and the `colab-runtime-fixture` example in the worktree's
+Cargo target. Set absolute
 `TMT_TEST_COLAB_FIXTURE` when the target differs from `rust/target`. Then run:
 
 ```sh
@@ -369,10 +377,10 @@ markers without dispatching a release workflow; they grant no recovery authoriza
 
 Rerun uses the main commit selected by the dispatch for Node verifier scripts and
 their locked dependencies. Archives, manifest, version and digests come from the
-draft; CLI expected skill bytes, migration counts and applicable Rust adapter
-acceptance code come from a separate checkout of its release SHA (`release-source`).
-The read-only proof job compiles that source's adapter test with its own locked
-dependencies and toolchain pin; release-source Node verifier scripts do not run.
+draft. Expected CLI skill bytes, migration counts and the applicable
+archive acceptance fixtures come from a separate checkout of its release SHA (`release-source`).
+The read-only proof uses the release source's pinned toolchain and dependencies
+for source-specific checks. Node verifier scripts come from the dispatch checkout.
 Every checkout-dependent stage applies the reviewed version injection and verifies
 the version-only source/lock contract before using candidate bytes. Ordinary
 upgrade proof retains release-commit tooling. This separates repaired tooling

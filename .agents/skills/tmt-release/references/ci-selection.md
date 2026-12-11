@@ -15,13 +15,21 @@ contexts must succeed. Held-draft recovery belongs to
 Code quality checks local relative-link targets in tracked Markdown outside `site/`,
 excluding fences, inline code and HTML comments; it does not fetch URLs or validate anchors.
 
+## Core workflow
+
+[`go.yml`](../../../../.github/workflows/go.yml) is the Core gate. It builds,
+vets and tests Go packages, runs `go/internal/archtest` and checks exact shard
+coverage. Process and archive jobs select the nativecompat Go command explicitly.
+The remaining Cargo procedures in this reference apply to Rust extension and
+driver inputs, tooling and their CI producers.
+
 ## Tooling workspace and component map
 
 The `typescript` pnpm workspace owns private Node tooling/tests and one lockfile,
 with parent-relative packages for the parked browser-addon shell, Remote client SDK,
 and Colab browser/client packages. Packages resolve declared dependencies, never
 root-hoisted tooling; browser specs reach the tooling SQLite oracle through
-`typescript/test/support`. Rust, root launchers, core contracts and canonical
+`typescript/test/support`. Go Core, Rust extension/driver sources, root launchers, contracts and canonical
 skills stay outside this boundary; extension contracts stay with their product.
 
 Vite+ supplies one Vitest runner, aliased Vite core and bundled Oxfmt/Oxlint.
@@ -59,7 +67,7 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   and map digest; summaries detail the first 100 paths and group the rest by rule/count.
 - Scope is `ops` only when every native-selecting path is Ops-owned: retain its
   Cargo checks, architecture guard, native tests and E2E under existing names;
-  skip unchanged CLI builds, packed installs and tooling unit tests. Shared,
+  keep unchanged Core CLI builds and their proofs out of that scope. Shared,
   CLI-owned or unknown native inputs require full scope.
 - Colab browser source/test/spec trees select Code quality, browser lanes and the gating
   `colab-chrome` job without the full native gate.
@@ -82,11 +90,23 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
+On full native scope the same context also requires the Go suites: `Go checks`
+(gofmt, vet for the standalone, nativecompat and trial flavours, build and
+`internal/archtest`) and `Go tests`, the standalone and nativecompat flavours
+each in `race-shards.py`'s three ordinary shards with the workspace budget tests
+alone at `-p 1`. `Go checks` also runs the race detector over the concurrent
+packages. Merge groups and main pushes add the full race set, ported from
+`go.yml` with `race-shards.py` unchanged: `Go race (<shard>)` for nine shards,
+the nativecompat complement, the ordinary standalone receipts and the `Go race`
+verifier, the only race proof a merge gets because local runs never use
+`-race`. All are skipped on narrower scope. The Rust-oracle pair legs stay in
+`go.yml` on dispatch only.
+
 ## Worker gates
 
-`Native Rust contracts` aggregates fmt/Clippy, workspace test/build, native process
-and MSRV. In the full scope, the Clippy worker lints all workspace targets.
-MSRV reads `rust/Cargo.toml` and checks every retained package target; process
+The Cargo checks cover retained Rust extension and driver inputs, including
+fmt, Clippy, workspace test/build and MSRV. In the full scope, the Clippy worker lints all workspace targets.
+MSRV reads `rust/Cargo.toml` and checks every retained package target; extension process
 verification discovers every retained suite without a product blacklist.
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
@@ -101,8 +121,7 @@ mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Native-process contracts retain a 20-minute job limit and unchanged test deadlines.
 
 `Native process contracts` gates one `Native process build` and two `Native process
-shard` jobs (#3836). The build compiles every process fixture once, including the
-synthetic alpha, and uploads the executables as one zstd tar; the shards download it
+shard` jobs (#3836). The extension process build compiles its selected process fixtures once, and uploads the executables as one zstd tar; the shards download it
 and never compile. `typescript/scripts/native-shards.mjs` splits the serial suite
 with the `e2e-shards.mjs` algorithm and `typescript/scripts/native-shard-weights.json`;
 a guard rejects a native test file in no shard or two. Full scope requires all three,

@@ -1,7 +1,7 @@
 # Managed skills and native installation
 
-Code map and invariants for `tmt-adapters::skill_installation` and
-`tmt-adapters::native_install`. The cross-cutting summary is in
+Code map and invariants for `go/internal/adapters/skills`, `install` and `release`.
+The CLI composes them from `go/internal/cli`. The cross-cutting summary is in
 [ARCHITECTURE.md](../../../../ARCHITECTURE.md#domain-and-state-ownership); the
 handoff wire format is
 [native-install-handoff-v1](../../../../contracts/native-install-handoff-v1.md); build,
@@ -12,10 +12,10 @@ publication and verification procedures are in the [tmt-release skill](../../tmt
 ### Managed skills ownership
 
 Managed agent guidance is a filesystem concern separate from application state.
-`tmt_core::skill_catalog` is the one list of bundled skill names and reference topics; the
-bundle is embedded and materialized by digest under `skill_installation` (references are
+The skills adapter owns the bundled names and reference topics; the
+bundle is embedded and materialized by digest through the install adapter (references are
 embedded only, served by `tmt learn`, never installed), and the
-architecture test rejects duplicate multi-name lists in production Rust. Core install exposes
+Go architecture guard checks package and ownership boundaries. Core install exposes
 only `tmt` and `tmt-inbox`.
 Skill installation never opens configuration, SQLite or tmux. Retired bundles, catalog
 publication, removal and refresh/uninstall preservation follow the [managed skills rules](#managed-skills).
@@ -26,7 +26,7 @@ backups and post-activation skill warnings follow the same installer owner.
 
 ### Native installation ownership
 
-Native executable installation is a different owner under `tmt-adapters::native_install`.
+Native executable installation belongs to the install adapter.
 Its cosmetic pane-option cutover performs host CAS outside SQLite, between short row checks.
 `Product` owns installable products; archive data adds none. Every product uses one acquisition,
 receipt and atomic-publication path with independent links, lock and current
@@ -47,12 +47,12 @@ discovery, receipts, skills, repair and handoff; [release procedures](../../tmt-
 
 ## Managed skills
 
-- `skill_installation::catalog` pairs each name in `tmt_core::skill_catalog` with its embedded
+- `skill_installation::catalog` pairs each name in the skills catalogue with its embedded
   bytes and the earlier bundle layouts upgrades still verify; `Catalog::new` joins owner-held
   skills and never lets an owner shadow a core name. Skills install as one versioned bundle
   materialized by digest. Skill installation never opens configuration, SQLite or tmux.
 - A bundled skill's `references/<topic>.md` files are embedded beside its entry, in the order
-  of the topics `tmt_core::skill_catalog` spells, and only `tmt learn --skill <name> <topic>`
+  of the topics the skills catalogue spells, and only `tmt learn --skill <name> <topic>`
   serves them (`--topics` lists them). They are not part of the materialized bundle: the
   installed directory, its digest, refresh and release receipts carry the entry alone, so an
   agent reads a reference from the binary, offline, without a checkout. The catalog tests keep
@@ -152,7 +152,7 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   record. Exact versions read the record from the tag's release assets; historical exact tags without
   a record refuse, without API fallback. Bootstrap pointers may name a raw index record. The
   [release-index contract](../../../../contracts/release-index-v1.md) owns identities and bounds;
-  cargo-dist remains the archive, inventory and application-schema authority. Missing or unreadable
+  The published manifest and verified archive define the inventory and application schema. Missing or unreadable
   pointers fail without changing installations; a stale pointer cannot authorize a downgrade.
 - `upgrade_preview` prepares a release without acquiring its native payload or running a
   candidate. Ordinary channels authenticate the selected manifest; PR channels authenticate the
@@ -175,7 +175,7 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   `release`, `managed`, `upgrade`, `repair`, `skills_tree`, `active_companion`. A receipt's
   repository must be `tmt-ninja/tmt`, the previous `pj-tmt/tmt` or, for release
   receipts, the read-only historical `wkh237/tmt`; new receipts use `tmt-ninja/tmt`.
-  `tmt_core::native_install::OFFICIAL_REPOSITORY` is the one source for every fetch URL and
+  The release adapter's repository constant is the one source for every fetch URL and
   message. `Product::accepts_prerelease_flag` mirrors
   `native-release-policy.mjs`.
 - Receipts anchor to the installation prefix and current executable, not `ConfigPaths.global_dir`.
@@ -291,7 +291,7 @@ the move is a bootstrap reinstall.
 
 ## Extensions through `tmt extension`
 
-- `tmt-cli::extension_install_command::setup::inventory` is the one official
+- The Go CLI's guided setup inventory is the one official
   installed/missing/dependency read. Listing adds existing verification, shadowing and
   compatibility diagnostics; `install_guidance` projects it for listing, bare-root help,
   setup and root upgrade. The [public guidance contract](../../../../contracts/extension-api.md#installation-guidance-through-the-ordinary-cli)
@@ -318,7 +318,7 @@ the move is a bootstrap reinstall.
   A three-second read-only metadata preview may fail soft to unknown version/size.
   `native_install::ProgressEvent` observes acquisition, actual HTTP byte counts, verification
   and publication; `native_progress` shares the install/upgrade mapping into the
-  application-neutral `tmt-cli-style::progress`.
+  application-neutral `go/internal/clistyle`.
   Observer output failure cannot affect activation. Successful publication precedes skill
   settlement; skill warnings retain the active release and remain visible in the final result.
 - Install, upgrade and uninstall need consent (`--yes` or a prompt) and refuse non-interactive
@@ -397,7 +397,7 @@ the move is a bootstrap reinstall.
   credentials. After binary activation, skill failures become `skills.status: "warning"` with
   path/cause and partial publication; they never turn that product into a failed upgrade or stop
   later products. Human and JSON output retain each product's activation and skill summary.
-  Human output (`native_upgrade_command/summary.rs`) is a table of the components that changed,
+  Human output (the Go upgrade renderer) is a table of the components that changed,
   are pinned, wait for approval or failed (`from → to`, installed versions read before the
   upgrade), one muted `Up to date` line, one summary and one `Next:` list, required lines first and
   optional ones muted and each said once; the JSON document is built apart from it.

@@ -1,0 +1,3 @@
+["04de7153-8b12-4665-8fba-718e358fa68c","pi","pi","default","pi-one","{\"model\":\"fixture/start\",\"activity\":{\"session\":\"pi-one\",\"pid\":120,\"start\":\"pi-runtime\",\"state\":\"idle\",\"turn\":null,\"sinceMs\":13000,\"lastActivityMs\":13000},\"noStartupIdle\":{\"session\":\"pi-one\",\"pid\":120,\"start\":\"pi-runtime\"},\"observed\":{\"model\":\"fixture/settled\",\"observedAtMs\":13000}}",6,null,null,0]
+[1,"04de7153-8b12-4665-8fba-718e358fa68c","Pi final 🐈",13000,"pi",0,"pi-one",604813000,13,null,0]
+[1,"04de7153-8b12-4665-8fba-718e358fa68c","old-pi-capture","final",null,"incoming","delivered",null,1,null,13000]

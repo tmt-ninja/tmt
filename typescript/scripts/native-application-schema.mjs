@@ -67,6 +67,36 @@ export function parseCompiledSchema(text) {
   return record;
 }
 
+// One fixed closure table per implementation. The tables are never read from the
+// binary: a change to Go's //go:embed owner list in storage/schema.go changes this
+// table in the same PR, and a mismatch fails instead of adapting.
+const COMPILED_CLOSURES = Object.freeze([
+  Object.freeze({
+    owner: 'rust/crates/tmt-adapters/src/storage/',
+    owners: Object.freeze(['migrations.rs', 'hook_queue.rs', 'migrations/host_names.rs']),
+    required: Object.freeze(['migrations.rs', 'migrations/host_names.rs']),
+  }),
+  Object.freeze({
+    owner: 'go/internal/adapters/storage/',
+    owners: Object.freeze([
+      'schema.go',
+      'migration_names.go',
+      'migrations.go',
+      'migration_rebuilds.go',
+      'hook_queue_schema.go',
+      'hook_queue_bootstrap.go',
+    ]),
+    required: Object.freeze([
+      'schema.go',
+      'migration_names.go',
+      'migrations.go',
+      'migration_rebuilds.go',
+      'hook_queue_schema.go',
+      'hook_queue_bootstrap.go',
+    ]),
+  }),
+]);
+
 /** Closed declared inputs, not Rust parsing, module tracing or SQL-derived versions. */
 export function assertCompiledSource(record, snapshot, root) {
   assert.equal(snapshot.schema, 1, 'Version snapshot required');
@@ -76,18 +106,24 @@ export function assertCompiledSource(record, snapshot, root) {
     'Captured cut required'
   );
   assert.equal(record.source_sha, snapshot.cut, 'Schema differs from captured cut');
-  const owner = 'rust/crates/tmt-adapters/src/storage/';
+  const closure = COMPILED_CLOSURES.find(
+    ({ owner }) =>
+      Array.isArray(record.source_files) &&
+      record.source_files.length > 0 &&
+      record.source_files.every(
+        (entry) => typeof entry?.path === 'string' && entry.path.startsWith(owner)
+      )
+  );
+  assert(closure, 'Mixed or unknown compiled closure');
+  const { owner, owners, required } = closure;
   const names = Object.keys(snapshot.hashes)
     .filter(
       (name) =>
-        name === `${owner}migrations.rs` ||
-        name === `${owner}hook_queue.rs` ||
-        name === `${owner}migrations/host_names.rs` ||
-        name.startsWith(`${owner}schema/`)
+        owners.some((file) => name === `${owner}${file}`) || name.startsWith(`${owner}schema/`)
     )
     .sort();
   assert(
-    names.includes(`${owner}migrations.rs`) && names.includes(`${owner}migrations/host_names.rs`),
+    required.every((file) => names.includes(`${owner}${file}`)),
     'Missing compiled closure owners'
   );
   assert(
@@ -98,7 +134,7 @@ export function assertCompiledSource(record, snapshot, root) {
     names.every(
       (name) =>
         !name.startsWith(`${owner}schema/`) ||
-        /^rust\/crates\/tmt-adapters\/src\/storage\/schema\/[A-Za-z0-9_.-]+\.sql$/.test(name)
+        /^[A-Za-z0-9_.-]+\.sql$/.test(name.slice(`${owner}schema/`.length))
     ),
     'Unknown compiled closure input'
   );

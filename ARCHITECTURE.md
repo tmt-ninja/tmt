@@ -1,10 +1,11 @@
 # Architecture
 
-The CLI runtime is the Rust workspace in `rust/`. The `typescript` pnpm workspace owns Vitest, fixture
-and release-verification tooling; the repository root has no Node package.
-Contributors run Cargo and pnpm scripts directly. The pnpm workspace is not a second CLI runtime, npm product or source-install fallback. A native source checkout selects
-`rust/target/debug/tmt` (or an explicitly supplied native executable); a missing
-native build is an error. No test, script, or installer may silently execute an
+The CLI runtime is the Go module in `go/`. The shipped `tmt` is `./cmd/tmt` built
+from that module with `-tags nativecompat`. The isolated `tmt-go` flavor is for
+development and tests. The [Go workflow](.github/workflows/go.yml) runs Core build,
+vet, tests and the architecture guard. The `typescript/` pnpm workspace owns
+Vitest, fixtures and release verification. Source tests select a checkout-built
+or explicitly supplied CLI executable and fail if it is missing. No test, script, or installer may silently execute an
 installed host `tmt` or a retired TypeScript product implementation. Node may
 run explicit developer fixtures and verifiers, never serve as a product fallback.
 
@@ -15,15 +16,16 @@ memory or a separate inbox service. The one MCP server it ships is the hidden
 `__channel-server`, a stdio server that an opted-in Claude launch starts as its own
 child; it listens on no network port.
 
-`better-sqlite3` is a private tooling oracle, never a Rust dependency or native state owner.
+`better-sqlite3` is a private tooling oracle, outside the product and never a native state owner.
 
 ## Repository layout
 
 Infra reviews the [layout map/allowlist](.github/repository-layout.json).
 [Component ownership](.github/components.json) is separate.
 
-Rust owns the shipped runtime; `typescript/` owns developer tooling/tests and
-fixtures. `extensions/` and `drivers/` own their products; `contracts/` owns normative
+`go/` owns the shipped CLI. `typescript/` owns private tooling, tests and fixtures.
+Ops, Colab, Remote, Digest and the Herdr driver continue to ship Rust executables
+from their extension and driver source trees; `contracts/` owns normative
 interfaces. Root files are entry points/configuration; `.github/` owns automation
 and maps, `scripts/` shared development helpers, `skills/` bundled guidance and
 `.agents/` contributor skills. Provider workspace metadata belongs in its declared
@@ -82,12 +84,12 @@ proof with check-suite provenance, never recomputed selection or bare skips.
 
 ## Runtime layers
 
-Core is three layers with one dependency direction: `tmt-core` (pure domain) →
-`tmt-adapters` (effects) → `tmt-cli` (application). Shared crates sit beside them;
-`tmt-sys` is the single audited `unsafe` boundary. Extensions reach Core only through the
-public contracts below. The [architecture guard](rust/crates/tmt-cli/tests/architecture.rs)
-enforces the dependency rules; [runtime layers](.agents/skills/tmt-core-runtime/references/runtime-layers.md)
-owns each layer's and crate's responsibilities.
+`go/internal/core` owns pure domain policy. `internal/ports` defines interfaces over
+domain types. `internal/adapters` implements effects and `internal/cli` composes them.
+`internal/sys` owns low-level OS effects. Extensions reach Core through the public
+contracts below. [Go architecture tests](go/internal/archtest) enforce dependency
+rules; [runtime layers](.agents/skills/tmt-core-runtime/references/runtime-layers.md)
+owns package responsibilities.
 
 ## Public command boundary
 
@@ -134,8 +136,7 @@ Test evidence boundaries are in the [E2E reference](.agents/skills/tmt-e2e/refer
 ## Ops extension
 
 Ops reaches Core through public JSON, the extension API, `tmt tick` and public
-host templates, never private Core, host or provider state. There are no Core/Ops
-Cargo or source dependencies. Core owns identity handoff, verified stop/remove,
+host templates, never private Core, host or provider state. Core and Ops exchange no private source dependencies. Core owns identity handoff, verified stop/remove,
 rooms and orchestration authority; Digest owns its delivery, locks and deadlines.
 Ops owns its extension data and disposable caches, not Core storage or the user's
 configuration. New public APIs need Core review.
@@ -155,13 +156,13 @@ regression together.
 
 ## Release boundary
 
-Release tooling shares native runtime/linkage proof across cargo-dist archives,
-installers, upgrades and public smoke. Generated extension minima cover product
+Release tooling verifies native runtime and linkage across Go CLI archives and
+cargo-dist extension and driver archives, installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 Raw binaries prove neither archives nor public installs. [Handoffs](contracts/native-install-handoff-v1.md)
 and [records](contracts/release-index-v1.md) bind release bytes to identity.
 Archive, installer, verifier, publication, compiled schema and PR producer/cleanup sources belong to [tmt-release](.agents/skills/tmt-release/SKILL.md).
-`rust/about.toml` owns the redistributed-dependency license policy. Browser-build
+`rust/about.toml` owns the Rust extension and driver dependency license policy. Browser-build
 verification uses Vite's emitted metadata, kept outside served and archived inventories.
 
 ### Main release cuts
@@ -195,7 +196,7 @@ the line and byte budgets `typescript/test/tooling/guide-budget.test.ts` enforce
 rules belong in the owning area skill (`.agents/skills/tmt-core-runtime` for core); a
 line that only explains one module's code goes there, not here.
 
-Every change reports its architecture impact and names the affected Rust owner,
+Every change reports its architecture impact and names the affected domain owner,
 adapter, CLI composition and tests. New policy belongs in the existing owner;
 do not add a parallel TypeScript implementation, provider inventory, config path
 registry, release catalog, process runner, archive parser or memory/MCP layer.
@@ -214,7 +215,7 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
   Its tab reports bounded, redacted recovery observations to the local door.
   Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
 - **State leaf.** `rust/crates/tmt-extension-state` is a library leaf consumed by Remote,
-  Colab, Ops, adapters' config/hook consent and Digest history. It has no TMT or crypto
+  Colab, Ops and Digest history. It has no TMT or crypto
   dependency; Core and Colab's model cannot consume it.
 
 ## Colab extension
@@ -222,8 +223,7 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 Colab is an app on Remote, mounted through its owner-only socket. Remote owns the
 door, Host/Origin checks, pairing and grants; Colab owns content admission and
 sealing. Colab reaches Core and Remote only through their public interfaces, with
-no private Core or Remote crate or state dependency. The native architecture guard
-enforces these dependency and decoder boundaries. The sole native writer owns the
+no private Core or Remote crate or state dependency. Colab's Rust extension checks enforce its dependency and decoder boundaries. The sole native writer owns the
 capacity-triggered content cut, edit and bounded recovery receipt in one Colab store transaction.
 
 Trusted parent chrome admits discussion and sends and resolves reply block references

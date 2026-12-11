@@ -919,7 +919,9 @@ describe('CI area selection', () => {
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
       'utf8'
     );
-    expect(workspace).toContain('cargo test --locked --workspace --doc');
+    expect(workspace).toContain(
+      'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
+    );
     expect(workspace).toContain('workspace-nextest.mjs inventory');
   });
 
@@ -2095,8 +2097,8 @@ console.log(JSON.stringify(inventory));
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
   'check --locked -p tmt-remote --tests') exit "$CHECK_STATUS" ;;
-  'test --locked --workspace --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
-  'build --locked --workspace --examples --message-format=json') printf '%s\\n' "$EXAMPLES" ;;
+  'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
+  'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json') printf '%s\\n' "$EXAMPLES" ;;
 esac
 `,
         0o755
@@ -2123,9 +2125,13 @@ esac
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
       const expected = ['check --locked -p tmt-remote --tests'];
       if (fixture.checkStatus === 0)
-        expected.push('test --locked --workspace --no-run --message-format=json');
+        expected.push(
+          'test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --no-run --message-format=json'
+        );
       if (fixture.checkStatus === 0 && fixture.testStatus === 0)
-        expected.push('build --locked --workspace --examples --message-format=json');
+        expected.push(
+          'build --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --examples --message-format=json'
+        );
       if (fixture.status === 0) {
         expect(
           JSON.parse(
@@ -3426,7 +3432,23 @@ describe('required CI gate', () => {
       expect(consumer).toContain('overwrite: true');
       expect(consumer).toContain('if: always()');
     }
-    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell]');
+    expect(gate).toContain(
+      'needs: [changes, unit-tooling, unit-shell, go-checks, go-tests, go-race]'
+    );
+    // The Go suites gate on full native scope and are skipped otherwise; the
+    // full race set also requires a merge group or main push.
+    for (const [variable, expression] of [
+      ['GO_CHECKS', 'needs.go-checks.result'],
+      ['GO_TESTS', 'needs.go-tests.result'],
+      ['GO_RACE', 'needs.go-race.result'],
+    ])
+      expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
+    expect(gate).toContain(
+      'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
+    );
+    expect(gate).toContain(
+      'if [ "$SCOPE" = full ] && [ "$EVENT" != pull_request ]; then race=success; else race=skipped; fi'
+    );
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
       ['SHELL_RESULT', 'needs.unit-shell.result'],
@@ -3439,29 +3461,35 @@ describe('required CI gate', () => {
     expect(gate).not.toContain('continue-on-error');
   });
 
-  it('builds and transfers the driver-owned companion without replacing debug Rust verification', () => {
+  it('builds the Go CLI and transfers the driver-owned companion without replacing debug Rust verification', () => {
     const workflow = readFileSync(
       fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
       'utf8'
     );
     const start = workflow.indexOf('\n  native-clippy:\n');
     const native = workflow.slice(start, workflow.indexOf('\n  unit-tooling:\n', start));
-    expect(
-      native.match(/cargo build --locked --release -p tmt-cli -p tmt-driver-herdr --bins/g)
-    ).toHaveLength(2);
+    expect(native.match(/cargo build --locked --release -p tmt-driver-herdr --bins/g)).toHaveLength(
+      2
+    );
+    expect(native).not.toContain('-p tmt-cli ');
+    // The shipped CLI is the Go tmt in its Go-owned path (#6938).
+    expect(native).toContain('sh go/scripts/build-cli.sh go/bin/tmt');
+    expect(native).toContain(
+      'TMT_TEST_CLI: \'{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}\''
+    );
     const runtime = workflow
       .split('\n  native-runtime-build:\n')[1]
       .split('\n  native-runtime-build-macos:\n')[0];
+    expect(runtime).toContain('sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"');
     expect(runtime).toContain(
-      "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-cli -p tmt-driver-herdr --bins"
+      'cargo build --locked --release --target "$TARGET" -p tmt-driver-herdr --bins'
     );
-    expect(runtime).toContain('rust/target/${{ matrix.target }}/release/tmt-driver-herdr');
+    expect(runtime).toContain('cp "go/bin/$TARGET/tmt" "$stage/tmt"');
+    expect(runtime).toContain('cp "$release/tmt-driver-herdr" "$release/version.txt" "$stage/"');
     expect(runtime).toContain(
       "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture"
     );
-    expect(runtime).toContain(
-      'rust/target/${{ matrix.target }}/release/examples/colab-runtime-fixture'
-    );
+    expect(runtime).toContain('cp "$release/examples/colab-runtime-fixture" "$stage/examples/"');
     const tooling = workflow.split('\n  unit-tooling:\n')[1].split('\n  unit-shell:\n')[0];
     expect(tooling).toContain('name: runtime-x86_64-unknown-linux-musl');
     expect(tooling).toContain('path: rust/target/debug');
@@ -3469,18 +3497,26 @@ describe('required CI gate', () => {
       'chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr'
     );
     expect(tooling).toContain('../rust/target/debug/examples/colab-runtime-fixture');
-    expect(native).toContain('rust/target/release/tmt');
+    expect(tooling).toContain('mv ../rust/target/debug/tmt ../go/bin/tmt');
     const workspace = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
       'utf8'
     );
-    expect(workspace).toContain('cargo test --locked --workspace --doc');
+    expect(workspace).toContain(
+      'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
+    );
     expect(workspace).toContain('workspace-nextest.mjs inventory');
-    expect(native).toContain('cargo clippy --locked --workspace --all-targets -- -D warnings');
-    expect(native).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
+    expect(native).toContain(
+      'cargo clippy --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets -- -D warnings'
+    );
+    expect(native).toContain(
+      'cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets'
+    );
     expect(native).not.toMatch(/cargo \+\d/);
-    expect(native).toContain('rust/target/debug/examples/storage-probe');
-    expect(native).toContain('cargo build --locked --example storage-probe');
+    expect(native).toContain('go/bin/storage-probe');
+    expect(native).toContain(
+      '-tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe'
+    );
     expect(native).toContain('cargo fmt --all --check');
     expect(native).toContain('pnpm test:native --reporter=verbose');
   });
@@ -3963,9 +3999,11 @@ describe('required CI gate', () => {
     expect(job('native-msrv')).toContain('RUSTUP_TOOLCHAIN=%s');
     expect(job('native-msrv')).toContain('sh scripts/install-ci-rust.sh "$MSRV" --profile minimal');
     expect(job('native-msrv')).not.toMatch(/install-ci-rust\.sh \d/);
-    expect(job('native-msrv')).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
+    expect(job('native-msrv')).toContain(
+      'cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets'
+    );
     // The E2E suite is three shard jobs; only the first runs for a scoped component that
-    // names E2E files, and only the first of a full run also runs the Rust adapter tests.
+    // names E2E files. No shard runs the retired Rust adapter tests (#6938).
     // An empty file list would make the harness run every file, so it skips the job.
     expect(job('docker-e2e-shard-1')).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''"
@@ -3973,9 +4011,7 @@ describe('required CI gate', () => {
     expect(job('docker-e2e-shard-1')).toContain(
       'TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}'
     );
-    expect(job('docker-e2e-shard-1')).toContain(
-      "TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}"
-    );
+    expect(job('docker-e2e-shard-1')).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
     expect(job('docker-e2e-shard-1')).toContain('steps: &docker-e2e-steps');
     for (const index of [2, 3]) {
       const worker = job(`docker-e2e-shard-${index}`);
@@ -4392,8 +4428,11 @@ describe('required CI gate', () => {
     // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
     expect(acceptance.match(/cargo build /g)).toHaveLength(2);
     expect(acceptance).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins\n'
+      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins\n'
     );
+    // The CLI is the Go tmt (#6938), staged beside the Rust executables.
+    expect(acceptance).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
+    expect(acceptance).toContain('*stage-real-binaries');
     expect(acceptance).toContain(
       'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
     );
@@ -4402,7 +4441,9 @@ describe('required CI gate', () => {
     expect(acceptance.indexOf('--example provider-script-fixture')).toBeLessThan(
       acceptance.indexOf('test:acceptance --workers=1 --reporter=list,json')
     );
-    expect(acceptance).toContain('rust/target/debug/examples/provider-script-fixture >');
+    expect(acceptance).toContain(
+      '(cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) >'
+    );
     expect(acceptance).toContain('test:acceptance --workers=1 --reporter=list,json');
     // Four shards run the one single-worker suite (#2827): each builds its own binaries and world,
     // keeps its own concurrency group and evidence, and none cancels another.
@@ -4567,7 +4608,9 @@ it('schedules architecture CI for the map, every declaring crate file and releas
     'utf8'
   );
   expect(workspaceWorkflow).toContain("if: inputs.scope == 'full'");
-  expect(workspaceWorkflow).toContain('cargo test --locked --workspace --doc');
+  expect(workspaceWorkflow).toContain(
+    'cargo test --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --doc'
+  );
   expect(workspaceWorkflow).toContain('workspace-nextest.mjs inventory');
 });
 

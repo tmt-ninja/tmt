@@ -471,7 +471,9 @@ describe('release version gate workflow boundaries', () => {
     );
     expect(processTests).toContain('release-version-state.json');
     expect(processTests).not.toContain('tag: v5.0.0-alpha.999999');
-    expect(processTests).toContain('cargo build --offline --locked -p tmt-cli --bin tmt');
+    expect(processTests).toContain(
+      'sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"'
+    );
     expect(processTests).toContain('phase: verify');
     expect(processTests).toContain('git diff --exit-code HEAD --');
     expect(processTests).toContain('Synthetic alpha installation fixture debug build:');
@@ -515,6 +517,8 @@ describe('release version gate workflow boundaries', () => {
     }
     expect(callers.sort()).toEqual([
       'ci.yml:native-process-build',
+      'go.yml:release-build',
+      'go.yml:typescript-parity-image',
       'native-release-prepare.yml:assemble',
       'native-release-prepare.yml:build',
       'native-release-prepare.yml:verify',

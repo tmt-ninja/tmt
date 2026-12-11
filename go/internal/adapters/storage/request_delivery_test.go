@@ -1,0 +1,237 @@
+package storage
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+func TestDeliveryMergesHeldCountdownAndApprovalAcrossInboxAndX(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	first, _ := seedDigestRequest(t, store, 1, false)
+	second, _ := seedDigestRequest(t, store, 2, false)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	if _, err := store.db.ExecContext(ctx, `UPDATE focus_items SET created_at_ms=10600 WHERE request_id=?`, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE bindings SET runtime_state='running',runtime_pid=601,
+		runtime_start_identity='runtime',launch_owner_pid=600,launch_owner_start_identity='owner',
+		observed_provider_session_id='session' WHERE id=?`, binding.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES (?,'claude','claude','default','session',3,
+		'{"activity":{"session":"session","pid":601,"start":"runtime","state":"waiting","turn":null,"sinceMs":11000,"lastActivityMs":11000}}')`,
+		bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	limit := uint64(8000)
+	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: bindingOwnerID, OwnerID: bindingOtherID,
+		SetterID: bindingOtherID, UntilMs: 30000, MaxHoldMs: &limit, NowMs: 11000}); err != nil {
+		t.Fatal(err)
+	}
+	clock := &requestClock{ms: 12_000}
+	service := NewRequestService(store, clock)
+	check := func(latest uint64, canSend bool) {
+		t.Helper()
+		inbox, err := service.Inbox(ctx, core.InboxQuery{Recipient: bindingOwnerID})
+		if err != nil || len(inbox.Items) != 2 {
+			t.Fatalf("inbox = %+v, %v", inbox, err)
+		}
+		x, err := service.ListX(ctx, core.XQuery{Identity: bindingOwnerID, Direction: core.XIncoming})
+		if err != nil || len(x.Items) != 2 {
+			t.Fatalf("X page = %+v, %v", x, err)
+		}
+		show, err := service.ShowX(ctx, bindingOwnerID, core.XIncoming, second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remaining := latest - min(latest, uint64(clock.ms))
+		want := core.DeliveryView{
+			State: "batched", Reason: "held_to_save_usage", ReasonText: "batched to save usage, sends when the agent finishes this turn",
+			LatestMs: &latest, RemainingMs: &remaining, CanSendNow: canSend,
+		}
+		for _, got := range []core.DeliveryView{inbox.Items[0].MessageState, inbox.Items[1].MessageState,
+			x.Items[0].MessageState, x.Items[1].MessageState, show.Exchange.MessageState} {
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("shared view = %+v, want %+v", got, want)
+			}
+		}
+	}
+	check(18_500, false)
+	_, err := service.ReleaseSendNow(ctx, core.RequestRef(first), bindingOtherID)
+	failure := requireRequestFailure(t, err, "SEND_NOW_NOT_AVAILABLE", 1)
+	if failure.Message != "Could not send now: batched to save usage, sends when the agent finishes this turn" {
+		t.Fatal(failure.Message)
+	}
+	if _, err := store.SyncReceiving(ctx, core.DigestReceivingWrite{Enabled: true,
+		Default: core.OrchReceiving{Mode: core.OrchReceivingBatch, IntervalMs: 60_000}}); err != nil {
+		t.Fatal(err)
+	}
+	check(70_500, false)
+	clock.ms = 30_000
+	check(18_500, false)
+	clock.ms = 12_000
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO identity_metadata VALUES (?,'user','true')", bindingOtherID); err != nil {
+		t.Fatal(err)
+	}
+	check(18_500, false)
+	if _, err := store.db.ExecContext(ctx, "UPDATE identity_metadata SET value='false' WHERE identity_id=? AND key='user'", bindingOtherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE identity_session_preferences
+		SET driver_state=json_set(driver_state,'$.activity.pid',777) WHERE identity_id=?`, bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	check(70_500, true)
+	if _, err := service.ReleaseSendNow(ctx, core.RequestRef(first), bindingOtherID); err != nil {
+		t.Fatalf("activity for a superseded runtime blocked send now: %v", err)
+	}
+}
+
+func TestDeliveryUsesRetainedPassthroughWindowAndTurnEnd(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock := seedRequestService(t)
+	ctx := t.Context()
+	if _, err := service.Enqueue(ctx, inboxRequest(sendNowID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "UPDATE request_attempts SET wake_state='sent' WHERE request_id=?", sendNowID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO request_turns VALUES (?,10000,11000)", sendNowID); err != nil {
+		t.Fatal(err)
+	}
+	show := func(reason string) {
+		t.Helper()
+		x, err := service.ShowX(ctx, "receiver", core.XIncoming, sendNowID)
+		if err != nil || x.Exchange.MessageState.State != "unconfirmed" || x.Exchange.MessageState.Reason != reason {
+			t.Fatalf("delivery = %+v, %v, want %s", x.Exchange.MessageState, err, reason)
+		}
+	}
+	show("turn_ended_without_reply")
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+		VALUES (?,10000,'pending')`, sendNowID); err != nil {
+		t.Fatal(err)
+	}
+	clock.ms = 10_000 + int64(core.DeliveryBindWindowMs)
+	show("turn_ended_without_reply")
+	clock.ms++
+	show("no_turn_started")
+}
+
+func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, wantRefusal string
+	}{
+		{name: "records full final"},
+		{name: "keeps the first final"},
+		{name: "closed request", wantRefusal: "closed"},
+		{name: "oversize final", wantRefusal: "too_large"},
+		{name: "rolls back a partial final", wantRefusal: "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, service, clock := seedRequestService(t)
+			ctx := t.Context()
+			input := inboxRequest(sendNowID)
+			prepared, err := service.Enqueue(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const prompt = "exact rendered prompt, with a context prefix"
+			if started, err := service.StartReplyCapture(ctx, input.RequestID, prompt); err != nil || started {
+				t.Fatalf("unclaimed wake started capture: %t, %v", started, err)
+			}
+			editResumeFixture(t, store, "UPDATE request_attempts SET wake_state='claimed' WHERE request_id=?", input.RequestID)
+			if started, err := service.StartReplyCapture(ctx, input.RequestID, prompt); err != nil || !started {
+				t.Fatalf("claimed wake start = %t, %v", started, err)
+			}
+			if started, err := service.StartChecklistReplyCapture(ctx, input.RequestID, "retry must not replace prompt"); err != nil || !started {
+				t.Fatalf("checklist replay = %t, %v", started, err)
+			}
+			turn := "turn"
+			if err := store.transact(ctx, false, func(r records) error {
+				bound, err := bindPassthroughPrompt(r, "receiver", "session", nil, input.Message, 10100)
+				if err != nil || bound {
+					t.Fatalf("bare request text bound the capture: %t, %v", bound, err)
+				}
+				bound, err = bindPassthroughPrompt(r, "receiver", "session", nil, prompt, 10100)
+				if err != nil || !bound {
+					t.Fatalf("exact rendered prompt bind = %t, %v", bound, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			clock.ms = 10200
+			body := strings.Repeat("é", 5000)
+			want := body
+			switch tc.name {
+			case "keeps the first final":
+				want = "original response"
+				if _, err := service.SubmitResponse(ctx, core.SubmitResponse{
+					RequestID: input.RequestID, Body: want, Receipt: prepared.Receipt,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "closed request":
+				if _, err := service.Withdraw(ctx, "sender", input.RequestID, "withdraw test"); err != nil {
+					t.Fatal(err)
+				}
+			case "oversize final":
+				body = strings.Repeat("a", core.MaxExchangeTextBytes+1)
+			case "rolls back a partial final":
+				editResumeFixture(t, store, `CREATE TRIGGER refuse_captured_reply_stamp
+					BEFORE UPDATE OF response_submitted_at_ms ON request_attempts
+					BEGIN SELECT RAISE(ABORT,'fixture stamp failure'); END`)
+			}
+			if err := store.transact(ctx, false, func(r records) error {
+				return settleHookPassthrough(r, &core.HookPendingCapture{
+					Identity: "receiver", Session: "session", Turn: &turn, Provider: "agy", NowMs: 10300,
+					Response: &core.HookFinalText{Text: body, OriginalBytes: uint64(len(body))},
+				}, 1, 10300)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var state, stamp, captured string
+			var truncated bool
+			if err := store.db.QueryRowContext(ctx, `SELECT state,COALESCE(reply_refusal,''),answer_text,answer_truncated
+				FROM request_passthrough WHERE request_id=?`, input.RequestID).Scan(&state, &stamp, &captured, &truncated); err != nil ||
+				state != "answered" || stamp != tc.wantRefusal || !truncated || captured != body[:8192] {
+				t.Fatalf("capture state=%q refusal=%q bytes=%d truncated=%t err=%v", state, stamp, len(captured), truncated, err)
+			}
+			if err := store.transact(ctx, true, func(r records) error {
+				final, err := r.Responses().FindByRequest(input.RequestID)
+				if err != nil {
+					return err
+				}
+				if tc.wantRefusal == "" {
+					if final == nil || final.Body != want {
+						t.Fatalf("final missing or changed: present=%t", final != nil)
+					}
+					return nil
+				}
+				attempt, err := r.Requests().FindByID(input.RequestID)
+				if err != nil {
+					return err
+				}
+				if final != nil || attempt.ResponseSubmittedAtMs != nil {
+					t.Fatal("refused reply left a partial final")
+				}
+				answer, err := readDeliveryAnswer(r, *attempt, 10300)
+				if err != nil || answer != core.DeliveryReplyNotRecorded {
+					t.Fatalf("answer = %v, %v", answer, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

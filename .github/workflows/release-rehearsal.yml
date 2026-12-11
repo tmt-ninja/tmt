@@ -13,6 +13,13 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+    inputs:
+      product:
+        description: Rehearse one released product instead of every active one
+        required: false
+        default: all
+        type: choice
+        options: [all, cli, ops, driver-herdr, remote, colab, digest]
 
 permissions:
   contents: read
@@ -44,11 +51,22 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          PRODUCT: ${{ inputs.product || 'all' }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             node typescript/scripts/release-rehearsal.mjs select "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
           else
-            node typescript/scripts/release-rehearsal.mjs all >> "$GITHUB_OUTPUT"
+            node typescript/scripts/release-rehearsal.mjs all > "$RUNNER_TEMP/selection.txt"
+            if [ "$PRODUCT" = all ]; then
+              cat "$RUNNER_TEMP/selection.txt" >> "$GITHUB_OUTPUT"
+            else
+              # A manual run may narrow to one product, which must be an active one.
+              grep -q "^release_rehearsal_products=.*\"$PRODUCT\"" "$RUNNER_TEMP/selection.txt" || {
+                echo "$PRODUCT is not an active released product." >&2
+                exit 1
+              }
+              printf 'release_rehearsal=true\nrelease_rehearsal_products=["%s"]\n' "$PRODUCT" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   prepare:

@@ -1,6 +1,6 @@
 # Development
 
-The Rust workspace is the shipped CLI runtime. The nested `typescript` pnpm
+The `go/` module owns the shipped CLI. The nested `typescript` pnpm
 workspace owns private developer tooling for Vitest, fixtures and release
 verification; it is not an npm product or a CLI fallback. Repository policy is in
 [AGENTS.md](../../../../AGENTS.md), architecture ownership in [ARCHITECTURE.md](../../../../ARCHITECTURE.md)
@@ -25,18 +25,19 @@ gates every change shares; per-area procedures live in the skills below.
 ## Setup
 
 Use the Node/Corepack pins in `.github/actions/setup-tooling/action.yml`, pnpm from
-`typescript/package.json`, and Rust toolchain/MSRV from their committed manifests.
+`typescript/package.json`, Go from `go/go.mod`, and the Rust toolchain/MSRV
+for extensions and Herdr from their committed manifests.
 Remote-client tests need `python3` for the independent byte-fixture
 oracle, shell completion needs Bash and Zsh, and runtime proof needs macOS
 developer tools or Linux `readelf`.
 
 ```bash
 (cd typescript && corepack pnpm install --frozen-lockfile)
-(cd rust && rustup show)
+(cd go && go version)
 ```
 
-pnpm commands in this repository run from `typescript/` unless a command changes
-directory; Cargo and Docker commands run from the repository root. Use the
+Run pnpm from `typescript/` and Core Go commands from `go/`. Extension
+and Herdr Cargo commands use the `rust/` workspace. Use the
 pinned pnpm lockfile, not another package manager. `better-sqlite3` is a
 development-only independent SQLite oracle, never a reason to reopen native
 schema state through Node.
@@ -72,9 +73,8 @@ and never restart Docker Desktop.
 - **Do not schedule Docker build-cache pruning.** No `docker ... prune` is
   part of this development workflow; follow the disk threshold above.
 
-- **Each worktree keeps its own `rust/target`.** Native selectors,
-  `scripts/tmt-dev.sh` and the Docker fixtures read `rust/target/debug/...`, and a
-  shared directory would run another worktree's binary. Never point
+- **Keep product binaries in the worktree or its private fixture directory.**
+  Extension and Herdr Cargo outputs stay in that worktree's `rust/target`. Never point
   `CARGO_TARGET_DIR` at `/tmp` or elsewhere. Reuse a clean worktree instead of
   adding one: `git status --short` empty and the branch pushed or merged, then
   `git fetch origin` and `git switch -c <new-branch> origin/main`.
@@ -92,84 +92,62 @@ and never restart Docker Desktop.
 
 ## Run the workspace CLI
 
-```bash
-(cd rust && cargo build --locked -p tmt-cli)
-sh scripts/tmt-dev.sh --version
-(cd rust && cargo build --locked -p tmt-ops)
-./rust/target/debug/tmt-ops --help
-```
-
-`scripts/tmt-dev.sh` and `pnpm tmt` launch only this checkout's
-`rust/target/debug/tmt`: they never build, install or fall back to a global
-binary, so rebuild after changing Rust sources. For clean JSON stdout use
-`(cd typescript && corepack pnpm --silent tmt ...)`. Normal commands still use
-the usual application data unless you select isolated settings. Extension
-executables resolve core lookups through `TMT_EXECUTABLE` (set when TMT invokes
-them) or an executable `tmt` on `PATH`.
-
-Contracts: [local process API](../../../../contracts/extension-api.md) for extensions and the
-[MCP contract](../../../../contracts/mcp-v1.md). Credential-free native MCP commands:
-[tmt-dev focused checks](focused-checks.md#local-mcp).
-
-## Rust checks
-
-Run from `rust/` for a normal native change:
+Build the shipped flavor by name into a task-owned directory. It uses the same
+data paths as the installed CLI, so use a private HOME and `TMT_HOME` for tests.
 
 ```bash
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked
-cargo build --locked --example storage-probe
-cargo build --locked --example tmux-probe
+build_dir=$(mktemp -d)
+(cd go && go build -tags nativecompat -o "$build_dir/tmt" ./cmd/tmt)
+"$build_dir/tmt" --version
 ```
 
-Use the shared host's approved Cargo concurrency limit.
+The untagged build is the isolated `tmt-go` development and test flavor. Native
+process tests and extension fixtures use the explicitly selected binary for the
+current checkout. Extensions receive it as `TMT_EXECUTABLE` when invoked by Core.
+Interfaces: [extension API](../../../../contracts/extension-api.md) and
+[MCP](../../../../contracts/mcp-v1.md).
 
-**Product builds are package-scoped.** Workspace and combined builds unify
-dependency features, so their `tmt` can differ from the product's. Identity proofs
-compare `cargo build --locked --release -p tmt-cli` alone, at the same checkout
-path, before and after a change. Build the native-test fixtures separately,
-after workspace checks, with `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p
-tmt-cli` (no debug symbols, but debug assertions stay on). Every Cargo build stage
-in Docker contexts must copy all workspace member directories at their
-workspace-relative paths; `docker-workspace.test.ts` checks it.
+## Go checks
 
-Executable fixture publication and snapshot updates:
-[tmt-dev focused checks](focused-checks.md#executable-fixtures-and-snapshots).
+Run from `go/` and follow the environment and host isolation in
+[`go.yml`](../../../../.github/workflows/go.yml).
 
-CLI style and printed-command guard procedures: [enforcement](../../../../design/cli-style.md#enforcement).
+```bash
+go build ./...
+go vet ./...
+go test ./...
+go build -tags nativecompat ./...
+go vet -tags nativecompat ./...
+go test -tags nativecompat ./...
+```
+
+Run hosted checks for cases requiring private tmux or native-process fixtures
+when the development host does not permit those tests. Follow the workflow for
+race and process parity evidence. Format changed Go code with `gofmt`.
 
 ### Architecture guard
 
-Part of `cargo test`; a focused offline run:
+Run `go test ./internal/archtest` from `go/`. These tests enforce import,
+effect and test execution boundaries. Exercise positive and negative fixtures
+when editing a guard and restore the checkout exactly.
 
-```bash
-cargo test --offline --locked --manifest-path /absolute/checkout/rust/Cargo.toml --test architecture
-```
+## Rust checks
 
-Run it on every Rust push: it enforces workspace-unique names, dependency
-direction and the reviewed dev edges. When changing a guard, exercise a real
-positive and negative source or dependency fixture and restore the checkout
-exactly; a stale lockfile or an unexecuted test is not evidence.
+For Rust extensions and Herdr, use the owning skill for Cargo fmt, Clippy, build and tests.
+Run from the `rust/` workspace with the shared host's approved concurrency.
+Build the selected products independently when proving shipped bytes. Combined
+Cargo builds can unify features. Keep Docker workspace inputs and extension
+fixtures consistent with the corresponding workflow.
 
 ## Native process and shared tests
 
-JavaScript suites live under `typescript/test/{native,e2e,tooling,support}/`; Rust
-tests stay beside their owner in `rust/crates/*`.
-
-**Isolation** follows [testing boundaries](../../tmt-e2e/references/test-boundaries.md#evidence-boundaries):
-fixtures inherit no caller, provider, recursion or color state. Set `TMT_AGENT=1`
-and `BROWSER` to a no-op; pass `--no-open` or `--json` where supported. Native `runCli` isolates CLI ancestry through
-`rust/crates/tmt-adapters/examples/runtime-caller-fixture.rs`; build it before tooling or native tests, as CI does:
-
-```bash
-cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example runtime-caller-fixture
-```
-
-CLI descriptors and suite prerequisites: [native CLI selection](../../tmt-e2e/references/test-boundaries.md#native-cli-selection).
-
-Process-job fixture builds: [installation fixtures](../../tmt-release/references/installation-fixtures.md#process-fixture-builds).
+Core unit tests live beside Go code and shared Go harnesses in `go/test/`.
+JavaScript suites live under `typescript/test/{native,e2e,tooling,support}/`.
+Use [testing boundaries](../../tmt-e2e/references/test-boundaries.md#evidence-boundaries)
+for isolation. Fixtures inherit no caller, provider, recursion or color state.
+Set `TMT_AGENT=1` and `BROWSER` to a no-op; pass `--no-open` or `--json` where
+supported. Follow [`go.yml`](../../../../.github/workflows/go.yml) for the Core
+descriptor and selected peers, or the [installation fixture procedure](../../tmt-release/references/installation-fixtures.md#process-fixture-builds).
 
 **Rules.**
 
@@ -187,7 +165,7 @@ Process-job fixture builds: [installation fixtures](../../tmt-release/references
   resident processes; it is skipped on macOS.
 - `typescript/test/fixtures/storage-history/` is frozen evidence. For schema changes
   update `typescript/test/native/storage-fixture.ts` and the explicit
-  migration/table assertions, then run the complete process suite; Rust storage
+  migration/table assertions, then run the complete process suite; Go storage
   tests do not replace process-level migration and future-version rejection.
 - Tooling tests: `(cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling)`.
 
@@ -218,7 +196,7 @@ Ordinary developer checks:
 
 `pnpm check` is the quality entrypoint for all retained tooling (`pnpm type:check`,
 `pnpm lint`, `pnpm format:check` run its parts); `pnpm docs:format:check` covers
-docs. Neither replaces the Rust commands, the native process suite or Docker runs.
+docs. Neither replaces the Go checks, the native process suite or Docker runs.
 
 ## Tooling migrations
 

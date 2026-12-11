@@ -1,0 +1,118 @@
+//go:build darwin || linux
+
+package sys
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// OpenEntryNoFollow opens a single child relative to an already-open
+// directory. It does not follow symlinks or wait on a substituted FIFO.
+func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (*os.File, error) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return nil, errors.New("invalid directory entry")
+	}
+	conn, err := dir.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var fd int
+	var openErr error
+	err = conn.Control(func(dirfd uintptr) {
+		fd, openErr = unix.Openat(int(dirfd), name, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, uint32(perm.Perm()))
+	})
+	if err != nil {
+		return nil, err
+	}
+	if openErr != nil {
+		return nil, &os.PathError{Op: "openat", Path: name, Err: openErr}
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+// CheckSearchAccess checks execute permission using the effective
+// credentials, without opening the path for reading.
+func CheckSearchAccess(path string) error {
+	const executeAccess = 1 // POSIX X_OK
+	if err := unix.Faccessat(unix.AT_FDCWD, path, executeAccess, unix.AT_EACCESS); err != nil {
+		return &os.PathError{Op: "faccessat", Path: path, Err: err}
+	}
+	return nil
+}
+
+// CheckWriteAccess uses effective credentials without opening the path.
+func CheckWriteAccess(path string) error {
+	const writeAccess = 2 // POSIX W_OK
+	if err := unix.Faccessat(unix.AT_FDCWD, path, writeAccess, unix.AT_EACCESS); err != nil {
+		return &os.PathError{Op: "faccessat", Path: path, Err: err}
+	}
+	return nil
+}
+
+// IsReadOnlyFilesystem reports an operating-system read-only filesystem error.
+func IsReadOnlyFilesystem(err error) bool {
+	return errors.Is(err, unix.EROFS)
+}
+
+// PhysicalWorkingDirectory returns the kernel's current directory without
+// consulting the shell's PWD alias.
+func PhysicalWorkingDirectory() (string, error) {
+	return unix.Getwd()
+}
+
+// OpenReadOnlyNoFollow opens a path without following its final component or
+// blocking on a substituted FIFO. Parent directories are resolved normally.
+func OpenReadOnlyNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+}
+
+// SocketConnectionRefused distinguishes an explicit Unix connection refusal
+// from errors that grant no evidence about the listener.
+func SocketConnectionRefused(err error) bool {
+	return errors.Is(err, unix.ECONNREFUSED)
+}
+
+// UnlinkEntry removes a single directory-relative name without following links.
+// The directory flag selects rmdir semantics and refuses files and symlinks.
+func UnlinkEntry(dir *os.File, name string, directory bool) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return errors.New("invalid directory entry")
+	}
+	flags := 0
+	if directory {
+		flags = unix.AT_REMOVEDIR
+	}
+	conn, err := dir.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var unlinkErr error
+	if err := conn.Control(func(fd uintptr) {
+		unlinkErr = unix.Unlinkat(int(fd), name, flags)
+	}); err != nil {
+		return err
+	}
+	if unlinkErr != nil {
+		return &os.PathError{Op: "unlinkat", Path: name, Err: unlinkErr}
+	}
+	return nil
+}
+
+// NativeFileErrorText presents the errno and message used by native
+// std::io::Error without Go's additional operation and path.
+func NativeFileErrorText(err error) string {
+	var errno unix.Errno
+	if !errors.As(err, &errno) {
+		return err.Error()
+	}
+	text := errno.Error()
+	if text != "" {
+		text = strings.ToUpper(text[:1]) + text[1:]
+	}
+	return fmt.Sprintf("%s (os error %d)", text, int(errno))
+}

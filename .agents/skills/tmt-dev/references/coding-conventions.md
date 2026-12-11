@@ -8,11 +8,11 @@ Use the [development skill](../SKILL.md) to apply them.
 ## Style and readability
 
 - Follow the [repository language policy](../../../../AGENTS.md#durable-guidance).
-  Use rustfmt for Rust and the nested
+  Use gofmt for Core, rustfmt for Rust extensions and Herdr, and the nested
   workspace-pinned Vite+ formatter and strict TypeScript configuration for developer
   tooling and extensions. Preserve each owner's explicit formatter configuration and
   file selection; run checks rather than restyling unrelated files.
-- Rust uses snake_case modules and owner-local tests. Node tooling uses
+- Go tests use owner-local `*_test.go` files. Rust extensions use snake_case modules and owner-local tests. Node tooling uses
   kebab-case files, `<module>.test.ts` tests and `.e2e.test.ts` integration scenarios.
 - Use ESM with explicit `.js` extensions for local TypeScript modules and
   `import type` for type-only dependencies. Prefer `node:` for new built-in
@@ -32,7 +32,7 @@ Use the [development skill](../SKILL.md) to apply them.
 ## Commands, effects and contracts
 
 - Commands are effectful adapters, not pure domain functions. Compose core
-  ports with concrete adapters in `tmt-cli`; use its shared `Failure` and output
+  ports with concrete adapters in `go/internal/cli`; use the shared `output.Failure` and output
   lifecycle rather than writing or exiting from domain logic. Pure core code
   must not depend on console, filesystem or process exit.
 - Extend the typed parser and dispatcher together. Do not slice argv again in a
@@ -43,7 +43,7 @@ Use the [development skill](../SKILL.md) to apply them.
   without progress text mixed into it. Uniformity is a target with known gaps;
   preserve public behavior unless the issue explicitly changes it.
 - Human output and help follow the [CLI style](../../../../design/cli-style.md): render through
-  `tmt-cli-style` and register commands with its `CommandSpec`, rather than
+  `go/internal/clistyle` and register commands in the Go grammar, rather than
   printing or building help directly.
 - Use the native grammar/invocation and explicit command error mappings as
   authoritative registries. Do not copy stale numeric tables or claim unsupported
@@ -74,19 +74,14 @@ Use the [development skill](../SKILL.md) to apply them.
 
 ## Dependencies and refactoring
 
-Native Rust uses the manifest-declared edition, rustfmt, snake_case module files, explicit typed
-requests and standard `Result` boundaries. Keep Clap and output in `tmt-cli`,
-pure validity rules/use cases in `tmt-core`, and concrete effects in the
-`tmt-adapters` package. Follow the declared MSRV and committed lockfile; do not
-silence warnings to avoid correcting a touched implementation. Unit tests stay
-with their owner; shared process scenarios reuse the repository test harness.
+Follow `go/go.mod` and the committed module checksums. Keep command parsing
+and output in `internal/cli`, pure policy in `internal/core` and effects in
+`internal/adapters`. Use the same port through `internal/ports` when composing
+effects. Shared process scenarios reuse `go/test/` harnesses.
 
-The native architecture integration test separates module discovery, policy and
-adversarial examples. Extend its reviewed permissions only with a documented
-boundary decision; do not suppress failures with source exclusions or a second
-dependency inventory. Derive shared declaration ownership from production code.
-Keep generic textual errors local to their command's explicit mapping instead
-of adding a crate-wide `From<String>` implementation for shared `Failure`.
+The Go architecture tests enforce package edges and effect ownership. Extend
+permissions only with a documented boundary decision. Keep textual errors
+local to their command's explicit output mapping.
 
 Before adding a dependency or abstraction, inspect existing helpers and compare
 the concrete benefit, compatibility/native-install impact, maintenance, license,

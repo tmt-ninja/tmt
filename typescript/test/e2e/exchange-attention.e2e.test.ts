@@ -43,15 +43,6 @@ function processGroupIsRunning(pid: number): boolean {
   }
 }
 
-function processWaitsInInterruptPoll(pid: number): boolean {
-  try {
-    return /poll/i.test(fs.readFileSync(`/proc/${pid}/wchan`, 'utf8').trim());
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 function processHasOpenFile(pid: number, file: string): boolean {
   try {
     return fs
@@ -61,16 +52,6 @@ function processHasOpenFile(pid: number, file: string): boolean {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
     throw error;
   }
-}
-
-function listenerWaitIsReady(fixture: E2EFixture, pid: number): boolean {
-  if (!processGroupIsRunning(pid)) {
-    throw new Error('Listener exited before reaching its interrupt wait.');
-  }
-  return (
-    processHasOpenFile(pid, path.join(fixture.globalDir, 'tmt.db')) &&
-    processWaitsInInterruptPoll(pid)
-  );
 }
 
 describe('Exchange attention through the real Docker/tmux fixture', { concurrent: false }, () => {
@@ -477,7 +458,7 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
     });
   }, 30_000);
 
-  it('wakes an already-running empty-inbox listener for exactly the separately queued request', async () => {
+  it('delivers the exact queued request to a running listener and cleans up', async () => {
     await withE2EFixture(async (fixture) => {
       const sender = expectJsonResult<{ identity: PublicIdentity }>(
         await fixture.runJsonCli(['identity', 'create', 'Wake Sender'], { withoutTmux: true })
@@ -505,9 +486,11 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
         { withoutTmux: true }
       );
       await fixture.waitFor(
-        () => listenerWaitIsReady(fixture, listener.pid),
+        () =>
+          processGroupIsRunning(listener.pid) &&
+          processHasOpenFile(listener.pid, path.join(fixture.globalDir, 'tmt.db')),
         2_000,
-        'empty-inbox listener interrupt wait readiness'
+        'running listener database open'
       );
 
       const queued = expectJsonResult<{ requestId: string }>(
@@ -567,9 +550,8 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
       );
       await fixture.waitFor(
         () =>
-          requestAttempts(fixture).some(
-            (row) => row.status === 'queued' && row.wait_active === 1
-          ) && processWaitsInInterruptPoll(waiting.pid),
+          processGroupIsRunning(waiting.pid) &&
+          requestAttempts(fixture).some((row) => row.status === 'queued' && row.wait_active === 1),
         2_000,
         'queued request and interruptible sender observation'
       );
@@ -690,9 +672,11 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
         { withoutTmux: true }
       );
       await fixture.waitFor(
-        () => listenerWaitIsReady(fixture, listener.pid),
+        () =>
+          processGroupIsRunning(listener.pid) &&
+          processHasOpenFile(listener.pid, path.join(fixture.globalDir, 'tmt.db')),
         2_000,
-        'interruptible listener wait readiness'
+        'interruptible listener database open'
       );
       listener.kill('SIGINT');
       const interrupted = await listener.result;
@@ -730,89 +714,5 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
     });
   }, 15_000);
 
-  it('ends a waiting retired identity and keeps same-name replacement inbox isolated', async () => {
-    await withE2EFixture(async (fixture) => {
-      const sender = expectJsonResult<{ identity: PublicIdentity }>(
-        await fixture.runJsonCli(['identity', 'create', 'Retire Sender'], { withoutTmux: true })
-      ).identity;
-      const original = expectJsonResult<{ identity: PublicIdentity }>(
-        await fixture.runJsonCli(['identity', 'create', 'Replace Listener'], {
-          withoutTmux: true,
-        })
-      ).identity;
-      const listener = fixture.runCliProcess(
-        [
-          '--json',
-          'x',
-          'listen',
-          '--identity',
-          original.canonicalName,
-          '--timeout',
-          '120s',
-          '--debounce',
-          '10s',
-        ],
-        { withoutTmux: true }
-      );
-      await fixture.waitFor(
-        () => listenerWaitIsReady(fixture, listener.pid),
-        2_000,
-        'retirable listener wait readiness'
-      );
-      expectJsonResult(
-        await fixture.runJsonCli(['rm', original.canonicalName, '--force'], { withoutTmux: true })
-      );
-      const replacement = expectJsonResult<{ identity: PublicIdentity }>(
-        await fixture.runJsonCli(['identity', 'create', 'Replace Listener'], {
-          withoutTmux: true,
-        })
-      ).identity;
-      expect(replacement.id).not.toBe(original.id);
-      const retired = await listener.result;
-      expect(retired.code).toBe(3);
-      expect(retired.stderr).toBe('');
-      expect(retired.json).toMatchObject({ error: { code: 'IDENTITY_RETIRED' } });
-      await fixture.waitFor(
-        () => !processGroupIsRunning(listener.pid),
-        2_000,
-        'retired listener process cleanup'
-      );
-
-      const queued = expectJsonResult<{ requestId: string }>(
-        await fixture.runJsonCli(
-          [
-            'talk',
-            replacement.canonicalName,
-            'replacement-only request',
-            '--identity',
-            sender.canonicalName,
-            '--detach',
-          ],
-          { withoutTmux: true }
-        )
-      );
-      const replacementInbox = expectJsonResult<{
-        identityId: string;
-        items: Array<{ requestId: string }>;
-      }>(
-        await fixture.runJsonCli(
-          [
-            'x',
-            'listen',
-            '--identity',
-            replacement.canonicalName,
-            '--timeout',
-            '1s',
-            '--debounce',
-            '1ms',
-          ],
-          { withoutTmux: true }
-        )
-      );
-      expect(replacementInbox).toMatchObject({
-        identityId: replacement.id,
-        items: [{ requestId: queued.requestId }],
-      });
-    });
-  }, 15_000);
+  // #7462: TestExchangeListenerActsAfterItsInitialEmptyRead/retired_identity pins exact retirement and replacement isolation.
 });
