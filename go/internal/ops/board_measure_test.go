@@ -207,11 +207,25 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 	preferences := workspace.Preferences
 	preferences.ActivityWindow = window
 	preferences.TokRange = TokHour
+	switch state {
+	case "tokens-10m-quiet":
+		preferences.TokRange = TokTenMinutes
+	case "tokens-5m-burning":
+		preferences.TokRange = TokFiveMinutes
+	}
+	preferences.MotionOff = state == "activity-motion-off"
 	workspace.setPreferences(preferences)
 	member := workspace.Roster.Members[sceneMember]
 	member.Activity.Phase = PhaseWorking
 	member.Activity.SinceMS = ptr(now - 192_000)
 	room := workspace.Roster.Squads[0].RoomID
+	if state == "activity-row-flash" {
+		squad := squadTarget(room)
+		app.workspace.Selected = &squad
+		membership := workspace.Roster.Squads[0].MemberStates[sceneMember]
+		membership.Waiting = true
+		workspace.Roster.Squads[0].MemberStates[sceneMember] = membership
+	}
 	if state == "activity-squad" {
 		app.workspace.Expanded = map[string]bool{}
 		squad := squadTarget(room)
@@ -252,5 +266,14 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 	}
 	rate := app.view.homeRate["product"]
 	installRate(app, "product", rate.input, rate.settings, map[string]*historySeed{sceneMember: seed})
+	future := now + 60_000
+	switch state {
+	case "tokens-5m-burning", "activity-motion-off":
+		app.observeBurn(map[string]*bool{sceneMember: ptr(true)}, future)
+	case "activity-row-flash":
+		key := targetKey(memberTarget(&room, sceneMember))
+		app.rowFlashStage(key, false, false, 0, true, future)
+		app.rowFlashStage(key, true, false, 0, true, future)
+	}
 	return app
 }

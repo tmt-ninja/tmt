@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -158,4 +159,81 @@ func paintActivityCells(buffer *tui.Buffer, cell tui.Rect, values []*float64, se
 		}
 	}
 	return true
+}
+
+// burnCue holds each member's recent-burn cue until its deadline (ms).
+func (a *boardApp) observeBurn(observations map[string]*bool, now uint64) {
+	for id, until := range a.burn {
+		if _, ok := observations[id]; !ok || until <= now {
+			delete(a.burn, id)
+		}
+	}
+	if a.burn == nil {
+		a.burn = map[string]uint64{}
+	}
+	for id, update := range observations {
+		switch {
+		case update == nil:
+			delete(a.burn, id)
+		case *update:
+			a.burn[id] = now + 30_000
+		}
+	}
+}
+
+func (a *boardApp) burning(id string) bool {
+	until, ok := a.burn[id]
+	return ok && until > a.nowMS
+}
+
+// rowFlash is a row's brief tint when it starts waiting, blocks or gains unread.
+type rowFlash struct {
+	prior   *[3]uint64 // waiting, blocked, unread
+	started *uint64
+	shown   uint8
+}
+
+func (f *rowFlash) stage(now uint64) uint8 {
+	if f.started == nil {
+		return 0
+	}
+	switch elapsed := satSub64(now, *f.started); {
+	case elapsed < 400:
+		return 2
+	case elapsed < 1_200:
+		return 1
+	}
+	return 0
+}
+
+func boolU64(value bool) uint64 {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func (a *boardApp) rowFlashStage(key string, waiting, blocked bool, unread uint64, motion bool, now uint64) uint8 {
+	if a.flashes == nil {
+		a.flashes = map[string]*rowFlash{}
+	}
+	flash := a.flashes[key]
+	if flash == nil {
+		flash = &rowFlash{}
+		a.flashes[key] = flash
+	}
+	next := [3]uint64{boolU64(waiting), boolU64(blocked), unread}
+	if motion && flash.prior != nil && (flash.prior[0] == 0 && waiting || flash.prior[1] == 0 && blocked || unread > flash.prior[2]) {
+		flash.started = ptr(now)
+	}
+	if !motion {
+		flash.started = nil
+	}
+	flash.prior = &next
+	flash.shown = flash.stage(now)
+	return flash.shown
+}
+
+func targetKey(target OpsTarget) string {
+	return fmt.Sprintf("%d|%v|%s|%s", target.Kind, target.HasRoom, target.Room, target.Identity)
 }

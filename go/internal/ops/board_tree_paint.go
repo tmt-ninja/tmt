@@ -343,12 +343,47 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					}
 				}
 			}
+			burning := false
+			if tokens != "—" {
+				switch row.Target.Kind {
+				case TargetMember:
+					burning = a.burning(row.Target.Identity)
+				case TargetSquad:
+					for _, squad := range snapshot.Roster.Squads {
+						if squad.RoomID == row.Target.Room {
+							for _, id := range squad.Members {
+								burning = burning || a.burning(id)
+							}
+						}
+					}
+				}
+			}
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				folds: row.Target.Kind == TargetMember && expanded, state: state, statePrimaryWidth: primaryWidth,
-				stateAttention: attention, tokens: tokens, session: sanitize(session), selected: selected,
+				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
 				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
 			}, look)
+			if row.Target.Kind == TargetMember {
+				waiting := row.Activity != nil && row.Activity.Waiting
+				blocked := row.State != nil && *row.State == "blocked"
+				stage := a.rowFlashStage(targetKey(row.Target), waiting, blocked, 0, !snapshot.Preferences.MotionOff, a.nowMS)
+				if stage > 0 && look.Depth != clistyle.NoColor {
+					role := clistyle.RoleTrack
+					if stage == 2 {
+						role = clistyle.RoleSelection
+					}
+					if fill := tui.ScreenFill(look.Theme, role, look.Depth, tui.FillSolid); fill.HasBg {
+						for x := stripe.X; x < stripe.Right(); x++ {
+							// Keep the state mark's original style while tinting the row.
+							if painted.state != nil && x == painted.state.X {
+								continue
+							}
+							buffer.At(x, stripe.Y).Bg = fill.Bg
+						}
+					}
+				}
+			}
 			if slot, ok := slotOf(slots, FieldActivity); ok && (row.Target.Kind == TargetMember || row.Target.Kind == TargetSquad) {
 				var values []*float64
 				if row.Target.Kind == TargetMember {

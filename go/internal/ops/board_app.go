@@ -56,6 +56,9 @@ type boardApp struct {
 	digestWindow            DigestWindow
 	// limits are the held provider standings; nil until the first read.
 	limits []limitStanding
+	// burn and flashes are the tree's motion cues.
+	burn    map[string]uint64
+	flashes map[string]*rowFlash
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
