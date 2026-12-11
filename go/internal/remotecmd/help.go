@@ -1,0 +1,78 @@
+package remotecmd
+
+import "github.com/tmt-ninja/tmt/go/internal/clistyle"
+
+var commandOrder = []string{"open", "members", "serve", "diagnostics", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
+
+var helpOption = clistyle.HelpOption{Short: 'h', Long: "help", Description: "Print help"}
+var jsonOption = clistyle.HelpOption{Long: "json", Description: "Print JSON"}
+
+func rootHelp() clistyle.HelpSpec {
+	root := clistyle.HelpSpec{
+		Program: program, Usage: "[OPTIONS] <COMMAND>", Summary: "Optional local remote door (pilot)",
+		Options:  []clistyle.HelpOption{helpOption, {Short: 'V', Long: "version", Description: "Print version"}},
+		Details:  "Paired devices dispatch through the public core API. Held sends require local approval. Core never listens.",
+		Examples: []clistyle.Example{{Command: program + " serve", Note: "Open the owner-device loopback door"}},
+	}
+	for _, command := range commandOrder {
+		root.Commands = append(root.Commands, clistyle.HelpEntry{Name: command, Description: commandHelp[command].Summary})
+	}
+	return root
+}
+
+func remoteHelp(name, usage, summary, details, example, note string, opts ...clistyle.HelpOption) clistyle.HelpSpec {
+	return clistyle.HelpSpec{Program: program + " " + name, Usage: usage, Summary: summary, Details: details,
+		Options:  append([]clistyle.HelpOption{helpOption, jsonOption}, opts...),
+		Examples: []clistyle.Example{{Command: program + " " + example, Note: note}}}
+}
+
+var commandHelp = map[string]clistyle.HelpSpec{
+	"open": remoteHelp("open", "[OPTIONS] [target]", "Open a local page and connect this browser",
+		"Only a short path on the running local door is accepted. New browsers receive read-only access. While a manual pairing is open, the page opens without connecting a new browser. Printed links never contain a pairing code. --json alone never opens; --open explicitly opens even with --json. --no-open always suppresses opening.",
+		"open /remote/overview", "Open this Remote overview",
+		clistyle.HelpOption{Long: "open", Description: "Open even when automatic opening is suppressed"},
+		clistyle.HelpOption{Long: "no-open", Description: "Print the short link without opening or pairing"}),
+	"members": remoteHelp("members", "[OPTIONS] [COMMAND]", "List people paired with this Remote", "",
+		"members --json", "Read the live paired roster"),
+	"serve": remoteHelp("serve", "[OPTIONS]", "Start the IPv4-loopback owner-device door",
+		"Human output starts in the background; use status and stop to inspect and end it.\n--foreground owns the door until Ctrl-C or SIGTERM. Bare --json remains foreground; use --background --json to detach.\nSigned direct sends reach core; held sends wait for local approval.\nMounts colab under <prefix>/x/colab/ while its owner-only socket exists.\nWithout --port, reuse the last bound port; if busy, refuse until freed or explicitly overridden. --port 0 selects a random unused port.",
+		"serve --json", "Print the bound descriptor for local testing",
+		clistyle.HelpOption{Long: "foreground", Description: "Keep the door owned by this command"},
+		clistyle.HelpOption{Long: "background", Description: "Detach after the private readiness handoff"},
+		clistyle.HelpOption{Long: "port", Value: "<port>", Description: "Loopback port; omitted reuses the last port, 0 selects an unused port"}),
+	"diagnostics": remoteHelp("diagnostics", "[OPTIONS]", "Export recent local connection diagnostics",
+		"Reads bounded diagnostic rings from the running local door. --since takes a positive number of seconds, minutes or hours up to 24h. Observations contain only event categories, close codes and timings.",
+		"diagnostics --since 30m --json", "Copy the door and last reported tab events from the past 30 minutes",
+		clistyle.HelpOption{Long: "since", Value: "<since>", Description: "Time window, for example 30m [default: 30m]"}),
+	"stop": remoteHelp("stop", "[OPTIONS]", "Gracefully stop the running door and keep paired devices",
+		"Uses the same shutdown path as Ctrl-C/SIGTERM. Keeps pairings and grants.\nWaits at most 40 seconds for the lifecycle lease after acknowledgment; never signals a PID.",
+		"stop --json", "Stop through the owner-only control socket and wait for cleanup"),
+	"restart": remoteHelp("restart", "[OPTIONS]", "Restart an idle background Remote at the same endpoint",
+		"Foreground, legacy and busy services are left running. Uses the existing stop and startup bounds; never signals a discovered PID or retries an uncertain restart.",
+		"restart --json --no-open", "Let Remote admit and perform one restart",
+		clistyle.HelpOption{Long: "no-open", Description: "Keep browser opening suppressed"}),
+	"status": remoteHelp("status", "[OPTIONS]", "Inspect the running door address without changing Remote state",
+		"Read-only; does not start the door or pair a device. Live addresses come from serve.\nStopped status reports only the remembered port, which is not a live address.\n--machine adds the running owner's machine UUID. --machine and --objects each require --json and cannot be combined; an older running door may not support these optional projections.",
+		"status --json", "Discover the live origin and route path, or the last port when stopped",
+		clistyle.HelpOption{Long: "machine", Description: "Include the live machine UUID (requires --json)"},
+		clistyle.HelpOption{Long: "objects", Description: "Include live Local object-channel readiness (requires --json)"}),
+	"pair": remoteHelp("pair", "[OPTIONS]", "Authorize one device on the running remote",
+		"The device opens the link or enters the code. Compare the four words on both sides, then confirm once.\nNew pairings default to read only with no expiry. --name <text> overrides the device name; --expires <duration|never> narrows its lifetime (positive s, m, h or d, e.g. 1h or 7d).\n--talk allows this device to send to agents. --agents <uuid,...> and --hold require --talk and narrow its sending policy.\n--json streams one event per line and reads confirm or refuse from stdin.",
+		"pair", "Open the pairing link in your browser, then confirm the device here",
+		clistyle.HelpOption{Long: "name", Value: "<text>", Description: "Owner's final device name"},
+		clistyle.HelpOption{Long: "expires", Value: "<duration|never>", Description: "Grant lifetime, such as 1h or 7d; default never [default: never]"},
+		clistyle.HelpOption{Long: "talk", Description: "Allow this device to send to agents"},
+		clistyle.HelpOption{Long: "agents", Value: "<agents>...", Description: "Limit sending to these agent UUIDs"},
+		clistyle.HelpOption{Long: "hold", Description: "Hold sending for local approval"},
+		clistyle.HelpOption{Long: "open", Description: "Open the browser when the environment permits, overriding the setting"},
+		clistyle.HelpOption{Long: "no-open", Description: "Print the pairing link without opening the browser"}),
+	"settings": remoteHelp("settings", "[OPTIONS] [key] [value]", "Show or change local Remote settings",
+		"Browser opening defaults to on. sessions-per-device accepts a positive integer or off (default: off); changes apply at the next session open. remote-name sets the local Remote presentation name. Settings are stored only in Remote's data directory.",
+		"settings open off", "Print pairing links without opening the browser"),
+	"approve": remoteHelp("approve", "[OPTIONS] <operation-id>", "Confirm one frozen held operation locally",
+		"Only the local owner can approve. --json emits held/ended events and reads one confirm/refuse JSON line from stdin.",
+		"approve <operation-id>", "Inspect the exact frozen message, then confirm once"),
+	"cancel": remoteHelp("cancel", "[OPTIONS] <operation-id>", "Cancel one held operation locally",
+		"Cancellation cannot undo a dispatch that already started.",
+		"cancel <operation-id>", "Cancel without creating a core request"),
+}
