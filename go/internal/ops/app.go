@@ -116,6 +116,9 @@ func Main(argv []string, streams Streams) int {
 		_, err := io.WriteString(streams.Stdout, skillText(reference))
 		return exitOf(err, 0)
 	}
+	if command == "layout" {
+		return a.runLayout(sub)
+	}
 	if command == "ls" {
 		return a.runLs(sub, bare)
 	}

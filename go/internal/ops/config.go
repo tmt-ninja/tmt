@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // Config is ops.toml beside Core's global config (config.rs). It is read
@@ -75,21 +77,8 @@ func LoadConfig(core *Core) (*Config, *SquadError) {
 	return config, nil
 }
 
-// rustIOError renders an I/O error as Rust's io::Error Display does for the
-// failures a config read meets.
-func rustIOError(err error) string {
-	switch {
-	case errors.Is(err, fs.ErrPermission):
-		return "Permission denied (os error 13)"
-	case errors.Is(err, fs.ErrNotExist):
-		return "No such file or directory (os error 2)"
-	}
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		return pathErr.Err.Error()
-	}
-	return err.Error()
-}
+// rustIOError renders an I/O error as Rust's io::Error Display (sys owns the errno text).
+func rustIOError(err error) string { return sys.IOErrorText(err) }
 
 func readBounded(path string) ([]byte, bool, error) {
 	file, err := os.Open(path)
