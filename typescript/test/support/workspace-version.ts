@@ -47,6 +47,7 @@ export function cliVersion(): string {
 /**
  * A skill's SKILL.md as the selected tmt ships it: the pinned release's on the native release arm
  * (test/fixtures/native-release, recorded from its source commit), else the repository's skills/.
+ * Delete it and the fixture with the native arm.
  */
 export function shippedSkill(name: string): Buffer {
   const file = nativeReleaseArm()

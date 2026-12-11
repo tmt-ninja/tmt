@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { CargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 
@@ -83,4 +86,64 @@ it('keeps go/VERSION, the Go CLI version source, equal to the Cargo workspace ve
   const workspace = /^\[workspace\.package\]\nversion = "([^"]+)"$/m.exec(cargo)?.[1];
   expect(workspace).toBeDefined();
   expect(cliVersion()).toBe(workspace);
+});
+
+// go.yml's native parity arm (#6938): deleted together with that arm and its skill fixtures.
+const fixtures = new URL('../fixtures/native-release/', import.meta.url);
+const gitBlob = (bytes: Buffer) =>
+  createHash('sha1')
+    .update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
+    .digest('hex');
+
+it('selects the native release arm only from the leg setting 0 or 1', async () => {
+  const { nativeReleaseArm, cliVersion } = await import('../support/workspace-version.js');
+  vi.stubEnv('TMT_TEST_NATIVE_RELEASE', undefined);
+  expect(nativeReleaseArm()).toBe(false);
+  vi.stubEnv('TMT_TEST_NATIVE_RELEASE', '0');
+  expect(nativeReleaseArm()).toBe(false);
+  vi.stubEnv('TMT_TEST_NATIVE_RELEASE', '1');
+  expect(nativeReleaseArm()).toBe(true);
+  const pins = readFileSync(
+    new URL('../../../go/test/parity/native-release.pins', import.meta.url),
+    'utf8'
+  );
+  expect(`v${cliVersion()}`).toBe(/^tmt (v\S+) /m.exec(pins)?.[1]);
+  for (const value of ['', 'true', '2', ' 1']) {
+    vi.stubEnv('TMT_TEST_NATIVE_RELEASE', value);
+    expect(() => nativeReleaseArm(), JSON.stringify(value)).toThrow('must be 0 or 1');
+  }
+  vi.unstubAllEnvs();
+});
+
+it('keeps the pinned release skill fixture exactly the recorded blobs of the pinned release', async () => {
+  const source = JSON.parse(readFileSync(new URL('source.json', fixtures), 'utf8')) as {
+    release: string;
+    commit: string;
+    blobs: Record<string, string>;
+  };
+  const pins = readFileSync(
+    new URL('../../../go/test/parity/native-release.pins', import.meta.url),
+    'utf8'
+  );
+  const releases = new Set([...pins.matchAll(/^tmt (\S+) /gm)].map((match) => match[1]));
+  expect([...releases]).toEqual([source.release]);
+  expect(source.commit).toMatch(/^[0-9a-f]{40}$/);
+  const files = readdirSync(new URL('skills/', fixtures), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(fileURLToPath(fixtures), path.join(entry.parentPath, entry.name)))
+    .sort();
+  expect(files).toEqual(Object.keys(source.blobs).sort());
+  for (const [file, blob] of Object.entries(source.blobs))
+    expect(gitBlob(readFileSync(new URL(file, fixtures))), file).toBe(blob);
+
+  const { shippedSkill } = await import('../support/workspace-version.js');
+  for (const name of ['tmt', 'tmt-inbox']) {
+    vi.stubEnv('TMT_TEST_NATIVE_RELEASE', '1');
+    expect(shippedSkill(name)).toEqual(readFileSync(new URL(`skills/${name}/SKILL.md`, fixtures)));
+    vi.stubEnv('TMT_TEST_NATIVE_RELEASE', '0');
+    expect(shippedSkill(name)).toEqual(
+      readFileSync(new URL(`../../../skills/${name}/SKILL.md`, import.meta.url))
+    );
+  }
+  vi.unstubAllEnvs();
 });

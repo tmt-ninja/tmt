@@ -1,0 +1,8 @@
+{
+  "release": "v5.0.0-alpha.771",
+  "commit": "b19c19b59a2be028871410c6eebe5e1728bedf03",
+  "blobs": {
+    "skills/tmt/SKILL.md": "f063d61babf3c8c7087800970c41766c980758cb",
+    "skills/tmt-inbox/SKILL.md": "f8faf8c684009d9408f3abd426a4966718f393fc"
+  }
+}
