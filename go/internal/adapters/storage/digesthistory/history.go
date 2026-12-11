@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	_ "modernc.org/sqlite"
 )
