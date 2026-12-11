@@ -1,0 +1,9 @@
+# The published Rust CLI release that native oracles and the rollback row run
+# (#6938): v5.0.0-alpha.771, built from b19c19b59a (rust/ unchanged since but
+# for one tmt-test-support example). Digests are the archive sha256 values
+# its dist-manifest.json lists. One owner: this file.
+# release v5.0.0-alpha.771
+# goos/goarch archive sha256
+darwin/arm64 tmt-cli-aarch64-apple-darwin.tar.gz 70ccd030f2bc786dbffa26e2cb1e3bece6edd9691b4d39a55c8e25edabf5515d
+linux/arm64 tmt-cli-aarch64-unknown-linux-musl.tar.gz c7016ab89e5259319cadd9841b90a33aeec2d60240976a25dabcc9c7d4f390ae
+linux/amd64 tmt-cli-x86_64-unknown-linux-musl.tar.gz dc1867d9c2ae310c6a5df42bc8dc267cf187b322d19ba02cee60d83e8f8950d8
