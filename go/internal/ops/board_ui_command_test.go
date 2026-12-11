@@ -1,0 +1,44 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestUIWithoutATerminalPrintsWhatLsPrints(t *testing.T) {
+	root := t.TempDir()
+	room := `{"id":"` + sceneRoom + `","name":"squad-product","revision":2,"retired":false,"memberIds":[]}`
+	script := "#!/bin/sh\ncase \"$1\" in\n" +
+		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"room) printf '%s\\n' '{\"rooms\":[" + room + "]}' ;;\n" +
+		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
+		"api) input=$(cat); case \"$input\" in *rooms.roster*) printf '%s\\n' '{\"room\":" + room + ",\"members\":[]}' ;; *user.identity*) printf '%s\\n' '{\"error\":{\"code\":\"USER_NAME_UNAVAILABLE\",\"message\":\"none\"}}'; exit 1 ;; *) printf '%s\\n' '{}' ;; esac ;;\n" +
+		"*) exit 9 ;;\nesac\n"
+	executable := filepath.Join(root, "tmt")
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMT_EXECUTABLE", executable)
+	for _, json := range []bool{false, true} {
+		suffix := []string{}
+		if json {
+			suffix = []string{"--json"}
+		}
+		lsStatus, lsOut, _ := run(t, append([]string{"squad", "ls"}, suffix...)...)
+		uiStatus, uiOut, uiErr := run(t, append([]string{"ui", "--tab", "activity"}, suffix...)...)
+		if uiStatus != lsStatus || uiOut != lsOut || !strings.Contains(uiOut, "product") {
+			t.Fatalf("json=%v: ui %d %q %q, ls %d %q", json, uiStatus, uiOut, uiErr, lsStatus, lsOut)
+		}
+	}
+}
+
+func TestUIRefusesRetiredTabsAndAResetWithoutATerminal(t *testing.T) {
+	for argv, code := range map[string]string{"ui --tabs x --json": "SQUAD_UI_TABS_RETIRED", "ui --reset-view --json": "USAGE_ERROR"} {
+		status, out, _ := run(t, strings.Fields(argv)...)
+		if status != 1 || !strings.Contains(out, `"code":"`+code+`"`) {
+			t.Fatalf("%s: %d %q", argv, status, out)
+		}
+	}
+}
