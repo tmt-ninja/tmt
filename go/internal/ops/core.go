@@ -207,6 +207,15 @@ func (c *Core) JSON(args ...string) (any, *SquadError) {
 	return coreDocument(f)
 }
 
+// JSONWithin is JSON bounded by within.
+func (c *Core) JSONWithin(args []string, within time.Duration) (any, *SquadError) {
+	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
 // JSONWithOperands puts operands after -- so text starting with - is never
 // read as an option.
 func (c *Core) JSONWithOperands(args, operands []string) (any, *SquadError) {

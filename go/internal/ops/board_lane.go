@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"strings"
+	"unicode/utf8"
+)
+
 // The action lane (board/lane.rs): a key or click that needs Core never
 // waits on it. The loop takes the board's LaneJobs, internal/ops/run runs
 // them one at a time in the order taken, and the loop applies each
@@ -30,9 +35,6 @@ type BoardEvent struct{ apply func(a *boardApp) }
 // submit queues a job for the loop to hand to the lane.
 func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardApp)) {
 	a.jobs = append(a.jobs, LaneJob{progress: progress, work: work})
-	if progress != "" {
-		a.notice = &boardNotice{text: progress}
-	}
 }
 
 // TakeJobs is every job due, in order: what the person asked for, then
@@ -42,6 +44,12 @@ func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerOfflineResume()
 	jobs := a.jobs
 	a.jobs = nil
+	// The loop paints a placeholder while the person waits on a job.
+	for _, job := range jobs {
+		if job.progress != "" {
+			a.notice = &boardNotice{text: job.progress}
+		}
+	}
 	return jobs
 }
 
@@ -50,4 +58,31 @@ func (a *boardApp) Apply(event BoardEvent) {
 	if event.apply != nil {
 		event.apply(a)
 	}
+}
+
+type copyFeedback int
+
+const (
+	copyDestination copyFeedback = iota
+	copySelection
+)
+
+// copyJob is Request::Copy: the clipboard program, else tmux, else OSC 52.
+func (a *boardApp) copyJob(text string, feedback copyFeedback) {
+	program := a.clipboard
+	a.submit("Copying…", func(*Core) func(a *boardApp) {
+		copied, err := copyText(text, program, tmuxSocket())
+		return func(a *boardApp) {
+			switch {
+			case err == nil && feedback == copySelection:
+				a.notice = &boardNotice{text: "⧉ Copied " + itoa(utf8.RuneCountInString(text)) + " characters"}
+			case err == nil:
+				a.notice = &boardNotice{text: copied.describe()}
+			case feedback == copySelection && !strings.HasPrefix(err.Error(), "Copy failed: "):
+				a.notice = &boardNotice{text: "Could not copy: " + err.Error(), failed: true}
+			default:
+				a.notice = &boardNotice{text: err.Error(), failed: true}
+			}
+		}
+	})
 }
