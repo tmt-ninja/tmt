@@ -56,6 +56,9 @@ import {
   selectBrowserUi,
   selectRendererProof,
   selectColabServed,
+  selectColabAcceptance,
+  selectsColabFull,
+  readGoTmtSources,
   selectNativeNotices,
 } from '../../scripts/ci-scope.mjs';
 
@@ -2151,6 +2154,139 @@ esac
   });
 });
 
+describe('Colab real-binary acceptance selection', () => {
+  // A stand-in Go tmt closure: one package with a directly embedded file and an embedded tree.
+  const closure = {
+    packages: ['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/skills'],
+    embedded: ['go/internal/cli/help_native.json', 'go/internal/adapters/skills/guides/tmt'],
+  };
+  const select = (path: string, sources: () => typeof closure | null = () => closure) =>
+    selectColabAcceptance([path], undefined, sources);
+
+  it.each([
+    ['.github/workflows/ci.yml', 'workflow'],
+    ['.github/components.json', 'component map'],
+    ['contracts/discovery-v1.json', 'shared contract'],
+    ['typescript/scripts/colab-acceptance-shards.mjs', 'shard script'],
+    ['typescript/scripts/anything-new.mjs', 'tooling script'],
+    ['rust/Cargo.lock', 'Cargo lockfile'],
+    ['go/go.sum', 'Go module sums'],
+    ['go/go.mod', 'Go module'],
+    ['typescript/package.json', 'workspace manifest'],
+    ['typescript/test/e2e/Dockerfile', 'Dockerfile'],
+    ['typescript/test/native/artifact.Dockerfile', 'named Dockerfile'],
+    ['go/internal/adapters/storage/schema/v1.sql', 'schema'],
+    ['docs/unmapped.md', 'unmapped path'],
+  ])('fails safe to the whole Colab browser suite for %s (%s)', (path) => {
+    expect(selectsColabFull(path)).toBe(true);
+    expect(select(path)).toBe(true);
+  });
+
+  it.each([
+    ['extensions/tmt-colab/typescript/app/src/page.tsx', 'Colab app'],
+    ['extensions/tmt-colab/rust/tmt-colab/src/serve.rs', 'Colab server'],
+    ['extensions/tmt-remote/rust/tmt-remote/src/main.rs', 'Remote server'],
+    ['extensions/tmt-remote/typescript/remote-client/src/main.ts', 'Remote client'],
+    ['extensions/tmt-digest/rust/tmt-digest/src/main.rs', 'Digest server'],
+    ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
+    ['design/tokens/tokens.json', 'design tokens'],
+    ['rust/crates/tmt-adapters/src/lib.rs', 'Rust server source'],
+    ['go/test/fixtures/provider-script-fixture/main.go', 'provider fixture'],
+    ['go/scripts/build-cli.sh', 'Go tmt build script'],
+    ['typescript/pnpm-lock.yaml', 'pnpm lockfile'],
+    ['go/internal/cli/root.go', 'Go tmt package source'],
+    ['go/internal/cli/help_native.json', 'Go tmt embedded file'],
+    ['go/internal/adapters/skills/guides/tmt/new-guide.md', 'file added to an embedded tree'],
+  ])('selects acceptance for %s (%s)', (path) => {
+    expect(select(path)).toBe(true);
+  });
+
+  it.each([
+    ['go/internal/cli/root_test.go', 'Go test file'],
+    ['go/internal/cli/testdata/golden.txt', 'Go testdata'],
+    ['go/test/parity/pairs_test.go', 'parity row'],
+    ['go/internal/unrelated/tool.go', 'package outside the tmt build'],
+    ['extensions/tmt-remote/typescript/browser-addon/src/a.ts', 'browser add-on'],
+    ['typescript/test/native/cli.test.ts', 'native test'],
+    ['site/blog/post.md', 'site'],
+    ['AGENTS.md', 'prose'],
+    ['.agents/skills/tmt-dev/SKILL.md', 'skills prose'],
+    ['skills/tmt/SKILL.md', 'skills source'],
+    ['extensions/tmt-ops/rust/tmt-ops/src/main.rs', 'Ops'],
+  ])('skips acceptance for %s (%s), which cannot reach a served page', (path) => {
+    expect(selectsColabFull(path)).toBe(false);
+    expect(select(path)).toBe(false);
+  });
+
+  it('reads the Go closure only for Go paths and keeps acceptance when it is unreadable', () => {
+    let reads = 0;
+    const counted = () => {
+      reads++;
+      return closure;
+    };
+    expect(selectColabAcceptance(['AGENTS.md', 'site/a.md'], undefined, counted)).toBe(false);
+    expect(reads).toBe(0);
+    expect(
+      selectColabAcceptance(
+        ['go/internal/cli/a_test.go', 'go/internal/cli/b_test.go'],
+        undefined,
+        counted
+      )
+    ).toBe(false);
+    expect(reads).toBe(1);
+    expect(select('go/internal/unrelated/tool.go', () => null)).toBe(true);
+  });
+
+  it('reads the closure from go list as module directories and embedded paths', () => {
+    const root = '/repo';
+    const listed = [
+      { Dir: '/repo/go/cmd/tmt', Module: { Path: 'github.com/tmt-ninja/tmt/go' } },
+      { Dir: '/usr/lib/go/src/fmt', Standard: true },
+      { Dir: '/mod/cache/x', Module: { Path: 'example.com/x' } },
+      {
+        Dir: '/repo/go/internal/cli',
+        Module: { Path: 'github.com/tmt-ninja/tmt/go' },
+        EmbedFiles: ['help_native.json', 'guides/tmt/SKILL.md', 'guides/tmt/references/a.md'],
+      },
+    ];
+    const calls: unknown[] = [];
+    const sources = readGoTmtSources(root, (command, args, options) => {
+      calls.push([command, args, options.cwd]);
+      return listed.map((entry) => JSON.stringify(entry, null, '\t')).join('\n');
+    });
+    expect(calls).toEqual([
+      [
+        'go',
+        [
+          'list',
+          '-deps',
+          '-tags',
+          'nativecompat',
+          '-json=Dir,Standard,Module,EmbedFiles',
+          './cmd/tmt',
+        ],
+        '/repo/go',
+      ],
+    ]);
+    expect(sources).toEqual({
+      packages: ['go/cmd/tmt', 'go/internal/cli'],
+      embedded: [
+        'go/internal/cli/help_native.json',
+        'go/internal/cli/guides/tmt',
+        'go/internal/cli/guides/tmt/references',
+      ],
+    });
+    expect(() =>
+      readGoTmtSources(root, () =>
+        JSON.stringify({ Dir: '/elsewhere', Module: { Path: 'github.com/tmt-ninja/tmt/go' } })
+      )
+    ).toThrow('outside the module');
+    expect(() => readGoTmtSources(root, () => JSON.stringify(listed[1]))).toThrow(
+      'did not report ./cmd/tmt'
+    );
+  });
+});
+
 describe('CI diff and command integration', () => {
   const capture = () => {
     let text = '';
@@ -2295,6 +2431,7 @@ describe('CI diff and command integration', () => {
         colab_harness: 'false',
         colab_app: 'false',
         colab_served: 'false',
+        colab_acceptance: 'false',
         colab_chrome: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
@@ -2364,9 +2501,14 @@ describe('CI diff and command integration', () => {
       rmSync(colabPath);
       const deletedColabHead = commit();
       expect(colabSelected(restoredColabHead, deletedColabHead)).toBe('true');
-      writeFileSync(path.join(root, 'docs/unrelated.md'), 'Unrelated\n');
+      mkdirSync(path.join(root, 'site'), { recursive: true });
+      writeFileSync(path.join(root, 'site/unrelated.md'), 'Unrelated\n');
       const unrelatedHead = commit();
       expect(colabSelected(deletedColabHead, unrelatedHead)).toBe('false');
+      // A path no component rule maps fails safe to the whole Colab browser suite.
+      writeFileSync(path.join(root, 'docs/unmapped.md'), 'Unmapped\n');
+      const unmappedHead = commit();
+      expect(colabSelected(unrelatedHead, unmappedHead)).toBe('true');
 
       expect(() => runCiScope(['only-one'], { cwd: root, stdout, stderr })).toThrow(
         'exact base and head'
@@ -2856,6 +2998,7 @@ describe('CI diff and command integration', () => {
         colab_harness: 'false',
         colab_app: 'false',
         colab_served: 'false',
+        colab_acceptance: 'false',
       });
       expect(select(['merge-group', shared]).outputs).toEqual(full);
       git(['update-ref', 'refs/remotes/origin/main', docs]);
@@ -2880,7 +3023,22 @@ describe('CI diff and command integration', () => {
       const chromeHead = commit('extensions/tmt-colab/rust/tmt-colab/src/chrome.rs', '// chrome');
       const chromeQueue = select(['merge-group', chromeHead]);
       expect(chromeQueue.outputs.colab_chrome).toBe('true');
-      expect(chromeQueue.outputs).toEqual(select([base, chromeHead]).outputs);
+      // The PR range holds unknown-input and Office paths, which fail safe to every Colab browser
+      // job; only PRs run colab-browser.yml, so the queue selects none of it and matches otherwise.
+      const noColabBrowser = {
+        colab_harness: 'false',
+        colab_app: 'false',
+        colab_served: 'false',
+        colab_acceptance: 'false',
+      };
+      const chromePr = select([base, chromeHead]).outputs;
+      expect(chromePr).toMatchObject({
+        colab_harness: 'true',
+        colab_app: 'true',
+        colab_served: 'true',
+        colab_acceptance: 'true',
+      });
+      expect(chromeQueue.outputs).toEqual({ ...chromePr, ...noColabBrowser });
       expect(chromeQueue.evidence).toContain('Colab cross-screen chrome spec selection');
       expect(select(['full']).outputs.colab_chrome).toBe('false');
       expect(select(['seed']).outputs.colab_chrome).toBe('false');
@@ -3662,7 +3820,8 @@ describe('required CI gate', () => {
       'utf8'
     );
     const install = colab.indexOf('sh scripts/install-ci-rust.sh 1.97.0 --profile minimal');
-    expect(colab.match(/sh scripts\/install-ci-rust\.sh /g)).toHaveLength(4);
+    // The harness, macOS WebKit and the one real-executable build install Rust.
+    expect(colab.match(/sh scripts\/install-ci-rust\.sh /g)).toHaveLength(3);
     expect(install).toBeGreaterThan(0);
     expect(install).toBeLessThan(colab.indexOf('uses: Swatinem/rust-cache@'));
     expect(colab).toContain('shared-key: native-rust');
@@ -4272,7 +4431,8 @@ describe('required CI gate', () => {
     expect(workflow).not.toContain('pull_request_target:');
     expect(workflow).not.toContain('merge_group:');
     expect(workflow).not.toContain('continue-on-error');
-    expect(workflow).not.toContain('\n  push:');
+    // Every main push runs the suite in its own groups; release publication gates read that run.
+    expect(workflow).toContain('\n  push:\n    branches: [main]\n  pull_request:\n');
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain("cron: '23 5 * * 1'");
     expect(workflow).not.toMatch(/^concurrency:/m);
@@ -4286,6 +4446,9 @@ describe('required CI gate', () => {
     for (const name of ['changes', 'colab-browser']) {
       const body = job(name);
       expect(body).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-/m);
+      expect(body).toContain(
+        "${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
+      );
       expect(body).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     }
     expect(job('changes')).toContain(
@@ -4297,7 +4460,7 @@ describe('required CI gate', () => {
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_app == 'true'"
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_app == 'true'"
     );
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
@@ -4324,7 +4487,7 @@ describe('required CI gate', () => {
     expect(app).not.toContain('cargo');
     expect(workflow).toContain('ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"');
     expect(workflow).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_harness == 'true'"
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_harness == 'true'"
     );
     expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
@@ -4373,10 +4536,68 @@ describe('required CI gate', () => {
     );
     expect(workflow).toContain('actions/cache/save@v4');
     expect(workflow).toContain('shared-key: native-rust\n          save-if: false');
+    // One job builds what the served and acceptance jobs run (#6938 CI step 1); they never build.
+    const binaries = job('colab-binaries');
+    expect(binaries).toContain('needs: changes');
+    expect(binaries).toMatch(/^ {4}if: >-\n {6}!cancelled\(\) && \(\n/m);
+    expect(binaries).toContain("needs.changes.outputs.colab_served == 'true' ||");
+    expect(binaries).toContain(
+      "(github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||"
+    );
+    // Neither a label edit nor a newer head cancels the build a running wave downloads from.
+    expect(binaries).not.toContain('concurrency:');
+    expect(binaries).toContain('runs-on: ubuntu-24.04');
+    expect(binaries).toContain('permissions:\n      contents: read');
+    expect(binaries).toContain('persist-credentials: false');
+    expect(binaries).not.toContain('CARGO_BUILD_JOBS:');
+    expect(binaries).toContain('sh scripts/install-ci-rust.sh 1.97.0 --profile minimal');
+    expect(binaries).toContain('shared-key: native-rust\n          save-if: false');
+    expect(binaries).not.toContain('actions/cache/save');
+    const appBuild = binaries.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
+    const nativeBuild = binaries.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
+    expect(appBuild).toBeGreaterThan(0);
+    expect(nativeBuild).toBeGreaterThan(appBuild);
+    // Build the three executables together and Core's interpreted provider fixture separately.
+    // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
+    expect(binaries.match(/cargo build /g)).toHaveLength(2);
+    expect(binaries).toContain(
+      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins\n'
+    );
+    // The CLI is the Go tmt (#6938), packaged beside the Rust executables.
+    expect(binaries).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
+    expect(binaries).toContain(
+      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
+    );
+    expect(binaries).not.toMatch(/-p tmt-cli[^\n]*--example/);
+    expect(binaries).toContain(
+      '(cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"'
+    );
+    expect(binaries).toContain(
+      'name: colab-binaries\n          path: ${{ runner.temp }}/colab-binaries\n          if-no-files-found: error\n          retention-days: 1'
+    );
+    // Every download is checked before use: each digest matches and no unlisted file arrived.
+    const placeBinaries = [
+      '(cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)',
+      'test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"',
+      'cp -R "$src/real-binaries" go/bin/real-binaries',
+      'cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist',
+    ];
+    expect(workflow.match(/- &download-colab-binaries\n/g)).toHaveLength(1);
+    expect(workflow.match(/- &place-colab-binaries\n/g)).toHaveLength(1);
+    for (const line of placeBinaries) expect(workflow).toContain(line);
+    expect(workflow.indexOf(placeBinaries[0])).toBeLessThan(workflow.indexOf(placeBinaries[2]));
+    expect(workflow).toContain(
+      "colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}"
+    );
     const acceptance = job('colab-acceptance');
-    expect(acceptance).not.toContain('needs:');
+    expect(acceptance).toContain('needs: [changes, colab-binaries]');
+    expect(acceptance).toContain("!cancelled() && needs.colab-binaries.result == 'success' && (");
     expect(acceptance).toContain(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||"
+      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||"
+    );
+    // A PR selected by its diff runs without the label; the label still forces a wave.
+    expect(acceptance).toContain(
+      "(github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||"
     );
     expect(acceptance).toContain(
       "github.event_name == 'pull_request' && github.event.action != 'unlabeled'"
@@ -4401,16 +4622,20 @@ describe('required CI gate', () => {
     expect(acceptance).not.toContain('actions: read');
     expect(acceptance).toContain('node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm');
     expect(acceptance).toContain('permissions:\n      contents: read');
-    expect(acceptance).not.toContain('CARGO_BUILD_JOBS:');
-    expect(acceptance).toContain('cargo build --locked --manifest-path rust/Cargo.toml -j 2');
+    // Shards build nothing: they run the once-built executables and app after the digest check.
+    expect(acceptance).not.toContain('cargo ');
+    expect(acceptance).not.toContain('build-cli.sh');
+    expect(acceptance).not.toContain('install-ci-rust');
+    expect(acceptance).not.toContain('--fail-if-no-match build');
+    expect(acceptance).toContain(
+      '      - *download-colab-binaries\n      - *place-colab-binaries\n'
+    );
     expect(acceptance).toContain(
       'pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts'
     );
     expect(acceptance).toContain(
       'uses: ./.github/actions/apt-install\n        with:\n          packages: tmux'
     );
-    expect(acceptance).toContain('sh scripts/install-ci-rust.sh 1.97.0 --profile minimal');
-    expect(acceptance).toContain('shared-key: native-rust\n          save-if: false');
     expect(acceptance).not.toContain('actions/cache/save');
     // A stale PR head may lack helpers added on main, including the always-run report step.
     // Default checkout tests the merge ref, where those workflow inputs are integrated.
@@ -4420,37 +4645,20 @@ describe('required CI gate', () => {
       'printf \'pr-head: %s\\ntested-merge: %s\\n\' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"'
     );
     expect(acceptance).toContain('persist-credentials: false');
-    const appBuild = acceptance.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
-    const nativeBuild = acceptance.indexOf('cargo build --locked --manifest-path rust/Cargo.toml');
-    expect(appBuild).toBeGreaterThan(0);
-    expect(nativeBuild).toBeGreaterThan(appBuild);
-    // Build the three executables together and Core's interpreted provider fixture separately.
-    // Selecting that example next to tmt-cli enables the test-isolation dev-dependency feature.
-    expect(acceptance.match(/cargo build /g)).toHaveLength(2);
-    expect(acceptance).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins\n'
-    );
-    // The CLI is the Go tmt (#6938), staged beside the Rust executables.
-    expect(acceptance).toContain('sh go/scripts/build-cli.sh go/bin/tmt\n');
-    expect(acceptance).toContain('*stage-real-binaries');
-    expect(acceptance).toContain(
-      'cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture\n'
-    );
-    expect(acceptance).not.toMatch(/-p tmt-cli[^\n]*--example/);
-    // The fixture is built before the shard runs and recorded with the other tested binaries.
-    expect(acceptance.indexOf('--example provider-script-fixture')).toBeLessThan(
+    // The executables and fixture are placed before the shard runs and recorded as tested.
+    expect(acceptance.indexOf('*place-colab-binaries')).toBeLessThan(
       acceptance.indexOf('test:acceptance --workers=1 --reporter=list,json')
     );
     expect(acceptance).toContain(
       '(cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) >'
     );
     expect(acceptance).toContain('test:acceptance --workers=1 --reporter=list,json');
-    // Four shards run the one single-worker suite (#2827): each builds its own binaries and world,
-    // keeps its own concurrency group and evidence, and none cancels another.
+    // Eight shards run the one single-worker suite (#2827): each builds its own world from the
+    // once-built executables, keeps its own concurrency group and evidence, and none cancels another.
     expect(acceptance).toContain('fail-fast: false');
-    expect(acceptance).toContain('shard: [1, 2, 3, 4]');
+    expect(acceptance).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]');
     expect(acceptance).toContain(
-      'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"'
+      'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"'
     );
     expect(acceptance).toContain('if [ "${#files[@]}" -eq 0 ]; then');
     expect(acceptance).toContain('"${files[@]}"');
@@ -4471,19 +4679,22 @@ describe('required CI gate', () => {
     expect(acceptance).not.toContain('dist-hosted');
     expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
     const served = job('colab-served');
-    expect(served).toContain('needs: changes');
+    expect(served).toContain('needs: [changes, colab-binaries]');
     expect(served).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.colab_served == 'true'"
+      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_served == 'true')"
     );
     expect(served).toContain(
-      'group: colab-served-${{ github.event.pull_request.number || github.ref }}'
+      "group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
     );
     expect(served).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(served).toContain('permissions:\n      contents: read');
     expect(served).toContain('persist-credentials: false');
     expect(served).not.toContain('actions/cache/save');
-    expect(served).toContain('shared-key: native-rust\n          save-if: false');
-    expect(served.match(/cargo build /g)).toHaveLength(1);
+    expect(served).not.toContain('cargo ');
+    expect(served).toContain('- &download-colab-binaries\n');
+    expect(served).toContain(
+      'COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab'
+    );
     expect(served).toContain('name: Colab native served specs (Chromium)');
     expect(served).toContain("COLAB_SERVE_REQUIRED: '1'");
     expect(served).toContain("COLAB_SERVE_EMBEDDED: '1'");

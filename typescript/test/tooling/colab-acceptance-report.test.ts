@@ -167,6 +167,14 @@ describe('public Colab acceptance evidence', () => {
     body: Buffer.from(JSON.stringify(value)).toString('base64'),
   });
 
+  it('names the spec file of each test only when it is a listed acceptance spec', () => {
+    expect(runReport().report.tests[0].file).toBe('acceptance/page-size.spec.ts');
+    const { report } = runReport((result, root) => {
+      result.errorLocation.file = path.join(root, 'elsewhere/unlisted.spec.ts');
+    });
+    expect(report.tests[0]).not.toHaveProperty('file');
+  });
+
   it('retains only a typed own-publication attachment, never generic private errors', () => {
     const { report } = runReport((result) => {
       result.attachments.push(attachment(diagnostic));

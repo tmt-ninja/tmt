@@ -37,7 +37,7 @@ describe('Colab acceptance shards', () => {
       acceptanceShardFiles(index + 1, ACCEPTANCE_SHARDS)
     );
     expect(sorted(filters.flat())).toEqual(files.map((file) => `acceptance/${file}`));
-    expect(ACCEPTANCE_SHARDS).toBe(4);
+    expect(ACCEPTANCE_SHARDS).toBe(8);
   });
 
   it('finds every spec file Playwright would run, with none hidden in a subdirectory', () => {
@@ -100,7 +100,7 @@ describe('Colab acceptance shards', () => {
       /positive/
     );
     expect(() => splitAcceptanceFiles(files, 0, weights)).toThrow(/positive integer/);
-    expect(() => acceptanceShardFiles(4, 3)).toThrow(/between 1 and/);
+    expect(() => acceptanceShardFiles(9, 8)).toThrow(/between 1 and/);
   });
 
   it('is what the workflow runs, and its command line carries no unquoted path', () => {
@@ -112,7 +112,7 @@ describe('Colab acceptance shards', () => {
     // list is refused: with no filters Playwright would run the whole suite in every shard.
     expect(workflow).toContain('set -euo pipefail\n');
     expect(workflow).toContain(
-      'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 4)"'
+      'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"'
     );
     const acceptanceJob = workflow.split('\n  colab-acceptance:\n')[1];
     expect(acceptanceJob).toContain('read -r -a files <<< "$shard_files"');
