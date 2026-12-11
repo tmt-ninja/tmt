@@ -1,0 +1,171 @@
+package colabstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const databaseName = "space.db"
+
+var errUnsafeFile = errors.New("Colab files must be owned regular 0600 files.")
+
+var stateFiles = []string{
+	"owner.key", "serve.lock", "keyring.lock", databaseName, "settings.json",
+	"work-index.json", "work-index.lock", "template-index.json", "template-index.lock", "serve-error.json",
+}
+
+// Open admits the extension's private root and migrates its store. The caller
+// owns the native serve lifecycle lock before invoking this path. warn, if
+// supplied, reports best-effort incremental vacuum preparation failures.
+func Open(ctx context.Context, root string, warn func(error)) (*Store, error) {
+	layout, err := extstate.OpenLayout(root, "colab", stateFiles)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(layout.Directory, databaseName)
+	exists, err := existingDatabase(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepareDatabase(layout.Directory, !exists); err != nil {
+		return nil, err
+	}
+	return openStore(ctx, path, true, true, warn)
+}
+
+// Read opens an existing store without creating files or upgrading its schema.
+func Read(ctx context.Context, root string) (*Store, error) {
+	return openExisting(ctx, root, false)
+}
+
+// WriteExisting requires the caller to hold the lifecycle lock and opens an
+// already-current database without creating or migrating it.
+func WriteExisting(ctx context.Context, root string) (*Store, error) {
+	return openExisting(ctx, root, true)
+}
+
+func openExisting(ctx context.Context, root string, writable bool) (*Store, error) {
+	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
+	if err != nil {
+		return nil, err
+	}
+	if layout == nil {
+		return nil, os.ErrNotExist
+	}
+	path := filepath.Join(layout.Directory, databaseName)
+	exists, err := existingDatabase(path)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, os.ErrNotExist
+	}
+	return openStore(ctx, path, writable, false, nil)
+}
+
+func openStore(ctx context.Context, path string, write, upgrade bool, warn func(error)) (*Store, error) {
+	db, err := openColabSQLite(path, write)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			_ = db.Close()
+		}
+	}()
+	version, err := checkVersion(ctx, db, path)
+	if err != nil {
+		return nil, err
+	}
+	if upgrade {
+		if err := forceDeleteJournal(ctx, db); err != nil {
+			return nil, err
+		}
+		if err := migrate(ctx, db, path); err != nil {
+			return nil, err
+		}
+		if err := enableIncremental(ctx, db); err != nil && warn != nil {
+			warn(err)
+		}
+	} else if write && version < SchemaVersion {
+		return nil, &SchemaError{Version: version}
+	}
+	success = true
+	return &Store{db: db, path: path, now: time.Now}, nil
+}
+
+// existingDatabase only inspects the path. Opening an extra raw descriptor
+// and closing it would release POSIX locks that SQLite holds in this process.
+func existingDatabase(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, errUnsafeFile
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+		return false, errUnsafeFile
+	}
+	return true, nil
+}
+
+func prepareDatabase(directory string, create bool) error {
+	dir, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if create {
+		file, err := sys.OpenEntryNoFollow(dir, databaseName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrExist) {
+			// A concurrent creator won. Validate its leaf without a raw open.
+			exists, verifyErr := existingDatabase(filepath.Join(directory, databaseName))
+			if verifyErr != nil {
+				return verifyErr
+			}
+			if !exists {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else if err := errors.Join(file.Sync(), file.Close()); err != nil {
+			return err
+		}
+	}
+	return dir.Sync()
+}
+
+func (s *Store) RequireCurrentSchema(ctx context.Context) error {
+	version, err := checkVersion(ctx, s.db, s.path)
+	if err != nil {
+		return err
+	}
+	if version < SchemaVersion {
+		return &SchemaError{Version: version}
+	}
+	return nil
+}
+
+func enableIncremental(ctx context.Context, db *sql.DB) error {
+	var mode int
+	if err := db.QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&mode); err != nil {
+		return err
+	}
+	if mode == 2 {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, "PRAGMA auto_vacuum=INCREMENTAL; VACUUM")
+	return err
+}

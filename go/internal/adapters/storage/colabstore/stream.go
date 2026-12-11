@@ -28,8 +28,9 @@ var (
 )
 
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db   *sql.DB
+	path string
+	now  func() time.Time
 }
 
 func (s *Store) Close() error { return s.db.Close() }
