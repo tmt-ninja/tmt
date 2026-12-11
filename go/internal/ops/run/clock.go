@@ -71,8 +71,3 @@ func Clock(core *ops.Core, config *ops.Config, continuous bool) (*ops.Object, *o
 	}
 	return w.halt()
 }
-
-// Main is tmt-ops with its concurrent owners.
-func Main(argv []string, streams ops.Streams) int {
-	return ops.Main(argv, streams, Clock)
-}

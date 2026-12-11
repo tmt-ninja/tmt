@@ -30,8 +30,10 @@ func (r *projectedRow) compare(key SortKey, other *projectedRow) int {
 type acquired struct {
 	active    map[string]bool
 	documents map[string]*Object
-	rows      map[string][]*projectedRow
-	failures  []any
+	// rooms are each squad's room read with its roster.
+	rooms    map[string]any
+	rows     map[string][]*projectedRow
+	failures []any
 }
 
 func tabRows(key string) Rows {
@@ -276,7 +278,17 @@ func projectRows(squad string, flat *Object, members []*Member, states *States) 
 
 // rosterDocuments is tab_view.rs roster_documents (no staleness observation).
 func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed any) *acquired {
-	got := &acquired{active: map[string]bool{}, documents: map[string]*Object{}, rows: map[string][]*projectedRow{}}
+	return rosterDocumentsWith(core, config, squads, me, listed, false, listed)
+}
+
+// homeSources: Home observes raw member content through the staleness
+// owner, without notes, room history, presence or provider commands.
+func homeSources(core *Core, config *Config, squads []Squad, me *Me, idleSource any) *acquired {
+	return rosterDocumentsWith(core, config, squads, me, nil, true, idleSource)
+}
+
+func rosterDocumentsWith(core *Core, config *Config, squads []Squad, me *Me, listed any, observe bool, idleSource any) *acquired {
+	got := &acquired{active: map[string]bool{}, documents: map[string]*Object{}, rooms: map[string]any{}, rows: map[string][]*projectedRow{}}
 	if len(squads) == 0 {
 		return got
 	}
@@ -300,6 +312,7 @@ func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed 
 	now := nowMS()
 	for i := range squads {
 		squad := &squads[i]
+		var room any
 		document, rows, active, err := func() (*Object, []*projectedRow, []string, *SquadError) {
 			layout, err := config.Layout(squad.Name)
 			if err != nil {
@@ -317,10 +330,22 @@ func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed 
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			members, _, err := squad.RosterSnapshot(core, rowLayout.ReadsMetadata())
+			// Lock before the same roster read: a concurrent observer cannot
+			// publish an older member snapshot over a newer one.
+			var observer *StalenessObserver
+			if observe {
+				reminders, err := config.Reminders(squad.Name)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				observer = BeginStaleness(config.Path(), squad, reminders)
+				defer observer.Close()
+			}
+			members, shown, err := squad.RosterSnapshot(core, rowLayout.ReadsMetadata())
 			if err != nil {
 				return nil, nil, nil, err
 			}
+			room = shown
 			if listed != nil {
 				joinPresence(members, listed)
 			}
@@ -332,15 +357,21 @@ func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed 
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			ApplyProviders(providers, members, LoadProviderCache(squad.Name))
+			cached := LoadProviderCache(squad.Name)
+			// Raw task/state are recorded before provider and column projection.
+			var ages *StalenessSnapshot
+			if observer != nil {
+				ages = observer.Record(members, providers, cached, nil, nil, nowMS())
+			}
+			ApplyProviders(providers, members, cached)
 			idle, err := config.IdleAlert(squad.Name)
 			if err != nil {
 				return nil, nil, nil, err
 			}
 			overs := map[string]idleOver{}
-			if listed != nil {
+			if idleSource != nil {
 				seen := cloneMembers(members)
-				joinPresence(seen, listed)
+				joinPresence(seen, idleSource)
 				asleep := map[string]bool{}
 				if idle.Enabled {
 					if sleeping == nil {
@@ -364,6 +395,10 @@ func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed 
 				applyRequests(document, squad.Name, me.ID, empty, inbox)
 				applyRequests(flat, squad.Name, me.ID, empty, inbox)
 			}
+			// Ages decorate only the board's member projection, never the source document.
+			if ages != nil {
+				ages.Apply(flat)
+			}
 			return document, projectRows(squad.Name, flat, members, states), active, nil
 		}()
 		if err != nil {
@@ -376,6 +411,7 @@ func rosterDocuments(core *Core, config *Config, squads []Squad, me *Me, listed 
 		}
 		got.documents[squad.Name] = document
 		got.rows[squad.Name] = rows
+		got.rooms[squad.Name] = room
 	}
 	return got
 }
