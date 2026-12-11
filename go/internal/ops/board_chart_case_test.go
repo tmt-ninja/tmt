@@ -424,3 +424,58 @@ func labelCase(t *testing.T, scene string, look Look) *boardApp {
 	app.modal = app.menu != nil
 	return app
 }
+
+// nestingCase is workspace::moving::tests::nesting_scene for the scenes
+// without built-in terminals: worker lifted under spare, and lifted from
+// infra across to product.
+func nestingCase(t *testing.T, scene string, look Look) *boardApp {
+	const infra, spare = "77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888"
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	row, _ := Decode([]byte(`{"name":"infra","roomId":"` + infra + `","revision":4}`))
+	workspace.Rows[squadTarget(infra)] = row.(*Object)
+	workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: infra, Name: "infra", MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
+	workspace.Roster.Members[spare] = &OpsMember{ID: spare, Name: "spare", State: ptr("idle"), Presence: ptr(true)}
+	app.tab = TabAgents
+	if app.workspace.Expanded == nil {
+		app.workspace.Expanded = map[string]bool{}
+	}
+	app.workspace.Expanded[sceneRoom], app.workspace.Expanded[infra] = true, true
+	app.workspace.PoolExpanded = true
+	workspace.Roster.Observation, workspace.Roster.MembershipComplete = ObservationComplete, true
+	for index := range workspace.Roster.Squads {
+		squad := &workspace.Roster.Squads[index]
+		squad.Observation = ObservationComplete
+		squad.Members = append(squad.Members, spare)
+		if squad.RoomID == infra {
+			squad.Members = append(squad.Members, sceneMember)
+		}
+	}
+	workspace.SquadLooks = nil
+	if scene == "agents-moving-across-squads" {
+		for index := range workspace.Roster.Squads {
+			squad := &workspace.Roster.Squads[index]
+			keep := spare
+			if squad.RoomID == infra {
+				keep = sceneMember
+			}
+			squad.Members = []string{keep}
+		}
+		target := memberTarget(ptr(infra), sceneMember)
+		app.workspace.Selected = &target
+		// m lifts worker; Down crosses into product.
+		if !app.beginMove() {
+			t.Fatal("worker lifts")
+		}
+		app.shiftMove(shiftLater)
+		return app
+	}
+	target := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &target
+	// m lifts worker; Right nests it under spare.
+	if !app.beginMove() {
+		t.Fatal("worker lifts")
+	}
+	app.shiftMove(shiftNest)
+	return app
+}

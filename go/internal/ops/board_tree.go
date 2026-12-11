@@ -145,22 +145,86 @@ func treeMemberRow(member *OpsMember, room *string, lead bool, observation OpsOb
 	}
 }
 
-// projectMembers filters a group's member rows by the query.
-func projectMembers(rows []OpsTreeRow, query string) []OpsTreeRow {
-	var shown []OpsTreeRow
-	for _, row := range rows {
-		if matchesQuery(row.Title, query) {
-			shown = append(shown, row)
+// projectMembers orders a group's member rows by its placement (or the
+// lifted draft), nests them, hides folded subtrees and filters by the
+// query, keeping each match's ancestors.
+func (w *OpsWorkspace) projectMembers(room *string, rows []OpsTreeRow, query string, expand bool, draft *placementDraft) []OpsTreeRow {
+	group, drafted := draft.forRoom(room)
+	if !drafted {
+		var ok bool
+		if group, ok = w.Placements.group(room); !ok {
+			var shown []OpsTreeRow
+			for _, row := range rows {
+				if matchesQuery(row.Title, query) {
+					shown = append(shown, row)
+				}
+			}
+			return shown
 		}
 	}
-	return shown
+	ids := make([]string, len(rows))
+	byID := map[string]int{}
+	for index, row := range rows {
+		ids[index] = row.Target.Identity
+		byID[row.Target.Identity] = index
+	}
+	order := group.walk(ids)
+	keep := make([]bool, len(order))
+	for index := range keep {
+		keep[index] = query == ""
+	}
+	if query != "" {
+		var parents []int
+		for at, placed := range order {
+			parents = parents[:min(placed.depth, len(parents))]
+			if matchesQuery(rows[byID[placed.id]].Title, query) {
+				keep[at] = true
+				for index := len(parents) - 1; index >= 0 && !keep[parents[index]]; index-- {
+					keep[parents[index]] = true
+				}
+			}
+			parents = append(parents, at)
+		}
+	}
+	var visible []OpsTreeRow
+	folded := -1
+	for at, placed := range order {
+		if folded >= 0 && placed.depth > folded {
+			continue
+		}
+		folded = -1
+		row := rows[byID[placed.id]]
+		if !expand && !drafted && w.FoldedMembers[row.Target] {
+			folded = placed.depth
+		}
+		if keep[at] {
+			row.Depth += placed.depth
+			visible = append(visible, row)
+		}
+	}
+	return visible
+}
+
+// memberHasChildren reports a placed member with a member under it.
+func (w *OpsWorkspace) memberHasChildren(target OpsTarget, roster *OpsRoster) bool {
+	if target.Kind != TargetMember {
+		return false
+	}
+	var room *string
+	if target.HasRoom {
+		room = &target.Room
+	}
+	group, ok := w.Placements.group(room)
+	return ok && group.hasVisibleChild(target.Identity, func(child string) bool {
+		return roster.contains(memberTarget(room, child))
+	})
 }
 
 func (w *OpsWorkspace) rows(roster *OpsRoster, preferences OpsPreferences) []OpsTreeRow {
-	return w.projectRows(roster, preferences, w.Query, false)
+	return w.projectRows(roster, preferences, w.Query, false, nil)
 }
 
-func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences, query string, expand bool) []OpsTreeRow {
+func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences, query string, expand bool, draft *placementDraft) []OpsTreeRow {
 	query = strings.ToLower(query)
 	matches := func(name string) bool { return matchesQuery(name, query) }
 	pool := roster.pool()
@@ -182,7 +246,8 @@ func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences
 			row.Observation = ObservationPartial
 		}
 		rows = append(rows, row)
-		if expand || w.PoolExpanded || query != "" {
+		_, poolDraft := draft.forRoom(nil)
+		if expand || poolDraft || w.PoolExpanded || query != "" {
 			members := append([]*OpsMember(nil), pool...)
 			sortTreeMembers(members, nil)
 			var memberRows []OpsTreeRow
@@ -190,10 +255,10 @@ func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences
 				memberRows = append(memberRows, treeMemberRow(member, nil, false, roster.Observation, nil))
 			}
 			filter := query
-			if matches("Common pool") {
+			if poolDraft || matches("Common pool") {
 				filter = ""
 			}
-			rows = append(rows, projectMembers(memberRows, filter)...)
+			rows = append(rows, w.projectMembers(nil, memberRows, filter, expand || query != "", draft)...)
 		}
 	}
 	grouped := len(w.Visibility.Scope) == 0
@@ -279,7 +344,8 @@ func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences
 			row.Count = ptr(len(unique))
 		}
 		rows := []OpsTreeRow{row}
-		if expand || w.Expanded[squad.RoomID] || query != "" {
+		_, squadDraft := draft.forRoom(&squad.RoomID)
+		if expand || squadDraft || w.Expanded[squad.RoomID] || query != "" {
 			sortTreeMembers(members, squad.Lead)
 			var memberRows []OpsTreeRow
 			for _, member := range members {
@@ -293,10 +359,10 @@ func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences
 				memberRows = append(memberRows, memberRow)
 			}
 			filter := query
-			if squadMatches {
+			if squadDraft || squadMatches {
 				filter = ""
 			}
-			rows = append(rows, projectMembers(memberRows, filter)...)
+			rows = append(rows, w.projectMembers(&squad.RoomID, memberRows, filter, expand || query != "", draft)...)
 		}
 		return rows
 	}

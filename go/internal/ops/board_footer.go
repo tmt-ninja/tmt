@@ -155,6 +155,13 @@ func (a *boardApp) hintWord(action *Action) string {
 // search, help and quit. Moving, terminal and saved-terminal legends join
 // with their surfaces.
 func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
+	if m := a.moving; m != nil {
+		cancel := []keyHint{{"Esc", "cancel"}}
+		if m.order != nil {
+			return []keyHint{{"↑↓", "move"}, {"→", "nest"}, {"←", "out"}, {"⏎", "drop"}}, cancel, true
+		}
+		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
+	}
 	if a.tab != TabAgents || a.framed || a.modal || a.input || a.searching {
 		return nil, nil, false
 	}
@@ -230,7 +237,7 @@ func (a *boardApp) agentsLine(width int) ([]keyHint, bool) {
 	}
 	complete := fitHints(keys, tail, 1<<62)
 	fitted := fitHints(keys, tail, width)
-	if hintText(fitted) == hintText(complete) && a.selectedMember() != nil {
+	if hintText(fitted) == hintText(complete) && a.moving == nil && a.selectedMember() != nil {
 		at := -1
 		for index, hint := range fitted {
 			if hint.key == "⏎" && hint.label == "talk" {

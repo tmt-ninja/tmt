@@ -90,7 +90,9 @@ type boardApp struct {
 	// menu is the open action menu; labelDraft the label definition being edited.
 	menu       *boardMenu
 	labelDraft *labelDraft
-	rowsEnd    uint16
+	// moving is the lifted agent.
+	moving  *boardMoving
+	rowsEnd uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
@@ -165,7 +167,7 @@ func (a *boardApp) rows() []OpsTreeRow {
 	if snapshot == nil {
 		return nil
 	}
-	return a.workspace.rows(&snapshot.Roster, snapshot.Preferences)
+	return a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft())
 }
 
 func (a *boardApp) selectionState() SelectionState {

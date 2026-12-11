@@ -195,6 +195,14 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	slots := agentsSlots(slotArea, snapshot.LabelsPresent)
 	var totals tui.Line
 	switch {
+	case a.moving != nil:
+		// Tree placement keys are in the main footer; only the membership
+		// action chooses a squad.
+		hint := " · ↑↓ choose a squad"
+		if a.moving.order != nil {
+			hint = ""
+		}
+		totals = tui.StyledLine("Moving "+a.moving.name+hint, look.role(clistyle.RoleText))
 	case a.workspace.Query == "":
 		squads := 0
 		for _, squad := range snapshot.Roster.Squads {
@@ -212,7 +220,26 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	a.paintAgentsHeader(buffer, tui.Rect{X: area.X, Y: area.Y + ruleHeight, Width: area.Width, Height: headerHeight}, slots)
 	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
 	rows := a.rows()
-	if a.follow && a.workspace.Selected != nil {
+	// Only a lifted agent adds a line; otherwise every row is its own line.
+	placement := a.movingPlacement(rows)
+	landing, landed := -1, false
+	if placement != nil {
+		landing, landed = a.existingLanding(rows)
+	}
+	lines := len(rows)
+	if placement != nil && placement.after != nil {
+		lines++
+	}
+	if placement != nil {
+		lifted := placement.source
+		if landed {
+			lifted = landing
+		}
+		if placement.after != nil {
+			lifted = *placement.after + 1
+		}
+		a.revealTableRange(PaneRows, lifted, lifted+1, body)
+	} else if a.follow && a.workspace.Selected != nil {
 		for index, row := range rows {
 			if row.Target == *a.workspace.Selected {
 				a.revealTableRange(PaneRows, index, index+1, body)
@@ -221,12 +248,34 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		}
 	}
 	stale := a.activityStale()
-	a.showTable(buffer, PaneRows, body, len(rows), func(viewport tui.Rect, offset int) {
-		for at := offset; at < len(rows) && at-offset < int(viewport.Height); at++ {
-			y := viewport.Y + uint16(at-offset)
+	a.showTable(buffer, PaneRows, body, lines, func(viewport tui.Rect, offset int) {
+		for line := offset; line < lines && line-offset < int(viewport.Height); line++ {
+			y := viewport.Y + uint16(line-offset)
 			stripe := tui.NewRect(viewport.X, y, viewport.Width, 1)
 			a.rowsEnd = max(a.rowsEnd, y+1)
+			at := line
+			if placement != nil && placement.after != nil {
+				switch after := *placement.after; {
+				case line == after+1:
+					a.paintLifted(buffer, stripe, rows, placement.depth)
+					continue
+				case line > after+1:
+					at = line - 1
+				}
+			}
 			row := &rows[at]
+			if landed && at == landing {
+				a.paintLifted(buffer, stripe, rows, row.Depth)
+				continue
+			}
+			if placement != nil && placement.source == at {
+				if placement.after != nil || landed {
+					a.paintPlaceholder(buffer, stripe, row.Depth)
+				} else {
+					a.paintLifted(buffer, stripe, rows, row.Depth)
+				}
+				continue
+			}
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
@@ -365,7 +414,8 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			}
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
-				folds: row.Target.Kind == TargetMember && expanded, state: state, statePrimaryWidth: primaryWidth,
+				// A member's terminals and standalone saved children join with S6.
+				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
 				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
 			}, look)

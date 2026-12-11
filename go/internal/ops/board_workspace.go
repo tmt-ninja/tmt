@@ -355,4 +355,8 @@ type OpsWorkspace struct {
 	Query        string
 	Visibility   OpsVisibility
 	order        *boardOrder
+	// Placements are the saved display orders; FoldedMembers the placed
+	// members whose children are folded away.
+	Placements    Placements
+	FoldedMembers map[OpsTarget]bool
 }
