@@ -1061,3 +1061,72 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 	app.modal = true
 	return app
 }
+
+// switchCase is switch_tool/tests/captures.rs case.
+func switchCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full","runningDriver":"codex",
+		"location":{"host":"tmux","session":"work","window":"old"},"resume":{"driver":"codex","session":"old-session","staleAtMs":null}}]}`))
+	app.references = inventoryFromListed(listed.(*Object))
+	app.openSwitchTool()
+	c := app.switchTool
+	if c == nil {
+		t.Fatalf("%s: switch did not open: %v", scene, app.notice)
+	}
+	if scene != "switch-tool-loading" {
+		document, _ := Decode([]byte(`{"version":1,"hosts":[{"host":"tmux","state":"builtin","launch":{"argv":["host","{session}","{command}"],"placeholders":["session","command"]}},{"host":"herdr","state":"ok","launch":null}]}`))
+		hosts, problem := LaunchHosts(document)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-switch-missing"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.finishedSwitchLoad(&launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt", choices: map[string]launchChoices{}})
+		c.fields[0] = tui.NewEditor("claude")
+	}
+	if scene == "switch-tool-copy-only" {
+		Path(app.references.agents[sceneMember].parameters, "location").(*Object).Set("host", "herdr")
+		c.source.observation.Get("location").(*Object).Set("host", "herdr")
+	}
+	c.tools = []string{"codex", "claude"}
+	c.models["claude"] = []string{"opus", "sonnet"}
+	if scene == "switch-tool-model" {
+		c.fields[1], c.focus = tui.NewEditor("opus"), 1
+	}
+	switch scene {
+	case "switch-tool-review", "switch-tool-reopened", "switch-tool-copy-only", "switch-tool-pending", "switch-tool-hidden-pending", "switch-tool-hidden-result":
+		review, problem := newSwitchReview(*c.source, c.fields[0].String(), c.fields[1].String(), c.loaded)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		c.review, c.stage = review, switchReviewing
+		if scene == "switch-tool-pending" || strings.HasPrefix(scene, "switch-tool-hidden-") {
+			c.stage = switchPending
+		}
+	case "switch-tool-success":
+		c.finish(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus\nName, UUID, notes and open requests stay.")
+	case "switch-tool-refused":
+		c.finish(switchRefused, "Host launch changed; review again.")
+	case "switch-tool-unknown":
+		c.finish(switchUnknown, "No same-UUID running-driver observation arrived within the observation window.\nCheck the old agent and destination before retrying. Nothing was automatically relaunched or closed.")
+	case "switch-tool-stale":
+		c.finish(switchChanged, "Selected member or session observation changed. Close and review again; nothing launched.")
+	case "switch-tool-load-failed":
+		c.finish(switchRefused, "Host templates unavailable. Close and reopen to retry.")
+	}
+	if strings.HasPrefix(scene, "switch-tool-hidden-") {
+		app.switchToolClose()
+		if scene == "switch-tool-hidden-result" {
+			app.finishedSwitch(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus")
+		}
+	}
+	if scene == "switch-tool-reopened" {
+		app.switchToolClose()
+		app.openSwitchTool()
+	}
+	app.modal = app.switchTool != nil && app.switchTool.shown
+	return app
+}

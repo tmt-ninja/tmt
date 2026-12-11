@@ -270,11 +270,7 @@ func (a *boardApp) newMemberClose() {
 }
 
 func (a *boardApp) newMemberReopenHint() string {
-	key := a.effectiveKey(a.bindings(), isUI("NewMember"), "n")
-	if key == "" {
-		return "Open New member on the Agents tab to reopen this new member."
-	}
-	return "Press " + key + " to reopen this new member."
+	return a.reopenHint("NewMember", "n", "this new member", "New member on the Agents tab")
 }
 
 func (a *boardApp) loginShell() string { return a.shell }
