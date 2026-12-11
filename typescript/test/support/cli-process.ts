@@ -25,7 +25,7 @@ import { resolveCliExecutables, type CliExecutable } from './cli-executable.mjs'
 // The container's test-owned Secret Service is reached through its explicit session bus.
 const runtimeConnectionEnvironmentKeys = ['DBUS_SESSION_BUS_ADDRESS'] as const;
 const neutralParent = fileURLToPath(
-  new URL('../../../rust/target/debug/examples/runtime-caller-fixture', import.meta.url)
+  new URL('../../../go/bin/fixtures/runtime-caller-fixture', import.meta.url)
 );
 
 // Diagnostic state is bounded and never supplies process ownership or changes cleanup.

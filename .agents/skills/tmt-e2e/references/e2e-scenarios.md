@@ -72,8 +72,8 @@ Hosted Docker E2E, Packed install musl and dependency-archive seed jobs use a be
 - Shared cross-suite utilities go in `typescript/test/support/`; helper tests go in
   `typescript/test/tooling/` and must prove rejection as well as positive behavior.
   The import-direction guard checks these boundaries without Docker.
-- Codex channel scenarios build both `tmt-cli` and the `codex-channel-fixture` example
-  into the E2E image only; explicit `--channel` sessions wait for the private Ready
+- The E2E image builds the shipped Go `tmt` and the Go `codex-channel-fixture`
+  for channel scenarios; explicit `--channel` sessions wait for the private Ready
   record matched to the foreground, and plain controls keep their foreground-only gate.
 - A performance probe never gates on latency; see
   [performance probes](performance-probes.md).

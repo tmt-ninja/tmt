@@ -116,14 +116,15 @@ Every additional helper needs its own two-caller justification and review.
 Follow [DEVELOPMENT's ETXTBSY rules](../../tmt-dev/references/development.md#rust-checks)
 for the three publication cases; scenario-local readiness/assertions stay local.
 
-Adapters' `provider-script-fixture` and `claude-hook-fixture` share the scripted
-managed-launch option decoder in `examples/provider_launch`. Build the former
-with `cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture`.
+Adapters' `provider-script-fixture` uses the scripted managed-launch option
+decoder in `examples/provider_launch`. Build it with `cargo build --locked --manifest-path rust/Cargo.toml -p tmt-adapters --example provider-script-fixture`.
 Copy it under the provider basename and set `TMT_TEST_PROVIDER_INTERPRETER` to an
 absolute interpreter path. Remaining argv is literal, stdio inherited, and child
 exit status preserved (signal death is 128 + signal). The native parent forwards
 TERM/INT/HUP and reaps its child; the acceptance world owns process-group/tmux
 cleanup after uncatchable parent death and must assert no leftover child.
+The E2E image builds the Go `claude-hook-fixture` from `go/test/fixtures`
+and copies it under the Claude and Codex hook-runtime aliases.
 
 The `colab-runtime-fixture` example owns embedded tiny app bytes and selectable
 defects; tooling scenarios own assertions. Its signal-hook dev dependency owns
@@ -146,7 +147,7 @@ exits remain failures. These checks share the existing launch deadline.
 
 `tmt-cli/tests/support` owns isolated Rust process environments and direct-child
 lifetime. TypeScript `test/support/cli-process.ts` registers each sandbox run and
-uses the native `runtime-caller-fixture` example to reparent before CLI spawn,
+uses `go/bin/fixtures/runtime-caller-fixture` to reparent before CLI spawn,
 without a product guard override. A PID-1-adopted supervisor starts a second CLI
 group; its bootstrap reports the PID and waits for the harness's ownership
 acknowledgment before exec. The selected CLI leads its own group. Direct

@@ -29,7 +29,7 @@ const withE2EFixture: typeof withFixture = (callback, options) =>
 // Real product CLI/router, real isolated tmux, deterministic native protocol peer.
 // This proves routing and durable request behavior, not provider/model continuity.
 const localMock = fileURLToPath(
-  new URL('../../../rust/target/debug/examples/codex-channel-fixture', import.meta.url)
+  new URL('../../../go/bin/fixtures/codex-channel-fixture', import.meta.url)
 );
 const mock = fs.existsSync('/opt/tmt-tests/codex-channel-fixture')
   ? '/opt/tmt-tests/codex-channel-fixture'
