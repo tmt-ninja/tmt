@@ -260,6 +260,12 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		squad.IdleAlert = &IdleAlertSetting{Enabled: true, AfterMS: 30 * minute}
 	case "help":
 		app.help, app.modal = newBoardHelp(false), true
+	case "settings-menu":
+		app.help, app.modal = newBoardHelp(true), true
+	case "settings-menu-pool":
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+		app.help, app.modal = newBoardHelp(true), true
 	case "pool":
 		home.workspace.Roster.Squads[0].Members = nil
 		pool := OpsTarget{Kind: TargetMember, Identity: sceneMember}
@@ -293,7 +299,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "settings-menu", "settings-menu-pool", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				sceneSize = size

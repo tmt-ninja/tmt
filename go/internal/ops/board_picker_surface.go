@@ -103,3 +103,36 @@ func (s *pickerState) render(file string, template *tui.SurfaceTemplate[struct{}
 	}
 	s.frame = &frame
 }
+
+// revealGroup scrolls a group heading through a row and `after` more lines
+// into view; it reports whether the view moved.
+func (s *pickerState) revealGroup(group, row string, after int) (bool, bool) {
+	if s.frame == nil || s.frame.List == nil {
+		return false, false
+	}
+	list := s.frame.List
+	var rowGeometry *tui.RowGeometry
+	start := -1
+	for index := range list.Geometry {
+		switch list.Geometry[index].ID {
+		case row:
+			rowGeometry = &list.Geometry[index]
+		}
+		if list.Geometry[index].ID == group {
+			start = list.Geometry[index].Lines.Start
+		}
+	}
+	if rowGeometry == nil {
+		return false, false
+	}
+	if start < 0 || group == row {
+		start = max(rowGeometry.Lines.Start-1, 0)
+	}
+	before := s.list.Scroll.Offset()
+	s.list.Scroll.Reveal(tui.LineRange{Start: start, End: rowGeometry.Lines.End + after})
+	moved := s.list.Scroll.Offset() != before
+	if moved {
+		s.frame = nil
+	}
+	return moved, true
+}

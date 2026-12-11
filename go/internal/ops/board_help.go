@@ -345,6 +345,16 @@ func (a *boardApp) renderHelp(buffer *tui.Buffer, body tui.Rect) {
 	}
 	value := map[string]any{"help": a.helpModel().Value(), "rows": rows, "query": "", "status": "", "notes": []any{}, "footer": footer}
 	h.ui.render(helpFile, helpTemplate(), value, buffer, a.look, body)
+	// Settings focus keeps the chosen row and the rows after it in view.
+	if focus && selected != "" {
+		after := 0
+		if index, err := strconv.Atoi(strings.TrimPrefix(selected, "setting-")); err == nil {
+			after = max(len(settings)-index-1, 0)
+		}
+		if moved, _ := h.ui.revealGroup(selected, selected, after); moved {
+			h.ui.render(helpFile, helpTemplate(), value, buffer, a.look, body)
+		}
+	}
 	if !focus && h.ui.frame != nil {
 		if position, ok := h.ui.list.Scroll.OverflowPosition(); ok {
 			tui.PaintLeft(buffer, h.ui.frame.Areas.Position, tui.StyledLine(position, a.role(clistyle.RoleMuted)))
