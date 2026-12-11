@@ -50,7 +50,8 @@ func readInput(in *os.File, events chan<- tui.Event) {
 	}
 }
 
-// UI is the interactive board on the process terminal.
+// UI is the interactive board on the process terminal. The view is
+// written once more after the lanes joined and the terminal is restored.
 func UI(core *ops.Core, board *ops.BoardSession, streams ops.Streams) int {
 	in, out := streams.Stdin, streams.Stdout
 	state, err := term.MakeRaw(int(in.Fd()))
@@ -59,16 +60,20 @@ func UI(core *ops.Core, board *ops.BoardSession, streams ops.Streams) int {
 		return 1
 	}
 	_, _ = out.WriteString(enterScreen)
-	defer func() {
-		_, _ = out.WriteString(leaveScreen)
-		_ = term.Restore(int(in.Fd()), state)
-	}()
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, sys.TerminalSignals()...)
-	defer signal.Stop(signals)
 	actions, reads := StartLane(core), StartLane(core)
-	defer actions.Close()
-	defer reads.Close()
+	status := session(board, in, out, signals, actions, reads)
+	signal.Stop(signals)
+	actions.Close()
+	reads.Close()
+	_, _ = out.WriteString(leaveScreen)
+	_ = term.Restore(int(in.Fd()), state)
+	board.Close()
+	return status
+}
+
+func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal, actions, reads *Lane) int {
 	// The reader stays in Read until the process exits; it only sends.
 	input := make(chan tui.Event, 64)
 	go readInput(in, input)
@@ -85,6 +90,9 @@ func UI(core *ops.Core, board *ops.BoardSession, streams ops.Streams) int {
 	var previous *tui.Buffer
 	for {
 		actions.Submit(board.TakeJobs()...)
+		if job, ok := board.ViewJob(time.Now()); ok {
+			actions.Submit(job)
+		}
 		if board.Quit() {
 			return 0
 		}
