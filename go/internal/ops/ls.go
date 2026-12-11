@@ -212,3 +212,70 @@ func (a *app) finish(document any, err *SquadError, human func(clistyle.Terminal
 	_, werr := io.WriteString(a.streams.Stdout, human(clistyle.OutputTerminal(a.streams.Stdout, false, nil)))
 	return exitOf(werr, 0)
 }
+
+// finishOutcome prints a paired command's outcome: its document or text,
+// stderr lines for partial failures, and exit 1 when incomplete.
+func (a *app) finishOutcome(outcome Outcome, err *SquadError, human func(clistyle.Terminal) string, failures [][2]string) int {
+	if err != nil {
+		return a.finish(nil, err, nil)
+	}
+	status := 0
+	if !outcome.Complete {
+		status = 1
+	}
+	if a.json {
+		return a.printDocument(outcome.Document, status)
+	}
+	_, werr := io.WriteString(a.streams.Stdout, human(clistyle.OutputTerminal(a.streams.Stdout, false, nil)))
+	diagnostic := clistyle.DiagnosticTerminal(a.streams.Stderr, nil)
+	for _, failure := range failures {
+		clistyle.WriteError(a.streams.Stderr, diagnostic, failure[0], failure[1])
+	}
+	return exitOf(werr, status)
+}
+
+// runMembership dispatches init, me, add and set after Core and config load.
+func (a *app) runMembership(command string, sub *Matches) int {
+	outcome, err := func() (Outcome, *SquadError) {
+		core, err := discoverCore()
+		if err != nil {
+			return Outcome{}, err
+		}
+		config, err := LoadConfig(core)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if err := MigrateMe(core, config); err != nil {
+			return Outcome{}, err
+		}
+		value := func(id string) *string {
+			if text, ok := sub.Value(id); ok {
+				return &text
+			}
+			return nil
+		}
+		switch command {
+		case "init":
+			name, _ := sub.Value("name")
+			return InitSquad(core, name, value("me"))
+		case "me":
+			return MeCommand(core, value("name"))
+		}
+		squad, err := ResolveSquad(core, value("squad"))
+		if err != nil {
+			return Outcome{}, err
+		}
+		if command == "add" {
+			layout, err := config.Layout(squad.Name)
+			if err != nil {
+				return Outcome{}, err
+			}
+			return AddMembers(core, squad, layout, sub.Values("names"))
+		}
+		member, _ := sub.Value("member")
+		return SetFields(core, squad, member, sub.Values("fields"))
+	}()
+	return a.finishOutcome(outcome, err, func(term clistyle.Terminal) string {
+		return membershipText(command, outcome.Document, term)
+	}, membershipFailures(command, outcome.Document))
+}
