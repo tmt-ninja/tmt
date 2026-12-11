@@ -51,6 +51,9 @@ type boardApp struct {
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab
 	meters                  map[string]*boardMeter
+	cron                    cronState
+	labels                  suppliedLabels
+	digestWindow            DigestWindow
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

@@ -3,10 +3,12 @@ package ops
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
 )
 
 // The squad's conversation pane body (board/agents_focus/squad.rs),
@@ -217,8 +219,18 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 	if satSub16(area.Bottom(), w.y) < 2 {
 		return
 	}
-	// Usage readings and the Digest estimate join with their readers.
-	w.rule("Usage", neutralLine("last 60m · — tok", look))
+	total, partial, known := a.overviewSquadUsage(squad)
+	note := "last 60m · —"
+	if known {
+		note = "last 60m · " + map[bool]string{true: "~", false: ""}[partial] + sourceTokens(total)
+	}
+	note += " tok"
+	estimate, hasEstimate := a.compactSavingsCaption(a.digestSavings(squad.Members),
+		max(int(area.Width)-(clistyle.DisplayWidth("── Usage ")+5+clistyle.DisplayWidth(note)+3), 0))
+	if hasEstimate {
+		note += " · " + estimate
+	}
+	w.rule("Usage", neutralLine(note, look))
 	members := map[string]bool{}
 	var ids []string
 	for _, id := range squad.Members {
@@ -228,13 +240,40 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 		}
 	}
 	sort.Strings(ids)
+	// Positive observations first; unavailable evidence stays distinct from
+	// the observed zero rows at the bottom.
+	rank := func(id string) (int, uint64) {
+		reading, ok := a.overviewMemberUsage(id)
+		switch {
+		case ok && reading.tokens > 0:
+			return 0, reading.tokens
+		case !ok:
+			return 1, 0
+		}
+		return 2, 0
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		gi, ti := rank(ids[i])
+		gj, tj := rank(ids[j])
+		return gi < gj || gi == gj && ti > tj
+	})
 	data := sparkData{nameWidth: 12, shareCaption: "% of squad", buckets: 12}
 	for _, id := range ids[:min(len(ids), int(satSub16(area.Bottom(), w.y+1)))] {
 		name := "—"
 		if member := a.snapshot().Roster.Members[id]; member != nil {
 			name = member.Name
 		}
-		data.rows = append(data.rows, sparkRow{name: " " + name, values: make([]*uint64, 12), total: "—", share: "—"})
+		var values []*uint64
+		for _, value := range a.overviewMemberTrend(id, 12) {
+			if value == nil {
+				values = append(values, nil)
+			} else {
+				values = append(values, ptr(uint64(*value)))
+			}
+		}
+		reading, ok := a.overviewMemberUsage(id)
+		data.rows = append(data.rows, sparkRow{name: " " + name, values: values,
+			total: tokenLabel(reading, ok), share: shareLabel(reading, ok, total, partial, known)})
 	}
 	usageWidth := satSub16(area.Width, 1)
 	if scene, err := newSparkScene(data, usageWidth, 0, sparkScale(data.rows), false); err == nil {
@@ -248,10 +287,47 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 		}
 	}
 	w.blank(area)
-	// The cron view joins with its board reader; none reads as unavailable.
-	w.rule("Timers", neutralLine("unavailable", look))
-	w.line(area, neutralLine(" Timers unavailable.", look))
+	model := a.projectTimers(&squad.RoomID, "Timers", "")
+	timersNote := model.note
+	if model.total == 0 && a.cron.cron != nil && a.cron.failure == nil {
+		timersNote = ""
+	}
+	w.rule("Timers", neutralLine(timersNote, look))
+	if len(model.rows) == 0 {
+		empty := " Timers unavailable."
+		if a.cron.cron != nil {
+			empty = " No timers in " + squad.Name + " yet."
+			if key := a.effectiveKey(a.bindings(), isUI("Timers"), ""); key != "" {
+				if instruction := " " + keyLabel(key) + " timers adds one."; clistyle.DisplayWidth(empty)+clistyle.DisplayWidth(instruction) <= int(area.Width) {
+					empty += instruction
+				}
+			}
+		}
+		w.line(area, neutralLine(empty, look))
+	} else {
+		for _, row := range model.rows {
+			w.line(area, timerRowLine(row, int(area.Width), look))
+		}
+		if model.total > len(model.rows) {
+			w.line(area, neutralLine(" "+tuicomponents.MoreHint{}.Label(uint64(model.total-len(model.rows)), tuicomponents.MoreDirectionTruncated, false), look))
+		}
+	}
 	w.blank(area)
+}
+
+func tokenLabel(reading rateReading, ok bool) string {
+	if !ok {
+		return "—"
+	}
+	return map[bool]string{true: "~", false: ""}[reading.partial] + sourceTokens(reading.tokens)
+}
+
+func shareLabel(reading rateReading, ok bool, total uint64, partial, known bool) string {
+	if !ok || !known || total == 0 {
+		return "—"
+	}
+	return map[bool]string{true: "~", false: ""}[reading.partial || partial] +
+		strconv.FormatFloat(float64(reading.tokens)/float64(total)*100, 'f', 0, 64) + "%"
 }
 
 // mergeBuffer is ratatui Buffer::merge: other's cells replace this one's.
