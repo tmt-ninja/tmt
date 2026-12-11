@@ -285,6 +285,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			if row.Target.Kind == TargetTerminal {
@@ -295,6 +296,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					paintTerminalRow(buffer, stripe, slots, row, terminal.ended, nil, !continues(rows, at+1, row.Depth),
 						continues(rows, at+1, max(row.Depth-1, 0)), selected, look)
 				}
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			stateSlot, _ := slotOf(slots, FieldState)
@@ -472,6 +474,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					a.ink = append(a.ink, *rect)
 				}
 			}
+			a.addHit(stripe, hitRow, at)
 		}
 		if len(rows) == 0 && offset == 0 {
 			message, action := "No agents in this view", (*[2]string)(nil)
