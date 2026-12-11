@@ -30,7 +30,7 @@ func TestParseErrorsMatchNative(t *testing.T) {
 		if err := json.Unmarshal([]byte(key), &argv); err != nil {
 			t.Fatal(err)
 		}
-		if !containsString(want.Stderr, "For more information, try '--help'.") {
+		if !hasSubstring(want.Stderr, "For more information, try '--help'.") {
 			continue
 		}
 		if containsJSON(argv) || argv[0] == "help" || len(argv) > 1 && argv[1] == "help" {
@@ -57,7 +57,7 @@ func containsJSON(argv []string) bool {
 	return false
 }
 
-func containsString(s, sub string) bool {
+func hasSubstring(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
 			return true

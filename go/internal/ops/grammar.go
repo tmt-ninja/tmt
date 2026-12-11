@@ -15,12 +15,12 @@ type CommandSpec struct {
 	JSON bool
 }
 
-// Action is what an argument does when it is present (clap ArgAction).
-type Action uint8
+// ArgAction is what an argument does when it is present (clap ArgAction).
+type ArgAction uint8
 
 const (
 	// ActionSet takes one value; a repeat is an error.
-	ActionSet Action = iota
+	ActionSet ArgAction = iota
 	// ActionSetTrue is a flag.
 	ActionSetTrue
 	// ActionAppend takes one value per occurrence.
@@ -39,7 +39,7 @@ type Arg struct {
 	Short     rune
 	ValueName string
 	Help      string
-	Action    Action
+	Action    ArgAction
 	Required  bool
 	// Many accepts one or more values (num_args(1..)); with Optional, zero or more.
 	Many           bool

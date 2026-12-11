@@ -58,8 +58,8 @@ func TestEntryMatchesNativeWithoutCore(t *testing.T) {
 		}
 		// Past parsing native discovers Core; those rows belong to the commands.
 		// Checklist input validation is the checklist command's (S2).
-		if containsString(want.Stderr, "Could not find the tmt executable") || containsString(want.Stdout, "SQUAD_CORE_UNAVAILABLE") ||
-			containsString(want.Stderr, "hyphenated UUID") || containsString(want.Stdout, "CHECKLIST_INPUT_INVALID") {
+		if hasSubstring(want.Stderr, "Could not find the tmt executable") || hasSubstring(want.Stdout, "SQUAD_CORE_UNAVAILABLE") ||
+			hasSubstring(want.Stderr, "hyphenated UUID") || hasSubstring(want.Stdout, "CHECKLIST_INPUT_INVALID") {
 			continue
 		}
 		compared++
