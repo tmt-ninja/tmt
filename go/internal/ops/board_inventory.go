@@ -1,0 +1,166 @@
+package ops
+
+import "github.com/tmt-ninja/tmt/go/internal/clistyle"
+
+// boardInventory is the global identity listing the refresh worker holds
+// (board/inventory.rs): each agent's public parameters. Its reader and the
+// mention candidates join with Talk.
+type boardInventory struct {
+	agents map[string]inventoryAgent
+	err    *string
+}
+
+type inventoryAgent struct {
+	parameters *Object
+	name       string
+}
+
+var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram"}
+
+// inventoryFromListed reads `identities` rows with an id and a name.
+func inventoryFromListed(listed *Object) boardInventory {
+	inventory := boardInventory{agents: map[string]inventoryAgent{}}
+	rows, _ := listed.Get("identities").([]any)
+	for _, value := range rows {
+		row, ok := value.(*Object)
+		if !ok {
+			continue
+		}
+		id, okID := Str(row.Get("id"))
+		name, okName := Str(row.Get("name"))
+		if !okID || !okName {
+			continue
+		}
+		parameters := &Object{}
+		for _, key := range inventoryKeys {
+			if row.Has(key) {
+				parameters.Set(key, row.Get(key))
+			}
+		}
+		inventory.agents[id] = inventoryAgent{parameters: parameters, name: name}
+	}
+	return inventory
+}
+
+// sessionEvidence is a member's read-only public session observation
+// (member_session/model.rs); remembered coordinates grant no launch.
+type sessionEvidence struct {
+	host, hostSession, window, driver, session, support, err *string
+	stale, unbound                                           *bool
+}
+
+func nonEmpty(value any) *string {
+	if text, ok := value.(string); ok && text != "" {
+		return &text
+	}
+	return nil
+}
+
+func evidenceFromAgent(agent *inventoryAgent, err *string) sessionEvidence {
+	if agent == nil {
+		message := "Member observation unavailable"
+		if err != nil {
+			message = *err
+		}
+		return sessionEvidence{err: &message}
+	}
+	v := agent.parameters
+	evidence := sessionEvidence{
+		host: nonEmpty(Path(v, "location", "host")), hostSession: nonEmpty(Path(v, "location", "session")),
+		window: nonEmpty(Path(v, "location", "window")), driver: nonEmpty(Path(v, "resume", "driver")),
+		session: nonEmpty(Path(v, "resume", "session")), support: nonEmpty(v.Get("driverSupport")), err: err,
+	}
+	if resume, ok := v.Get("resume").(*Object); ok && resume.Has("staleAtMs") {
+		stale := resume.Get("staleAtMs")
+		if stale == nil {
+			evidence.stale = ptr(false)
+		} else if _, ok := U64(stale); ok {
+			evidence.stale = ptr(true)
+		}
+	}
+	if unbound, ok := Path(v, "session", "unbound").(bool); ok {
+		evidence.unbound = &unbound
+	}
+	return evidence
+}
+
+func (e sessionEvidence) remembered() bool {
+	return e.err == nil && e.support != nil && *e.support == "full" && e.stale != nil && !*e.stale && e.driver != nil && e.session != nil
+}
+
+func (e sessionEvidence) isUnbound() bool { return e.err == nil && e.unbound != nil && *e.unbound }
+
+func orDash(value *string) string {
+	if value == nil {
+		return "—"
+	}
+	return *value
+}
+
+func (e sessionEvidence) compact() string {
+	if e.isUnbound() {
+		return clistyle.MarkWarning.Symbol() + " unbound · " + orDash(e.host)
+	}
+	switch {
+	case e.host != nil && e.hostSession != nil:
+		return *e.host + " · " + *e.hostSession
+	case e.host != nil:
+		return *e.host
+	case e.hostSession != nil:
+		return "— · " + *e.hostSession
+	}
+	return "—"
+}
+
+func (e sessionEvidence) lines(now uint64, last *uint64) []string {
+	host := "unavailable"
+	if e.host != nil {
+		host = *e.host
+	}
+	lines := []string{"Host: " + host}
+	if e.hostSession != nil {
+		lines = append(lines, "Host session: "+*e.hostSession)
+	}
+	if e.window != nil {
+		lines = append(lines, "Host window: "+*e.window)
+	}
+	status := "Session unavailable · no admitted remembered session"
+	switch {
+	case e.err != nil:
+		status = "Session unavailable · observation failed"
+	case e.isUnbound():
+		status = "Session unbound · the provider session is not bound to this identity"
+	case e.remembered():
+		status = "Session remembered · checked on launch"
+	case e.stale != nil && *e.stale:
+		status = "Session unavailable · remembered session is stale"
+	case e.support != nil && *e.support == "basic":
+		status = "Session unavailable · basic driver"
+	}
+	lines = append(lines, status)
+	if e.isUnbound() && !e.remembered() {
+		lines = append(lines, "Copy unavailable · needs a fresh remembered session from a full driver.")
+	}
+	if e.driver != nil {
+		lines = append(lines, "Remembered driver: "+*e.driver)
+	}
+	if e.session != nil {
+		lines = append(lines, "Remembered session: "+*e.session)
+	}
+	activity := "unavailable"
+	if last != nil {
+		activity = requestAge(now, *last) + " ago"
+	}
+	lines = append(lines, "Last activity: "+activity)
+	if e.err != nil {
+		lines = append(lines, "Observation unavailable: "+*e.err)
+	}
+	return lines
+}
+
+func (a *boardApp) memberSessionEvidence(id string) sessionEvidence {
+	if agent, ok := a.references.agents[id]; ok {
+		return evidenceFromAgent(&agent, a.references.err)
+	}
+	return evidenceFromAgent(nil, a.references.err)
+}

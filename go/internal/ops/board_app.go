@@ -61,6 +61,8 @@ type boardApp struct {
 	flashes map[string]*rowFlash
 	// counters are the tree's easing TOK digits.
 	counters homeCounters
+	// references is the held identity inventory.
+	references boardInventory
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

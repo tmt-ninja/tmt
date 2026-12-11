@@ -125,6 +125,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 36, 150)
 	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled":
 		return activityScene(t, scene, look)
+	case "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
+		return sessionScene(t, scene, look)
 	case "measure-agent", "measure-squad":
 		// measure_frames: one squad of 24 with Digest rows, timers and rates.
 		app = populatedBoard(t, look, 1, 24)
@@ -257,7 +259,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				sceneSize = size

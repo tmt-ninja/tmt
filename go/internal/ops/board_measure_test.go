@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,5 +288,31 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 		app.rowFlashStage(key, false, false, 0, true, future)
 		app.rowFlashStage(key, true, false, 0, true, future)
 	}
+	return app
+}
+
+// sessionScene is member_session::tests::capture_case for its tree rows:
+// the remembered inventory row with the side pane hidden.
+func sessionScene(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	host, session := "tmux", ""
+	if strings.Contains(scene, "unbound") {
+		session = `,"session":{"unbound":true}`
+		if strings.Contains(scene, "external") {
+			host = "herdr"
+		}
+	}
+	listed, err := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full",
+		"location":{"host":"` + host + `","session":"work","window":"agents"},
+		"resume":{"driver":"codex","session":"remembered-session","staleAtMs":null}` + session + `}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.references = inventoryFromListed(listed.(*Object))
+	workspace := &app.view.home.workspace
+	workspace.Roster.Members[sceneMember].Activity.LastMS = ptr(app.nowMS - 3_600_000)
+	policy := defaultPanels(overviewPanelKind)
+	policy.sideShown = false
+	workspace.Preferences.OverviewPanels = &PanelSetting{policy: policy}
 	return app
 }

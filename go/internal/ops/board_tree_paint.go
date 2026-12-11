@@ -319,8 +319,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			session := ""
 			var label *BoardLabel
 			if row.Target.Kind == TargetMember {
-				// Session evidence joins with the agent inventory; none reads `—`.
-				session = "—"
+				session = safe(a.memberSessionEvidence(row.Target.Identity).compact())
 				if id, ok := snapshot.Preferences.Labels.Members[row.Target.Identity]; ok {
 					for index := range snapshot.Preferences.Labels.Definitions {
 						if snapshot.Preferences.Labels.Definitions[index].ID == id {
