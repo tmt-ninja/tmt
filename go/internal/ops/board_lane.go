@@ -39,6 +39,7 @@ func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardAp
 // what the board offers on its own (a terminal list when it is due).
 func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerTerminals()
+	a.offerOfflineResume()
 	jobs := a.jobs
 	a.jobs = nil
 	return jobs
