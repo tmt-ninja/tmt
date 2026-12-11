@@ -639,6 +639,78 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 	return app
 }
 
+const squadLead = "66666666-6666-4666-8666-666666666666"
+
+// squadRoster rebuilds the fixture roster (review_modal.rs squad_roster):
+// squad lists product's agents (lead first, nil removes the squad), pool
+// the agents in Common pool.
+func squadRoster(app *boardApp, squad *[]string, pool []string) {
+	workspace := &app.view.home.workspace
+	worker := *workspace.Roster.Members[sceneMember]
+	lead := worker
+	lead.ID, lead.Name = squadLead, "lead"
+	var present []string
+	if squad != nil {
+		present = append(present, *squad...)
+	}
+	present = append(present, pool...)
+	members := map[string]*OpsMember{}
+	for id, member := range map[string]OpsMember{sceneMember: worker, squadLead: lead} {
+		if contains(present, id) {
+			copied := member
+			members[id] = &copied
+		}
+	}
+	workspace.Roster.Members = members
+	state := workspace.Roster.Squads[0].MemberStates[sceneMember]
+	if squad != nil {
+		product := &workspace.Roster.Squads[0]
+		product.Members = append([]string(nil), *squad...)
+		product.Lead = nil
+		if len(*squad) > 0 && (*squad)[0] == squadLead {
+			product.Lead = ptr(squadLead)
+		}
+		product.MemberStates = map[string]OpsMembershipState{}
+		for _, id := range *squad {
+			product.MemberStates[id] = state
+		}
+	} else {
+		workspace.Roster.Squads = nil
+		delete(workspace.Rows, squadTarget(sceneRoom))
+	}
+	for target := range workspace.Rows {
+		if target.Kind == TargetMember {
+			delete(workspace.Rows, target)
+		}
+	}
+	row := func(id string) *Object {
+		name := "worker"
+		if id == squadLead {
+			name = "lead"
+		}
+		value, _ := Decode([]byte(`{"id":"` + id + `","name":"` + name + `","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`))
+		return value.(*Object)
+	}
+	var inSquad []string
+	if squad != nil {
+		inSquad = *squad
+	}
+	for _, id := range inSquad {
+		workspace.Rows[memberTarget(ptr(sceneRoom), id)] = row(id)
+	}
+	for _, id := range pool {
+		workspace.Rows[memberTarget(nil, id)] = row(id)
+	}
+	if product, ok := workspace.Rows[squadTarget(sceneRoom)]; ok {
+		ids := make([]any, len(inSquad))
+		for i, id := range inSquad {
+			ids[i] = id
+		}
+		product.Set("memberIds", ids)
+	}
+	app.workspace.PoolExpanded = len(pool) > 0
+}
+
 // crudCase is review_modal.rs crud_capture_case.
 func crudCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
@@ -681,6 +753,49 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 				outcome.paneReason = ptr("The pane was opened by you.")
 			}
 			draft.stage, draft.close.result = stageResult, outcome
+		}
+	case "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial":
+		both := []string{squadLead, sceneMember}
+		if scene == "delete-squad-empty" {
+			squadRoster(app, &[]string{}, []string{sceneMember})
+		} else {
+			squadRoster(app, &both, nil)
+		}
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+		app.deleteSquadBegin()
+		if scene == "delete-squad-confirm" {
+			document, _ := Decode([]byte(`{"status":"preview","preview":{"schemaVersion":1,"configurationRevision":7,"previewAtMs":1,
+				"mutation":{"kind":"leads.set","identityIds":[]},"previewDigest":"reviewed","requiresConsent":true},
+				"before":[{"identityId":"` + sceneMember + `","name":"worker","retired":false}],"after":[]}`))
+			preview, err := leadsPreviewFrom(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.finishedDeleteSquadLeadPreview(app.form.close.squad.room, preview, nil)
+		}
+		if scene != "delete-squad-confirm" && scene != "delete-squad-empty" {
+			app.form.stage = stagePending
+		}
+		moved := func(ids ...string) string {
+			parts := make([]string, len(ids))
+			for i, id := range ids {
+				parts[i] = `{"id":"` + id + `"}`
+			}
+			return "[" + strings.Join(parts, ",") + "]"
+		}
+		switch scene {
+		case "delete-squad-deleted":
+			squadRoster(app, nil, both)
+			document, _ := Decode([]byte(`{"moved":` + moved(both...) + `,"failed":null,"closed":true}`))
+			app.finishedDeleteSquad(document, nil)
+		case "delete-squad-refused":
+			app.finishedDeleteSquad(nil, newError("ROOM_BUSY", "Core refused (room busy)"))
+		case "delete-squad-partial":
+			squadRoster(app, &[]string{sceneMember}, []string{squadLead})
+			document, _ := Decode([]byte(`{"moved":` + moved(squadLead) + `,"closed":false,"failed":{"id":"` + sceneMember +
+				`","stage":"membership","status":"Not applied","error":{"code":"ROOM_BUSY","message":"room busy"}}}`))
+			app.finishedDeleteSquad(document, nil)
 		}
 	case "crud-moving", "crud-moving-pool":
 		app.tab = TabAgents
