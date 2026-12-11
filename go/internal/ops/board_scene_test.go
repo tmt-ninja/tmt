@@ -123,6 +123,19 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
+	case "search-tree-matches", "search-tree-empty":
+		// search_frames: a committed search over eight squads of 28 agents.
+		app = populatedBoard(t, look, 8, 28)
+		app.workspace.Query = "no-such-agent"
+		app.searchPreviewTab = ptr(TabAgents)
+		if scene == "search-tree-matches" {
+			// Committing a search selects its first match.
+			app.workspace.Query = "agent-00007"
+			match := memberTarget(&app.view.home.workspace.Roster.Squads[7].RoomID, "66666666-6666-4666-8666-000000000007")
+			app.workspace.Selected = &match
+		}
+		app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+		return app
 	case "hidden-group", "hidden-group-open", "scope-agents":
 		// visibility_capture_case: the first of three squads is hidden.
 		app = populatedBoard(t, look, 3, 4)
@@ -228,7 +241,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)

@@ -41,6 +41,7 @@ type boardApp struct {
 	rightTab                rightTab
 	checklists              map[checklistKey]checklistSummary
 	headerHover             headerControl
+	searchPreviewTab        *OpsTab
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
@@ -171,6 +172,41 @@ func (a *boardApp) messageTarget() *OpsTarget {
 	case selected.Kind == TargetMember && a.selectionVisible():
 		target := *selected
 		return &target
+	}
+	return nil
+}
+
+// retainedSearchTarget is the read-only pane an empty search keeps: the last
+// explicit target, never a hidden or scoped-out room.
+func (a *boardApp) retainedSearchTarget() *OpsTarget {
+	snapshot := a.snapshot()
+	selected := a.workspace.Selected
+	if snapshot == nil || selected == nil || a.workspace.Query == "" || a.tab != TabAgents ||
+		a.searchPreviewTab == nil || *a.searchPreviewTab != a.tab ||
+		a.selectionState() != SelectionHidden || len(a.rows()) > 0 {
+		return nil
+	}
+	if selected.Kind == TargetSquad || selected.Kind == TargetMember && selected.HasRoom {
+		if !a.workspace.Visibility.shows(selected.Room, snapshot.Preferences) {
+			return nil
+		}
+	} else if len(a.workspace.Visibility.Scope) > 0 {
+		return nil
+	}
+	return selected
+}
+
+// previewMember is the retained pane's recipient.
+func (a *boardApp) previewMember() *OpsTarget {
+	retained := a.retainedSearchTarget()
+	switch {
+	case retained == nil:
+		return nil
+	case retained.Kind == TargetMember:
+		target := *retained
+		return &target
+	case retained.Kind == TargetSquad:
+		return a.squadLead(retained.Room)
 	}
 	return nil
 }

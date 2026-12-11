@@ -137,7 +137,8 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	look := a.look
 	w := &paneWriter{app: a, buffer: buffer, area: area, y: area.Y}
-	if !a.selectionVisible() {
+	retained := a.retainedSearchTarget()
+	if retained == nil && !a.selectionVisible() {
 		w.rule("Selection", tui.Line{})
 		w.line(area, neutralLine(selectionMessage(a.selectionState()), look))
 		return
@@ -157,6 +158,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		}
 	}
 	recipient := a.messageTarget()
+	if retained != nil {
+		recipient = a.previewMember()
+	}
 	var row *Object
 	if recipient != nil && snapshot.Roster.contains(*recipient) {
 		row = snapshot.Rows[*recipient]
@@ -201,7 +205,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	plain := row != nil && row.Get("plainProgram") != nil
 	projection := a.composerProjection()
-	admitted := !plain && projection != nil && projection.hasKey && a.composerStart() != ""
+	admitted := retained == nil && !plain && projection != nil && projection.hasKey && a.composerStart() != ""
 	reserved := uint16(2)
 	padded := composerPadded(a.screen.Height)
 	if admitted {
