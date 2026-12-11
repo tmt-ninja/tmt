@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -28,8 +27,8 @@ type vector struct {
 
 // TestVectorsRoundTripThroughTheGeneratedMessages decodes every vector with
 // the generated descriptors, rejecting unknown fields, and requires the
-// re-encoded proto3 JSON to equal the vector: field names, omitted defaults
-// and int64-as-string all match the contract.
+// re-encoded proto3 JSON to equal the vector byte for byte (whitespace
+// aside): field names and order, omitted defaults and int64-as-string.
 func TestVectorsRoundTripThroughTheGeneratedMessages(t *testing.T) {
 	files, err := filepath.Glob("../../../contracts/proto/vectors/*.json")
 	if err != nil || len(files) == 0 {
@@ -103,14 +102,16 @@ func roundTrip(t *testing.T, side string, descriptor protoreflect.MessageDescrip
 	if err != nil {
 		t.Fatalf("%s: %v", side, err)
 	}
-	var want, got any
-	if err := json.Unmarshal(raw, &want); err != nil {
+	// Byte-exact after removing insignificant whitespace, which protojson
+	// randomizes on purpose: same keys, same field order, same values.
+	var want, got bytes.Buffer
+	if err := json.Compact(&want, raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(encoded, &got); err != nil {
+	if err := json.Compact(&got, encoded); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(want, got) {
-		t.Errorf("%s: vector %s, re-encoded %s", side, raw, encoded)
+	if !bytes.Equal(want.Bytes(), got.Bytes()) {
+		t.Errorf("%s: vector %s, re-encoded %s", side, want.Bytes(), got.Bytes())
 	}
 }

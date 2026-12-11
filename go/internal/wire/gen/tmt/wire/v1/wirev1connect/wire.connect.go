@@ -39,8 +39,9 @@ const (
 
 // WireServiceClient is a client for the tmt.wire.v1.WireService service.
 type WireServiceClient interface {
-	// Info is the only method callable before authentication, and only over
-	// loopback: it returns versions and nothing else.
+	// Info returns versions and nothing else. It is the only method callable
+	// before authentication, and only over loopback. A paired device calls it
+	// inside its authenticated signed-envelope channel.
 	Info(context.Context, *connect.Request[v1.InfoRequest]) (*connect.Response[v1.InfoResponse], error)
 }
 
@@ -76,8 +77,9 @@ func (c *wireServiceClient) Info(ctx context.Context, req *connect.Request[v1.In
 
 // WireServiceHandler is an implementation of the tmt.wire.v1.WireService service.
 type WireServiceHandler interface {
-	// Info is the only method callable before authentication, and only over
-	// loopback: it returns versions and nothing else.
+	// Info returns versions and nothing else. It is the only method callable
+	// before authentication, and only over loopback. A paired device calls it
+	// inside its authenticated signed-envelope channel.
 	Info(context.Context, *connect.Request[v1.InfoRequest]) (*connect.Response[v1.InfoResponse], error)
 }
 

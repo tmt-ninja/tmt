@@ -29,11 +29,20 @@ lint, a breaking check against `main` and the generated-code drift check.
 - **Codec:** Connect JSON (proto3 JSON) on every browser path. Binary comes
   only after a measured need.
 - **Defaults:** canonical proto3 JSON omits default values: `false`, `0`, `""`,
-  empty lists and absent messages. Decode through the generated code, never by
-  reading raw JSON keys. An absent `found` is `false`, and an absent `status`
-  means none.
-- **Optional scalars:** a scalar whose absence means "unknown", such as
-  `since_ms`, is `optional`.
+  empty lists and absent messages. An absent `found` is `false`, and an absent
+  `status` means none.
+- **Generated code only:** every consumer, Go or TypeScript, decodes these
+  messages through the generated code. No code reads their JSON by hand.
+- **Vectors:** vectors are canonical proto3 JSON in field order. The Go and the
+  TypeScript test each round-trip every vector byte for byte, apart from
+  insignificant whitespace.
+- **Presence:** where "unset" means something other than `false`, `0` or `""`,
+  the field is `optional` or a message: `paused`, `mood`, `reason`, `since_ms`.
+  A plain `bool` such as `found` or `stale` is used only where `false` is its
+  real meaning.
+- **Switching on:** no Connect-served method goes live before its consumer
+  reads it through generated code. Until a port switches, today's JSON (for
+  example `found: false` and `status: null`) stays on the current wire.
 - **Times and revisions:** `int64` only. JSON carries them as strings, never as
   a number in some places and a string in others.
 - **Open sets:** values such as activity `state` or passthrough `reason` are
@@ -60,7 +69,8 @@ No new network listener in the tmt CLI.
 
 ## Wire version
 
-`WireService.Info` returns `{wire, minPeer}`. It is the only method callable
-before authentication, and only over loopback. It returns versions and nothing
-else. The browser add-on and paired devices call it first. They refuse, with a
-named error, a peer whose range excludes their own wire version.
+`WireService.Info` returns `{wire, minPeer}`, versions and nothing else. It is
+the only method callable before authentication, and only over loopback. A
+paired device calls it inside its authenticated signed-envelope channel. The
+browser add-on and paired devices call it first. They refuse, with a named
+error, a peer whose range excludes their own wire version.

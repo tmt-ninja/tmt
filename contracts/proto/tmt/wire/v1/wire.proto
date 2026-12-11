@@ -6,8 +6,9 @@ package tmt.wire.v1;
 // extension or a paired device calls Info first and refuses, with a named
 // error, a peer whose range excludes its own wire version.
 service WireService {
-  // Info is the only method callable before authentication, and only over
-  // loopback: it returns versions and nothing else.
+  // Info returns versions and nothing else. It is the only method callable
+  // before authentication, and only over loopback. A paired device calls it
+  // inside its authenticated signed-envelope channel.
   rpc Info(InfoRequest) returns (InfoResponse);
 }
 
