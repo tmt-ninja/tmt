@@ -115,3 +115,9 @@ func KillChildGroup(pid int) error {
 func ChildGroupGone(pid int) bool {
 	return errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH)
 }
+
+// TerminateChildGroup asks an invocation-owned group to stop (SIGTERM) while
+// its leader is still unreaped (tmt-invoke Child::terminate_owned).
+func TerminateChildGroup(pid int) error {
+	return syscall.Kill(-pid, syscall.SIGTERM)
+}
