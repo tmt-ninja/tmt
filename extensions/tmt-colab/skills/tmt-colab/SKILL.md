@@ -88,6 +88,8 @@ Find pages with `tmt colab ls --json`. `page create` returns `pageId`, `path`, `
 not `link`; if null, inspect serving status, never invent a URL.
 `paired: false` and `next` mean user-only pairing, never an agent command. Run `read` entries first.
 `tmt colab show PAGE --json` shows the page and its link.
+For Ops references, use `tmt colab show tmt/colab/COLAB-119 --json` (or bare `COLAB-119`).
+See [work](references/work.md) for the page and to-do results.
 
 Asked to open a page: `tmt colab open PAGE` (omit PAGE for home). As an agent it only prints the
 link unless `--open`; it never starts or pairs services. Open browsers only on request.

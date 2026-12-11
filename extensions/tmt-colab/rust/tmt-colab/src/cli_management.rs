@@ -1166,6 +1166,42 @@ pub fn run(command: &str, args: &ArgMatches, root: &Path, json_output: bool) -> 
     result
 }
 
+pub(crate) fn is_work_reference(value: &str) -> bool {
+    value.starts_with("tmt/")
+        || value.split_once('-').is_some_and(|(prefix, suffix)| {
+            (1..=6).contains(&prefix.len())
+                && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+                && suffix.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        })
+}
+
+fn parse_work_reference(value: &str) -> Result<(&str, i64)> {
+    let invalid = || {
+        fail(
+            "COLAB_WORK_REFERENCE_INVALID",
+            "Use an exact Colab work number such as COLAB-119 or tmt/colab/COLAB-119.",
+        )
+    };
+    let value = value.strip_prefix("tmt/colab/").unwrap_or(value);
+    let (prefix, digits) = value.split_once('-').ok_or_else(invalid)?;
+    if !(1..=6).contains(&prefix.len())
+        || !prefix.bytes().all(|b| b.is_ascii_uppercase())
+        || digits.starts_with('0')
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    let number = digits.parse::<i64>().map_err(|_| invalid())?;
+    Ok((prefix, number))
+}
+
+fn unavailable_work_item() -> Box<dyn std::error::Error + Send + Sync> {
+    fail(
+        "COLAB_WORK_ITEM_UNAVAILABLE",
+        "This work number was issued, but its page or to-do is no longer available to read.",
+    )
+}
+
 fn run_once(
     command: &str,
     args: &ArgMatches,
@@ -1173,6 +1209,21 @@ fn run_once(
     json_output: bool,
     include_work: bool,
 ) -> Result<()> {
+    let work_reference = (command == "show")
+        .then(|| text(args, "page"))
+        .filter(|operand| is_work_reference(operand))
+        .map(parse_work_reference)
+        .transpose()?;
+    let missing = || {
+        if work_reference.is_some() {
+            fail(
+                "COLAB_WORK_ITEM_NOT_FOUND",
+                "No local owner space holds this work number.",
+            )
+        } else {
+            fail("COLAB_PAGE_NOT_FOUND", "Local page is not available.")
+        }
+    };
     let layout = Layout::existing(root)?;
     let Some(layout) = layout else {
         if command == "ls" {
@@ -1181,7 +1232,7 @@ fn run_once(
                 json_output,
             );
         }
-        return Err(fail("COLAB_PAGE_NOT_FOUND", "Local page is not available."));
+        return Err(missing());
     };
     let exists = |name: &str| -> Result<bool> {
         match std::fs::symlink_metadata(layout.directory.join(name)) {
@@ -1197,7 +1248,7 @@ fn run_once(
                 json_output,
             );
         }
-        return Err(fail("COLAB_PAGE_NOT_FOUND", "Local page is not available."));
+        return Err(missing());
     }
     let key = Keyring::read(&layout)?;
     let store = Store::read(&layout)?;
@@ -1405,22 +1456,87 @@ fn run_once(
     let delete_retry = command == "delete"
         && args.get_one::<String>("operation-id").is_some()
         && args.get_one::<String>("expected-revision").is_some();
-    let id = resolve_catalog_page(
-        &store,
-        &key,
-        &catalog,
-        text(page_args, "page"),
-        delete_retry,
-    )?;
+    let item = work_reference
+        .map(|(prefix, number)| {
+            store.item_for_work_number(prefix, number)?.ok_or_else(|| {
+                fail(
+                    "COLAB_WORK_ITEM_NOT_FOUND",
+                    "No numbered Colab work item matches this reference.",
+                )
+            })
+        })
+        .transpose()?;
+    let (id, block) = match item.as_deref() {
+        Some(item) => match item.split_once(':') {
+            Some((page, block)) => (page.to_owned(), Some(block)),
+            None => (item.to_owned(), None),
+        },
+        None => (
+            resolve_catalog_page(
+                &store,
+                &key,
+                &catalog,
+                text(page_args, "page"),
+                delete_retry,
+            )?,
+            None,
+        ),
+    };
     let selected_page = catalog["pages"]
         .as_array()
         .and_then(|rows| rows.iter().find(|p| p["pageId"] == id))
         .cloned();
     let (mut page, detail) = match selected_page {
         Some(page) => {
+            if let Some(block) = block {
+                let (prefix, number) = work_reference.expect("numbered to-do");
+                if page["archived"] == true || values::generated_id(block).is_err() {
+                    return Err(unavailable_work_item());
+                }
+                let mut decoder = tmt_colab::decoder::Decoder::new(std::env::current_exe()?)?;
+                let read = tmt_colab::page::read_blocks(&store, &key, &id, &mut decoder)?;
+                let todo = &read.blocks[block];
+                if todo["type"] != "todo" || !crate::cli_block::linkable_block(&read.blocks, block)
+                {
+                    return Err(unavailable_work_item());
+                }
+                if catalog["membershipHead"] != inspection::catalog(&store, &key)?["membershipHead"]
+                {
+                    return Err(management_error("STALE_HEAD"));
+                }
+                let work_number = format!("{prefix}-{number}");
+                let reach = crate::reach::Reach::gather()
+                    .with_pages(&ids)
+                    .with_block(Some(block));
+                let path = crate::reach::Reach::path(&key.space_id, &id);
+                if json_output {
+                    let mut value = json!({
+                        "kind": "todo", "workNumber": work_number, "pageId": id, "blockId": block,
+                        "revision": read.revision, "block": todo,
+                    });
+                    reach.annotate(&mut value, &path);
+                    return output(&value, true);
+                }
+                let mut out = tmt_cli_style::stream::stdout(false);
+                let terminal = out.terminal();
+                let rows = [
+                    ("number", work_number),
+                    (
+                        "text",
+                        todo["text"]["s"].as_str().unwrap_or_default().to_owned(),
+                    ),
+                    ("checked", (todo["props"]["checked"] == true).to_string()),
+                    ("page", id),
+                    ("block", block.to_owned()),
+                    ("open", reach.text(&path)),
+                ];
+                tmt_cli_style::detail::write(&mut out, terminal, "TO-DO", &rows)?;
+                return Ok(());
+            }
             let detail = inspection::detail(&store, &key, &page)?;
             (page, detail)
         }
+        None if item.is_some() => return Err(unavailable_work_item()),
         None if delete_retry => (
             json!({"pageId":id}),
             json!({"membershipHead":catalog["membershipHead"]}),
