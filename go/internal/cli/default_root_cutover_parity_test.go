@@ -160,7 +160,7 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		return answers
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
-	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
 	goAnswers := run(t, goExecutable)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
@@ -259,7 +259,7 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 		return rows
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
-	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
 	goRows := run(t, goExecutable)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
@@ -422,7 +422,7 @@ func TestExtensionInstallPathsBeforeTheDefaultRootCutover(t *testing.T) {
 		return rows
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
-	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
 	goRows := run(t, goExecutable)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
@@ -582,7 +582,7 @@ func TestManagedExtensionInstallMovesTheDefaultRootFirst(t *testing.T) {
 		return row
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
-	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
 	goRow := run(t, "go", goExecutable)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
@@ -627,7 +627,7 @@ func TestDefaultRootIsolatedFlavorIgnoresLegacyRoots(t *testing.T) {
 		}
 	}
 	executable := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, t.Context(), executable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), executable, "../../cmd/tmt")
 	w := clitest.NewDefaultRootWorld(t, home, bin+string(os.PathListSeparator)+clitest.ToolPath)
 	res, err := w.Run(t.Context(), executable, world, "identity", "create", "Keeper", "--json")
 	if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Stdout), `"created":true`) {

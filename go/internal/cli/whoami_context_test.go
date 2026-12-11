@@ -215,7 +215,7 @@ func TestCallerContextNotesMetadataRefusesSymlinks(t *testing.T) {
 }
 
 func TestCallerContextPublishesOnlyConsentedBoundedContribution(t *testing.T) {
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}
@@ -370,7 +370,7 @@ func TestExternalCallerContextMatchesNative(t *testing.T) {
 	if !filepath.IsAbs(native) {
 		t.Fatal("native context oracle must be an absolute path")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

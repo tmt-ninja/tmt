@@ -21,7 +21,7 @@ trap 'exit 1' HUP INT TERM
     GOOS=$(go env GOHOSTOS)
     GOARCH=$(go env GOHOSTARCH)
     GOWORK=off CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-        go build -trimpath -o "$stage/tmt-go" ./cmd/tmt-go
+        go build -trimpath -o "$stage/tmt-go" ./cmd/tmt
 )
 
 # Keep the staged binary on the destination filesystem for atomic replacement.

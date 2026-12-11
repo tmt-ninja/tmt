@@ -38,7 +38,7 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	// Every tmux command of a hook goes through the tracing wrapper.
 	trace := tmuxtest.TraceWrapper(t, bin)
 	// The provider is a compiled process named claude: the caller proof
@@ -114,7 +114,7 @@ func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	trace := tmuxtest.TraceWrapper(t, bin)
 	claudeFake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
@@ -362,7 +362,7 @@ func TestLaunchedClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	claudeFake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
 	tmuxtest.TraceWrapper(t, bin)

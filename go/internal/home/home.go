@@ -184,13 +184,6 @@ func clean(p string) string {
 	}
 }
 
-// Overlaps reports whether a and b, resolved through their deepest existing
-// ancestors, are the same directory or one contains the other.
-func Overlaps(a, b string) bool {
-	a, b = clean(a), clean(b)
-	return a == b || within(a, b) || within(b, a)
-}
-
 // within compares path components: a child named "..go" is inside parent.
 func within(child, parent string) bool {
 	rel, err := filepath.Rel(parent, child)

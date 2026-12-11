@@ -379,7 +379,7 @@ func TestGeneratedCompletionMatchesNativeShellCandidates(t *testing.T) {
 		}
 	}
 	goExecutable := filepath.Join(goBin, "tmt")
-	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
 	nativeBin := filepath.Join(world, "native-bin")
 	if err := os.Symlink(native, filepath.Join(nativeBin, "tmt")); err != nil {
 		t.Fatal(err)

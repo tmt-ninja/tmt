@@ -51,7 +51,7 @@ func forEachAPIRuntime(t *testing.T, test func(t *testing.T, w *apiWorld)) {
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	if body, err := clitest.FixtureBuild(ctx, append(args, "../../../cmd/tmt-go")...).CombinedOutput(); err != nil {
+	if body, err := clitest.FixtureBuild(ctx, append(args, "../../../cmd/tmt")...).CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)
 	}
 	for _, rt := range []apiRuntime{

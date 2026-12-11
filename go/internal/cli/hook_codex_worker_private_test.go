@@ -32,7 +32,7 @@ func TestCodexHookWorkerNamesItsServerLikeNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	codexFake := filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, codexFake, "../../test/fixtures/fakeprovider")
 	tmuxPath, err := exec.LookPath("tmux")

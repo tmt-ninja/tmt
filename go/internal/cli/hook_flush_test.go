@@ -151,7 +151,7 @@ func TestHookFlushDispatchReadiesBeforeStorageAndRejectsInvalidLogID(t *testing.
 	defer cancel()
 	world := t.TempDir()
 	binary := filepath.Join(world, "tmt")
-	if output, err := privateFixtureBuild(ctx, binary, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if output, err := privateFixtureBuild(ctx, binary, "../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build private CLI: %v, %s", err, output)
 	}
 	rootDir := filepath.Join(world, "absent")

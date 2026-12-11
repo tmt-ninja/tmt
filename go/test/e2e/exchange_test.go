@@ -323,7 +323,7 @@ func buildPrograms(t *testing.T, ctx context.Context) (binary, fake string) {
 	t.Helper()
 	binary, fake = filepath.Join(t.TempDir(), flavor.Binary), filepath.Join(t.TempDir(), "codex")
 	for _, build := range []struct{ path, source string }{
-		{binary, "../../cmd/tmt-go"},
+		{binary, "../../cmd/tmt"},
 		{fake, "../fixtures/fakeprovider"},
 	} {
 		cmd := fixtureBuild(ctx, build.path, build.source)

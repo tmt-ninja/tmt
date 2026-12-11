@@ -503,7 +503,7 @@ func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCan
 // target and flavor without launching candidate code.
 func CheckNativeGoExecutable(binary io.ReaderAt) error {
 	info, err := buildinfo.Read(binary)
-	if err != nil || info.Path != "github.com/tmt-ninja/tmt/go/cmd/tmt-go" ||
+	if err != nil || info.Path != "github.com/tmt-ninja/tmt/go/cmd/tmt" ||
 		info.Main.Path != "github.com/tmt-ninja/tmt/go" {
 		return errors.New("Native archive does not contain the TMT Go executable. Nothing was changed.")
 	}

@@ -30,7 +30,7 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
@@ -672,7 +672,7 @@ func TestOrchJobSendMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})

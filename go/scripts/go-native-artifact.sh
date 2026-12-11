@@ -1,17 +1,14 @@
 #!/bin/sh
-# Build the Go CLI's native release archive for one target, with the native
+# Build the shipped tmt's release archive for one target, with the native
 # CLI archive's inventory: tmt-cli-<target>.tar.gz holding the top directory
-# tmt-cli-<target>/ with tmt, LICENSE, NATIVE-INSTALL.md,
-# THIRD-PARTY-NOTICES.txt and the Rust companion tmt-driver-herdr, built as
-# scripts/build-native-artifact.sh builds it. Non-publishing: it writes only
-# under <out-dir>.
+# tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
+# NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Rust companion
+# tmt-driver-herdr, built as scripts/build-native-artifact.sh builds it.
+# Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
+# for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--isolated] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh <target> <version> <out-dir>
 #
-# --isolated builds the default (isolated) flavor for the tmt-go prerelease
-# channel instead: tmt-go-<target>.tar.gz holding tmt-go-<target>/ with
-# LICENSE, tmt-go, TMT-GO-INSTALL.md and THIRD-PARTY-NOTICES.txt; no Herdr
-# companion (the herdr driver ships only with a managed native install).
 # Needs Go, Rust 1.97.0 with <target>, cargo-about 0.9.2 on PATH (the Herdr
 # companion's notices) and, for the musl targets, musl-tools.
 #
@@ -22,13 +19,8 @@
 # linked module without a license file stops the build.
 set -eu
 
-isolated=false
-if [ "${1:-}" = --isolated ]; then
-  isolated=true
-  shift
-fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--isolated] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -47,42 +39,32 @@ printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' |
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 mkdir -p "$out"
 out=$(CDPATH='' cd -- "$out" && pwd -P)
-if [ "$isolated" = true ]; then
-  name="tmt-go-$target" binary=tmt-go tags='' doc=TMT-GO-INSTALL.md
-else
-  name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
-fi
+name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
 work=$(mktemp -d "${TMPDIR:-/tmp}/go-native-artifact.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
 mkdir "$stage"
 
-# The Go executable: the native-compatible or the isolated flavor, statically linked.
+# The Go executable: the native-compatible flavor, statically linked.
 (
   cd "$repo/go"
   CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags "$tags" \
     -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
-    -o "$stage/$binary" ./cmd/tmt-go
+    -o "$stage/$binary" ./cmd/tmt
 )
 
-if [ "$isolated" = false ]; then
-  # The companion, from its Rust package exactly as build-native-artifact.sh :61-65.
-  (
-    cd "$repo/rust"
-    cargo build --locked -p tmt-driver-herdr --bin tmt-driver-herdr \
-      --profile dist --target "$target" --target-dir "$repo/rust/target" 1>&2
-  )
-  cp "$repo/rust/target/$target/dist/tmt-driver-herdr" "$stage/tmt-driver-herdr"
-fi
+# The companion, from its Rust package exactly as build-native-artifact.sh :61-65.
+(
+  cd "$repo/rust"
+  cargo build --locked -p tmt-driver-herdr --bin tmt-driver-herdr \
+    --profile dist --target "$target" --target-dir "$repo/rust/target" 1>&2
+)
+cp "$repo/rust/target/$target/dist/tmt-driver-herdr" "$stage/tmt-driver-herdr"
 
 # Notices, Go part.
 notices="$work/THIRD-PARTY-NOTICES.txt"
 {
-  if [ "$isolated" = true ]; then
-    printf '%s\n\n' 'Third-party notices for tmt-go.'
-  else
-    printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
-  fi
+  printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
   printf '%s\n' '==== Go standard library and runtime ===='
   cat "$(go env GOROOT)/LICENSE"
   printf '\n'
@@ -90,7 +72,7 @@ notices="$work/THIRD-PARTY-NOTICES.txt"
 modules=$(
   cd "$repo/go" &&
     CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go list -deps -tags "$tags" \
-      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/tmt-go |
+      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/tmt |
     sort -u
 )
 for module in $modules; do
@@ -112,33 +94,24 @@ for module in $modules; do
   [ "$found" = true ] || { echo "Go module $module ships no license file." >&2; exit 1; }
 done
 
-if [ "$isolated" = false ]; then
-  # Notices, the Rust companion's part, from cargo-about as today.
-  "$repo/scripts/build-native-artifact.sh" --rust-notices-only "$target" driver-herdr
-  {
-    printf '%s\n' '==== tmt-driver-herdr (Rust) ===='
-    cat "$repo/rust/target/native-notices/THIRD-PARTY-NOTICES.txt"
-  } >> "$notices"
-fi
+# Notices, the Rust companion's part, from cargo-about as today.
+"$repo/scripts/build-native-artifact.sh" --rust-notices-only "$target" driver-herdr
+{
+  printf '%s\n' '==== tmt-driver-herdr (Rust) ===='
+  cat "$repo/rust/target/native-notices/THIRD-PARTY-NOTICES.txt"
+} >> "$notices"
 
 cp "$notices" "$stage/THIRD-PARTY-NOTICES.txt"
 cp "$notices" "$out/$target-notices.txt"
 cp "$repo/LICENSE" "$stage/LICENSE"
-if [ "$isolated" = true ]; then
-  cp "$repo/go/scripts/TMT-GO-INSTALL.md" "$stage/$doc"
-else
-  cp "$repo/rust/archive/NATIVE-INSTALL.md" "$stage/$doc"
-fi
+cp "$repo/rust/archive/NATIVE-INSTALL.md" "$stage/$doc"
 chmod 0755 "$stage" "$stage/$binary"
 chmod 0644 "$stage/LICENSE" "$stage/$doc" "$stage/THIRD-PARTY-NOTICES.txt"
 
 # The archive: the same names and order as the native CLI archive.
 archive="$out/$name.tar.gz"
-set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
-if [ "$isolated" = false ]; then
-  chmod 0755 "$stage/tmt-driver-herdr"
-  set -- "$@" "$name/tmt-driver-herdr"
-fi
+chmod 0755 "$stage/tmt-driver-herdr"
+set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt" "$name/tmt-driver-herdr"
 mac_flags=''
 if [ "$(uname -s)" = Darwin ]; then
   mac_flags='--no-xattrs --no-mac-metadata'

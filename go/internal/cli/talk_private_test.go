@@ -43,7 +43,7 @@ func TestLiveTalkGetsDurableReplyFromPrivateFakeProvider(t *testing.T) {
 	fake, binary := filepath.Join(bin, "codex"), filepath.Join(bin, flavor.Binary)
 	for _, build := range []struct{ destination, source string }{
 		{fake, "../../test/fixtures/fakeprovider"},
-		{binary, "../../cmd/tmt-go"},
+		{binary, "../../cmd/tmt"},
 	} {
 		buildPrivateFixture(t, ctx, build.destination, build.source)
 	}

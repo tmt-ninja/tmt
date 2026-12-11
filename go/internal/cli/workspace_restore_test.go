@@ -350,7 +350,7 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, executable, homeKey string }{
 		{"go", binary, flavor.EnvHome}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
@@ -466,7 +466,7 @@ func TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, executable, homeKey, database string }{
 		{"go", binary, flavor.EnvHome, home.DatabaseName}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
 	} {

@@ -681,7 +681,7 @@ func TestFocusTmuxCommandsAgainstNative(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
-	launcher := cachedFixtureBuild(ctx, "../../cmd/tmt-go")
+	launcher := cachedFixtureBuild(ctx, "../../cmd/tmt")
 	if launcher.err != nil {
 		t.Fatal(launcher.err)
 	}

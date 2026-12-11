@@ -50,9 +50,6 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if flavor.Trial {
 		return publish(stdout, stderr, bindingFailure("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)
 	}
-	if !flavor.NativeCompatible {
-		return app.runGoUpgrade(ctx, invocation, stdout, stderr)
-	}
 	channel, exact, unpin, failure := upgradeIntent(invocation)
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)

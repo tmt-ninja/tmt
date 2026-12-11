@@ -29,7 +29,7 @@ func TestProviderExitBeforeAdmissionMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {

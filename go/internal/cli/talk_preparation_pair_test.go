@@ -50,7 +50,7 @@ import (
 // commands; their exact per-arm lists follow this run (PORTING: named talk
 // tmux calls).
 func TestNamedTalkPreparationMatchesNative(t *testing.T) {
-	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if launcher.err != nil {
 		t.Fatal(launcher.err)
 	}

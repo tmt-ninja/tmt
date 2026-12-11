@@ -34,7 +34,7 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	claudeFake, codexFake := filepath.Join(bin, "claude"), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
 	buildPrivateFixture(t, ctx, codexFake, "../../test/fixtures/fakeprovider")

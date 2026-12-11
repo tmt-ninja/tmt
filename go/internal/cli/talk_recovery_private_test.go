@@ -35,7 +35,7 @@ func TestTalkRecoversAnIndependentPiReplacementMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	fakePi := filepath.Join(world, "bin", "pi")
 	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	// A provider started by hand under the same name, outside any launch.
@@ -332,7 +332,7 @@ func TestObserveReplacementFindsTheOneLiveDriverProcessUnderAPrivatePane(t *test
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	server := tmuxtest.Start(t)
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+t.TempDir(), flavor.EnvHome+"="+root.Dir,

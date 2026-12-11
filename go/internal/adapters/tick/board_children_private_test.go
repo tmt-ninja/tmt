@@ -81,7 +81,7 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 	if flavor.NativeCompatible {
 		build = append(build, "-tags", "nativecompat")
 	}
-	if body, err := clitest.FixtureBuild(t.Context(), append(build, "../../../cmd/tmt-go")...).CombinedOutput(); err != nil {
+	if body, err := clitest.FixtureBuild(t.Context(), append(build, "../../../cmd/tmt")...).CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)
 	}
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")

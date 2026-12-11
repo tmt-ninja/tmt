@@ -1,6 +1,6 @@
 // Package cli is the application layer, the Go port of rust/crates/tmt-cli:
 // the grammar registry, typed invocations and use-case composition over ports.
-// Owner: go-3. cmd/tmt-go calls Main only.
+// Owner: go-3. cmd/tmt calls Main only.
 package cli
 
 import (
@@ -29,13 +29,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// Version is injected at build time with -ldflags "-X .../cli.Version=...".
-var Version = "0.0.0-go-dev"
+// Version is injected at build time with -ldflags "-X .../cli.Version=...";
+// a build without it reports its flavor's dev version.
+var Version = flavor.DevVersion
 
 // ProcessMain is the executable's one invocation: it also registers the
 // approved host grammars for the process (core.RegisterExternalHosts, written
 // once per process) and may start this executable as the built-in host.
-// Only cmd/tmt-go calls it.
+// Only cmd/tmt calls it.
 func ProcessMain(args []string, stdout, stderr io.Writer) int {
 	return runMain(args, stdout, stderr, true)
 }
@@ -95,7 +96,6 @@ type application struct {
 	extensionAcquire      release.ExtensionArchiveAcquirer
 	extensionRemoteRunner ports.Process
 	upgradeSource         coreUpgradeSource
-	goUpgradeSource       goUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
 	// processEntry is set only by ProcessMain, the executable's one
@@ -333,10 +333,6 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 			return publish(stdout, stderr, failure, invocation.json)
 		}
-	}
-	if invocation.path[0] == "import-native" {
-		// Go-only, before anything below can open the store it replaces.
-		return publish(stdout, stderr, runImportNative(ctx, root, userHome, invocation), invocation.json)
 	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.

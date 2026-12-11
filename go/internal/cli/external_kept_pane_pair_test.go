@@ -47,7 +47,7 @@ func TestExternalPaneWithNoSampledStartIsNotLostMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	// A plain stand-in process for the host server, not a tmt binary.
 	sleeper := exec.CommandContext(ctx, "/bin/sleep", "120")
 	if err := sleeper.Start(); err != nil {

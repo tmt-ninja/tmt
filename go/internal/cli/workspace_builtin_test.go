@@ -448,7 +448,7 @@ func TestWorkspacePostRunUsesCallerAncestry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, binary, rootEnv string }{
 		{"go", binary, flavor.EnvHome},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
@@ -528,7 +528,7 @@ func TestWorkspaceExtensionMarkerSurvivesExecAndClearsOnFailure(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	binary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	server := tmuxtest.Start(t)
 	root := filepath.Join(world, "state")
 	marker := filepath.Join(world, "marker")

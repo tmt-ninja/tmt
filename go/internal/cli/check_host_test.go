@@ -55,7 +55,7 @@ func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(world) })
 	launcher := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	sleeper := func() runtime.Incarnation {
 		t.Helper()
 		// A plain stand-in process for the host server and panes, not a tmt binary.

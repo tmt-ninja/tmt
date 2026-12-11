@@ -70,7 +70,7 @@ func TestExtensionListJSONBytesMatchNative(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("the merged build's extension inventory is the one native's is paired with")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

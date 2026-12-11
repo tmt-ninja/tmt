@@ -13,6 +13,8 @@ const (
 	OptionNamespace = "@tmt-go."    // tmux user-option prefix
 	// EnvLaunchObservation carries a managed launch's hook coordinates.
 	EnvLaunchObservation = "TMT_GO_HOOK_LAUNCH"
+	// DevVersion is what a build without -X cli.Version reports.
+	DevVersion = "0.0.0-go-dev"
 )
 
 // DefaultRoot is the data root below the user's home when EnvHome is unset.

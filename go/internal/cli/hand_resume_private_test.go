@@ -53,7 +53,7 @@ func TestHandResumeMatchesNative(t *testing.T) {
 				defer cancel()
 				bin := t.TempDir()
 				launcher := filepath.Join(bin, flavor.Binary)
-				buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+				buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 				fakes := map[string]string{}
 				for _, name := range []string{"claude", "codex"} {
 					dir := filepath.Join(bin, name+"-bin")

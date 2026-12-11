@@ -35,7 +35,7 @@ func TestWorkspaceBuiltinRevivesPrivateSavedMember(t *testing.T) {
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	args = append(args, "../../../cmd/tmt-go")
+	args = append(args, "../../../cmd/tmt")
 	build := clitest.FixtureBuild(t.Context(), args...)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)

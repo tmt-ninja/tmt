@@ -77,7 +77,7 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native s
 	if native != "" {
 		binary = native
 	} else {
-		buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+		buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	}
 	tmuxExecutable, err := exec.LookPath("tmux")
 	if err != nil {
@@ -388,7 +388,7 @@ func checkPriorBindingCases(t *testing.T, action string) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	fake := filepath.Join(bin, "codex")
 	if err := os.WriteFile(fake, []byte(`#!/bin/sh
 if [ "$1" = --version ]; then printf 'codex-cli 0.160.0\n'; exit 0; fi

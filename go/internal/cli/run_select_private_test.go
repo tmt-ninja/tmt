@@ -33,7 +33,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	claudeFake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
 	tmuxPath, err := exec.LookPath("tmux")

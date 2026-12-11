@@ -40,7 +40,7 @@ func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	sleeper := func() runtime.Incarnation {
 		t.Helper()
 		// A plain stand-in process for the host server and pane, not a tmt binary.

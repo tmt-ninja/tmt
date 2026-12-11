@@ -270,7 +270,7 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 	defer stop()
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if native == "" {
 		t.Log("native oracle not configured; checking Go routes only")
@@ -360,7 +360,7 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 
 func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, t.Context(), launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), launcher, "../../cmd/tmt")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, bin := range []struct{ name, path string }{{"Go", launcher}, {"Rust", native}} {
 		t.Run(bin.name, func(t *testing.T) {

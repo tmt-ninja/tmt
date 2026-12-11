@@ -475,7 +475,7 @@ func TestExchangeListenerLifecycleMatchesNative(t *testing.T) {
 	default:
 		t.Skip("no private descriptor observer on this platform")
 	}
-	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if binary.err != nil {
 		t.Fatal(binary.err)
 	}

@@ -614,7 +614,7 @@ func TestUpgradeCompactionRunsGuardedWorkerOnPrivateDatabase(t *testing.T) {
 	dir := t.TempDir()
 	env := installProviderFixture(t, dir)
 	worker := filepath.Join(env["PATH"], flavor.Binary)
-	buildPrivateFixture(t, t.Context(), worker, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), worker, "../../cmd/tmt")
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
@@ -827,9 +827,6 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 // unmanaged executable is refused as such first, after the schema-ahead
 // warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
-	if !flavor.NativeCompatible {
-		t.Skip("the isolated build follows the tmt-go prerelease channel; its refusals are pinned in upgrade_go_test.go")
-	}
 	// The rows below run in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees them. This is the same
 	// refusal, stated here.
@@ -898,7 +895,7 @@ func TestNativeSchemaExport(t *testing.T) {
 	}
 	env := installProviderFixture(t, world)
 	binary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, t.Context(), binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), binary, "../../cmd/tmt")
 	got := runSetupFixtureCommand(t, world, env, binary, 0, args...)
 	if bytes.Count(got, []byte("\n")) != 1 || !bytes.HasSuffix(got, []byte("\n")) {
 		t.Fatalf("export is not a single JSON line: %q", got)

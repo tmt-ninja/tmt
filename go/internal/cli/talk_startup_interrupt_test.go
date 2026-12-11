@@ -139,7 +139,7 @@ func TestTalkStartupSIGINTMatchesNative(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux process descriptor observation")
 	}
-	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCLI.err != nil {
 		t.Fatal(goCLI.err)
 	}

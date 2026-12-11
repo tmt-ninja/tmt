@@ -2337,7 +2337,7 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 	if !ok {
 		t.Fatal("unsupported fixture target")
 	}
-	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if binary.err != nil {
 		t.Fatal(binary.err)
 	}

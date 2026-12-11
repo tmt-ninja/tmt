@@ -84,7 +84,7 @@ func writeExtensionPlanRelease(t *testing.T, prefix, product, binary, pin string
 func buildExtensionPlanCore(t *testing.T) []byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, t.Context(), path, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), path, "../../cmd/tmt")
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
