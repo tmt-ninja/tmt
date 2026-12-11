@@ -17,7 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-const publicPricingURL = "https://raw.githubusercontent.com/pj-tmt/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json"
+const publicPricingURL = "https://raw.githubusercontent.com/tmt-ninja/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json"
 const refreshSpacing = 30_000
 
 func pricingTarget(value string, present bool) (*url.URL, bool) {
