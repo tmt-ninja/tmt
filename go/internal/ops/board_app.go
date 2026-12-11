@@ -85,7 +85,9 @@ type boardApp struct {
 	// idleEditor is the open idle-alert editor; rowsEnd is the row after
 	// the last tree row this frame painted.
 	idleEditor *idleEditor
-	rowsEnd    uint16
+	// notice is the held footer notice.
+	notice  *boardNotice
+	rowsEnd uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

@@ -249,6 +249,11 @@ func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
 		return &idleEditor{room: squad.RoomID, name: squad.Name, pending: true}
 	}
 	switch scene {
+	case "idle-editor-pool":
+		// open_idle_alert on the pool says why and opens nothing.
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+		app.notice = &boardNotice{text: "Common pool has no squad idle-alert setting."}
 	case "idle-editor-loading", "idle-editor-unavailable":
 		app.idleEditor = open()
 		if scene == "idle-editor-unavailable" {

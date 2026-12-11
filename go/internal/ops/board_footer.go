@@ -251,6 +251,10 @@ func (a *boardApp) agentsLine(width int) ([]keyHint, bool) {
 // paintFooter paints the last row's key line.
 func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	area := tui.NewRect(footer.X, satSub16(footer.Bottom(), 1), footer.Width, min(footer.Height, 1))
+	// A held notice takes the right of the row; whole hints fit the rest.
+	if a.notice != nil && a.err == nil {
+		area = a.notice.paint(buffer, area, a.look)
+	}
 	var line tui.Line
 	switch {
 	case a.searching:
@@ -274,4 +278,53 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		}
 	}
 	tui.PaintLeft(buffer, area, line)
+}
+
+// boardNotice is the transient footer notice (board/notice.rs); the loop
+// that expires it joins with the input port. Member-name links in the
+// text join with the Talk links.
+type boardNotice struct {
+	text         string
+	failed, wide bool
+}
+
+func (n *boardNotice) chipWidth(area tui.Rect) uint16 {
+	half := (area.Width + 1) / 2
+	limit := half
+	if n.wide {
+		limit = min(max(half, 48), area.Width)
+	}
+	marker := 0
+	if n.failed {
+		marker = 2
+	}
+	return uint16(min(clistyle.DisplayWidth(trimFailed(n.text))+marker+2, int(limit)))
+}
+
+func trimFailed(text string) string {
+	for strings.HasPrefix(text, "✕ ") {
+		text = strings.TrimPrefix(text, "✕ ")
+	}
+	return text
+}
+
+// paint draws the chip at the right and returns the hint area left.
+func (n *boardNotice) paint(buffer *tui.Buffer, area tui.Rect, look Look) tui.Rect {
+	if area.Width == 0 || area.Height == 0 || n.text == "" {
+		return area
+	}
+	width := n.chipWidth(area)
+	text := trimFailed(n.text)
+	marker, markerStyle := "", look.role(clistyle.RoleText)
+	if n.failed {
+		marker, markerStyle = "✕ ", look.role(clistyle.RoleBlocked)
+	}
+	chip := tui.NewRect(area.Right()-width, area.Y, width, 1)
+	fill := look.role(clistyle.RoleText).Patch(look.role(clistyle.RoleTrack))
+	line := tui.LineFromSpans(tui.RawSpan(" "), tui.StyledSpan(marker, markerStyle),
+		tui.StyledSpan(fit(text, int(satSub16(width, uint16(clistyle.DisplayWidth(marker))+2))), look.role(clistyle.RoleText)))
+	line.Style = fill
+	tui.PaintLeft(buffer, chip, line)
+	area.Width = satSub16(area.Width, width+1)
+	return area
 }
