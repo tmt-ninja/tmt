@@ -217,6 +217,7 @@ pub fn dependency_violations(package: &Value) -> Vec<String> {
             "vt100",
         ],
         "tmt-colab" => &[
+            "ureq", // Owner-confirmed design-system library intake only (#7450).
             "tungstenite",
             "serde",
             "yrs",

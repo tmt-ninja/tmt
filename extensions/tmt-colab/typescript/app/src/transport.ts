@@ -230,7 +230,16 @@ export interface TitleReadBudget {
 
 /** App data port. Mounted adapters own authentication and admission;
  * neither HTML nor the renderer receives that adapter or its capabilities. */
+export interface DesignLibraryIntakeSource {
+  readonly package: string;
+  readonly version: string;
+  readonly sourceUrl: string;
+  readonly source: string;
+}
+
 export interface PageTransport {
+  /** Owner Design chrome only. This is the one explicit download operation. */
+  intakeDesignLibrary?(name: string, version: string): Promise<DesignLibraryIntakeSource>;
   readonly orderAgents?: Pick<
     import('./ask-remote.js').RemoteClient,
     'listAgents' | 'send' | 'terminalSendsOffered' | 'terminalSends' | 'answerTerminalSend'

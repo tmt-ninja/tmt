@@ -133,12 +133,18 @@ importers:
       '@tmt/remote-client':
         specifier: workspace:*
         version: link:../../../tmt-remote/typescript/remote-client
+      acorn:
+        specifier: 8.18.0
+        version: 8.18.0
       dayjs:
         specifier: 1.11.23
         version: 1.11.23
       dompurify:
         specifier: 3.4.17
         version: 3.4.17
+      es-module-lexer:
+        specifier: 2.3.2
+        version: 2.3.2
       htm:
         specifier: 3.1.1
         version: 3.1.1
@@ -2046,6 +2052,11 @@ packages:
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
+
+  acorn@8.18.0:
+    resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
 
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
@@ -4950,6 +4961,8 @@ snapshots:
       fast-uri: 3.1.7
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
+
+  acorn@8.18.0: {}
 
   ansi-regex@5.0.1: {}
 

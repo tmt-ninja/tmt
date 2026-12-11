@@ -22,6 +22,24 @@ export interface LibraryVersion {
   readonly name: string;
   readonly version: string;
 }
+export const USER_LIBRARY_BYTES: number;
+export const USER_LIBRARY_COUNT: number;
+export function validLibraryPackage(name: unknown, version: unknown): boolean;
+export function validUserLibraryAlias(name: unknown): boolean;
+export function userLibrarySourceUrl(name: string, version: string): string;
+export interface UserLibraryMetadata {
+  readonly name: string;
+  readonly package: string;
+  readonly version: string;
+  readonly sourceUrl: string;
+  readonly sha256: string;
+}
+export interface UserLibraryReference extends UserLibraryMetadata {
+  readonly attachment: string;
+}
+export interface UserLibraryArtifact extends UserLibraryMetadata {
+  readonly script: string;
+}
 export interface ComponentDoc {
   schema: number;
   kind: 'component';
@@ -50,6 +68,7 @@ export interface DesignSystemConfig {
   principles?: { summary: string; rules: string[] };
   patterns?: { page: string; title: string; uses: string[] }[];
   site?: { nav: string[]; controls: string[]; previewWidths: number[] };
+  userLibraries?: UserLibraryReference[];
   releases: {
     version: string;
     bundle: string;
@@ -83,6 +102,7 @@ export interface Bundle {
     code: string;
   }[];
   libraries?: LibraryVersion[];
+  userLibraries?: readonly UserLibraryArtifact[];
   hash: string;
 }
 export interface Finding {
@@ -118,6 +138,7 @@ export function validateCapabilities(
   bundle: {
     runtime: string;
     prefix: string;
+    userLibraries?: readonly UserLibraryArtifact[];
     components: readonly {
       tag: string;
       parts?: readonly string[];
@@ -133,12 +154,14 @@ export function buildBundle(
   system: string,
   config: DesignSystemConfig,
   components: ComponentDoc[],
-  sha256Hex: (text: string) => Promise<string>
+  sha256Hex: (text: string) => Promise<string>,
+  userLibraries?: readonly UserLibraryArtifact[]
 ): Promise<Bundle>;
 export function validateLibraryManifest(bundle: {
   readonly runtime: string;
   readonly components: readonly { readonly tag: string; readonly libraries?: readonly string[] }[];
   readonly libraries?: readonly LibraryVersion[];
+  readonly userLibraries?: readonly UserLibraryArtifact[];
 }): void;
 /** Every `--tmt-ui-*` property a release's CSS defines or reads. */
 export function releaseTokens(bundle: Pick<Bundle, 'tokensCss' | 'components'>): Set<string>;

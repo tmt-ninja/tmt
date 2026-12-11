@@ -1341,6 +1341,11 @@ fn serve(
         let _ = response_as(&mut socket, status, &body, "application/json");
         return;
     }
+    if request.path == crate::design_library_fetch::PATH {
+        let (status, body) = design_library_intake(&request);
+        let _ = response_as(&mut socket, status, &body, "application/json");
+        return;
+    }
     if request.method == "GET" && request.path == TEMPLATES && !request.upgrade {
         // Admitted as the page list is; the templates are folded outside the service lock.
         let result = registration
@@ -1914,6 +1919,42 @@ fn apply_event(
         .map_err(|_| Code::Unavailable)?;
     result
 }
+/// Requires owner context and performs one bounded esm.sh download per POST.
+fn design_library_intake(request: &Request) -> (u16, Vec<u8>) {
+    use crate::design_library_fetch::{self as intake, IntakeError};
+
+    let code = |status, code| {
+        (
+            status,
+            serde_json::json!({ "code": code }).to_string().into_bytes(),
+        )
+    };
+    if request.method != "POST" || request.upgrade {
+        return code(400, "invalid-intake");
+    }
+    if Registration::session(request.context.as_deref()).is_err() {
+        return code(403, "owner-required");
+    }
+    let Ok(package) = serde_json::from_slice(&request.body) else {
+        return code(400, "invalid-intake");
+    };
+    match intake::fetch(package) {
+        Ok(source) => match serde_json::to_vec(&source) {
+            Ok(body) => (200, body),
+            Err(_) => code(500, "intake-unavailable"),
+        },
+        Err(error) => {
+            let status = match error {
+                IntakeError::InvalidPackage => 400,
+                IntakeError::Deadline => 504,
+                IntakeError::TooLarge => 413,
+                _ => 502,
+            };
+            code(status, error.code())
+        }
+    }
+}
+
 /// Sync first, then Registration, matching upgrade/event and per-turn admission.
 /// The callback commits owner effects before pending subscriptions are rechecked.
 /// Reserved local routes derive authority from the socket, never forwarded headers.
@@ -2430,6 +2471,7 @@ fn acquire(socket: &mut UnixStream) -> std::result::Result<Request, u16> {
             | registration::WORK_NUMBERS_PATH
             | registration::WORK_FACTS_PATH
             | registration::WORK_ACTIVITY_PATH
+            | crate::design_library_fetch::PATH
             | TEMPLATES
             | management::PATH
             | management::LOCAL_PATH

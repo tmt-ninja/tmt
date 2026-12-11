@@ -12,6 +12,7 @@ pub mod conversion;
 pub mod core;
 pub mod decoder;
 pub mod design_bundle;
+mod design_library_fetch;
 pub mod discussion;
 pub mod edit_lock;
 pub mod edit_locks;
