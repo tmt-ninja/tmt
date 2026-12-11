@@ -830,6 +830,14 @@ fn a_copied_template_preserves_question_lookalikes_in_attributes_and_scripts() {
 /// Mutate through the real native CLI at that existing process boundary, not a production hook.
 #[test]
 fn a_template_changed_between_source_read_and_create_is_named_before_any_write() {
+    let page_ids = |catalog: &Value| {
+        catalog["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|page| page["pageId"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     for serving in [false, true] {
         for json_output in [false, true] {
             let mut pilot = Pilot::new(None);
@@ -838,6 +846,7 @@ fn a_template_changed_between_source_read_and_create_is_named_before_any_write()
             if serving {
                 pilot.start();
             }
+            let before = page_ids(&pilot.call(&["ls", "--json"]));
             let changed = TEMPLATE_SOURCE.replace("<p>Next</p>", "<p>Next changed</p>");
             let next = pilot.root.join("changed-template.html");
             fs::write(&next, &changed).unwrap();
@@ -849,7 +858,6 @@ fn a_template_changed_between_source_read_and_create_is_named_before_any_write()
                 .join(" ");
             let core = quote(pilot.root.join("core").to_str().unwrap());
             let gate = pilot.root.join("template-mutated");
-            let baseline = pilot.root.join("before-create-list.json");
             let mutation = pilot.root.join("template-mutation.json");
             let wrapper = pilot.root.join("core-template-race");
             let script = format!(
@@ -858,14 +866,11 @@ set -eu
 if [ "${{1-}}" = identity ] && [ "${{2-}}" = show ] && [ ! -f {gate} ]; then
     : > {gate}
     TMT_EXECUTABLE={core} {patch} > {mutation}
-    TMT_EXECUTABLE={core} {binary} ls --json > {baseline}
 fi
 exec {core} "$@"
 "#,
                 gate = quote(gate.to_str().unwrap()),
                 mutation = quote(mutation.to_str().unwrap()),
-                binary = quote(BINARY),
-                baseline = quote(baseline.to_str().unwrap()),
             );
             tmt_test_support::write_executable(&wrapper, script.as_bytes(), 0o700).unwrap();
             let mut command = pilot.command();
@@ -887,6 +892,8 @@ exec {core} "$@"
             assert!(gate.exists(), "the read/create interleave was not reached");
             let mutation: Value = serde_json::from_slice(&fs::read(&mutation).unwrap()).unwrap();
             assert!(mutation.get("error").is_none(), "{mutation}");
+            assert_eq!(mutation["pageId"], id, "{mutation}");
+            assert_eq!(mutation["changed"], true, "{mutation}");
             assert_eq!(source_of(&pilot, &id), changed);
             assert!(!output.status.success(), "{output:?}");
             if json_output {
@@ -903,12 +910,31 @@ exec {core} "$@"
                     "error: The template changed while the page was being created; nothing was created\nhint: Retry the same page create command to use the current template\n"
                 );
             }
-            let before: Value = serde_json::from_slice(&fs::read(&baseline).unwrap()).unwrap();
+            // The patch receipt captures the signed head without a second CLI invocation inside
+            // the caller snapshot's deadline. A refused create must leave that head intact.
+            let after = pilot.call(&["ls", "--json"]);
+            let patched_head = &mutation["membershipHead"];
+            let listed_head = &after["membershipHead"];
             assert_eq!(
-                pilot.call(&["ls", "--json"]),
-                before,
-                "refusal created a page"
+                listed_head["revision"].as_str().unwrap(),
+                patched_head["revision"].as_str().unwrap(),
+                "refusal changed the owner revision"
             );
+            // The catalog uses base64url for the statement hash and the patch receipt uses hex.
+            let listed_hash =
+                tmt_colab_model::values::binary(listed_head["statementHash"].as_str().unwrap(), 32)
+                    .unwrap();
+            assert_eq!(listed_hash.len(), 32);
+            let listed_hex: String = listed_hash
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(
+                listed_hex,
+                patched_head["statementHash"].as_str().unwrap(),
+                "refusal changed the signed owner head"
+            );
+            assert_eq!(page_ids(&after), before, "refusal changed the page IDs");
             // The named fix is a deliberate new create, using a fresh read. The original failed
             // command has not retried itself or registered a partial page.
             let created = pilot.call(&[
