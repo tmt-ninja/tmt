@@ -12,7 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-func (c coreClient) globalSettings(ctx context.Context, selected options, now time.Time, kick func() bool) (string, *operationError) {
+func (c coreClient) globalSettings(ctx context.Context, selected options, now func() time.Time, kick func() bool) (string, *operationError) {
 	mode := selected.operands[0]
 	edit := settings.GlobalEdit{Mode: mode}
 	switching := mode == "on" || mode == "off"
@@ -28,19 +28,12 @@ func (c coreClient) globalSettings(ctx context.Context, selected options, now ti
 		return "", failure
 	}
 	if !switching {
-		edit.AtMs = now.UnixMilli()
+		edit.AtMs = now().UnixMilli()
 		if edit.AtMs < 0 || uint64(edit.AtMs) > settings.MaxMillis {
 			return "", &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
 		}
 	}
-	if selected.has("max-wait") {
-		ms, _ := settings.DurationMillis(selected.values["max-wait"])
-		edit.MaxWaitMs = &ms
-	}
-	if selected.has("max-count") {
-		count, _ := strconv.ParseUint(selected.values["max-count"], 10, 64)
-		edit.MaxCount = &count
-	}
+	edit.MaxWaitMs, edit.MaxCount = selected.autoCaps()
 	config, writeFailure := settings.SaveGlobal(path, edit)
 	if writeFailure != nil {
 		return "", &operationError{writeFailure.Code, writeFailure.Message}
@@ -107,4 +100,16 @@ func (c coreClient) setter(ctx context.Context) (string, *operationError) {
 		return "", &operationError{"CORE_RESPONSE_INVALID", "Core returned no canonical setter UUID"}
 	}
 	return document.Identity.ID, nil
+}
+
+func (selected options) autoCaps() (wait, maximum *uint64) {
+	if selected.has("max-wait") {
+		ms, _ := settings.DurationMillis(selected.values["max-wait"])
+		wait = &ms
+	}
+	if selected.has("max-count") {
+		count, _ := strconv.ParseUint(selected.values["max-count"], 10, 64)
+		maximum = &count
+	}
+	return wait, maximum
 }

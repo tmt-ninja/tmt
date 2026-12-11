@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -116,7 +118,7 @@ func runDigestExecutable(t *testing.T, root string, env []string, executable str
 	}
 }
 
-func TestDigestGlobalSettingsMatchNative(t *testing.T) {
+func TestDigestSettingsMatchNative(t *testing.T) {
 	pair := []string{os.Getenv("TMT_GO_PARITY_DIGEST_NATIVE"), os.Getenv("TMT_GO_PARITY_DIGEST_GO")}
 	for _, path := range pair {
 		if !filepath.IsAbs(path) {
@@ -124,8 +126,8 @@ func TestDigestGlobalSettingsMatchNative(t *testing.T) {
 		}
 	}
 	type snapshot struct {
-		off, on         executableResult
-		offFile, onFile string
+		off, on, member, inherit executableResult
+		offFile, onFile          string
 	}
 	var results []snapshot
 	for _, binary := range pair {
@@ -142,6 +144,8 @@ func TestDigestGlobalSettingsMatchNative(t *testing.T) {
 		core := filepath.Join(root, "fake-core")
 		script := "#!/bin/sh\ncase \"$*\" in\n" +
 			"  'config show --json') printf '%s\\n' '{\"paths\":{\"global\":" + strconv.Quote(filepath.Join(root, "config.json")) + "}}' ;;\n" +
+			"  'identity ls --json') printf '%s\\n' '{\"identities\":[{\"id\":\"10000000-0000-4000-8000-000000000001\",\"name\":\"worker\"}]}' ;;\n" +
+			"  'identity show --json') printf '%s\\n' '{\"identity\":{\"id\":\"20000000-0000-4000-8000-000000000001\"}}' ;;\n" +
 			"  'digest tick') exit 0 ;;\n  *) exit 9 ;;\nesac\n"
 		if err := os.WriteFile(core, []byte(script), 0700); err != nil {
 			t.Fatal(err)
@@ -164,9 +168,34 @@ func TestDigestGlobalSettingsMatchNative(t *testing.T) {
 		if got.off.code != 0 || got.on.code != 0 || !strings.Contains(got.offFile, "enabled = false\n") || got.onFile != initial {
 			t.Fatalf("%s: global toggle did not preserve settings: %+v", binary, got)
 		}
+		before := time.Now().UnixMilli()
+		got.member = runDigestExecutable(t, root, env, binary, "worker", "auto", "--max-wait", "90s", "--max-count", "3")
+		var written struct {
+			Members map[string]struct {
+				Mode            string
+				SetAtMs         int64
+				SetByIdentityId string
+				MaxWait         string
+				MaxCount        int
+			}
+		}
+		if err := toml.Unmarshal([]byte(read()), &written); err != nil {
+			t.Fatal(err)
+		}
+		member := written.Members["10000000-0000-4000-8000-000000000001"]
+		if got.member.code != 0 || member.Mode != "auto" || member.SetByIdentityId != "20000000-0000-4000-8000-000000000001" ||
+			member.SetAtMs < before || member.SetAtMs > time.Now().UnixMilli() || member.MaxWait != "90s" || member.MaxCount != 3 {
+			t.Fatalf("%s: member override = %+v, persisted %+v", binary, got.member, member)
+		}
+		got.inherit = runDigestExecutable(t, root, env, binary, "10000000-0000-4000-8000-000000000001", "default")
+		after := read()
+		if got.inherit.code != 0 || strings.Contains(after, "10000000-0000-4000-8000-000000000001") ||
+			!strings.Contains(after, "# owner comment\ndefault = '30m'\nflushCount = 5\nfuture = 'keep'") {
+			t.Fatalf("%s: inheritance = %+v, persisted %s", binary, got.inherit, after)
+		}
 		results = append(results, got)
 	}
 	if results[0] != results[1] {
-		t.Fatalf("global toggle Go = %+v, native = %+v", results[1], results[0])
+		t.Fatalf("settings Go = %+v, native = %+v", results[1], results[0])
 	}
 }
