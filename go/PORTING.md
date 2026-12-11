@@ -1431,12 +1431,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestPiHookRefusalsLeaveStorageUnchanged`, and
   `TestPiHookShutdownRetainsOwnerWithoutWritingPreferences`. Independent
   startup-ready does not grant Idle. Exact shutdown keeps the process and
-  owner and leaves preferences untouched. Rebuild
-  `internal/adapters/storage/testdata/native_pi_hook_peer.rs` using the same
-  native dependencies and SQLite library as the GO1-43/44 peer, without its
-  separate serde_json extern. Run the peer against a new absolute database
-  path in an empty private directory and compare stdout with
-  `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
+  owner and leaves preferences untouched. The native rows it captured stay in
+  `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`; its Rust
+  peer, which no CI step built, was retired (lead, 2026-12-11, #6938).
 - [x] GO1-46: Managed Pi provisional startup and managed launch readiness.
   - Storage admits fresh plain Pi and stages exact startup evidence; the managed ancestry and version proof feed the launch composer (`fa3daaa9c1`, `e1e94d74af`). Initial Idle requires verified launch input and decoded startup readiness. Native `run_command/admission.rs::admit_foreground` and `session_learning.rs` on an explicit tmux launch map to the paired `TestManagedPiLaunchReadinessMatchesNative` (Go and native each refuse a forged launcher, learn the exact late startup, report `idle` only without an initial prompt, and end on exit; it fails when the launch's startup input is not forwarded). `TestManagedPiLaunchUsesPrivateBridgeAndNativeStartupEvidence`, `TestManagedPiVersionGatesNativeReadinessFloor` and `TestPrepareExplicitPiPreservesNativeLaunchOrder` pin the composer. Fresh local pass on both flavors, 2026-11-30.
   - Native `session_learning.rs::Learning::{defer,ended}` and
@@ -1542,9 +1539,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Native `request_detail`, `history_preview_is_bounded_unicode_while_detail_preserves_exact_text`,
   `history_distinguishes_no_reply_missing_final_expired_prompt_and_unknown_pane_read_state`,
   and `PassthroughCapture::state_at` map to `TestRequestHistoryDetail*`.
-  Build `testdata/native_request_history_peer.rs` against main's Rust libraries
-  and pass an absolute database path in an empty private directory for native
-  prompt, final, metadata and pending-window cases. Native detail performs
+  The Rust peer for the native prompt, final, metadata and pending-window
+  cases, which no CI step built, was retired (lead, 2026-12-11, #6938). Native detail performs
   housekeeping before projecting; Go computes expiry without mutating storage.
   Physical housekeeping is tracked separately in GO1-05.
 - [x] GO2-20 recent response storage. `ports.RecentResponseReader` maps native
