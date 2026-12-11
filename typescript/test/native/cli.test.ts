@@ -4,11 +4,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
 import { expectError, fileSnapshot, runCli, withSandbox } from '../support/cli-process.js';
-import { workspaceVersion } from '../support/workspace-version.js';
+import { cliVersion as readCliVersion } from '../support/workspace-version.js';
 import { calibrateTmuxTripwire } from './tmux-tripwire.js';
 
-// Use the CLI crate version, whether declared directly or inherited from the workspace.
-const cliVersion = workspaceVersion('tmt-cli');
+// The shipped CLI's version source is go/VERSION.
+const cliVersion = readCliVersion();
 
 // The shared selector validates the repository native build before allocating
 // each sandbox. Explicit descriptors remain available for moved executables.

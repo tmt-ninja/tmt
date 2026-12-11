@@ -650,7 +650,7 @@ jobs:
         run: |
           set -euo pipefail
           # The source gate has proved these are the only edits, implied by the CLI version.
-          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock
+          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock go/VERSION
           git diff --exit-code HEAD --
       - name: Pack the process-test executables
         run: |
@@ -1039,7 +1039,7 @@ jobs:
         run: |
           # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
           # GOFLAGS. The version flag matches go.yml's pair legs.
-          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          version=$(cat go/VERSION)
           printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
       - name: Test the shard
         env:

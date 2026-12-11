@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { CargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 
@@ -74,4 +75,12 @@ it('names a missing crate and retains the resolved metadata for valid callers', 
   expect(() => workspaceVersion('missing')).toThrow('Cargo workspace has no missing crate.');
   expect(workspaceVersion('tmt-cli')).toBe('5.0.0-alpha.9');
   expect(readCargoWorkspace).toHaveBeenCalledTimes(1);
+});
+
+it('keeps go/VERSION, the Go CLI version source, equal to the Cargo workspace version', async () => {
+  const { cliVersion } = await import('../support/workspace-version.js');
+  const cargo = readFileSync(new URL('../../../rust/Cargo.toml', import.meta.url), 'utf8');
+  const workspace = /^\[workspace\.package\]\nversion = "([^"]+)"$/m.exec(cargo)?.[1];
+  expect(workspace).toBeDefined();
+  expect(cliVersion()).toBe(workspace);
 });

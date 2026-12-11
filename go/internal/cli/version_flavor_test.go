@@ -3,14 +3,13 @@ package cli
 import (
 	"bytes"
 	"os"
-	"regexp"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 // A build without -X cli.Version reports its flavor's dev version: the
-// shipped tmt reports native's workspace version as a native dev build does,
+// shipped tmt reports go/VERSION (equal to native's workspace version),
 // and the development tmt-go keeps its own.
 func TestVersionWithoutInjectionIsTheFlavorDevVersion(t *testing.T) {
 	if Version != flavor.DevVersion {
@@ -29,12 +28,12 @@ func TestVersionWithoutInjectionIsTheFlavorDevVersion(t *testing.T) {
 		}
 		return
 	}
-	manifest, err := os.ReadFile("../../../rust/Cargo.toml")
+	// go/VERSION is the shipped CLI's version source.
+	source, err := os.ReadFile("../../VERSION")
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile(`(?m)^\[workspace\.package\]\n(?:[^\[\n].*\n)*?version = "([^"]+)"`).FindSubmatch(manifest)
-	if match == nil || string(match[1]) != flavor.DevVersion {
-		t.Fatalf("native workspace version %q, the shipped tmt's dev version %q", match, flavor.DevVersion)
+	if string(source) != flavor.DevVersion+"\n" {
+		t.Fatalf("go/VERSION %q, the shipped tmt's dev version %q", source, flavor.DevVersion)
 	}
 }

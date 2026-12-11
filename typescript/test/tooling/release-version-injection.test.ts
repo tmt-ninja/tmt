@@ -42,6 +42,7 @@ function fixture(product = 'cli', releaseHerdr = false) {
     'rust/Cargo.lock':
       'version = 4\n\n[[package]]\nname = "tmt-cli"\nversion = "5.0.0-dev"\ndependencies = ["tmt-core 5.0.0-dev", "tmt-driver-herdr"]\n\n[[package]]\nname = "tmt-core"\nversion = "5.0.0-dev"\n\n[[package]]\nname = "tmt-driver-herdr"\nversion = "0.1.0-dev"\n\n[[package]]\nname = "tmt-ops"\nversion = "0.1.0-dev"\n\n[[package]]\nname = "external"\nversion = "1.0.0"\nsource = "registry+https://example.test"\nchecksum = "safe"\n',
     'rust/crates/tmt-cli/src/main.rs': 'fn main() {}\n',
+    'go/VERSION': '5.0.0-dev\n',
   };
   for (const extension of ['remote', 'colab']) {
     files[`extensions/tmt-${extension}/rust/tmt-${extension}/Cargo.toml`] =
@@ -271,7 +272,7 @@ describe('mechanical version injection', () => {
       expect(() => verifyVersionState(f.root, snapshot, f.metadata)).toThrow('implied lock');
       f.updateLock();
       expect(verifyVersionState(f.root, snapshot, f.resolveMetadata()).changed).toEqual(
-        ['rust/Cargo.lock', snapshot.manifest].sort()
+        ['rust/Cargo.lock', snapshot.manifest, ...(product === 'cli' ? ['go/VERSION'] : [])].sort()
       );
       writeFileSync(join(f.root, 'rust/crates/tmt-cli/src/main.rs'), 'fn unreviewed() {}\n');
       expect(() => verifyVersionState(f.root, snapshot, f.resolveMetadata())).toThrow(
@@ -279,6 +280,60 @@ describe('mechanical version injection', () => {
       );
     }
   );
+  it('edits go/VERSION, the Go CLI version source, only for a cli cut', () => {
+    const cli = fixture();
+    injectVersion(cli.root, cli.snapshot);
+    cli.updateLock();
+    expect(readFileSync(join(cli.root, 'go/VERSION'), 'utf8')).toBe('5.0.0-alpha.999\n');
+    expect(verifyVersionState(cli.root, cli.snapshot, cli.resolveMetadata()).changed).toEqual([
+      'go/VERSION',
+      'rust/Cargo.lock',
+      'rust/Cargo.toml',
+    ]);
+    writeFileSync(join(cli.root, 'go/VERSION'), '5.0.0-alpha.998\n');
+    expect(() => verifyVersionState(cli.root, cli.snapshot, cli.resolveMetadata())).toThrow(
+      'go/VERSION differs from tag'
+    );
+    const ops = fixture('ops');
+    expect(ops.snapshot.goVersion).toBeUndefined();
+    injectVersion(ops.root, ops.snapshot);
+    expect(readFileSync(join(ops.root, 'go/VERSION'), 'utf8')).toBe('5.0.0-dev\n');
+  });
+  it('refuses a go/VERSION that differs from the Cargo version or changes before injection', () => {
+    const f = fixture();
+    const capture = () =>
+      captureVersionState({
+        root: f.root,
+        files: f.files,
+        metadata: f.metadata,
+        product: 'cli',
+        tag: f.snapshot.tag,
+        cut: f.snapshot.cut,
+        map: f.map,
+      });
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.1-dev\n');
+    expect(capture).toThrow('go/VERSION must equal the captured Cargo version.');
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-dev');
+    expect(capture).toThrow('go/VERSION must equal the captured Cargo version.');
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.0-dev\n');
+    const snapshot = capture();
+    writeFileSync(join(f.root, 'go/VERSION'), '5.0.1-dev\n');
+    expect(() => injectVersion(f.root, snapshot)).toThrow('changed before injection');
+  });
+  it('captures a cli cut that predates go/VERSION from the Cargo source alone', () => {
+    const f = fixture();
+    const snapshot = captureVersionState({
+      root: f.root,
+      files: f.files.filter((file) => file !== 'go/VERSION'),
+      metadata: f.metadata,
+      product: 'cli',
+      tag: f.snapshot.tag,
+      cut: f.snapshot.cut,
+      map: f.map,
+    });
+    expect(snapshot.goVersion).toBeUndefined();
+    expect(snapshot.hashes).not.toHaveProperty('go/VERSION');
+  });
   it.each(['5.0.0-dev', '0.1.0-dev', '5.0.0', '5.0.0-alpha.42'])(
     'uses only the committed core of %s for synthetic preparation',
     (version) => {
@@ -328,7 +383,13 @@ describe('mechanical version injection', () => {
       expect(
         readFileSync(join(f.root, 'drivers/herdr/rust/tmt-driver-herdr/Cargo.toml'), 'utf8')
       ).toContain('version = "0.1.0-dev"');
-      expect(gate.changed).toEqual(['rust/Cargo.lock', f.snapshot.manifest].sort());
+      expect(gate.changed).toEqual(
+        [
+          'rust/Cargo.lock',
+          f.snapshot.manifest,
+          ...(product === 'cli' ? ['go/VERSION'] : []),
+        ].sort()
+      );
     }
   );
   it('rejects a stale lock and stale resolved package versions', () => {

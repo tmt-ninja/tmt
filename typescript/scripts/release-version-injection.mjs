@@ -27,6 +27,10 @@ import { syntheticAlphaVersion, versionOfTag } from './release-versions.mjs';
 
 const LOCK = 'rust/Cargo.lock';
 const WORKSPACE = 'rust/Cargo.toml';
+// The shipped CLI is the Go tmt (#6938); go/VERSION is its version source. While rust/ remains
+// it equals the Cargo workspace version, and a cli injection edits both. A cut that predates
+// the file has none to edit.
+const GO_VERSION = 'go/VERSION';
 const hash = (root, file) =>
   createHash('sha256')
     .update(
@@ -128,6 +132,10 @@ export function captureVersionState({
     : [component.package];
   if (!files.includes(LOCK) || !files.includes(manifest))
     throw new Error('Version source/lock must be tracked.');
+  const goVersion =
+    product === 'cli' && files.includes(GO_VERSION) ? read(root, GO_VERSION) : undefined;
+  if (goVersion !== undefined && goVersion !== `${oldVersion}\n`)
+    throw new Error('go/VERSION must equal the captured Cargo version.');
   return {
     schema: 1,
     cut,
@@ -139,6 +147,7 @@ export function captureVersionState({
     manifest,
     section,
     source,
+    ...(goVersion === undefined ? {} : { goVersion }),
     packages,
     lock: read(root, LOCK),
     hashes: Object.fromEntries(files.map((file) => [file, hash(root, file)])),
@@ -160,8 +169,16 @@ export function injectVersion(root, snapshot) {
     snapshot.source,
     'Version source changed before injection.'
   );
-  if (snapshot.oldVersion !== snapshot.version)
-    writeFileSync(resolve(root, snapshot.manifest), versionEditedSource(snapshot));
+  if (snapshot.goVersion !== undefined)
+    assert.equal(
+      read(root, GO_VERSION),
+      snapshot.goVersion,
+      'Version source changed before injection.'
+    );
+  if (snapshot.oldVersion === snapshot.version) return;
+  writeFileSync(resolve(root, snapshot.manifest), versionEditedSource(snapshot));
+  if (snapshot.goVersion !== undefined)
+    writeFileSync(resolve(root, GO_VERSION), `${snapshot.version}\n`);
 }
 
 /** Strict semantic Cargo.lock equality, allowing only the selected local version changes. */
@@ -173,9 +190,13 @@ export function verifyVersionState(root, snapshot, metadata) {
     .sort();
   assert.deepEqual(
     changed,
-    snapshot.oldVersion === snapshot.version ? [] : [LOCK, snapshot.manifest].sort(),
+    snapshot.oldVersion === snapshot.version
+      ? []
+      : [LOCK, snapshot.manifest, ...(snapshot.goVersion === undefined ? [] : [GO_VERSION])].sort(),
     'Source differs beyond version manifest and implied lock entries.'
   );
+  if (snapshot.goVersion !== undefined)
+    assert.equal(read(root, GO_VERSION), `${snapshot.version}\n`, 'go/VERSION differs from tag.');
   assert.equal(
     read(root, snapshot.manifest),
     versionEditedSource(snapshot),

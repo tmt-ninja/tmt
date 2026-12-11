@@ -13,7 +13,7 @@ const (
 	OptionNamespace = "@tmt."
 	// Native session_learning.rs ENVIRONMENT.
 	EnvLaunchObservation = "TMT_LAUNCH_OBSERVATION"
-	// Native's workspace version (rust/Cargo.toml), as a native dev build reports it.
+	// go/VERSION, the shipped CLI's version source (version_flavor_test.go pins it).
 	DevVersion = "5.0.0-dev"
 )
 

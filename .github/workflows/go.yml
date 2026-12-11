@@ -162,20 +162,19 @@ jobs:
           path: ${{ runner.temp }}/go-race-ordinary/*.json
           if-no-files-found: error
           overwrite: true
-      - &parity-workspace-version
-        name: Read the native workspace version
+      - &parity-cli-version
+        name: Read the CLI version
         if: runner.os == 'Linux'
         working-directory: .
         run: |
           python3 - <<'PY'
           import os
           import re
-          import tomllib
           from pathlib import Path
 
-          version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
+          version = Path("go/VERSION").read_text().removesuffix("\n")
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
-              raise SystemExit(f"Invalid native workspace version: {version!r}")
+              raise SystemExit(f"Invalid CLI version in go/VERSION: {version!r}")
           with Path(os.environ["GITHUB_ENV"]).open("a") as env:
               env.write(f"PARITY_CLI_VERSION={version}\n")
           PY
@@ -356,7 +355,7 @@ jobs:
           cp "$tmt" "$RUNNER_TEMP/pair-oracles/tmt"
           "$RUNNER_TEMP/pair-oracles/tmt" --version
           echo "native release: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
-      - *parity-workspace-version
+      - *parity-cli-version
       - name: Discover the full nativecompat test inventory
         run: |
           start=$(date +%s)
@@ -417,7 +416,7 @@ jobs:
         with:
           name: native-pairs-plan
           path: ${{ runner.temp }}/pair-plan
-      - *parity-workspace-version
+      - *parity-cli-version
       - name: Verify and install native pair oracles
         id: oracle-inputs
         run: |
@@ -655,7 +654,7 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache: false
-      - *parity-workspace-version
+      - *parity-cli-version
       - name: Build the replacement CLI
         if: matrix.arm == 'go'
         run: |
@@ -2150,7 +2149,7 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock
+          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock go/VERSION
           git diff --exit-code HEAD --
       - name: Pack and checksum the test image and native fixtures
         run: |
