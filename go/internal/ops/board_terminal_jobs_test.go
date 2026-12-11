@@ -79,3 +79,22 @@ func TestATerminalLimitIsSaidPlainly(t *testing.T) {
 		t.Fatalf("notice = %+v", app.notice)
 	}
 }
+
+func TestDraggingOverAPanelTerminalCopiesWhatItShows(t *testing.T) {
+	sceneSize = [2]uint16{160, 36}
+	app := terminalsCase(t, "terminals-panel", boardLooks()[0].look)
+	// The private clipboard program is set before the drag: the copy job
+	// holds the program it was queued with.
+	copied := filepath.Join(t.TempDir(), "copied")
+	app.clipboard = []string{"/bin/sh", "-c", "cat > '" + copied + "'"}
+	dragOverBranch(t, app)
+	if progress := runJobs(t, app, nil); len(progress) != 1 || progress[0] != "Copying…" {
+		t.Fatalf("jobs = %q", progress)
+	}
+	if raw, _ := os.ReadFile(copied); string(raw) != "On branch" {
+		t.Fatalf("copied %q", raw)
+	}
+	if app.notice == nil || app.notice.text != "⧉ Copied 9 characters" {
+		t.Fatalf("notice = %+v", app.notice)
+	}
+}
