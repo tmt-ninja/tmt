@@ -49,8 +49,7 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		ctx, stop := interrupt.NotifyTermination(context.Background())
 		defer stop()
-		client := (coreClient{program: path, runner: process.Runner{}}).persistent(startCoreSession)
-		defer client.session.close()
+		client := coreClient{program: path, runner: process.Runner{}}
 		if failure := client.verifyClock(ctx, selected.values["component-lease"], os.Getppid()); failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
