@@ -141,3 +141,46 @@ func TestAHeldNativeLockTimesOutWithTheNativeWording(t *testing.T) {
 		t.Fatalf("%q", body)
 	}
 }
+
+func TestASiblingLockSerializesWithItsNativeWriter(t *testing.T) {
+	dir, native := fixture(t)
+	document, err := native.WithSiblingLock(".ops.toml.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := document.Update(t.Context(), replace("a\n")); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, ".ops.toml.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if info, _ := lock.Stat(); info.Mode().Perm() != 0600 {
+		t.Fatalf("lock mode %o", info.Mode().Perm())
+	}
+	if acquired, err := sys.TryLockExclusive(lock); !acquired || err != nil {
+		t.Fatal(acquired, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	var state *Error
+	if err := document.Update(ctx, replace("b\n")); !errors.As(err, &state) || !state.Timeout {
+		t.Fatal(err)
+	}
+	lock.Close()
+	// A writer that skipped the lock between read and rename is refused.
+	err = document.Update(t.Context(), func(current []byte) ([]byte, error) {
+		os.WriteFile(filepath.Join(dir, "ops.toml"), []byte("other\n"), 0600)
+		return []byte("mine\n"), nil
+	})
+	if err == nil || !strings.HasSuffix(err.Error(), "document changed during the edit; retry") {
+		t.Fatal(err)
+	}
+	if body, _ := document.Read(); string(body) != "other\n" {
+		t.Fatalf("%q", body)
+	}
+	if _, err := native.WithSiblingLock("../x"); err == nil {
+		t.Fatal("path admitted as a lock name")
+	}
+}
