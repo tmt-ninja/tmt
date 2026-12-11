@@ -64,6 +64,26 @@ installed release is only a fallback. When a Rust or TypeScript test pins a
 command's output or behaviour, its assertion is ported 1:1 or run against tmt-go,
 and the mapping is listed in that owner's section of `PORTING.md`.
 
+### Herdr companion
+
+`cmd/tmt-driver-herdr` builds the managed CLI archive's `tmt-driver-herdr`
+companion. The Herdr adapter uses `internal/driverprotocol` and
+`internal/hostgrammar` for the same public wire and pane grammar. It dispatches
+the same Herdr CLI operations and local focus request. Markers remain under
+Herdr's existing `tmt` token source. The companion owns no database and does not
+migrate approval receipts, host bindings or Herdr state.
+
+Run the private executable pair from `go/` with
+`TMT_GO_HERDR_ORACLE` set to the absolute Rust companion from the pinned
+native release. The Go workflow's native pairs supply that oracle. Its checks
+compare stdout, stderr, exit status, Herdr argv, focus request and final
+private-fixture state. Go-only runs still assert the expected wire and effects.
+
+The Go CLI archive keeps the executable and notices in their existing slots.
+If the cutover needs to roll back, reinstall the preceding verified CLI
+archive with its original companion through the supported installer. Keep
+the data root and live Herdr state in place.
+
 ### Mixed SQLite check
 
 `TestMixedNativeSQLiteProcess` verifies Go and native SQLite locking, WAL

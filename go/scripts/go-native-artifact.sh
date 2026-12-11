@@ -2,21 +2,15 @@
 # Build the shipped tmt's release archive for one target, with the native
 # CLI archive's inventory: tmt-cli-<target>.tar.gz holding the top directory
 # tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
-# NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Rust companion
-# tmt-driver-herdr, built as scripts/build-native-artifact.sh builds it.
+# NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Go tmt-driver-herdr.
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
 # Usage: go/scripts/go-native-artifact.sh <target> <version> <out-dir>
 #
-# Needs Go, Rust 1.97.0 with <target>, cargo-about 0.9.2 on PATH (the Herdr
-# companion's notices) and, for the musl targets, musl-tools.
-#
-# Notices: the Go modules linked into tmt (go list -deps for the target and
-# the nativecompat build), each with the license files its module ships,
-# plus the Go distribution's own LICENSE for the standard library and
-# runtime; then the Herdr companion's notices from cargo-about, as today. A
-# linked module without a license file stops the build.
+# Needs the pinned Go toolchain. Notices cover the target-specific Go
+# modules linked into both executables and the Go distribution license.
+# A linked module without a license stops the build.
 set -eu
 
 if [ "$#" -ne 3 ]; then
@@ -45,23 +39,17 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
 mkdir "$stage"
 
-# The Go executable: the native-compatible flavor, statically linked.
+# Both executables use the native-compatible Go build.
 (
   cd "$repo/go"
-  CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -tags "$tags" \
+  export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
+  go build -trimpath -tags "$tags" \
     -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
     -o "$stage/$binary" ./cmd/tmt
+  go build -trimpath -tags "$tags" -ldflags '-s -w' \
+    -o "$stage/tmt-driver-herdr" ./cmd/tmt-driver-herdr
 )
 
-# The companion, from its Rust package exactly as build-native-artifact.sh :61-65.
-(
-  cd "$repo/rust"
-  cargo build --locked -p tmt-driver-herdr --bin tmt-driver-herdr \
-    --profile dist --target "$target" --target-dir "$repo/rust/target" 1>&2
-)
-cp "$repo/rust/target/$target/dist/tmt-driver-herdr" "$stage/tmt-driver-herdr"
-
-# Notices, Go part.
 notices="$work/THIRD-PARTY-NOTICES.txt"
 {
   printf '%s\n\n' 'Third-party notices for tmt (Go) and its companion tmt-driver-herdr.'
@@ -72,9 +60,9 @@ notices="$work/THIRD-PARTY-NOTICES.txt"
 modules=$(
   cd "$repo/go" &&
     CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go list -deps -tags "$tags" \
-      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/tmt |
-    sort -u
+      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/tmt ./cmd/tmt-driver-herdr
 )
+modules=$(printf '%s\n' "$modules" | sort -u)
 for module in $modules; do
   dir=$(cd "$repo/go" && go mod download -json "$module" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",*$/\1/p')
   test -n "$dir" && test -d "$dir" || { echo "No module directory for $module" >&2; exit 1; }
@@ -93,13 +81,6 @@ for module in $modules; do
   done
   [ "$found" = true ] || { echo "Go module $module ships no license file." >&2; exit 1; }
 done
-
-# Notices, the Rust companion's part, from cargo-about as today.
-"$repo/scripts/build-native-artifact.sh" --rust-notices-only "$target" driver-herdr
-{
-  printf '%s\n' '==== tmt-driver-herdr (Rust) ===='
-  cat "$repo/rust/target/native-notices/THIRD-PARTY-NOTICES.txt"
-} >> "$notices"
 
 cp "$notices" "$stage/THIRD-PARTY-NOTICES.txt"
 cp "$notices" "$out/$target-notices.txt"
