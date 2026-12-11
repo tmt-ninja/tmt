@@ -77,6 +77,9 @@ type Document struct {
 	limit                         int64
 	// Admit, when set, checks the open current file before it is read.
 	Admit func(*os.File) error
+	// PublishMode, when set, is the mode of every published file; by
+	// default a replacement keeps the current file's mode (new files 0600).
+	PublishMode os.FileMode
 	// siblingLock replaces the document-locks lock with a writer's own
 	// lock file beside the document (WithSiblingLock).
 	siblingLock string
@@ -381,6 +384,9 @@ func (d *Document) publish(dir *os.Root, parent *os.File, name, stagingPath, des
 	}()
 	if _, err := stage.Write(body); err != nil {
 		return ioError(destination, "write document staging", err)
+	}
+	if d.PublishMode != 0 {
+		mode = d.PublishMode
 	}
 	if mode != 0 {
 		if err := stage.Chmod(mode); err != nil {
