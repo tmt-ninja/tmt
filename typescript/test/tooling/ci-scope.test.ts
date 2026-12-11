@@ -3432,15 +3432,22 @@ describe('required CI gate', () => {
       expect(consumer).toContain('overwrite: true');
       expect(consumer).toContain('if: always()');
     }
-    expect(gate).toContain('needs: [changes, unit-tooling, unit-shell, go-checks, go-tests]');
-    // The Go suites gate on full native scope and are skipped otherwise.
+    expect(gate).toContain(
+      'needs: [changes, unit-tooling, unit-shell, go-checks, go-tests, go-race]'
+    );
+    // The Go suites gate on full native scope and are skipped otherwise; the
+    // full race set also requires a merge group or main push.
     for (const [variable, expression] of [
       ['GO_CHECKS', 'needs.go-checks.result'],
       ['GO_TESTS', 'needs.go-tests.result'],
+      ['GO_RACE', 'needs.go-race.result'],
     ])
       expect(gate).toContain(`${variable}: \${{ ${expression} }}`);
     expect(gate).toContain(
       'if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi'
+    );
+    expect(gate).toContain(
+      'if [ "$SCOPE" = full ] && [ "$EVENT" != pull_request ]; then race=success; else race=skipped; fi'
     );
     for (const [variable, expression] of [
       ['TOOLING_RESULT', 'needs.unit-tooling.result'],
