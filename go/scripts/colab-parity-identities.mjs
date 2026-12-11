@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ACCEPTANCE_SHARDS,
   listAcceptanceFiles,
   loadShardWeights,
   splitAcceptanceFiles,
@@ -11,7 +10,9 @@ import {
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
-  if (count === ACCEPTANCE_SHARDS) return [42, 121, 52, 49];
+  // go.yml's four-shard split uses colab-browser.yml's weights, refitted for its eight shards
+  // (#7481); counts per file from the acceptance outcomes of colab-browser.yml run 48865189944.
+  if (count === 4) return [82, 42, 58, 82];
   if (count === 6) return [62, 31, 52, 43, 43, 33];
   throw new Error('Expected four or six Colab acceptance shards');
 }

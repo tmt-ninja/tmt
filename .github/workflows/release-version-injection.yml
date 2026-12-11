@@ -150,15 +150,17 @@ jobs:
           TMT_NATIVE_REAL_CARGO=$(command -v cargo)
           export TMT_NATIVE_REAL_CARGO
           export CARGO="$PWD/scripts/native-cargo.sh"
-          dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
           if [ "$PRODUCT" = cli ]; then
             # The CLI is the Go build (#6938), with the release pipeline's archive and manifest.
+            # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
+            python3 -I go/scripts/go-dist-plan.py "$tag" "$TARGET" > "$RUNNER_TEMP/plan.json"
             go/scripts/go-native-artifact.sh "$TARGET" "${tag#v}" target/distrib
             mkdir "$RUNNER_TEMP/go-manifest"
             cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
             python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
           else
+            dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
             scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/build.json"
           fi
           mkdir "$RUNNER_TEMP/extracted"
