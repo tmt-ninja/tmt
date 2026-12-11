@@ -44,17 +44,36 @@ func (k *editKey) display() string {
 	return defaultKeyRepr(k.name)
 }
 
+// defaultKeyRepr is toml_writer's default key: bare, else basic without
+// escapes, else literal, else escaped basic.
 func defaultKeyRepr(name string) string {
 	bare := name != ""
-	for _, c := range name {
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+	escapeCodes, escape, singles, doubles := false, false, false, false
+	for _, b := range []byte(name) {
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
 			bare = false
 		}
+		switch {
+		case b == '\\':
+			escape = true
+		case b == '\'':
+			singles = true
+		case b == '"':
+			doubles = true
+		case b == '\t':
+		case b <= 0x1f || b == 0x7f:
+			escapeCodes = true
+		}
 	}
-	if bare {
+	switch {
+	case bare:
 		return name
+	case !escapeCodes && !escape && !doubles:
+		return tomlEncode(name, `"`, true, false)
+	case !escapeCodes && !singles:
+		return "'" + name + "'"
 	}
-	return strconv.Quote(name)
+	return tomlEncode(name, `"`, true, false)
 }
 
 // editValue is a value's text and decor.

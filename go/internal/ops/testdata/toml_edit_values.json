@@ -1,0 +1,147 @@
+[
+{
+"value": "plain",
+"want": "\"plain\""
+},
+{
+"value": "with space",
+"want": "\"with space\""
+},
+{
+"value": "a\"b",
+"want": "'a\"b'"
+},
+{
+"value": "a'b",
+"want": "\"a'b\""
+},
+{
+"value": "back\\slash",
+"want": "'back\\slash'"
+},
+{
+"value": "a'b\"c",
+"want": "\"\"\"a'b\"c\"\"\""
+},
+{
+"value": "tab\there",
+"want": "\"tab\\there\""
+},
+{
+"value": "new\nline",
+"want": "\"\"\"\nnew\nline\"\"\""
+},
+{
+"value": "ünï",
+"want": "\"ünï\""
+},
+{
+"value": "",
+"want": "\"\""
+},
+{
+"value": "{session}",
+"want": "\"{session}\""
+},
+{
+"value": "#{pane_id}",
+"want": "\"#{pane_id}\""
+},
+{
+"value": "a\u0001b",
+"want": "\"a\\u0001b\""
+},
+{
+"value": "'''",
+"want": "\"'''\""
+},
+{
+"value": "\"\"\"",
+"want": "'\"\"\"'"
+},
+{
+"value": "x'''y\"z",
+"want": "\"\"\"x'''y\"z\"\"\""
+},
+{
+"value": "ab",
+"want": "\"a\\u007Fb\""
+},
+{
+"value": "a\"\"\"b'",
+"want": "'''a\"\"\"b''''"
+},
+{
+"value": "\\n'",
+"want": "'''\\n''''"
+},
+{
+"value": "a\rb",
+"want": "\"a\\rb\""
+},
+{
+"value": "q\"\"\"'''\n",
+"want": "\"\"\"\nq\"\"\\\"'''\n\"\"\""
+},
+{
+"value": "nl\n'''x\\",
+"want": "\"\"\"\nnl\n'''x\\\\\"\"\""
+},
+{
+"value": " \t ",
+"want": "\" \\t \""
+},
+{
+"value": "\b\f",
+"want": "\"\\b\\f\""
+},
+{
+"value": "line\n\"q\"",
+"want": "\"\"\"\nline\n\"q\"\"\"\""
+},
+{
+"value": "''\n",
+"want": "\"\"\"\n''\n\"\"\""
+},
+{
+"value": "\"\"\n\\",
+"want": "'''\n\"\"\n\\'''"
+},
+{
+"value": "日本\"語",
+"want": "'日本\"語'"
+},
+{
+"value": [
+"a",
+"b"
+],
+"want": "[\"a\", \"b\"]"
+},
+{
+"value": [
+60,
+40
+],
+"want": "[60, 40]"
+},
+{
+"value": [],
+"want": "[]"
+},
+{
+"value": [
+"x\"y",
+3
+],
+"want": "['x\"y', 3]"
+},
+{
+"value": [
+"a\nb",
+"c'd",
+-5
+],
+"want": "[\"\"\"\na\nb\"\"\", \"c'd\", -5]"
+}
+]

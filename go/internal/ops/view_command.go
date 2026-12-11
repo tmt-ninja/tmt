@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -134,7 +133,7 @@ func (c *Config) viewDraft(scope ViewScope, view ViewName) (*editDocument, *Squa
 		err = document.removeSetting(path, true)
 	case !same || old != string(view):
 		// A value already naming the view keeps its exact text.
-		err = document.insertSetting(path, strconv.Quote(string(view)))
+		err = document.insertSetting(path, tomlString(string(view)))
 	}
 	if problem, ok := err.(editPathError); ok {
 		return nil, invalidConfig("`" + strings.Join(problem.path, ".") + "` must be a table to edit its view.")

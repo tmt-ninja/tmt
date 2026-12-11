@@ -100,3 +100,39 @@ func TestSettingEditsMatchTomlEdit(t *testing.T) {
 		}
 	}
 }
+
+// testdata/toml_edit_values.json holds toml_edit 0.25.15's display of new
+// string and array values, recorded from the same probe program.
+func TestNewValuesMatchTomlEdit(t *testing.T) {
+	data, err := os.ReadFile("testdata/toml_edit_values.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Value any
+		Want  string
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		var got string
+		switch value := c.Value.(type) {
+		case string:
+			got = tomlString(value)
+		case []any:
+			items := make([]any, len(value))
+			for i, item := range value {
+				if number, ok := item.(float64); ok {
+					items[i] = int64(number)
+				} else {
+					items[i] = item
+				}
+			}
+			got = tomlArray(items)
+		}
+		if got != c.Want {
+			t.Errorf("%q: got %q, want %q", c.Value, got, c.Want)
+		}
+	}
+}

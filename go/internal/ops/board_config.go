@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -100,7 +101,7 @@ func (s Split) Value() any {
 	sizes, panes := []any{}, []any{}
 	for _, child := range s.Children {
 		if child.Size.Grow {
-			sizes = append(sizes, Obj("grow", Num(int64(child.Size.Value))))
+			sizes = append(sizes, strconv.Itoa(int(child.Size.Value))+"fr")
 		} else {
 			sizes = append(sizes, Num(int64(child.Size.Value)))
 		}

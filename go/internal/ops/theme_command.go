@@ -209,7 +209,7 @@ func (c *Config) SetThemeBase(scope ThemeScope, base string) (bool, *SquadError)
 		problem = document.removeSetting(path, false)
 	case !same || old != base:
 		// An existing base keeps its decoration, as token overrides stay.
-		problem = document.insertSetting(path, strconv.Quote(base))
+		problem = document.insertSetting(path, tomlString(base))
 	}
 	if failure, ok := problem.(editPathError); ok {
 		return false, invalidConfig("`" + strings.Join(failure.path, ".") + "` must be a table to edit its base.")
