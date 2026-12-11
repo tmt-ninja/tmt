@@ -25,8 +25,12 @@ type SquadError struct {
 	Code      string
 	Message   string
 	Signalled *bool
-	hintAt    [2]int
-	hinted    bool
+	// Current is a transaction conflict snapshot from the metadata API.
+	Current any
+	// Request is a request Core accepted before failing; never resent.
+	Request string
+	hintAt  [2]int
+	hinted  bool
 }
 
 func (e *SquadError) Error() string { return e.Message + " (" + e.Code + ")" }

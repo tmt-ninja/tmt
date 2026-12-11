@@ -1,0 +1,72 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// A private script stands in for tmt (core.rs tests use Core::at the same way).
+func fakeTMT(t *testing.T, script string) *Core {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tmt")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &Core{executable: path}
+}
+
+func TestDiscoveryUsesAnAbsoluteSuppliedPathOrPath(t *testing.T) {
+	if _, err := discoverCoreWith("relative/tmt", true, ""); err == nil || err.Message != "TMT_EXECUTABLE must be an absolute path." {
+		t.Fatalf("relative = %v", err)
+	}
+	if _, err := discoverCoreWith("", false, t.TempDir()); err == nil || err.Code != "SQUAD_CORE_UNAVAILABLE" || err.Message != "Could not find the tmt executable; run through `tmt ops squad`." {
+		t.Fatalf("missing = %v", err)
+	}
+	core := fakeTMT(t, "exit 0")
+	found, err := discoverCoreWith("", false, "/nonexistent"+string(os.PathListSeparator)+filepath.Dir(core.executable))
+	if err != nil || found.executable != core.executable {
+		t.Fatalf("PATH = %+v, %v", found, err)
+	}
+	self, _ := os.Executable()
+	if _, err := discoverCoreWith(self, true, ""); err == nil || err.Message != "TMT_EXECUTABLE (or tmt on PATH) selects Squad itself; select the Core tmt executable." {
+		t.Fatalf("self = %v", err)
+	}
+}
+
+func TestCoreCallsReturnDocumentsAndCoreErrors(t *testing.T) {
+	core := fakeTMT(t, `if [ "$1" = api ]; then read -r request; printf '{"echo":%s}\n' "$request"; exit 0; fi
+case "$*" in
+  "ok --json") printf '{"b":1,"a":[2.50,"x"]}\n';;
+  "fail --json") printf '{"error":{"code":"ROOM_NOT_FOUND","message":"No room.","signalled":true},"requestId":"req_1"}\n'; exit 1;;
+  "text") printf 'hello\n';;
+  "bad") printf 'error: it broke\n' >&2; exit 2;;
+  *) printf 'not json'; exit 0;;
+esac`)
+	document, err := core.JSON("ok")
+	if err != nil || Encode(document) != `{"b":1,"a":[2.50,"x"]}` {
+		t.Fatalf("json = %s, %v", Encode(document), err)
+	}
+	_, err = core.JSON("fail")
+	if err == nil || err.Code != "ROOM_NOT_FOUND" || err.Message != "No room." || err.Request != "req_1" || err.Signalled == nil || !*err.Signalled {
+		t.Fatalf("core error = %+v", err)
+	}
+	if _, err = core.JSON("other"); err == nil || err.Message != "tmt returned no JSON document." {
+		t.Fatalf("no document = %v", err)
+	}
+	if text, err := core.Text("text"); err != nil || text != "hello\n" {
+		t.Fatalf("text = %q, %v", text, err)
+	}
+	if _, err := core.Text("bad"); err == nil || err.Code != "COMMAND_FAILED" || err.Message != "it broke" {
+		t.Fatalf("text failure = %v", err)
+	}
+	document, err = core.API("rooms.roster", Obj("room", "r"))
+	if err != nil || Encode(document) != `{"echo":{"version":1,"operation":"rooms.roster","input":{"room":"r"}}}` {
+		t.Fatalf("api = %s, %v", Encode(document), err)
+	}
+	document, err = core.APIWrite("x", Obj(), "")
+	if err != nil || Encode(Path(document, "echo", "originator")) != `"anonymous"` {
+		t.Fatalf("anonymous write = %s, %v", Encode(document), err)
+	}
+}

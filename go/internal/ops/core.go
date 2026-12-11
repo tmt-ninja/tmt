@@ -1,0 +1,245 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+// Core reaches TMT only through the tmt executable: its argv commands with
+// --json and versioned `tmt api` requests (core.rs). Core owns authoritative
+// state; Ops never opens Core's store.
+type Core struct {
+	executable string
+	// stop, when set, cancels a call (a superseded board load).
+	stop func() bool
+	// deadline, when set, bounds every call instead of the per-call timeout.
+	deadline time.Time
+}
+
+const (
+	coreTimeout     = 15 * time.Second
+	coreOutputLimit = 16 * 1024 * 1024
+	configLookupEnv = "TMT_OPS_CONFIG_LOOKUP"
+)
+
+func unavailable(message string) *SquadError { return newError("SQUAD_CORE_UNAVAILABLE", message) }
+
+// discoverCore: extension dispatch supplies TMT_EXECUTABLE; a direct run
+// falls back to the first executable tmt on PATH.
+func discoverCore() (*Core, *SquadError) {
+	supplied, given := invoke.LookupEnv("TMT_EXECUTABLE")
+	path, _ := invoke.LookupEnv("PATH")
+	return discoverCoreWith(supplied, given, path)
+}
+
+func discoverCoreWith(supplied string, given bool, search string) (*Core, *SquadError) {
+	executable := ""
+	switch {
+	case given && filepath.IsAbs(supplied):
+		executable = supplied
+	case given:
+		return nil, unavailable("TMT_EXECUTABLE must be an absolute path.")
+	default:
+		for _, directory := range filepath.SplitList(search) {
+			candidate := filepath.Join(directory, "tmt")
+			if directory == "" {
+				candidate = "tmt"
+			}
+			if invoke.IsExecutable(candidate) {
+				executable = candidate
+				break
+			}
+		}
+	}
+	if executable == "" {
+		return nil, unavailable("Could not find the tmt executable; run through `tmt ops squad`.")
+	}
+	if err := rejectSelf(executable); err != nil {
+		return nil, err
+	}
+	return &Core{executable: executable}, nil
+}
+
+// rejectSelf refuses an executable that is this program: config loading
+// would otherwise call itself recursively.
+func rejectSelf(selected string) *SquadError {
+	current, err := os.Executable()
+	if err != nil {
+		return unavailable("Could not identify Squad's executable to verify TMT_EXECUTABLE.")
+	}
+	a, errA := filepath.EvalSymlinks(selected)
+	b, errB := filepath.EvalSymlinks(current)
+	samePath := errA == nil && errB == nil && a == b
+	sameFile := false
+	if x, err := os.Stat(selected); err == nil {
+		if y, err := os.Stat(current); err == nil {
+			sameFile = os.SameFile(x, y)
+		}
+	}
+	if samePath || sameFile {
+		return unavailable("TMT_EXECUTABLE (or tmt on PATH) selects Squad itself; select the Core tmt executable.")
+	}
+	return nil
+}
+
+// Executable is the tmt this invocation reaches.
+func (c *Core) Executable() string { return c.executable }
+
+type finished struct {
+	success bool
+	code    int
+	stdout  []byte
+	stderr  []byte
+}
+
+func invocationError(err *invoke.Error) *SquadError {
+	switch err.Kind {
+	case invoke.FailureSpawn:
+		return unavailable("Could not start tmt.")
+	case invoke.FailureDeadline:
+		return unavailable("tmt did not finish in time; the outcome is unknown.")
+	case invoke.FailureOutputLimit:
+		return unavailable("tmt output exceeded squad's bound.")
+	case invoke.FailureInterrupted:
+		return unavailable("The board load was superseded.")
+	}
+	return unavailable("Could not read tmt output; the outcome is unknown.")
+}
+
+func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env invoke.Environment) (*finished, *SquadError) {
+	deadline := time.Now().Add(timeout)
+	if !c.deadline.IsZero() {
+		deadline = c.deadline
+	}
+	output, err := invoke.Run(invoke.Request{
+		Program: c.executable, Args: argv, Input: input, Deadline: deadline,
+		MaxStreamBytes: coreOutputLimit, Launch: invoke.LaunchOptions{Environment: env},
+	}, c.stop)
+	if err != nil {
+		return nil, invocationError(err)
+	}
+	return &finished{success: output.Status.Success(), code: output.Status.Code, stdout: output.Stdout, stderr: output.Stderr}, nil
+}
+
+// coreDocument is the JSON document a finished call printed, or its error.
+func coreDocument(f *finished) (any, *SquadError) {
+	document, err := Decode(f.stdout)
+	if err != nil {
+		return nil, unavailable("tmt returned no JSON document.")
+	}
+	if f.success {
+		return document, nil
+	}
+	return nil, resourceError(document)
+}
+
+func resourceError(document any) *SquadError {
+	code, okCode := Str(Path(document, "error", "code"))
+	message, okMessage := Str(Path(document, "error", "message"))
+	if !okCode || !okMessage {
+		return unavailable("tmt failed without a structured error.")
+	}
+	failure := newError(code, message)
+	if signalled, ok := Bool(Path(document, "error", "signalled")); ok {
+		failure.Signalled = &signalled
+	}
+	failure.Current = Path(document, "error", "current")
+	failure.Request, _ = Str(Path(document, "requestId"))
+	return failure
+}
+
+// Succeeds runs `tmt <argv>` exactly as given and reports a zero exit.
+func (c *Core) Succeeds(argv []string) (bool, *SquadError) {
+	f, err := c.finish(argv, nil, coreTimeout, invoke.Environment{})
+	if err != nil {
+		return false, err
+	}
+	return f.success, nil
+}
+
+// Text runs `tmt <args>` in human mode; a failure is its first stderr line
+// without the error: mark, under COMMAND_FAILED.
+func (c *Core) Text(args ...string) (string, *SquadError) {
+	f, err := c.finish(args, nil, coreTimeout, invoke.Environment{})
+	if err != nil {
+		return "", err
+	}
+	if f.success {
+		return invoke.LossyUTF8(string(f.stdout)), nil
+	}
+	message := "tmt failed without a message."
+	for _, line := range strings.Split(invoke.LossyUTF8(string(f.stderr)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			message = strings.TrimSpace(strings.TrimPrefix(line, "error:"))
+			break
+		}
+	}
+	return "", newError("COMMAND_FAILED", message)
+}
+
+// JSON runs `tmt <args> --json` and returns its document or Core's error.
+func (c *Core) JSON(args ...string) (any, *SquadError) {
+	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, coreTimeout, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
+// JSONWithOperands puts operands after -- so text starting with - is never
+// read as an option.
+func (c *Core) JSONWithOperands(args, operands []string) (any, *SquadError) {
+	argv := append(append(append([]string{}, args...), "--json", "--"), operands...)
+	f, err := c.finish(argv, nil, coreTimeout, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
+// ConfigShow is `tmt config show --json` with the reentry marker.
+func (c *Core) ConfigShow() (any, *SquadError) {
+	if _, set := invoke.LookupEnv(configLookupEnv); set {
+		return nil, unavailable("Core configuration lookup reentered Ops; select the Core tmt executable.")
+	}
+	env := invoke.Environment{Kind: invoke.InheritWith, Values: [][2]string{{configLookupEnv, "1"}}}
+	f, err := c.finish([]string{"config", "show", "--json"}, nil, coreTimeout, env)
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
+// API is one versioned `tmt api` request.
+func (c *Core) API(operation string, input any) (any, *SquadError) {
+	return c.apiRequest(Obj("version", Num(1), "operation", operation, "input", input), coreTimeout)
+}
+
+// APIWrite attributes its originator: an identity, or anonymous.
+func (c *Core) APIWrite(operation string, input any, identity string) (any, *SquadError) {
+	request := Obj("version", Num(1), "operation", operation, "input", input)
+	if identity != "" {
+		request.Set("identity", identity)
+	} else {
+		request.Set("originator", "anonymous")
+	}
+	return c.apiRequest(request, coreTimeout)
+}
+
+func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadError) {
+	if c.stop != nil && c.stop() {
+		return nil, unavailable("The board load was superseded.")
+	}
+	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) || c.deadline.IsZero() && timeout <= 0 {
+		return nil, unavailable("tmt did not finish in time; the outcome is unknown.")
+	}
+	f, err := c.finish([]string{"api"}, []byte(Encode(request)), timeout, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
