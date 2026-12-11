@@ -369,3 +369,45 @@ func bindingCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+// labelCase is app::workspace::tests::navigation::label_capture.
+func labelCase(t *testing.T, scene string, look Look) *boardApp {
+	app := populatedBoard(t, look, 1, 6)
+	workspace := &app.view.home.workspace
+	first, second := "66666666-6666-4666-8666-000000000000", "66666666-6666-4666-8666-000000000001"
+	for room := range workspace.SquadLooks {
+		workspace.SquadLooks[room] = look
+	}
+	for _, each := range [][2]string{{first, "tmt-remote-lead"}, {second, "tmt-infra-lead"}} {
+		workspace.Roster.Members[each[0]].Name = each[1]
+		for target, row := range workspace.Rows {
+			if target.Kind == TargetMember && target.Identity == each[0] {
+				row.Set("name", each[1])
+			}
+		}
+	}
+	if scene != "agents-label-none" {
+		preferences := workspace.Preferences
+		labels := WorkspaceLabels{Definitions: append(append([]BoardLabel(nil), preferences.Labels.Definitions...),
+			BoardLabel{"custom-wide", "界", "blocked", "wide"}), Members: map[string]string{first: "pr", second: "review"}}
+		for index, id := range map[int]string{2: "waiting", 3: "blocked", 4: "watch", 5: "custom-wide"} {
+			labels.Members[fmt.Sprintf("66666666-6666-4666-8666-%012d", index)] = id
+		}
+		if scene == "agents-label-mixed" {
+			labels.Members = map[string]string{first: "pr"}
+		}
+		preferences.Labels = labels
+		if scene == "agents-label-stack" {
+			preferences.Layout = LayoutStack
+		}
+		workspace.setPreferences(preferences)
+	}
+	for _, row := range app.rows() {
+		if row.Target.Kind == TargetMember && row.Target.Identity == first {
+			target := row.Target
+			app.workspace.Selected = &target
+		}
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	return app
+}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -108,7 +109,15 @@ func modifierDebug(modifier tui.Modifier) string {
 func encodeFrame(buffer *tui.Buffer) (lines, runs []string) {
 	width := int(buffer.Area.Width)
 	for y := 0; y*width < len(buffer.Content); y++ {
-		cells := buffer.Content[y*width : (y+1)*width]
+		cells := append([]tui.BufferCell(nil), buffer.Content[y*width:(y+1)*width]...)
+		// The recorder reads the TestBackend, which ratatui's diff never
+		// writes past a wide grapheme: those cells keep the blank default.
+		for index := 0; index < len(cells); index++ {
+			for skip := clistyle.DisplayWidth(cells[index].Symbol) - 1; skip > 0 && index+1 < len(cells); skip-- {
+				index++
+				cells[index] = tui.BufferCell{Symbol: " "}
+			}
+		}
 		var text strings.Builder
 		for _, cell := range cells {
 			text.WriteString(cell.Symbol)
