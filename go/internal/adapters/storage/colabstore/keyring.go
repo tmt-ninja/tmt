@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -26,11 +25,11 @@ var (
 // AcquireServeLock reserves the same file and flock as native Colab. The
 // caller holds the returned descriptor for the whole serving lifecycle.
 func AcquireServeLock(root string) (*os.File, error) {
-	layout, err := extstate.OpenLayout(root, "colab", stateFiles)
+	directory, err := colabDirectory(root, true)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.Open(layout.Directory)
+	dir, err := os.Open(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -70,14 +69,14 @@ type Keyring struct {
 }
 
 func ReadKeyring(root string) (*Keyring, error) {
-	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
+	directory, err := colabDirectory(root, false)
 	if err != nil {
 		return nil, err
 	}
-	if layout == nil {
+	if directory == "" {
 		return nil, os.ErrNotExist
 	}
-	dir, err := os.Open(layout.Directory)
+	dir, err := os.Open(directory)
 	if err != nil {
 		return nil, err
 	}

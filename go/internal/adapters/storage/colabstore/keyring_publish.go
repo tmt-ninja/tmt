@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -18,11 +17,11 @@ const keyStagingPrefix = ".owner-"
 // OpenKeyring keeps the native publication lock across cleanup and the
 // create-only link. It never replaces an existing owner key.
 func OpenKeyring(root string) (*Keyring, error) {
-	layout, err := extstate.OpenLayout(root, "colab", stateFiles)
+	directory, err := colabDirectory(root, true)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.Open(layout.Directory)
+	dir, err := os.Open(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +38,7 @@ func OpenKeyring(root string) (*Keyring, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return key, err
 	}
-	if err := publishOwnerKey(dir, layout.Directory); err != nil {
+	if err := publishOwnerKey(dir, directory); err != nil {
 		return nil, err
 	}
 	return readKeyring(dir)
