@@ -158,7 +158,7 @@ pub fn extend(root: Command) -> Command {
         .arg(Arg::new("work").long("work").requires("json").action(ArgAction::SetTrue).help("Include Work home summaries; folds pages when Colab is not serving."))
         .arg(Arg::new("project").long("project").value_name("NAME").help("Only the pages in this project")))
         .subcommand(cmd!("show", "Inspect one local page or numbered to-do", "tmt colab show tmt/colab/COLAB-119 --json", "Use a page UUID, a unique UUID prefix, or an exact work number with optional tmt/colab/ qualification. Archived titles and discussions are unavailable. Expiry never deletes your local copy.")
-            .arg(page().value_name("PAGE_OR_WORK").help("Local page ID, UUID prefix or exact work number")
+            .arg(page().value_name("PAGE_OR_WORK").help("Full page UUID, unique lowercase UUID prefix (at least 8 characters), or exact work number")
                 .value_parser(|value: &str| {
                     if crate::cli_management::is_work_reference(value) {
                         Ok(value.to_owned())

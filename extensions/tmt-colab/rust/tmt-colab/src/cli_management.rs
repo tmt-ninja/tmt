@@ -1167,9 +1167,11 @@ pub fn run(command: &str, args: &ArgMatches, root: &Path, json_output: bool) -> 
 }
 
 pub(crate) fn is_work_reference(value: &str) -> bool {
-    value.contains('/')
-        || value.split_once('-').is_some_and(|(prefix, _)| {
-            (1..=6).contains(&prefix.len()) && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+    value.starts_with("tmt/")
+        || value.split_once('-').is_some_and(|(prefix, suffix)| {
+            (1..=6).contains(&prefix.len())
+                && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+                && suffix.as_bytes().first().is_some_and(u8::is_ascii_digit)
         })
 }
 
