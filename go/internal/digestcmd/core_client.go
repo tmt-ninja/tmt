@@ -1,24 +1,30 @@
 package digestcmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const coreFrameBytes = 1 << 20
+const (
+	coreFrameBytes  = 1 << 20
+	coreCallTimeout = 15 * time.Second
+)
 
 // coreClient talks only to Core's public command and API surfaces.
 type coreClient struct {
 	program string
 	runner  ports.Process
+	session *persistentAPI
 }
 
 func (c coreClient) api(ctx context.Context, operation string, input any) (json.RawMessage, *operationError) {
@@ -31,7 +37,20 @@ func (c coreClient) api(ctx context.Context, operation string, input any) (json.
 	if err != nil {
 		return nil, &operationError{"DIGEST_INPUT_INVALID", err.Error()}
 	}
-	return c.capture(ctx, []string{"api"}, data)
+	if c.session == nil {
+		return c.capture(ctx, []string{"api"}, data)
+	}
+	capabilities, failure := c.negotiate(ctx)
+	if failure != nil {
+		return nil, failure
+	}
+	if operation == "capabilities" {
+		return bytes.Clone(capabilities), nil
+	}
+	if !c.session.ndjson {
+		return c.capture(ctx, []string{"api"}, data)
+	}
+	return c.exchange(ctx, data)
 }
 
 func (c coreClient) capture(ctx context.Context, args []string, input []byte) (json.RawMessage, *operationError) {
@@ -40,33 +59,45 @@ func (c coreClient) capture(ctx context.Context, args []string, input []byte) (j
 		Args:    args,
 		Env:     os.Environ(),
 		Stdin:   input,
-		Timeout: 15 * time.Second,
+		Timeout: coreCallTimeout,
 		MaxOut:  coreFrameBytes,
 	})
 	if err != nil {
 		return nil, &operationError{"CORE_UNAVAILABLE", invocationFailure(err)}
 	}
-	if !json.Valid(result.Stdout) {
-		return nil, &operationError{"CORE_RESPONSE_INVALID", "Core did not return a JSON document"}
+	if !validCoreDocument(result.Stdout) {
+		return nil, invalidCoreDocument()
 	}
 	if result.ExitCode == 0 && result.Signal == 0 {
 		return result.Stdout, nil
 	}
+	return nil, coreReplyError(result.Stdout, true)
+}
+
+func validCoreDocument(data []byte) bool {
+	return utf8.Valid(data) && json.Valid(data)
+}
+
+func invalidCoreDocument() *operationError {
+	return &operationError{"CORE_RESPONSE_INVALID", "Core did not return a JSON document"}
+}
+
+func coreReplyError(data []byte, requireError bool) *operationError {
 	var response struct {
-		Error struct {
-			Code    *string `json:"code"`
-			Message *string `json:"message"`
-		} `json:"error"`
+		Error map[string]json.RawMessage `json:"error"`
 	}
-	_ = json.Unmarshal(result.Stdout, &response)
+	_ = json.Unmarshal(data, &response)
+	if response.Error == nil && !requireError {
+		return nil
+	}
 	failure := operationError{"CORE_FAILED", "Core command failed"}
-	if response.Error.Code != nil {
-		failure.Code = *response.Error.Code
+	if raw := response.Error["code"]; len(raw) != 0 {
+		_ = json.Unmarshal(raw, &failure.Code)
 	}
-	if response.Error.Message != nil {
-		failure.Message = *response.Error.Message
+	if raw := response.Error["message"]; len(raw) != 0 {
+		_ = json.Unmarshal(raw, &failure.Message)
 	}
-	return nil, &failure
+	return &failure
 }
 
 func invocationFailure(err error) string {
