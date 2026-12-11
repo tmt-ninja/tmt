@@ -9,11 +9,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// Replace replaces the caller with an explicitly selected executable.
-func Replace(path string, args, env []string, input *os.File) error {
-	return sys.ExecWithInput(path, args, env, input)
-}
-
 // ReplaceOnPath replaces the fixture caller using its declared executable search path.
 func ReplaceOnPath(args, env []string, path string, input *os.File) error {
 	return sys.ExecOnPathWithInput(args, env, path, input)

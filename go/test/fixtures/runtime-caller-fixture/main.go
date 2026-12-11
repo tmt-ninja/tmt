@@ -175,18 +175,15 @@ func acknowledge(reader io.Reader) error {
 }
 
 func runProviderShape(mode string, args []string) int {
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = append(os.Environ(), "CODEX_THREAD_ID="+fixtureThreadID)
+	env := append(os.Environ(), "CODEX_THREAD_ID="+fixtureThreadID)
 	if mode == "orphan" {
-		if cmd.Err != nil {
-			fmt.Fprintln(os.Stderr, "Exec fixture:", cmd.Err)
-			return 1
-		}
-		if err := process.Replace(cmd.Path, cmd.Args, cmd.Environ(), nil); err != nil {
+		if err := process.ReplaceOnPath(args, env, os.Getenv("PATH"), nil); err != nil {
 			fmt.Fprintln(os.Stderr, "Exec fixture:", err)
 		}
 		return 1
 	}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	_ = cmd.Run()
 	if status := cmd.ProcessState; status != nil && status.ExitCode() >= 0 {
