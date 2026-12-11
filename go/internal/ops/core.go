@@ -28,6 +28,23 @@ const (
 
 func unavailable(message string) *SquadError { return newError("SQUAD_CORE_UNAVAILABLE", message) }
 
+// superseded is a call the caller's cancellation interrupted.
+func superseded() *SquadError {
+	err := unavailable("The board load was superseded.")
+	err.Cancelled = true
+	return err
+}
+
+// Cancellable is this Core whose calls stop once stop reports true.
+func (c *Core) Cancellable(stop func() bool) *Core {
+	copied := *c
+	copied.stop = stop
+	return &copied
+}
+
+// DiscoverCore is discoverCore for internal/ops/run.
+func DiscoverCore() (*Core, *SquadError) { return discoverCore() }
+
 // discoverCore: extension dispatch supplies TMT_EXECUTABLE; a direct run
 // falls back to the first executable tmt on PATH.
 func discoverCore() (*Core, *SquadError) {
@@ -105,7 +122,7 @@ func invocationError(err *invoke.Error) *SquadError {
 	case invoke.FailureOutputLimit:
 		return unavailable("tmt output exceeded squad's bound.")
 	case invoke.FailureInterrupted:
-		return unavailable("The board load was superseded.")
+		return superseded()
 	}
 	return unavailable("Could not read tmt output; the outcome is unknown.")
 }
@@ -232,7 +249,7 @@ func (c *Core) APIWrite(operation string, input any, identity string) (any, *Squ
 
 func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadError) {
 	if c.stop != nil && c.stop() {
-		return nil, unavailable("The board load was superseded.")
+		return nil, superseded()
 	}
 	if !c.deadline.IsZero() && !time.Now().Before(c.deadline) || c.deadline.IsZero() && timeout <= 0 {
 		return nil, unavailable("tmt did not finish in time; the outcome is unknown.")

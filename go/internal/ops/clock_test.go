@@ -1,0 +1,125 @@
+package ops
+
+import (
+	"testing"
+	"time"
+)
+
+// Ports of cron_clock/tests.rs for the clock loop.
+
+type fakeFeed struct {
+	reports []*Object
+	ended   bool
+	endErr  *SquadError
+	stopErr *SquadError
+	stops   int
+}
+
+func (f *fakeFeed) Take() (*Object, bool, *SquadError) {
+	var report *Object
+	if len(f.reports) > 0 {
+		report, f.reports = f.reports[0], f.reports[1:]
+	}
+	ended := f.ended && len(f.reports) == 0
+	return report, ended, f.endErr
+}
+
+func (f *fakeFeed) Stop() *SquadError { f.stops++; return f.stopErr }
+
+func tickReport(accepted uint64) *Object {
+	return Obj("action", "tick", "accepted", Num(accepted), "complete", true, "warnings", []any{})
+}
+
+func loopFor(feeds []*fakeFeed, continuous, foreground bool, beats int) (ClockLoop, *int) {
+	spawned := 0
+	return ClockLoop{
+		Foreground: foreground, Continuous: continuous, Zone: time.UTC,
+		Cancelled: func() bool { return false },
+		Now:       func() int64 { return 1_791_600_000_000 },
+		Wait:      func() bool { beats--; return beats > 0 },
+		Spawn: func(*Core, bool) (ClockFeed, *SquadError) {
+			if spawned >= len(feeds) {
+				return nil, newError("TICK_CLOCK_RUNNING", "Another clock runs.")
+			}
+			spawned++
+			return feeds[spawned-1], nil
+		},
+	}, &spawned
+}
+
+func TestATickEndsWithCoresReportAndJoinsItsChild(t *testing.T) {
+	feed := &fakeFeed{reports: []*Object{tickReport(2)}, ended: true}
+	loop, spawned := loopFor([]*fakeFeed{feed}, false, true, 5)
+	document, err := ServeClock(&Core{}, &Config{}, loop)
+	if err != nil || document.Get("action") != "tick" || Encode(document.Get("accepted")) != "2" || *spawned != 1 || feed.stops != 1 {
+		t.Fatalf("%v %v spawned=%d stops=%d", document, err, *spawned, feed.stops)
+	}
+}
+
+func TestUIClockRefusalIsVisibleButUnconfirmedCleanupNeverBecomesSuccess(t *testing.T) {
+	last := tickReport(0)
+	if err := clockResult(last, newError("TICK_CLOCK_RUNNING", "Another clock runs."), false); err != nil {
+		t.Fatal(err)
+	}
+	warnings, _ := last.Get("warnings").([]any)
+	if last.Get("complete") != false || len(warnings) != 1 || Path(warnings[0], "error", "code") != "TICK_CLOCK_RUNNING" {
+		t.Fatalf("%v", last)
+	}
+	before := Encode(last)
+	if err := clockResult(last, ClockCleanupUnconfirmed("x"), false); err == nil || Encode(last) != before {
+		t.Fatalf("cleanup unconfirmed became %v, %v", err, last)
+	}
+	if err := clockResult(tickReport(0), newError("TICK_CLOCK_RUNNING", "x"), true); err == nil {
+		t.Fatal("a foreground refusal is the command's failure")
+	}
+	for range 40 {
+		_ = clockResult(last, newError("TICK_CLOCK_RUNNING", "x"), false)
+	}
+	if warnings, _ := last.Get("warnings").([]any); len(warnings) != 32 {
+		t.Fatalf("warnings are bounded: %d", len(warnings))
+	}
+}
+
+func TestContinuousClockRestartIsMinuteAlignedAndBackoffIsBounded(t *testing.T) {
+	at := int64(1_791_600_012_345)
+	restart := clockRestart{}
+	for _, minutes := range []int64{1, 2, 4, 5, 5, 5} {
+		restart.ended(at)
+		if restart.afterMS != (at/60_000+minutes)*60_000 {
+			t.Fatalf("after %d minutes: %d", minutes, restart.afterMS)
+		}
+	}
+	restart.failures = 0
+	restart.ended(at)
+	if restart.afterMS != (at/60_000+1)*60_000 {
+		t.Fatal("a report resets the backoff")
+	}
+}
+
+func TestAContinuousUIClockKeepsServingAfterARefusal(t *testing.T) {
+	loop, spawned := loopFor(nil, true, false, 3)
+	document, err := ServeClock(&Core{}, &Config{path: t.TempDir() + "/ops.toml"}, loop)
+	warnings, _ := document.Get("warnings").([]any)
+	if err != nil || document.Get("action") != "run" || document.Get("complete") != false || len(warnings) != 1 || *spawned != 0 {
+		t.Fatalf("%v %v", document, err)
+	}
+}
+
+func TestClockProjectionNamesEachUnconfirmedJob(t *testing.T) {
+	value, _ := Decode([]byte(`{"schemaVersion":1,"complete":false,"jobs":{"accepted":1,"failures":[{"code":"TICK_SLOT_UNCONFIRMED","jobId":"c1","slotMs":60000,"operationId":"op"}]}}`))
+	report, err := ClockProjection(value)
+	if err != nil || report.Get("complete") != false || Encode(report.Get("accepted")) != "1" {
+		t.Fatalf("%v %v", report, err)
+	}
+	want := `Job "c1" at slot 60000 was not confirmed (operation "op"). Inspect its retained evidence before another send.`
+	if got := Path(report, "warnings"); Encode(Path(got.([]any)[0], "error", "message")) != Encode(want) {
+		t.Fatalf("%v", got)
+	}
+	refused, _ := Decode([]byte(`{"error":{"code":"TICK_CLOCK_RUNNING","message":"m"}}`))
+	if _, err := ClockProjection(refused); err == nil || err.Code != "TICK_CLOCK_RUNNING" {
+		t.Fatalf("%v", err)
+	}
+	if _, err := ClockProjection(Obj("schemaVersion", Num(2))); err == nil || err.Code != "SQUAD_CRON_CLOCK_FAILED" {
+		t.Fatalf("%v", err)
+	}
+}
