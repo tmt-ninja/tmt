@@ -109,6 +109,14 @@ type application struct {
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	// Native main.rs Invocation::Version: the version alone. A bare -V or
+	// --version needs no grammar, help pages or state.
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
+		if _, err := fmt.Fprintf(stdout, "%s\n", Version); err == nil {
+			return 0
+		}
+	}
+	ensureGrammar()
 	app.cutoverNotice = stderr
 	_, driverCall := invoke.LookupEnv(driverprotocol.CallEnv)
 	if !driverCall || adapterHelpOnly(args) {

@@ -11,7 +11,7 @@ import (
 
 var setupProviderNames = []string{"claude", "codex", "agy", "pi"}
 
-func init() {
+func registerSetupStatusGrammar() {
 	command := grammar.child("setup")
 	if command == nil {
 		grammar.children = append(grammar.children, commandSpec{name: "setup"})

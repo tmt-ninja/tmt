@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
@@ -290,7 +291,20 @@ var grammar = commandSpec{
 	},
 }
 
-func init() {
+// ensureGrammar completes the command grammar once, on first use, in the
+// order the package's init functions ran: a bare --version never builds it.
+var ensureGrammar = sync.OnceFunc(func() {
+	registerPublicGrammar()
+	registerGuidanceRefreshEntryGrammar()
+	registerInstallGuidanceGrammar()
+	registerMcpEntryGrammar()
+	registerNativeHandoffEntryGrammar()
+	registerSetupStatusGrammar()
+	registerUninstallEntryGrammar()
+	registerUpgradeEntryGrammar()
+})
+
+func registerPublicGrammar() {
 	// Public help also reserves the names of commands whose execution is pending.
 	grammar.children = append(grammar.children, commandSpec{name: "upgrade", visibleAlias: "update"})
 	registerPublicHelpTopics(&grammar)

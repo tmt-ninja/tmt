@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
@@ -29,7 +30,9 @@ import (
 //go:embed help_native.json
 var nativeHelpJSON []byte
 
-var helpPages = loadHelpPages()
+// helpPages decodes the embedded native help once, on first use: a command
+// that renders no help (--version, whoami, api) never pays for it.
+var helpPages = sync.OnceValue(loadHelpPages)
 
 var helpStyleCodes = strings.NewReplacer("\x1b[0m", "", "\x1b[1m", "", "\x1b[2m", "")
 var nativeProgram = regexp.MustCompile(`(?:^|[^[:alnum:]_.-]|\x1b\[[0-9]+m)(tmt)\b`)
@@ -57,8 +60,18 @@ func loadHelpPages() map[string]string {
 	return pages
 }
 
+// helpTopicPaths are the help pages' command paths, sorted. Completing the
+// grammar needs only these, not the pages' rewritten text.
+func helpTopicPaths() []string {
+	var pages map[string]json.RawMessage
+	if err := json.Unmarshal(nativeHelpJSON, &pages); err != nil {
+		panic(err)
+	}
+	return slices.Sorted(maps.Keys(pages))
+}
+
 func registerPublicHelpTopics(root *commandSpec) {
-	for _, path := range slices.Sorted(maps.Keys(helpPages)) {
+	for _, path := range helpTopicPaths() {
 		command := root
 		for _, name := range strings.Fields(path) {
 			child := command.child(name)
@@ -99,7 +112,7 @@ func writeStartHere(ctx context.Context, w io.Writer) error {
 }
 
 func renderHelp(w io.Writer, path []string) error {
-	page := helpPages[strings.Join(path, " ")]
+	page := helpPages()[strings.Join(path, " ")]
 	if len(path) == 0 {
 		var err error
 		page, err = rootHelpWithExtensions(page, os.Getenv("PATH"))

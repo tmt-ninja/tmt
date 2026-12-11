@@ -13,7 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-func init() {
+func registerUninstallEntryGrammar() {
 	command := grammar.child("uninstall")
 	command.summary = "Remove TMT from this machine; your data is kept unless --purge"
 	command.options = []string{"purge", "yes", "prefix"}
