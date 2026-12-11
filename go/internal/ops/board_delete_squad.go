@@ -148,7 +148,14 @@ func (a *boardApp) deleteSquadBegin() {
 	lead := squad.Lead != nil
 	a.form = &workspaceDraft{kind: kindDeleteSquad, stage: stageReview, room: target, identities: snapshot.Roster.Members,
 		shown: true, losesLead: lead, review: reviewStart(kindDeleteSquad, false),
-		close: &closeDialog{squad: &frozenSquad{room: *target, members: members, lead: lead}}}
+		close: &closeDialog{viewer: a.viewer(), squad: &frozenSquad{room: *target, members: members, lead: lead}}}
+	if lead {
+		room := *target
+		a.submit("Reviewing the leads update…", func(core *Core) func(a *boardApp) {
+			preview, err := previewAfterDelete(core, room)
+			return func(a *boardApp) { a.finishedDeleteSquadLeadPreview(room, preview, err) }
+		})
+	}
 }
 
 // finishedDeleteSquadLeadPreview takes the leads preview for the reviewed squad.

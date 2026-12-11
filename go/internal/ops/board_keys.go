@@ -218,10 +218,12 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		}
 		return true
 	case a.form != nil && a.form.shown && a.form.close != nil:
-		// The Close and delete dialog's own keys join with its lane job.
 		if esc {
 			a.workspaceClose()
+			a.input = nil
+			return true
 		}
+		a.closeMemberEvent(&key, nil)
 		return true
 	case a.form != nil && a.form.shown:
 		a.workspaceFormKey(key)
