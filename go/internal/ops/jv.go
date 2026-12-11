@@ -167,6 +167,31 @@ func Num[T ~int | ~int64 | ~uint64 | ~uint32 | ~int32 | ~uint8](n T) Number {
 
 // Equal is serde_json Value equality (numbers by their text).
 func Equal(a, b any) bool {
+	switch x := a.(type) {
+	case *Object:
+		y, ok := b.(*Object)
+		if !ok || x.Len() != y.Len() {
+			return false
+		}
+		// Like serde_json's map equality, key order does not matter.
+		for _, key := range x.Keys() {
+			if !y.Has(key) || !Equal(x.Get(key), y.Get(key)) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !Equal(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	}
 	return Encode(a) == Encode(b)
 }
 
