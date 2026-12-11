@@ -149,7 +149,21 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	home := app.view.home
 	switch scene {
 	case "squads-eight", "squads-thirty-six":
-	case "overview":
+	case "overview", "agents":
+	case "agents-state-sorted":
+		app.workspace.order = &boardOrder{agents: SortAttention}
+	case "dense":
+		squad := &home.workspace.Roster.Squads[0]
+		for ordinal := 1; ordinal <= 150; ordinal++ {
+			id, name := fmt.Sprintf("44444444-4444-4444-8444-%012d", ordinal), fmt.Sprintf("worker-%03d", ordinal)
+			home.workspace.Roster.Members[id] = &OpsMember{ID: id, Name: name, State: ptr("idle"), Presence: ptr(true)}
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr("idle")}
+			row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":"idle"}`, id, name)))
+			home.workspace.Rows[memberTarget(&squad.RoomID, id)] = row.(*Object)
+		}
+		selected := memberTarget(&squad.RoomID, "44444444-4444-4444-8444-000000000150")
+		app.workspace.Selected = &selected
 	case "pool":
 		home.workspace.Roster.Squads[0].Members = nil
 		pool := OpsTarget{Kind: TargetMember, Identity: sceneMember}
@@ -183,7 +197,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)
