@@ -3664,16 +3664,20 @@ describe('required CI gate', () => {
     expect(gate).not.toContain('continue-on-error');
   });
 
-  it('builds the Go CLI and transfers the driver-owned companion without replacing debug Rust verification', () => {
+  it('builds the Go CLI and its Go Herdr companion without replacing debug Rust verification', () => {
     const workflow = readFileSync(
       fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
       'utf8'
     );
     const start = workflow.indexOf('\n  native-clippy:\n');
     const native = workflow.slice(start, workflow.indexOf('\n  unit-tooling:\n', start));
-    expect(native.match(/cargo build --locked --release -p tmt-driver-herdr --bins/g)).toHaveLength(
-      2
+    expect(native).toContain(
+      'go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr'
     );
+    expect(native).toContain(
+      'cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr'
+    );
+    expect(native).not.toContain('-p tmt-driver-herdr ');
     expect(native).not.toContain('-p tmt-cli ');
     // The shipped CLI is the Go tmt in its Go-owned path (#6938).
     expect(native).toContain('sh go/scripts/build-cli.sh go/bin/tmt');
@@ -3685,10 +3689,12 @@ describe('required CI gate', () => {
       .split('\n  native-runtime-build-macos:\n')[0];
     expect(runtime).toContain('sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"');
     expect(runtime).toContain(
-      'cargo build --locked --release --target "$TARGET" -p tmt-driver-herdr --bins'
+      'GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -trimpath -tags nativecompat -o "bin/$TARGET/tmt-driver-herdr" ./cmd/tmt-driver-herdr'
     );
-    expect(runtime).toContain('cp "go/bin/$TARGET/tmt" "$stage/tmt"');
-    expect(runtime).toContain('cp "$release/tmt-driver-herdr" "$release/version.txt" "$stage/"');
+    expect(runtime).not.toContain('-p tmt-driver-herdr ');
+    expect(runtime).toContain(
+      'cp "go/bin/$TARGET/tmt" "go/bin/$TARGET/tmt-driver-herdr" "$release/version.txt" "$stage/"'
+    );
     expect(runtime).toContain(
       "cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture"
     );

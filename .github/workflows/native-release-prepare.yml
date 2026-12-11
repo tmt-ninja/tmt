@@ -160,7 +160,7 @@ jobs:
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-plan.py" "$RELEASE_TAG" "$TARGET" > "$RUNNER_TEMP/plan.json"
             # The CLI is the Go build (#6938): the same archive, inventory and notices file
-            # under native's names, from the nativecompat tmt and the Rust Herdr companion.
+            # under native's names, from the nativecompat Go tmt and its companion.
             # cargo-dist cannot build a Go executable, so the target manifest is its plan
             # with the archive checksum filled in (go-dist-manifest.py, tooling like the plan).
             go/scripts/go-native-artifact.sh "$TARGET" "${RELEASE_TAG#v}" target/distrib

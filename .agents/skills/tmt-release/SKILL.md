@@ -14,7 +14,8 @@ Follow [AGENTS.md](../../../AGENTS.md) for development and review;
 Core CI is [`go.yml`](../../../.github/workflows/go.yml). The release pipeline
 builds `go/cmd/tmt` with `-tags nativecompat` and injects the allocated version
 into the Go CLI. Use the existing CLI archive, manifest, installer and upgrade
-proofs. Rust extension and Herdr releases keep their Cargo producers.
+proofs. The CLI archive includes the Go Herdr companion. Rust extensions and
+the separate Herdr release keep their Cargo producers.
 
 ## Main cut authorization
 

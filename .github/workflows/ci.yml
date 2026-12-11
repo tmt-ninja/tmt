@@ -632,7 +632,6 @@ jobs:
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-driver-herdr --bins
       - name: Build Ops process fixtures
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -642,7 +641,6 @@ jobs:
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-driver-herdr --bins
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
@@ -650,7 +648,7 @@ jobs:
           # go/bin is the CLI's Go-owned test location; the Herdr companion sits beside it,
           # as in a release archive (#6938).
           sh go/scripts/build-cli.sh go/bin/tmt
-          cp rust/target/release/tmt-driver-herdr go/bin/tmt-driver-herdr
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -677,7 +675,7 @@ jobs:
           started=$SECONDS
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
           sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
-          cp target/release/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
+          cp ../go/bin/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
           echo "Synthetic alpha installation fixture debug build: $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the synthetic alpha fixture source gate
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
@@ -1488,9 +1486,8 @@ jobs:
             aarch64-apple-darwin) platform=darwin/arm64 ;;
             *) echo "Unsupported runtime target: $TARGET" >&2; exit 1 ;;
           esac
-          # The shipped CLI is the Go tmt (#6938); its Herdr companion is still Rust.
           sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"
-          (cd rust && cargo build --locked --release --target "$TARGET" -p tmt-driver-herdr --bins)
+          (cd go && CGO_ENABLED=0 GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -trimpath -tags nativecompat -o "bin/$TARGET/tmt-driver-herdr" ./cmd/tmt-driver-herdr)
           echo "Built native runtime in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the Rust TOML helper for tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
@@ -1533,8 +1530,7 @@ jobs:
           release="rust/target/$TARGET/release"
           stage="$RUNNER_TEMP/runtime"
           mkdir -p "$stage/examples"
-          cp "go/bin/$TARGET/tmt" "$stage/tmt"
-          cp "$release/tmt-driver-herdr" "$release/version.txt" "$stage/"
+          cp "go/bin/$TARGET/tmt" "go/bin/$TARGET/tmt-driver-herdr" "$release/version.txt" "$stage/"
           cp "$release/examples/colab-runtime-fixture" "$stage/examples/"
       - name: Share the same executable with matching runtime environments
         uses: actions/upload-artifact@v4
