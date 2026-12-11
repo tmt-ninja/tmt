@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -419,7 +421,7 @@ func chartSummary(observed *observedSeries, minutes uint32) string {
 }
 
 // chartSparkData is project::spark_rows over the display series.
-func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay) sparkData {
+func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay, inspected ...*chartInterval) sparkData {
 	drivers := append([]string(nil), observed.drivers...)
 	for driver := range display.drivers {
 		if !slices.Contains(drivers, driver) {
@@ -463,6 +465,25 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 	if total != nil && total.Cmp(sum) > 0 {
 		names = append(names, nil)
 	}
+	partial := false
+	if len(inspected) > 0 && inspected[0] != nil {
+		// An inspected bucket's own totals; a lower bound reads with "~".
+		reading := inspected[0]
+		total, parts, sum = nil, reading.providers, new(big.Int)
+		if reading.tokens != nil {
+			total = reading.tokens
+			partial = !reading.complete()
+		}
+		for _, part := range parts {
+			sum.Add(sum, part)
+		}
+	}
+	number := func(text string) string {
+		if partial {
+			return "~" + text
+		}
+		return text
+	}
 	for _, driver := range names {
 		var amount *big.Int
 		if total != nil {
@@ -501,7 +522,7 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 			row.values = append(row.values, &value)
 		}
 		if amount != nil {
-			row.total, row.share = formatTokens(amount), chartShare(amount, total)
+			row.total, row.share = number(formatTokens(amount)), number(chartShare(amount, total))
 		}
 		data.rows = append(data.rows, row)
 	}
@@ -510,6 +531,9 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 
 // usageChart is the session chart controller (overview/chart/host.rs State).
 type usageChart struct {
+	// hover is the bar under the pointer; pinned is a clicked bar's start.
+	hover        *int
+	pinned       *int64
 	selection    chartSelection
 	each         chartEachSetting
 	viewportFrom *int
@@ -688,8 +712,15 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 
 func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uint16 {
 	a.resolveChart(area.Width, now)
-	a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
-	rows := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay())
+	selected := a.chart.selectedBar()
+	title := chartSummary(a.chart.observed, a.chart.selection.rangeMinutes)
+	var inspected *chartInterval
+	if selected != nil {
+		inspected = &a.chart.observed.buckets[*selected]
+		title = chartReadout(*inspected, a.zone())
+	}
+	a.chartHeader(buffer, area, title)
+	rows := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay(), inspected)
 	_, quotaWidth := sparkPlotLayout(area.Width, rows, a.tab == TabAgents && a.quotasVisible())
 	var quotas []*tui.Line
 	for _, row := range rows.rows {
@@ -716,6 +747,18 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	if to < len(a.chart.observed.buckets) {
 		rows.axis[2] += "  "
 	}
+	if selected != nil && *selected >= from && *selected < to {
+		// A label under the inspected bar's marker yields to it.
+		drawn := a.chart.viewport
+		marker := barCenter(drawn, to-from, *selected-from)
+		lengths := [3]int{utf8.RuneCountInString(rows.axis[0]), utf8.RuneCountInString(rows.axis[1]), utf8.RuneCountInString(rows.axis[2])}
+		starts := [3]int{0, max(drawn-lengths[1], 0) / 2, max(drawn-lengths[2], 0)}
+		for index := range rows.axis {
+			if marker >= starts[index] && marker < starts[index]+lengths[index] {
+				rows.axis[index] = ""
+			}
+		}
+	}
 	scene, err := newSparkScene(rows, area.Width, quotaWidth, scale, false)
 	if err != nil {
 		panic(err)
@@ -726,17 +769,28 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	if err != nil {
 		panic(err)
 	}
+	column := a.markSelected(layer, hits, from, selected)
 	for _, hit := range hits {
 		if len(hit.ID) == 0 || hit.ID[len(hit.ID)-1] != "time-ticks" || hit.Rect.Width == 0 {
 			continue
 		}
 		// Older or newer bars past the window: arrows at the axis edges.
 		y, x := uint16(hit.Rect.Y), uint16(hit.Rect.X)
+		right := x + uint16(hit.Rect.Width) - 1
+		// An inspected edge bar keeps its marker; the arrow moves into the gutter.
 		if from > 0 {
-			layer.At(x, y).SetSymbol("◂")
+			edge := x
+			if column != nil && *column == x {
+				edge = x - 1
+			}
+			layer.At(edge, y).SetSymbol("◂")
 		}
 		if to < len(a.chart.observed.buckets) {
-			layer.At(x+uint16(hit.Rect.Width)-1, y).SetSymbol("▸")
+			edge := right
+			if column != nil && *column == right {
+				edge = right + 1
+			}
+			layer.At(edge, y).SetSymbol("▸")
 		}
 	}
 	if quotaWidth > 0 {
@@ -814,4 +868,79 @@ func (a *boardApp) zone() *time.Location {
 		return a.localZone
 	}
 	return time.UTC
+}
+
+// selectedBar is the pinned bar, else the hovered one.
+func (c *usageChart) selectedBar() *int {
+	if c.observed == nil {
+		return nil
+	}
+	if c.pinned != nil {
+		for index, bucket := range c.observed.buckets {
+			if bucket.fromMS == *c.pinned {
+				return &index
+			}
+		}
+		return nil
+	}
+	if c.hover != nil && *c.hover < len(c.observed.buckets) {
+		return c.hover
+	}
+	return nil
+}
+
+func barCenter(track, buckets, index int) int {
+	start := track * index / buckets
+	return start + (track*(index+1)/buckets-start)/2
+}
+
+// markSelected fills the inspected bar's column and marks the axis under it.
+func (a *boardApp) markSelected(buffer *tui.Buffer, hits []tui.PaintHit, from int, selected *int) *uint16 {
+	if selected == nil {
+		return nil
+	}
+	var column *uint16
+	for _, hit := range hits {
+		if len(hit.ID) == 0 {
+			continue
+		}
+		_, suffix, ok := strings.Cut(hit.ID[len(hit.ID)-1], "bar-")
+		index, err := strconv.Atoi(suffix)
+		if !ok || err != nil || from+index != *selected {
+			continue
+		}
+		rect := tui.NewRect(uint16(hit.Rect.X), uint16(hit.Rect.Y), uint16(hit.Rect.Width), uint16(hit.Rect.Height))
+		fill := tui.NewStyle().WithModifier(tui.ModifierReversed)
+		if selection := a.look.selection(); selection.HasBg {
+			fill = tui.NewStyle().WithBg(selection.Bg)
+		}
+		buffer.SetStyle(rect, fill)
+		x := rect.X + rect.Width/2
+		column = &x
+	}
+	if column != nil {
+		for _, hit := range hits {
+			if len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == "time-ticks" {
+				buffer.At(*column, uint16(hit.Rect.Y)).SetSymbol("▲")
+			}
+		}
+	}
+	return column
+}
+
+// chartReadout is the inspected bar's span in the person's zone and its total.
+func chartReadout(reading chartInterval, zone *time.Location) string {
+	from, to := time.UnixMilli(reading.fromMS).In(zone), time.UnixMilli(reading.toMS).In(zone)
+	amount := "—"
+	if reading.tokens != nil {
+		amount = formatTokens(reading.tokens)
+		if !reading.complete() {
+			amount = "~" + amount
+		}
+	}
+	end := to.Format("Jan 2 15:04")
+	if from.Format("2006-01-02") == to.Format("2006-01-02") {
+		end = to.Format("15:04")
+	}
+	return from.Format("Jan 2 15:04") + "–" + end + " · " + amount + " tok"
 }

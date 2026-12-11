@@ -183,5 +183,14 @@ func chartCase(t *testing.T, name string, look Look, width uint16) *boardApp {
 	if name == "usage-middle" {
 		app.chart.scroll(int(app.chart.selection.bars()), -40)
 	}
+	if name == "usage-hover" || name == "usage-pinned" {
+		// The pointer over the window's middle bar; a click pins it.
+		from, to := app.chart.window(int(app.chart.selection.bars()))
+		index := (from + to) / 2
+		app.chart.hover = &index
+		if name == "usage-pinned" {
+			app.chart.pinned = ptr(app.chart.observed.buckets[index].fromMS)
+		}
+	}
 	return app
 }
