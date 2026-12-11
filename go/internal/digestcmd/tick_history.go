@@ -57,7 +57,10 @@ func (p *tickObserver) record(ctx context.Context, row tickObservation, rule, ou
 }
 
 func (p *tickObserver) historyFailure(id string, err error) {
-	failure := historyFailure(err)
+	p.noteHistoryFailure(id, historyFailure(err))
+}
+
+func (p *tickObserver) noteHistoryFailure(id string, failure *operationError) {
 	message := fmt.Sprintf("%s: %s (%s)", id, failure.Message, failure.Code)
 	if !slices.Contains(p.errors, message) {
 		p.errors = append(p.errors, message)
