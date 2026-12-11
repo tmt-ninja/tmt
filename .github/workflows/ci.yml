@@ -123,8 +123,18 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go/tools/proto/go.mod
-          # A cold build of the pinned tools takes ~20 s: no cache entry (#7096 quota).
           cache: false
+      # A cold build of the pinned tools takes ~2 min. Only main saves the entry
+      # (#7096 quota); pull requests and merge groups restore it.
+      - name: Restore the wire tools' Go cache
+        id: wire-tools
+        if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: wire-tools-${{ runner.os }}-${{ hashFiles('go/tools/proto/go.mod', 'go/tools/proto/go.sum') }}
       - name: Lint, breaking-check and drift-check the wire contracts
         if: needs.changes.outputs.wire_contracts == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         run: |
@@ -140,6 +150,14 @@ jobs:
           fi
           sh go/scripts/proto.sh check
           (cd typescript && pnpm --filter @tmt/wire --fail-if-no-match check && pnpm --filter @tmt/wire --fail-if-no-match test)
+      - name: Save the wire tools' Go cache on main only
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.wire-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.wire-tools.outputs.cache-primary-key }}
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
