@@ -114,15 +114,14 @@ fn stub_path<'a>(entry: &'a str, exact: &str) -> Result<&'a str, IntakeError> {
         .strip_prefix("export * from \"")
         .and_then(|line| line.strip_suffix("\";"))
         .ok_or(IntakeError::InvalidStub)?;
-    if let Some(default) = lines.next() {
-        if default
+    if let Some(default) = lines.next()
+        && (default
             .strip_prefix("export { default } from \"")
             .and_then(|line| line.strip_suffix("\";"))
             != Some(path)
-            || lines.next().is_some()
-        {
-            return Err(IntakeError::InvalidStub);
-        }
+            || lines.next().is_some())
+    {
+        return Err(IntakeError::InvalidStub);
     }
     let tail = path
         .strip_prefix('/')
