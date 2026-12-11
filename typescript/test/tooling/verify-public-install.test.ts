@@ -1002,7 +1002,7 @@ describe('public standalone driver smoke', () => {
     const smoke = (architectures: string[]) =>
       run(
         {
-          driverExecutable: path.resolve('../rust/target/debug/tmt'),
+          driverExecutable: path.resolve('../go/bin/tmt'),
         },
         {
           product: 'driver-herdr',
@@ -1044,7 +1044,7 @@ describe('public standalone driver smoke', () => {
       archiveName
     );
     const fake = {
-      driverExecutable: path.resolve('../rust/target/debug/tmt'),
+      driverExecutable: path.resolve('../go/bin/tmt'),
     };
     const request = vi
       .fn<typeof fetch>()

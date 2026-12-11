@@ -3452,7 +3452,9 @@ describe('required CI gate', () => {
     expect(native).not.toContain('-p tmt-cli ');
     // The shipped CLI is the Go tmt in its Go-owned path (#6938).
     expect(native).toContain('sh go/scripts/build-cli.sh go/bin/tmt');
-    expect(native).toContain('TMT_TEST_CLI: \'{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}\'');
+    expect(native).toContain(
+      'TMT_TEST_CLI: \'{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}\''
+    );
     const runtime = workflow
       .split('\n  native-runtime-build:\n')[1]
       .split('\n  native-runtime-build-macos:\n')[0];
@@ -3484,7 +3486,9 @@ describe('required CI gate', () => {
     expect(native).toContain('cargo +"$MSRV" check --locked --workspace --all-targets');
     expect(native).not.toMatch(/cargo \+\d/);
     expect(native).toContain('go/bin/storage-probe');
-    expect(native).toContain('-tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe');
+    expect(native).toContain(
+      '-tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe'
+    );
     expect(native).toContain('cargo fmt --all --check');
     expect(native).toContain('pnpm test:native --reporter=verbose');
   });

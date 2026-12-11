@@ -59,7 +59,9 @@ FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a
 WORKDIR /src/go
 COPY go/go.mod go/go.sum ./
 RUN go mod download
-COPY go/ ./
+COPY go/cmd/ ./cmd/
+COPY go/internal/ ./internal/
+COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
 COPY rust/Cargo.toml /src/rust/Cargo.toml
 RUN sh scripts/build-cli.sh /go-cli/tmt
 
@@ -89,6 +91,8 @@ COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
+# Ops suites find the Ops companion beside the selected CLI, as in a release.
+COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.

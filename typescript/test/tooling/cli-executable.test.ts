@@ -197,9 +197,7 @@ describe('CLI executable descriptors', () => {
       expect(() => resolveCliExecutables({})).toThrow(
         `TMT_TEST_CLI executable is unavailable or not executable: ${expected}`
       );
-      expect(() => resolveCliExecutables({})).toThrow(
-        'sh go/scripts/build-cli.sh go/bin/tmt'
-      );
+      expect(() => resolveCliExecutables({})).toThrow('sh go/scripts/build-cli.sh go/bin/tmt');
     } finally {
       stat.mockRestore();
     }
