@@ -31,9 +31,10 @@ import (
 // suspended run still holds none. Both arms run the same scenario in a
 // private tmux server, under a job-control shell as TypeScript's pane is:
 // without one the run's process group is orphaned and the terminal's
-// SIGTSTP is discarded. Each arm must really stop the run (/proc state T)
-// before its descriptors are read; tmt's own durable state is compared
-// between the arms, never against a constant.
+// SIGTSTP is discarded. Each arm must really stop both the launcher and its
+// direct child (/proc state T) before reading descriptors. This catches a
+// launcher that leaves SIGTSTP caught after storage closes. The pair compares
+// durable state between arms.
 func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -54,8 +55,10 @@ func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = runSuspendedStorageOutcome(t, ctx, rt.executable, rt.rootKey, bin)
-		t.Logf("%s: %s", rt.name, results[rt.name])
+		t.Run(rt.name+"/launcher_and_child_stop_after_close", func(t *testing.T) {
+			results[rt.name] = runSuspendedStorageOutcome(t, ctx, rt.executable, rt.rootKey, bin)
+			t.Logf("%s: %s", rt.name, results[rt.name])
+		})
 	}
 	if native, ok := results["native"]; ok && native != results["go"] {
 		t.Fatalf("run suspended\nGo:     %s\nnative: %s", results["go"], native)
@@ -67,7 +70,9 @@ func runSuspendedStorageOutcome(t *testing.T, ctx context.Context, executable, r
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
-	if err := os.WriteFile(filepath.Join(world, "trapper"), []byte(plainTrapper), 0o700); err != nil {
+	const pidReceipt = "printf '%s\\n' \"$$\" > \"$1.child\"\n"
+	trapper := strings.Replace(plainTrapper, ": > \"$1.ready\"", pidReceipt+": > \"$1.ready\"", 1)
+	if err := os.WriteFile(filepath.Join(world, "trapper"), []byte(trapper), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
@@ -127,6 +132,17 @@ IFS= read -r keep
 	if err != nil || owner <= 1 {
 		t.Fatalf("run PID %q: %v", raw, err)
 	}
+	rawChild, err := os.ReadFile(program + ".child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(rawChild)))
+	if err != nil || child <= 1 || child == owner {
+		t.Fatalf("foreground child PID %q for launcher %d: %v", rawChild, owner, err)
+	}
+	if fields := procStat(child); len(fields) < 2 || fields[1] != strconv.Itoa(owner) {
+		t.Fatalf("recorded process %d is not a direct child of launcher %d: %v", child, owner, fields)
+	}
 	admitted := "none"
 	if poll(10*time.Second, func() bool { return strings.HasPrefix(plainSessionRow(t, ctx, root), "running/") }) {
 		admitted = "running"
@@ -138,10 +154,9 @@ IFS= read -r keep
 		fatal("the admitted run still holds its store: " + processTreeStoreHolders(owner, root))
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-z")
-	// The proof needs a run that is really stopped when its descriptors are
-	// read: wait for the terminal's stop to reach the run process itself.
-	if !poll(10*time.Second, func() bool { return procState(owner) == "T" }) {
-		fatal("Ctrl-Z never stopped the run process (state " + procState(owner) + ")")
+	// A stopped child by itself does not prove the launcher preserved Ctrl-Z.
+	if !poll(10*time.Second, func() bool { return procState(owner) == "T" && procState(child) == "T" }) {
+		fatal("Ctrl-Z did not stop both processes: launcher=" + procState(owner) + ", child=" + procState(child))
 	}
 	if !poll(10*time.Second, func() bool { return exists(steps + ".stop") }) {
 		fatal("the job-control shell never resumed after the stop")
