@@ -599,7 +599,7 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 	a.form = &workspaceDraft{kind: kind, room: room, member: member, identities: snapshot.Roster.Members, shown: true,
 		timerImpact: timers, losesLead: losesLead, review: reviewStart(kind, false)}
 	if kind == kindRemoveMember {
-		a.form.close = &closeDialog{}
+		a.form.close = &closeDialog{viewer: a.viewer()}
 	}
 	a.workspaceFormNext()
 	if dropped != "" {
