@@ -31,19 +31,24 @@ COPY contracts/ ../contracts/
 ARG TMT_NATIVE_PROFILE=dev
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
+# 1 also builds the Rust CLI, only for go.yml's native parity arm: it stays the pair oracle
+# until phase 2 (#6938). ci.yml's Docker E2E tests the Go tmt and leaves it 0.
+ARG TMT_E2E_NATIVE_CLI=0
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 RUN cargo build --locked --example tmux-probe --example runtime-caller-fixture --example claude-hook-fixture --example codex-channel-fixture -p tmt-adapters \
   && case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
-  && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-cli \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
-  && mkdir /native-artifacts \
+  && mkdir -p /native-artifacts/cli \
+  && if [ "$TMT_E2E_NATIVE_CLI" = 1 ]; then \
+    cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-cli \
+      && cp "target/$native_output/tmt" /native-artifacts/cli/tmt; \
+  fi \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
   && cp target/debug/examples/runtime-caller-fixture /native-artifacts/codex \
   && cp target/debug/examples/claude-hook-fixture /native-artifacts/claude \
-  && cp "target/$native_output/tmt" /native-artifacts/tmt \
   && cp "target/$native_output/tmt-ops" /native-artifacts/tmt-ops \
   && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
 # Keep the shared build layer independent of this shard-only selection.
@@ -56,6 +61,17 @@ RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
       && find target/debug/deps -maxdepth 1 -type f -name 'tmt_adapters-*' -executable \
         -exec cp {} /native-artifacts/adapter-tests ';'; \
   fi
+
+# The shipped CLI is the Go tmt (#6938), built at the workspace version into its Go-owned path.
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
+WORKDIR /src/go
+COPY go/go.mod go/go.sum ./
+RUN go mod download
+COPY go/cmd/ ./cmd/
+COPY go/internal/ ./internal/
+COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
+COPY rust/Cargo.toml /src/rust/Cargo.toml
+RUN sh scripts/build-cli.sh /go-cli/tmt
 
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
@@ -80,9 +96,13 @@ COPY --from=native-tests /native/rust/target/debug/examples/codex-channel-fixtur
 COPY --from=native-tests /native-artifacts/claude /opt/tmt-tests/claude
 COPY --from=native-tests /native-artifacts/claude /opt/tmt-tests/hook-runtime/codex
 COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
-# Exercise the same unset-selector path as a native developer checkout.
-# The selected dev/release profile changes bytes, not this fixture location.
-COPY --from=native-tests /native-artifacts/tmt /workspace/rust/target/debug/tmt
+# Exercise the same unset-selector path as a developer checkout: the default
+# CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
+COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
+# Empty unless TMT_E2E_NATIVE_CLI=1: the Rust oracle at its native developer path.
+COPY --from=native-tests /native-artifacts/cli/ /workspace/rust/target/debug/
+# Ops suites find the Ops companion beside the selected CLI, as in a release.
+COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.

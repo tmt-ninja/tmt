@@ -1,0 +1,5 @@
+# TypeScript selection rows that go.yml lists more than once on purpose: the
+# title names several it.each cases. One per line: <count><TAB><row as written
+# in go.yml, without the trailing comma>. scripts/selection-repeats.sh fails on
+# any other repeat and on a declared repeat that is no longer there.
+2	("test/native/storage-denial.test.ts", "[ 'api' ]: names the denied directory without changing bytes or modes, then recovers")

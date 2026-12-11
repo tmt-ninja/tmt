@@ -1,21 +1,21 @@
 # Storage, requests and configuration
 
-Per-module rules for `tmt-adapters::storage`, `tmt-core::request`, the delivery notices and
+Per-module rules for `go/internal/adapters/storage`, `go/internal/core`, the delivery notices and
 configuration. The owner map is in
 [ARCHITECTURE.md](../../../../ARCHITECTURE.md#domain-and-state-ownership); public shapes are in
 [request-response-v1](../../../../contracts/request-response-v1.md).
 
 ## Ownership overview
 
-`tmt-adapters::storage` owns one private synchronous `rusqlite` connection, the
+`go/internal/adapters/storage` owns one private SQLite connection per invocation, the
 schema migrations, WAL/foreign-key/FTS5 setup, busy and transaction boundaries and
 cleanup, and exposes narrow ports to core services. Migrations keep recorded names
 and retention, refuse customized table definitions instead of rebuilding them, and
 board-relevant core tables advance the durable change cursor through triggers that a
 test requires new tables and columns to extend. Typed not-writable storage failures
-are classified once and projected through `tmt-command-output::Failure::storage_access`.
+are classified once and projected through the shared CLI storage failure mapping.
 
-`tmt-core::request::RequestService` owns preparation, delivery-state transitions,
+The request service owns preparation, delivery-state transitions,
 exact final submission, waiter release, attention revisions and retention
 housekeeping. [Delivery/history](../../../../contracts/extension-api.md#digest-policy-and-checklist),
 [message state](../../../../contracts/request-response-v1.md#message-state) and
@@ -40,8 +40,8 @@ The [usage report](../../../../extensions/tmt-digest/contracts/usage-v1.md) join
 ## SQLite adapter
 
 `storage::orchestration` pins one read snapshot for plans, current identities and
-personal focus and typed configured Digest receiving. `tmt-core::orchestration::effective`
-owns policy; its calendar port receives adapter/Jiff conversions only. Calendar data
+personal focus and typed configured Digest receiving. Core orchestration
+owns policy; its calendar port receives adapter calendar conversions. Calendar data
 loads before request transactions and its zone selection is rechecked inside them.
 Real hold, checklist admission and settlement journal appends share their request
 transaction; checklist settlement uses frozen claim evidence. Reads, preview and
@@ -73,7 +73,7 @@ The leaf owns no store, identity, policy, dispatch or clock lifecycle.
 - OS-denied writes and SQLite read-only/WAL failures classify as a typed not-writable error (a
   bare CANTOPEN needs independent permission evidence). An existing data directory without owner
   write permission is reported, not repaired. Only the typed cause changes a core command's code to
-  `STORAGE_NOT_WRITABLE` through `tmt-command-output::Failure::storage_access`; hooks, context
+  `STORAGE_NOT_WRITABLE` through the shared CLI storage failure mapping; hooks, context
   snapshots and internal workers keep their own absence policies.
 - A rebuild migration copies the stored definition with only the intended change, replays stored
   indexes and triggers, refuses a table that differs from what earlier migrations make in a fresh
@@ -147,7 +147,7 @@ and keeps the `x show` pointer otherwise.
   `open_requests` applies it, so "waiting on you" is an open-request question, not an attention
   one. `answer_target` selects one open request by recipient and originator, never guessing, and
   derives the route proof in process.
-- `tmt_adapters::passthrough` owns the sender rule, the recipient check (`can`, from
+- The passthrough preparation path owns the sender rule, the recipient check (`can`, from
   `Storage::passthrough_facts`; only a bound, not-ended agent that is not waiting on approval)
   and the refusal codes and texts that `talk --passthrough` and `dispatch.create` share;
   `delivery::deliver_request` types the text and settles it as a request delivery.
@@ -262,13 +262,13 @@ owns event cardinality, direction, window rounding, `--bucket` summing
 
 ## Room and dispatch composition
 
-- `tmt-core::room::RoomRepository` is the shared CLI/HTTP roster boundary.
+- The room repository port is the shared CLI/HTTP roster boundary.
   `ActiveRoomReader` supports active selection, including inside a caller-owned
   storage read transaction. Canonical UUIDs are authoritative; exact labels must
   resolve uniquely. Historical UUID lookup retains retired rooms but never
   authorizes new work. Membership mutations and revision-checked retirement use
   the same `storage::room` IMMEDIATE writer, never unlocked read-modify-write.
-  `tmt-adapters::room` owns the CLI/HTTP wire projection; `ls --room` filters
+  The room API adapter owns the CLI/HTTP wire projection; `ls --room` filters
   existing presence rather than acquiring another presence owner.
 - `RequestRecords` rechecks effective recipient membership inside request
   preparation, for pane and inbox routes, before cadence or attention writes.
@@ -322,9 +322,9 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   finals (schema-47 index) and turns (that index, with a per-entry originator test) to the page
   and merges the two short lists under one `(answeredAtMs, requestId)` keyset; a request is a
   final or a turn, never both, so the keyset names one entry.
-- `tmt-adapters::request_text` owns display-control classification shared by label validation
+- The request text policy owns display-control classification shared by label validation
   and preview/notice normalization. Stored request and response bodies remain exact.
-- `tmt-adapters::request_history` admits and encodes the local-owner API without reply proofs
+- The request history adapter admits and encodes the local-owner API without reply proofs
   or pane paths. The [extension API contract](../../../../contracts/extension-api.md) owns
   fields and caps; transport admission remains with the existing HTTP or process owner.
 
@@ -353,7 +353,7 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   queued. Workers hold no transaction while sleeping or probing; a failed send never replays.
   Clean workers remove their own logs; failed ones keep them.
 - The competing-waiter grace derives from the registry maximum of `Driver::maximum_send_duration`,
-  is an observer allowance only (expiry keeps notices queued) and uses `std::time::Duration` as pure
+  is an observer allowance only (expiry keeps notices queued) and uses a typed duration as pure
   data; clock reads stay forbidden in core by the architecture guard.
 - An approval-blocked registered frame settles definitely unsent without stopping later frames;
   joined host notices keep the host's single approval result with no input fallback.
@@ -366,10 +366,10 @@ owns event cardinality, direction, window rounding, `--bucket` summing
 
 ## Configuration and theme
 
-`tmt-adapters::config::ConfigPaths` is the sole path owner and managed-release-only default cutover owner, refusing a new database beside a former store;
+`go/internal/home` is the sole path owner and managed-release-only default cutover owner, refusing a new database beside a former store;
 `config::document` preserves unknown JSON fields and validates known settings
-through `tmt-core::settings`; `init` creates the local file exclusively and never
-opens SQLite or tmux. Only `tmt-cli-style` names colors and interprets the presentation-only `theme`.
+through Core settings validation; `init` creates the local file exclusively and never
+opens SQLite or tmux. Only `go/internal/clistyle` names colors and interprets the presentation-only `theme`.
 
 Test builds activate adapters' default-off `test-isolation` feature through
 consumer dev-dependencies. Ambient discovery requires `TMT_TEST_ROOT` and private
@@ -436,7 +436,7 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   names `tmt upgrade`.
 
 - `config::document` uses shared `Document` for set, theme-base and clear: current-byte
-  read, known-setting validation through `tmt-core::settings` and mutation share one
+  read, known-setting validation through Core settings validation and mutation share one
   directory lock. `ConfigPaths.global_dir` owns lock state, never a project sibling
   lock. `json_document` preserves unknown fields, number compatibility and raw object
   order; publication preserves permissions. Shared failures keep their consequence
@@ -452,7 +452,7 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   still succeeds because Ops reads it, and `tmt` configures the process theme once only when
   stdout or stderr is a terminal and `theme.base` is set. `appearance::parse` rejects `auto`; the
   shared parser accepts it for `ops.toml`. `tmt-cli-style::theme::background` is pure parsing over
-  injected read and clock functions; the executable owns terminal I/O. Only `tmt-cli-style` names
+  injected read and clock functions; the executable owns terminal I/O. Only `go/internal/clistyle` names
   colors, which the architecture test (`colors`) enforces for every production crate.
 
 ## Digest checklist delivery

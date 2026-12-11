@@ -1,6 +1,6 @@
 ---
 name: tmt-core-runtime
-description: Per-module architecture knowledge for the core Rust runtime - identity and bindings, sessions and provider hooks, SQLite storage and requests, hosts and drivers, provider channels, extension API/hooks, managed skills and native installation. Load when changing rust/crates/tmt-core, tmt-adapters or tmt-cli behavior in those areas. Owner - the tmt-core squad.
+description: Per-module architecture for the Go CLI in go/ - identity, sessions, storage, hosts, delivery, extension interfaces, guidance and installation. Owner - the tmt-core squad.
 ---
 
 # Core runtime
@@ -17,7 +17,7 @@ here and the code disagree, fix the doc in the same PR.
 Load the file for the area you change.
 
 - [references/runtime-layers.md](references/runtime-layers.md): what each layer and
-  shared crate may hold, and the Orchestration split across them.
+  shared package may hold, and the Orchestration split across them.
 - [references/identity-bindings.md](references/identity-bindings.md): names, binding
   evidence and process incarnation, session/driver state, activity and consumption,
   provider hooks, setup and uninstall, foreground launch.

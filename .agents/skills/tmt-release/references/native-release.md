@@ -55,7 +55,7 @@ request or merge group, and apart from `ci.yml` so main verification never waits
 (released components with a package, from the component map and native release policy) when a
 shared release input changes (lockfiles, workspace/toolchain/notice/dist configuration, the
 component map and parity manifest, packaging and verification scripts, the prepare, bundle,
-upgrade and rehearsal workflows and their local actions, and Cargo manifests under `rust/`), and
+upgrade and rehearsal workflows and their local actions, and release metadata plus extension and driver Cargo manifests), and
 only the owning products for an extension or driver Cargo manifest. Native-install and managed-skill
 installation modules, plus the CLI native-upgrade command and its tests, select CLI only for the
 existing real-archive upgrade proof. Other ordinary source and bundled-frontend edits never
@@ -65,12 +65,13 @@ pending is covered by the nightly run, which rehearses every active product on m
 dispatch). A red run is the triage evidence, and a break it finds is fixed forward on main. Publishing stays in `native-release-bundle.yml` (`check`, the `prepare` call,
 `attach` and the jobs after it), whose `attach` and `record-failure` depend on the `prepare` call.
 Verify with `test/tooling/release-rehearsal.test.ts` and `test/tooling/release-workflow.test.ts`.
+The CLI comes from `go/cmd/tmt` with `nativecompat` and the cut version injected at link time.
 The matching-host pipeline is `.github/workflows/native-release-bundle.yml`; exact-tag
 dispatch, failed-draft recovery, publication gates and manual readback are owned by
 [main-cuts.md](main-cuts.md). Cached packaging tools are keyed by OS, architecture and
-exact tool versions and are developer tools only; Rust dependency caches are per product
-and target and written by `main` only. cargo-dist merges the downloaded manifests
-(`dist build --artifacts global --output-format=json --no-local-paths`): never hand-merge
+exact tool versions and are developer tools only; Rust extension and driver dependency caches are per product
+and target and written by `main` only. Release tooling merges the downloaded manifests
+(the Go CLI manifest follows the reviewed distribution plan; Rust products use the cargo-dist global build). Never hand-merge
 artifact JSON. For the CLI pass a complete `dist plan` as bootstrap `--plan` so a missing
 matrix target cannot shrink the release.
 
@@ -249,7 +250,7 @@ node typescript/scripts/verify-native-driver-upgrade.mjs --product driver-herdr 
 ```
 
 Build each version in task-owned source copies; never rewrite the implementation checkout or
-share a Rust target directory. The standalone proof executes protocol capabilities with no
+share a target directory with another worktree. The standalone proof executes protocol capabilities with no
 application state.
 
 ## Upgrade and installer verification
@@ -292,29 +293,19 @@ pagination, numeric alpha ordering, stable/alpha/beta/rc separation, tags withou
 malformed or cross-endpoint pagination, page/byte/request exhaustion) and assert the
 two-request common case and no release/asset request before complete ref discovery.
 Incomplete discovery fails with `Release discovery exceeds its bound; select an exact version
-with --to.` (`NATIVE_UPGRADE_FAILED`). Rate-limit fixtures: `cargo test --locked -p
-tmt-adapters release_http`. Archive, handoff and typed grammar checks:
-`cargo test --locked -p tmt-adapters native_install` and `... -p tmt-cli native_install`;
+with --to.` (`NATIVE_UPGRADE_FAILED`). Exercise rate limits, archive handling, handoff and typed grammar with the
+Go tests in `internal/adapters/release`, `internal/adapters/install` and
+`internal/cli`;
 the [handoff contract](../../../../contracts/native-install-handoff-v1.md) owns the probe. A
 timeout after installation starts is an uncertain outcome, never proof of rollback. Assert
 active receipts and surviving executables, not only exit codes.
 
-Actual-archive acceptance needs separately versioned matching-host artifacts built in
-task-owned source copies (never alter the repository version or publish fixtures to test
-updates). It is `#[ignore]` and selected explicitly by the CLI upgrade proof:
+Actual-archive acceptance needs separately versioned matching-host artifacts
+built in task-owned source copies. Use the nativecompat Go CLI release producer
+and run the upgrade workflow's previous/candidate archive verifier. Keep
+source versions and public releases out of the fixture.
 
-```sh
-TMT_UPGRADE_OLD_ARCHIVE=/abs/old.tar.gz TMT_UPGRADE_OLD_MANIFEST=/abs/old.json \
-TMT_UPGRADE_NEW_ARCHIVE=/abs/new.tar.gz TMT_UPGRADE_NEW_MANIFEST=/abs/new.json \
-TMT_UPGRADE_TARGET=aarch64-apple-darwin CARGO_BUILD_JOBS=2 \
-cargo +1.97.0 test --locked --manifest-path rust/Cargo.toml -p tmt-adapters --lib \
-  native_install::upgrade::artifact_tests::cargo_dist_upgrade_refreshes_real_artifacts_and_preserves_conflicts \
-  -- --exact --ignored --nocapture
-node typescript/scripts/verify-native-installation.mjs --previous-archive "$previous_archive" --previous-manifest "$previous_manifest" \
-  --archive "$next_archive" --manifest "$next_manifest" --target aarch64-apple-darwin --skill skills/tmt/SKILL.md
-```
-
-Require exactly one selected passing test. Identical embedded skill text prints a skipped
+Require the selected archive proof to pass. Identical embedded skill text prints a skipped
 differential result; candidate-byte equality, conflict preservation and repair still run.
 The installation verifier checks old/new versions with no runtime `PATH`, pinned rejection,
 explicit `--unpin` advancement, retained executable, no-op, downgrade rejection, exact skill,
@@ -350,11 +341,12 @@ cargo build --locked --manifest-path rust/Cargo.toml -p tmt-test-support --examp
 ```
 
 Offline composition (an internal entry point, not in help or completion), always with a
-task-owned prefix and matching archive:
+task-owned prefix and matching archive. Set `checkout_tmt` to the absolute path
+to the checkout-built nativecompat Go executable:
 
 ```sh
 native_prefix=$(mktemp -d)
-rust/target/debug/tmt __native-install --archive target/distrib/tmt-cli-aarch64-apple-darwin.tar.gz \
+"$checkout_tmt" __native-install --archive target/distrib/tmt-cli-aarch64-apple-darwin.tar.gz \
   --manifest "$native_manifest" --prefix "$native_prefix" --channel alpha --json
 "$native_prefix/bin/tmt" --version
 ```
@@ -364,19 +356,13 @@ Receipt provenance accepts `pj-tmt/tmt` and the former organization name `wkh237
 
 ### Remote and Colab installer registration
 
-Core recognizes `remote`, `colab` and `digest` separately from archive publication. From `rust/`:
+Core recognizes `remote`, `colab` and `digest` separately from archive publication.
+From `go/`, run `go test -tags nativecompat ./internal/adapters/install ./internal/cli`.
+Use the Go CLI with the independently built Ops, Remote and Colab extension
+executables in the `extension-install.test.ts` process fixture. A channel-pointer
+404 reports "No published <product> release in the <channel> channel yet. Nothing
+was changed."
 
-```sh
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-core native_install
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-adapters native_install
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-cli extension_install_command
-CARGO_BUILD_JOBS=2 cargo test --locked -p tmt-cli parser::tests::native_install
-```
-
-Process fixtures build CLI, Ops, Remote and Colab independently in the worktree's `rust/target`,
-then run `extension-install.test.ts` through the native test config; they use the built
-`tmt-remote` and `tmt-colab`, never a substitute CLI. A channel-pointer 404 reports
-"No published <product> release in the <channel> channel yet. Nothing was changed."
 Other discovery failures (including record 404) retain
 "Could not check for <product> updates on raw.githubusercontent.com: <cause>. Nothing was changed."
 Both refuse before asset acquisition or prefix creation. Synthetic
@@ -419,7 +405,7 @@ Successful main-ref Darwin CLI proofs may seed the purpose-specific adapter depe
 pushes, nightly and by dispatch, never a pull request or merge group) passes `upgrade: true` to
 `native-release-prepare.yml`. Its read-only `upgrade-fetch` job stages the candidate from the
 verified bundle of the same run (`release-upgrade.mjs fetch --candidate-directory`): the manifest's
-announcement tag is the synthetic tag, and every archive must match both its cargo-dist `.sha256`
+announcement tag is the synthetic tag, and every archive must match both its published `.sha256`
 file and the staged digest, so the candidate never vouches for itself. The previous release, declared
 floor and driving CLI still come from published releases only, and a synthetic candidate must be
 newer than the newest published release or the fetch fails. The same proof stages
@@ -447,7 +433,7 @@ actionlint .github/workflows/native-release-upgrade.yml .github/workflows/native
 
 ## Curl bootstrap
 
-Generate the script only after final cargo-dist archives and their independent runtime verification; use
+Generate the script only after final release archives and their independent runtime verification; use
 the existing native publisher, never a competing stock installer. The
 manifest, not a hand-kept version table, owns the facts:
 
@@ -497,7 +483,7 @@ empty PATH and isolated HOME/cwd/config, no credentials, and refuses observed st
 this observation is not an OS sandbox or proof of no external effects. Red roots are retained.
 
 Target evidence binds captured source, binary/output and unchanged archive hashes. After the
-ordinary global cargo-dist merge, all three records must agree before the carrier adds
+ordinary release-manifest merge, all three records must agree before the carrier adds
 `tmt_application_schema`, still within the 4 MiB final manifest bound. Bootstrap generation and
 final upload follow; final matching-host archive verification independently exports the extracted
 CLI and compares the whole field and target evidence. It refuses a changed manifest through the
@@ -726,7 +712,7 @@ failures without authorizing publication or a publishing-workflow replay.
 `Released in` for them; it needs **Organization projects: read and write** on the release App
 token (main-only `release` Environment) and no PAT. The daily cron is 04:23 UTC, and
 `native-release-bundle.yml` dispatches a full sweep after publication read-back and
-successful smoke. After changing component eligibility or Rust production dependencies run the cut, component-scope and workflow tests (`test/tooling/release-cut.test.ts`, `ci-scope.test.ts`, `release-workflow.test.ts`); keep CI scope separate from release attribution (normal/build workspace dependencies follow the product binary through Cargo-resolved metadata). Avoid manual edits to those two fields during a live run. Product attribution
+successful smoke. After changing component eligibility or extension/driver Cargo production dependencies run the cut, component-scope and workflow tests (`test/tooling/release-cut.test.ts`, `ci-scope.test.ts`, `release-workflow.test.ts`); keep CI scope separate from release attribution (normal/build workspace dependencies follow the product binary through Cargo-resolved metadata). Avoid manual edits to those two fields during a live run. Product attribution
 uses `ci-scope.releasedComponentsForPath` (`owns`/`excludes` plus each released package's
 transitive Cargo normal/build workspace dependency directories; dev-only edges never
 attribute) over `cargo-workspace.mjs::readCargoWorkspace(root, {runner})` (`cargo metadata

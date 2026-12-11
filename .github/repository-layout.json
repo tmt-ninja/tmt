@@ -29,5 +29,11 @@
     "site/src/i18n/ja": "ja",
     "site/src/i18n/zh-hans": "zh-Hans"
   },
-  "temporary": {}
+  "temporary": {
+    "go": {
+      "removeIn": [
+        "#6938"
+      ]
+    }
+  }
 }

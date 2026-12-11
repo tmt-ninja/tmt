@@ -1,0 +1,296 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+)
+
+const (
+	busyTimeout = 5 * time.Second
+	walAttempt  = 50 * time.Millisecond
+	walRetry    = 10 * time.Millisecond
+	walLimit    = 4 * 1024 * 1024
+)
+
+// Storage owns one SQLite connection at a time for one tmt-go invocation.
+type Storage struct {
+	db             *sql.DB
+	path           string
+	skipCheckpoint bool
+	hookAllowance  time.Time
+	trial          *trialBackupGate
+	lifecycleSink  func([]core.LifecycleObservation)
+	closeOnce      sync.Once
+	closeErr       error
+}
+
+// BusyError reports a bounded SQLite wait that ended in contention.
+type BusyError struct{ cause error }
+
+func (e *BusyError) Error() string   { return "storage is busy" }
+func (e *BusyError) Unwrap() error   { return e.cause }
+func (e *BusyError) Retryable() bool { return true }
+
+func Open(ctx context.Context, root home.Root) (*Storage, error) {
+	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
+		return nil, errors.New("invalid tmt-go database path")
+	}
+	if root.TrialNative {
+		store, err := openTrialStorage(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		store.lifecycleSink = ports.LifecycleCaptureSink(ctx)
+		return store, nil
+	}
+	if err := secureDirectory(root.Dir); err != nil {
+		return nil, fmt.Errorf("secure storage directory: %w", err)
+	}
+	if err := createDatabase(root.Database); err != nil {
+		return nil, fmt.Errorf("admit storage database: %w", err)
+	}
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		return nil, fmt.Errorf("open storage: %w", err)
+	}
+	if err := prepareStorage(ctx, db, root.Database); err != nil {
+		cause := errors.Join(err, db.Close())
+		if isBusy(err) {
+			return nil, &BusyError{cause: cause}
+		}
+		return nil, cause
+	}
+	return &Storage{db: db, path: root.Database, lifecycleSink: ports.LifecycleCaptureSink(ctx)}, nil
+}
+
+func coreSQLiteDSN(path string) url.URL {
+	dsn := url.URL{Scheme: "file", Path: path}
+	params := url.Values{"_txlock": {"immediate"}}
+	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
+	params.Add("_pragma", "foreign_keys(ON)")
+	params.Add("_pragma", "synchronous(NORMAL)")
+	params.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", walLimit))
+	dsn.RawQuery = params.Encode()
+	return dsn
+}
+
+func openSQLite(path string) (*sql.DB, error) {
+	name, err := sqliteopen.ConfigureDSN(coreSQLiteDSN(path), sqliteopen.Options{NoCheckpointOnClose: true})
+	if err != nil {
+		return nil, err
+	}
+	return openSQLitePool(name)
+}
+
+func openSQLitePool(name string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", name)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db, nil
+}
+
+func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open storage connection: %w", err)
+	}
+	defer conn.Close()
+	if err := configureWAL(ctx, conn); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;"); err != nil {
+		return fmt.Errorf("SQLite runtime does not provide FTS5: %w", err)
+	}
+	if err := migrateThrough(ctx, conn, SchemaVersion); err != nil {
+		return err
+	}
+	if err := provisionMissingHookQueue(ctx, conn, path); err != nil {
+		return err
+	}
+	return secureDatabaseFiles(path)
+}
+
+func configureWAL(ctx context.Context, conn *sql.Conn) (err error) {
+	defer func() {
+		err = errors.Join(err, setBusyTimeout(context.WithoutCancel(ctx), conn, busyTimeout))
+	}()
+	deadline := time.Now().Add(busyTimeout)
+	for {
+		if err := setBusyTimeout(ctx, conn, min(walAttempt, time.Until(deadline))); err != nil {
+			return err
+		}
+		var mode string
+		err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode)
+		if err == nil {
+			if mode != "wal" {
+				return fmt.Errorf("SQLite could not enable WAL (journal mode %q)", mode)
+			}
+			return nil
+		}
+		if !isBusy(err) || time.Until(deadline) <= 0 {
+			return fmt.Errorf("configure WAL: %w", err)
+		}
+		timer := time.NewTimer(min(walRetry, time.Until(deadline)))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("configure WAL: %w", err)
+		}
+	}
+}
+
+func setBusyTimeout(ctx context.Context, conn *sql.Conn, wait time.Duration) error {
+	ms := max(0, wait.Milliseconds())
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", ms)); err != nil {
+		return fmt.Errorf("configure busy timeout: %w", err)
+	}
+	return nil
+}
+
+// IsBusy reports SQLite contention, including a bounded wait wrapped in BusyError.
+func IsBusy(err error) bool {
+	var busy *BusyError
+	return errors.As(err, &busy) || isBusy(err)
+}
+
+func isBusy(err error) bool {
+	var failure *sqlite.Error
+	if !errors.As(err, &failure) {
+		return false
+	}
+	code := failure.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+}
+
+// IsNotWritable reports an OS or SQLite denial of storage writes.
+func IsNotWritable(err error) bool {
+	if errors.Is(err, fs.ErrPermission) || sys.IsReadOnlyFilesystem(err) {
+		return true
+	}
+	var failure *sqlite.Error
+	if !errors.As(err, &failure) {
+		return false
+	}
+	code := failure.Code()
+	switch code & 0xff {
+	case sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM:
+		return true
+	}
+	return code == sqlite3.SQLITE_IOERR_SHMOPEN || code == sqlite3.SQLITE_IOERR_SHMSIZE
+}
+
+func (s *Storage) Close() error {
+	s.closeOnce.Do(func() {
+		if !s.skipCheckpoint && s.trial.checkpointAllowed() {
+			s.closeErr = s.checkpoint()
+		}
+		s.closeErr = errors.Join(s.closeErr, s.db.Close())
+	})
+	return s.closeErr
+}
+
+func (s *Storage) checkpoint() error {
+	if s.trial != nil {
+		if err := s.trial.checkSource(); err != nil {
+			return err
+		}
+	}
+	if err := checkpointSQLite(s.db); err != nil {
+		return err
+	}
+	if s.trial != nil {
+		return nil
+	}
+	return secureDatabaseFiles(s.path)
+}
+
+func checkpointSQLite(db *sql.DB) error {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire close checkpoint connection: %w", err)
+	}
+	defer conn.Close()
+	if err := setBusyTimeout(ctx, conn, 0); err != nil {
+		return err
+	}
+	// The explicit checkpoint follows the native no-wait policy.
+	var busy, logFrames, copied int
+	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &copied); err != nil {
+		return fmt.Errorf("checkpoint storage: %w", err)
+	}
+	return nil
+}
+
+func secureDirectory(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o200 == 0 {
+		return &fs.PathError{Op: "admit data directory", Path: path, Err: fs.ErrPermission}
+	}
+	return os.Chmod(path, 0o700)
+}
+
+func createDatabase(path string) error {
+	if err := secureDatabaseFiles(path); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return secureDatabaseFiles(path)
+	}
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func secureDatabaseFiles(path string) error {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		name := path + suffix
+		info, err := os.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return &fs.PathError{Op: "admit database file", Path: name, Err: fs.ErrInvalid}
+		}
+		if info.Mode().Perm() != 0o600 {
+			if err := os.Chmod(name, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}

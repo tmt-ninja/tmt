@@ -100,6 +100,12 @@ jobs:
           path: release-source
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
+      - name: Set up Go for the CLI
+        if: inputs.product == 'cli'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: release-source/go/go.mod
+          cache: false
       - name: Install native build dependencies
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
@@ -150,9 +156,22 @@ jobs:
           TMT_NATIVE_REAL_CARGO=$(command -v cargo)
           export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
           dist plan --tag "$RELEASE_TAG" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
-          scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/$TARGET-dist-manifest.json"
-          cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
-          cp rust/target/native-notices/THIRD-PARTY-NOTICES.txt "target/distrib/$TARGET-notices.txt"
+          if [ "$PRODUCT" = cli ]; then
+            # The CLI is the Go build (#6938): the same archive, inventory and notices file
+            # under native's names, from the nativecompat tmt and the Rust Herdr companion.
+            # cargo-dist cannot build a Go executable, so the target manifest is its plan
+            # with the archive checksum filled in (go-dist-manifest.py).
+            go/scripts/go-native-artifact.sh "$TARGET" "${RELEASE_TAG#v}" target/distrib
+            mkdir "$RUNNER_TEMP/go-manifest"
+            cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
+            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
+            cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/$TARGET-dist-manifest.json"
+            cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
+          else
+            scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/$TARGET-dist-manifest.json"
+            cp "$RUNNER_TEMP/$TARGET-dist-manifest.json" target/distrib/
+            cp rust/target/native-notices/THIRD-PARTY-NOTICES.txt "target/distrib/$TARGET-notices.txt"
+          fi
           echo "Built the $PRODUCT archive for $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify plan, archive and binary versions against the injected tag
         env:
@@ -306,7 +325,15 @@ jobs:
             exit 1
           fi
           dist plan --tag "$tag" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
-          dist build --tag "$tag" --artifacts global --output-format=json --no-local-paths > "$RUNNER_TEMP/dist-manifest.json"
+          if [ "$PRODUCT" = cli ]; then
+            # cargo-dist's global build merges the manifests of its own builds, which the Go
+            # CLI does not have: the manifest and sha256.sum come from the plan and the three
+            # verified Go archives (go-dist-manifest.py), checked against the plan below.
+            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" target/distrib
+            cp target/distrib/dist-manifest.json "$RUNNER_TEMP/dist-manifest.json"
+          else
+            dist build --tag "$tag" --artifacts global --output-format=json --no-local-paths > "$RUNNER_TEMP/dist-manifest.json"
+          fi
           node "$GITHUB_WORKSPACE/typescript/scripts/release-version-injection.mjs" manifests "$PWD" "$RUNNER_TEMP/release-version-state.json" \
             "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/dist-manifest.json"
           cp "$RUNNER_TEMP/dist-manifest.json" target/distrib/dist-manifest.json

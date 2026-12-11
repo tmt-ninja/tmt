@@ -6,7 +6,7 @@ public shapes are in `contracts/`.
 
 ## Ownership overview
 
-- `tmt-core::names` owns canonical names; hosts own pane-target syntax.
+- `go/internal/core/names.go` owns canonical names; hosts own pane-target syntax.
   `identity` owns canonical UUID spelling and lifetime/create/promote; `identity_metadata`/`identity_status`
   own untrusted descriptions, never authority ([atomic metadata](../../../../contracts/extension-api.md#conditional-identity-metadata)).
   `binding` owns [identity and pane coordination](#binding-evidence).
@@ -30,7 +30,7 @@ public shapes are in `contracts/`.
   Binding-owned starts and launch learning are diagnostic; [projections](../../../../contracts/identity-status-v1.md#session-binding-observation) read stored facts.
   Bounded hooks exit zero; launch hooks keep externalized-name compatibility. Only consented
   setup publication (including interactively approved upgrade scopes) and recorded refresh change provider settings.
-- `tmt-core::endpoint::ProcessIncarnation` (PID plus core's own start token) is the
+- Core's `ProcessIncarnation` (PID plus core's own start token) is the
   one value for comparing local processes.
 - Concrete caller/target, row and clear, presence, readiness and storage rules:
   [identity and bindings](#binding-evidence)
@@ -39,8 +39,7 @@ public shapes are in `contracts/`.
 ## Saved identity notes
 
 `NotesIdentityId` (saved identity's canonical UUIDv4) bounds notebook storage;
-display names never become paths. `ConfigPaths` owns layout; only
-`tmt-adapters::notes` creates `<global_dir>/notes/<identity-uuid>/notes.md`,
+display names never become paths. `go/internal/home` owns layout. The notes command alone creates `<global_dir>/notes/<identity-uuid>/notes.md`,
 owner-only and no-follow. Bodies, concurrency and retention are user-filesystem
 concerns: no SQLite copy, lock, size policy or secure deletion. Retirement
 preserves notebooks.
@@ -52,7 +51,7 @@ Concrete owners are `storage::{identities,identity_metadata,identity_status,bind
 and `tmux::{metadata,evidence,binding,caller,transport}`; `binding_command` checks
 caller/target and CLI `target` selects recorded servers.
 
-- `tmt-core::names` canonicalizes with an ECMAScript whitespace trim, NFKC and root-locale
+- `go/internal/core/names.go` canonicalizes with an ECMAScript whitespace trim, NFKC and root-locale
   lowercase from pinned ICU data, never case folding or compiler-dependent casing. A
   dependency upgrade must not renormalize stored keys. Names are global in the database.
   A new name (create, add, `name`/`this`, rename) is at most 64 Unicode scalar values after
@@ -584,7 +583,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   whose tokens and window did not change (#5019), so an idle agent's stored state repeats
   between sampler ticks and moves no cursor.
   A Codex seat also counts the sessions its session started (#3828,
-  `runtime/consumption/family.rs`): the sampler is a fresh process each tick and the driver
+  Core's consumption rollup): the sampler is a fresh process each tick and the driver
   state is 1 KiB, so the per-rollout cursors live in `consumption_family` and
   `consumption_family_files` (schema 58) and commit in the same transaction as the sample.
   Placement reads each new rollout's first line (the session header, up to 64 KiB, which also
@@ -595,7 +594,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   hook-driven read keeps unchanged. `Stored::after` is the test stand-in for the commit.
   The Claude scan gets half the hook's remaining deadline and keeps validated counts
   with `complete=false` on expiry; the hook supervisor stays the hard time authority.
-- `run_command/run.rs` ticks the foreground wait every five seconds into
+- The Go run command ticks the foreground wait every five seconds into
   `consumption_sample_command`, one supervised two-second worker that revalidates the full
   binding, session, process incarnations, pane evidence and owned Stop hook, closes SQLite before
   reading and commits against the captured snapshot. It never infers activity. It reads the pane
@@ -831,8 +830,8 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
 
 ## Foreground launch
 
-- `run_command/run.rs` owns the bound launch and completion, `run_command/resume.rs` command
-  selection and resume marks, and `run_command/move_session.rs` explicit stop/move coordination. A first operand that is a registered bare runtime executable
+- The Go run command owns the bound launch and completion, the resume command owns command
+  selection and resume marks, and the move path owns explicit stop/move coordination. A first operand that is a registered bare runtime executable
   selects an auto-named launch only if no active identity holds that token; a collision refuses
   with explicit alternatives. A failed spawn retires only its exact new temporary automatic
   binding.

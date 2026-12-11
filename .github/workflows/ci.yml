@@ -527,7 +527,7 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full'
         working-directory: rust
         run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets -- -D warnings
       - name: Lint Ops
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -572,6 +572,11 @@ jobs:
           workspaces: rust
           shared-key: native-process-rust
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
@@ -585,9 +590,9 @@ jobs:
           extension_started=$SECONDS
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-          cargo build --locked --example storage-probe --example runtime-caller-fixture
+          cargo build --locked --example runtime-caller-fixture
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-cli -p tmt-driver-herdr --bins
+          cargo build --locked --release -p tmt-driver-herdr --bins
       - name: Build Ops process fixtures
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -598,7 +603,17 @@ jobs:
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-adapters --example runtime-caller-fixture
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-cli -p tmt-driver-herdr --bins
+          cargo build --locked --release -p tmt-driver-herdr --bins
+      - name: Build the shipped Go CLI and its storage probe
+        run: |
+          set -euo pipefail
+          started=$SECONDS
+          # go/bin is the CLI's Go-owned test location; the Herdr companion sits beside it,
+          # as in a release archive (#6938).
+          sh go/scripts/build-cli.sh go/bin/tmt
+          cp rust/target/release/tmt-driver-herdr go/bin/tmt-driver-herdr
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          echo "Built the Go CLI and storage probe in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prove source runtime contracts before release
         if: needs.changes.outputs.remote_runtime_proof == 'true' || needs.changes.outputs.colab_runtime_proof == 'true'
         env:
@@ -620,12 +635,9 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          cargo build --offline --locked -p tmt-cli --bin tmt
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          test "$(target/debug/tmt --version)" = "$expected"
-          mkdir -p target/debug/native-release-fixture
-          cp target/debug/tmt target/debug/native-release-fixture/tmt
-          cp target/release/tmt-driver-herdr target/debug/native-release-fixture/tmt-driver-herdr
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp target/release/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
           echo "Synthetic alpha installation fixture debug build: $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the synthetic alpha fixture source gate
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
@@ -653,6 +665,9 @@ jobs:
           } | sort > "$list"
           started=$SECONDS
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+          sed 's/^/- go\//' "$RUNNER_TEMP/go-cli-fixtures.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           raw=$(tr '\n' '\0' < "$list" | du -cb --files0-from=- | tail -n1 | cut -f1)
           packed=$(stat -c %s "$RUNNER_TEMP/native-process-fixtures.tar.zst")
           {
@@ -663,7 +678,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: native-process-fixtures
-          path: ${{ runner.temp }}/native-process-fixtures.tar.zst
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
@@ -706,12 +723,13 @@ jobs:
           started=$SECONDS
           mkdir -p rust/target
           tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
           echo "Unpacked the process-test executables in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify this shard's native process contracts
         working-directory: typescript
         env:
-          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/rust/target/release/tmt","args":[]}'
-          TMT_TEST_STORAGE_PROBE: ${{ needs.changes.outputs.native_scope == 'full' && format('{{"executable":"{0}/rust/target/debug/examples/storage-probe","args":[]}}', github.workspace) || '' }}
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: ${{ needs.changes.outputs.native_scope == 'full' && format('{{"executable":"{0}/go/bin/storage-probe","args":[]}}', github.workspace) || '' }}
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
           # Plain file names from the component map, validated when it is parsed.
           SCOPED_NATIVE_TESTS: ${{ needs.changes.outputs.scoped_native_tests }}
@@ -785,7 +803,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
       - name: Check all workspace targets at MSRV
         working-directory: rust
-        run: cargo +"$MSRV" check --locked --workspace --all-targets
+        run: cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets
 
   native-rust:
     name: Native Rust contracts
@@ -860,6 +878,10 @@ jobs:
         run: |
           chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr ../rust/target/debug/examples/colab-runtime-fixture
           chmod +x ../rust/target/debug/examples/runtime-caller-fixture
+          # The runtime's tmt is the Go CLI: it goes to its Go-owned default path, beside its companion.
+          mkdir -p ../go/bin
+          mv ../rust/target/debug/tmt ../go/bin/tmt
+          cp ../rust/target/debug/tmt-driver-herdr ../go/bin/tmt-driver-herdr
           node scripts/unit-test-consumers.mjs context tooling "$RUNNER_TEMP/unit-tooling"
       - name: Run retained developer tooling tests
         working-directory: typescript
@@ -906,7 +928,9 @@ jobs:
         env:
           UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-shell
         run: |
-          chmod +x ../rust/target/debug/tmt
+          mkdir -p ../go/bin
+          mv ../rust/target/debug/tmt ../go/bin/tmt
+          chmod +x ../go/bin/tmt
           node scripts/unit-test-consumers.mjs context shell "$RUNNER_TEMP/unit-shell"
           pnpm test:run --project=shell --maxWorkers=1 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-shell/results.json"
       - name: Preserve shell contract evidence
@@ -919,9 +943,270 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
+  # legs, which run on dispatch only until phase 2 deletes them.
+  go-checks:
+    name: Go checks
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Format, vet every flavour and build
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go vet -tags nativecompat ./...
+          go vet -tags nativecompat,trial ./...
+          sh scripts/check-schema-copy.sh
+          go build ./...
+      - name: Architecture tests
+        run: env -u TMUX -u TMUX_PANE go test -count=1 ./internal/archtest
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Race detector over the concurrent packages
+        # Every PR. Merge groups and main pushes also run the full race set below.
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go build ./... && go build -tags nativecompat ./...
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
+            ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
+            ./internal/adapters/tick/... ./internal/adapters/release/...
+
+  go-tests:
+    name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        flavour: [standalone, nativecompat]
+        shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      # One exact-name list (owned by go.yml) is skipped by the parallel run and
+      # run alone at -p 1, so the real capture budget shares no CPU (#7400).
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - &go-workspace-budget
+        name: Read the workspace budget list from go.yml
+        working-directory: .
+        run: |
+          python3 -I - <<'PY2'
+          import os, re
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("".join(f"{key}={value}\n" for key, value in sorted(values.items())))
+          PY2
+      - name: Select the nativecompat flavour
+        if: matrix.flavour == 'nativecompat'
+        working-directory: .
+        run: |
+          # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
+          # GOFLAGS. The version flag matches go.yml's pair legs.
+          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("rust/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+      - name: Workspace budget tests
+        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
+        run: |
+          tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
+          listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+
+  # The full Go race set, ported from go.yml with race-shards.py unchanged: on
+  # merge groups and main pushes only (local -race is not run, so this is the
+  # race proof every merge gets). PRs run the concurrent subset in Go checks.
+  go-race-ordinary:
+    name: Go race receipts (ordinary)
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - &go-race-checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &go-race-setup
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - &go-race-tmux
+        name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - *go-workspace-budget
+      - name: Record the ordinary standalone run
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
+      - name: Record the ordinary workspace budget run
+        if: ${{ !cancelled() }}
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary-workspace "$RUNNER_TEMP/go-race-ordinary/ordinary-workspace.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: go-race-ordinary
+          path: ${{ runner.temp }}/go-race-ordinary/*.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  go-race-shard:
+    name: Go race (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cli-0, cli-1, cli-2, cli-3, api-0, api-1, storage, remainder, workspace]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '1'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - *go-race-checkout
+      - *go-race-setup
+      - *go-race-tmux
+      - *go-workspace-budget
+      # Fixture builds of cmd/tmt run without -race; warm that cache once.
+      - name: Warm the fixture build cache
+        run: go build ./... && go build -tags nativecompat ./...
+      - name: Run and record the race shard
+        env:
+          RACE_SHARD: ${{ matrix.shard }}
+          # Stops before the job limit and prints processes a finished test left alive.
+          TMT_GO_TEST_WATCHDOG_SECONDS: '1560'
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: go-race-${{ matrix.shard }}
+          path: ${{ runner.temp }}/race-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  go-race-nativecompat:
+    name: Go race (nativecompat complement)
+    needs: [changes, go-race-shard]
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '1'
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - *go-race-checkout
+      - *go-race-setup
+      - *go-race-tmux
+      - *go-workspace-budget
+      - uses: ./.github/actions/download-artifact-retry
+        timeout-minutes: 10
+        with:
+          pattern: go-race-*
+          path: ${{ runner.temp }}/go-race
+      - name: Run and record the derived nativecompat race complement
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
+            "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: go-race-nativecompat
+          path: ${{ runner.temp }}/race-nativecompat.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  go-race:
+    name: Go race
+    needs: [changes, go-race-ordinary, go-race-shard, go-race-nativecompat]
+    if: ${{ !cancelled() && needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: go
+    env:
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - *go-race-checkout
+      - *go-workspace-budget
+      - name: Require every race job to pass
+        env:
+          ORDINARY_RESULT: ${{ needs.go-race-ordinary.result }}
+          SHARD_RESULT: ${{ needs.go-race-shard.result }}
+          NATIVE_RESULT: ${{ needs.go-race-nativecompat.result }}
+        run: test "$ORDINARY_RESULT" = success && test "$SHARD_RESULT" = success && test "$NATIVE_RESULT" = success
+      - uses: ./.github/actions/download-artifact-retry
+        if: always()
+        timeout-minutes: 10
+        with:
+          pattern: go-race-*
+          path: ${{ runner.temp }}/go-race
+      - name: Verify the standalone union, ordinary skips and nativecompat complement
+        if: always()
+        run: python3 -I scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
+
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell]
+    needs: [changes, unit-tooling, unit-shell, go-checks, go-tests, go-race]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -930,6 +1215,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tooling
+      - name: Require the Go suites on full native scope
+        env:
+          SCOPE: ${{ needs.changes.outputs.native_scope }}
+          GO_CHECKS: ${{ needs.go-checks.result }}
+          GO_TESTS: ${{ needs.go-tests.result }}
+          GO_RACE: ${{ needs.go-race.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi
+          # The full race set runs on merge groups and main pushes only.
+          if [ "$SCOPE" = full ] && [ "$EVENT" != pull_request ]; then race=success; else race=skipped; fi
+          test "$GO_CHECKS" = "$expected" && test "$GO_TESTS" = "$expected" && test "$GO_RACE" = "$race" || {
+            echo "::error::Go checks $GO_CHECKS, Go tests $GO_TESTS, Go race $GO_RACE; expected $expected/$expected/$race for scope $SCOPE on $EVENT"; exit 1; }
       - name: Require exactly the selected successful consumers
         working-directory: typescript
         env:
@@ -961,10 +1259,10 @@ jobs:
     timeout-minutes: 20
     env:
       # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
-      # suite, or the Ops scope's file). Only the first shard of a full run also runs
-      # the Rust adapter tests.
+      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
+      # the retired Rust CLI crates (#6938).
       TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
-      TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}
+      TMT_E2E_ADAPTER_TESTS: '0'
     steps: &docker-e2e-steps
       - name: Check out repository
         uses: actions/checkout@v4
@@ -1099,13 +1397,27 @@ jobs:
           workspaces: rust
           shared-key: runtime-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Build the reviewed native runtime
-        working-directory: rust
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
+          TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
           started=$SECONDS
-          cargo build --locked --release --target '${{ matrix.target }}' -p tmt-cli -p tmt-driver-herdr --bins
+          case "$TARGET" in
+            x86_64-unknown-linux-musl) platform=linux/amd64 ;;
+            aarch64-unknown-linux-musl) platform=linux/arm64 ;;
+            aarch64-apple-darwin) platform=darwin/arm64 ;;
+            *) echo "Unsupported runtime target: $TARGET" >&2; exit 1 ;;
+          esac
+          # The shipped CLI is the Go tmt (#6938); its Herdr companion is still Rust.
+          sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"
+          (cd rust && cargo build --locked --release --target "$TARGET" -p tmt-driver-herdr --bins)
           echo "Built native runtime in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the Rust TOML helper for tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
@@ -1140,15 +1452,22 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture
+      - name: Stage the runtime with the Go CLI beside its companions
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          release="rust/target/$TARGET/release"
+          stage="$RUNNER_TEMP/runtime"
+          mkdir -p "$stage/examples"
+          cp "go/bin/$TARGET/tmt" "$stage/tmt"
+          cp "$release/tmt-driver-herdr" "$release/version.txt" "$stage/"
+          cp "$release/examples/colab-runtime-fixture" "$stage/examples/"
       - name: Share the same executable with matching runtime environments
         uses: actions/upload-artifact@v4
         with:
           name: runtime-${{ matrix.target }}
-          path: |
-            rust/target/${{ matrix.target }}/release/tmt
-            rust/target/${{ matrix.target }}/release/tmt-driver-herdr
-            rust/target/${{ matrix.target }}/release/examples/colab-runtime-fixture
-            rust/target/${{ matrix.target }}/release/version.txt
+          path: ${{ runner.temp }}/runtime/
           if-no-files-found: error
           retention-days: 1
 
@@ -1340,6 +1659,12 @@ jobs:
       - native-rust
       - unit-tooling
       - unit-shell
+      - go-checks
+      - go-tests
+      - go-race-ordinary
+      - go-race-shard
+      - go-race-nativecompat
+      - go-race
       - unit-tests
       - docker-e2e-shard-1
       - docker-e2e-shard-2

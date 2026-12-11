@@ -1,0 +1,390 @@
+//go:build darwin || linux
+
+package agy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// CollectUsage observes the admitted Antigravity conversation beneath its
+// brain root and returns only normalized usage metadata.
+func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, identity core.Identity,
+	target core.RuntimeUsageTarget, probe func(context.Context, core.Binding) (core.EndpointProbe, error), observedAtMs uint64,
+) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != "agy" || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.UsageTargetEligible(identity, target) {
+		return nil, nil
+	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := ""
+	if target.Locator != nil && usage.ValidLocator(*target.Locator) {
+		locator = *target.Locator
+	} else {
+		locator = agySessionLocator(target.Session)
+	}
+	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, agyUsageInput(brain, locator, target, observedAtMs))
+}
+
+// CollectQueuedUsage reads the admitted Stop path or the native canonical
+// Antigravity transcript for that session, without live-process evidence.
+func CollectQueuedUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, sourcePath *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != "agy" || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := usage.RelativeLocator(brain, sourcePath)
+	readPath := ""
+	if sourcePath == nil {
+		readPath = agySessionLocator(target.Session)
+	} else if locator != nil {
+		readPath = *locator
+	}
+	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, agyUsageInput(brain, readPath, target, observedAtMs))
+}
+
+// StopUsageConsented reports native usage consent for the installed Agy Stop.
+func StopUsageConsented(root home.Root) bool {
+	_, consented := agyUsageRoot(root)
+	return consented
+}
+
+// ResolveStopFinal supplies native turn_observation's bounded final
+// for an already-admitted ordinary Stop. The decoded payload wins before
+// filesystem access. The caller owns the binding and capture fences.
+func ResolveStopFinal(ctx context.Context, root home.Root, stop StopCapture) (*core.HookFinalText, error) {
+	if stop.Interrupted {
+		return nil, nil
+	}
+	if stop.Final != nil {
+		return stop.Final, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if stop.Session == "" || !filepath.IsAbs(root.Dir) {
+		return nil, nil
+	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := agySessionLocator(stop.Session)
+	if stop.Transcript != nil {
+		supplied := usage.RelativeLocator(brain, stop.Transcript)
+		if supplied == nil {
+			return nil, nil
+		}
+		locator = *supplied
+	}
+	source, err := usage.ReadScopedSource(ctx, brain, locator)
+	if err != nil || source == nil {
+		return nil, err
+	}
+	return latestStopFinal(source.Tail), nil
+}
+
+func latestStopFinal(tail []byte) *core.HookFinalText {
+	for len(tail) > 0 {
+		end := bytes.LastIndexByte(tail, '\n')
+		line := tail[end+1:]
+		tail = tail[:max(end, 0)]
+		if !jsontext.Value(line).IsValid(jsontext.AllowDuplicateNames(true)) {
+			continue
+		}
+		fields, _ := agyUsageFields(line)
+		if fields == nil {
+			continue
+		}
+		// A parsed model step ends the search even with only tool calls.
+		// It must not resurrect the response of an earlier turn.
+		var content string
+		if json.Unmarshal(fields["content"], &content) != nil {
+			return nil
+		}
+		return stopFinalText(content)
+	}
+	return nil
+}
+
+// processHome is the home native's ProviderEnvironment captures
+// (skill_installation/providers.rs :29-47): Rust's env::home_dir.
+var processHome = invoke.HomeDir
+
+func agyUsageRoot(root home.Root) (string, bool) {
+	homeDir, err := processHome()
+	if err != nil {
+		return "", false
+	}
+	config := filepath.Join(homeDir, ".gemini", "config")
+	if !ownedAgyStop(config) || !usage.SettingsAllowed(root, "agy", filepath.Join(config, "hooks.json")) {
+		return "", false
+	}
+	appData := invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR")
+	if appData == "" {
+		appData = filepath.Join(homeDir, ".gemini", "antigravity-cli")
+	}
+	brain, err := filepath.Abs(filepath.Join(appData, "brain"))
+	if err != nil {
+		return "", false
+	}
+	return brain, true
+}
+
+func agySessionLocator(session string) string {
+	if strings.ContainsAny(session, "/\\") || session == "." || session == ".." {
+		return ""
+	}
+	return filepath.Join(session, ".system_generated", "logs", "transcript.jsonl")
+}
+
+func agyUsageInput(brain, locator string, target core.RuntimeUsageTarget, observedAtMs uint64) runtime.AppendUsageInput {
+	fields := usage.Document(target.State)
+	previous := usage.Previous(fields["consumption"])
+	observed := agyObservedModel(fields["observed"], observedAtMs)
+	fallback := ""
+	if previous != nil {
+		fallback = observed
+	}
+	return runtime.AppendUsageInput{
+		Read: func(ctx context.Context) (*usage.Source, error) {
+			return usage.ReadScopedSource(ctx, brain, locator)
+		},
+		Parse:   func(line []byte) (*usage.Message, bool) { return agyUsageMessage(line, fallback) },
+		Context: agyUsageContext,
+		Adjust: func(state *core.UsageCounterState) *core.UsageCounterState {
+			adjustAgyReading(state, previous, observed)
+			return state
+		},
+	}
+}
+
+func adjustAgyReading(state, previous *core.UsageCounterState, observed string) {
+	if state.Value.UsageTokens == (core.UsageTokens{}) && state.Value.Complete {
+		reason := "no-token-source"
+		state.Value.Complete, state.Value.IncompleteReason = false, &reason
+	}
+	absorbed := previous == nil && state.Cursor != nil && state.Cursor.Counts != nil
+	if !absorbed && len(state.Value.DeltaByModel) == 0 && observed != "" {
+		state.Value.DeltaByModel = []core.UsageModel{{ModelID: observed}}
+	}
+}
+
+// HasSetupStopObserver reports whether the native TMT turn-end hook is installed.
+func HasSetupStopObserver() bool {
+	return hasSetupAgyObserver("Stop")
+}
+
+// HasSetupStartObserver reports native start_hook_installed for Agy.
+func HasSetupStartObserver() bool {
+	return hasSetupAgyObserver("SessionStart")
+}
+
+func hasSetupAgyObserver(event string) bool {
+	homeDir, err := processHome()
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	// Native read_provider_settings allows named hook files to link to an
+	// effective-user-owned regular file. Check ownership on the opened file.
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		return err == nil && ownedAgyHookAt(target, event, true)
+	}
+	return ownedAgyHookAt(path, event, false)
+}
+
+func ownedAgyStop(dir string) bool {
+	return ownedAgyHookAt(filepath.Join(dir, "hooks.json"), "Stop", false)
+}
+
+func ownedAgyHookAt(path, event string, requireOwner bool) bool {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	fd, err := root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer fd.Close()
+	file, err := sys.OpenEntryNoFollow(fd, filepath.Base(path), os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	const limit = 1024 * 1024
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit || requireOwner && !sys.FileOwnedByEffectiveUser(info) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(data) > limit || !utf8.Valid(data) {
+		return false
+	}
+	return ownedAgyHookDocument(data, event)
+}
+
+func ownedAgyHookDocument(data []byte, event string) bool {
+	var top map[string]jsontext.Value
+	var hooks map[string]jsontext.Value
+	var entries []map[string]jsontext.Value
+	if jsonv2.Unmarshal(data, &top) != nil || jsonv2.Unmarshal(top["tmt"], &hooks) != nil ||
+		jsonv2.Unmarshal(hooks[event], &entries) != nil || entries == nil {
+		return false
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry == nil {
+			return false
+		}
+		var command *string
+		var kind string
+		var timeout int
+		if entry["command"] == nil {
+			continue
+		}
+		if json.Unmarshal(entry["command"], &command) != nil || command == nil {
+			return false
+		}
+		if !strings.Contains(*command, "__hook agy") {
+			continue
+		}
+		quoted, ok := strings.CutSuffix(*command, " __hook agy")
+		if !ok || len(quoted) < 2 || quoted[0] != '\'' || quoted[len(quoted)-1] != '\'' {
+			return false
+		}
+		launcher := strings.ReplaceAll(quoted[1:len(quoted)-1], "'\\''", "'")
+		if !filepath.IsAbs(launcher) || "'"+strings.ReplaceAll(launcher, "'", "'\\''")+"'" != quoted ||
+			len(entry) != 3 || json.Unmarshal(entry["type"], &kind) != nil || kind != "command" ||
+			json.Unmarshal(entry["timeout"], &timeout) != nil || timeout != 3 {
+			return false
+		}
+		count++
+	}
+	return count == 1
+}
+
+func agyObservedModel(raw json.RawMessage, now uint64) string {
+	var record struct {
+		Model        string `json:"model"`
+		ObservedAtMs uint64 `json:"observedAtMs"`
+	}
+	if json.Unmarshal(raw, &record) != nil || record.ObservedAtMs == 0 || record.ObservedAtMs > now ||
+		!usage.ValidModel(record.Model) || strings.EqualFold(record.Model, "auto") {
+		return ""
+	}
+	return record.Model
+}
+
+func agyUsageFields(line []byte) (map[string]json.RawMessage, bool) {
+	var fields map[string]json.RawMessage
+	if !json.Valid(line) {
+		return nil, false
+	}
+	if json.Unmarshal(line, &fields) != nil {
+		return nil, true
+	}
+	var kind, source string
+	if json.Unmarshal(fields["type"], &kind) != nil || kind != "PLANNER_RESPONSE" ||
+		json.Unmarshal(fields["source"], &source) != nil || source != "MODEL" {
+		return nil, true
+	}
+	return fields, true
+}
+
+func agyUsageContext(line []byte) (uint64, bool) {
+	fields, valid := agyUsageFields(line)
+	if !valid || fields == nil {
+		return 0, false
+	}
+	c, ok := agyInput(fields)
+	return c.Input, ok
+}
+
+func agyUsageMessage(line []byte, fallback string) (*usage.Message, bool) {
+	fields, valid := agyUsageFields(line)
+	if !valid || fields == nil {
+		return nil, valid
+	}
+	if fields["input_tokens"] == nil && fields["output_tokens"] == nil {
+		return nil, true
+	}
+	counts, ok := agyInput(fields)
+	output, step := agyCount(fields["output_tokens"]), agyCount(fields["step_index"])
+	if !ok || output == nil || step == nil {
+		return nil, false
+	}
+	counts.Output = *output
+	if !usage.ValidTotals(counts.Tokens()) {
+		return nil, false
+	}
+	name := fallback
+	if model, exists := fields["model"]; exists {
+		name = ""
+		_ = json.Unmarshal(model, &name)
+	}
+	var model *string
+	if usage.ValidModel(name) && !strings.EqualFold(name, "auto") {
+		model = &name
+	}
+	return &usage.Message{ID: usage.HashID(strconv.FormatUint(*step, 10)), Counts: counts, Model: model}, true
+}
+
+func agyInput(fields map[string]json.RawMessage) (core.UsageCounts, bool) {
+	input, cached := agyCount(fields["input_tokens"]), agyCount(fields["cache_read_tokens"])
+	if input == nil || *input > usage.MaxInteger || fields["cache_read_tokens"] != nil && cached == nil {
+		return core.UsageCounts{}, false
+	}
+	counts := core.UsageCounts{Input: *input}
+	if cached != nil {
+		if *cached > usage.MaxInteger-counts.Input {
+			return core.UsageCounts{}, false
+		}
+		counts.Cached = *cached
+		counts.Input += *cached
+	}
+	return counts, true
+}
+
+func agyCount(raw json.RawMessage) *uint64 {
+	var value *uint64
+	if json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
+}

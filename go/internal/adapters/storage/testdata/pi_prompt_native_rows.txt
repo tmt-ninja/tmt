@@ -1,0 +1,2 @@
+6 {"model":"fixture/start","activity":{"session":"pi-one","pid":120,"start":"pi-runtime","state":"working","turn":null,"sinceMs":12000,"lastActivityMs":12000},"noStartupIdle":{"session":"pi-one","pid":120,"start":"pi-runtime"},"observed":{"model":"fixture/model","observedAtMs":12000}}
+["04de7153-8b12-4665-8fba-718e358fa68c","6c57fcc9-96b1-4022-b071-870b81288814","pi","pi-one",120,"pi-runtime",null,null,1]

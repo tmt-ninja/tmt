@@ -11,6 +11,8 @@ rust/target/
 target/distrib/
 target/workshop-art/
 target/workshop-concepts/
+# Bytecode from running go.yml's Python helpers locally.
+go/scripts/__pycache__/
 
 # Owner-local Firebase settings and secrets; commit templates, never credentials.
 .firebaserc
@@ -25,3 +27,4 @@ target/workshop-concepts/
 *service-account*.json
 *-firebase-adminsdk-*.json
 application_default_credentials.json
+go/bin/
