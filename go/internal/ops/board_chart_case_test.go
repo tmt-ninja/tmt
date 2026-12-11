@@ -466,19 +466,21 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 		target := memberTarget(ptr(infra), sceneMember)
 		app.workspace.Selected = &target
 		// m lifts worker; Down crosses into product.
-		if !app.beginMove() {
+		app.key(plainKey(tui.CharKey('m')))
+		if app.moving == nil {
 			t.Fatal("worker lifts")
 		}
-		app.shiftMove(shiftLater)
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
 		return app
 	}
 	target := memberTarget(ptr(sceneRoom), sceneMember)
 	app.workspace.Selected = &target
 	// m lifts worker; Right nests it under spare.
-	if !app.beginMove() {
+	app.key(plainKey(tui.CharKey('m')))
+	if app.moving == nil {
 		t.Fatal("worker lifts")
 	}
-	app.shiftMove(shiftNest)
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyRight}))
 	if scene == "agents-nesting-lifted" {
 		return app
 	}
@@ -496,12 +498,7 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 	if scene == "agents-nesting-folded" {
 		spareRow := memberTarget(ptr(sceneRoom), spare)
 		app.workspace.Selected = &spareRow
-		if app.workspace.FoldedMembers == nil {
-			app.workspace.FoldedMembers = map[OpsTarget]bool{}
-		}
-		app.workspace.FoldedMembers[spareRow] = true
-		// The Left key that folds spare clears the notice.
-		app.notice = nil
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyLeft}))
 	}
 	return app
 }
@@ -1010,7 +1007,7 @@ func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	// A kept draft opened again: Cancel · Discard · Create.
 	if scene == "new-member-reopened" {
-		app.newMemberClose()
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 		app.openNewMember()
 	}
 	app.modal = app.newMember != nil && app.newMember.shown
@@ -1143,13 +1140,13 @@ func switchCase(t *testing.T, scene string, look Look) *boardApp {
 		c.finish(switchRefused, "Host templates unavailable. Close and reopen to retry.")
 	}
 	if strings.HasPrefix(scene, "switch-tool-hidden-") {
-		app.switchToolClose()
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 		if scene == "switch-tool-hidden-result" {
 			app.finishedSwitch(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus")
 		}
 	}
 	if scene == "switch-tool-reopened" {
-		app.switchToolClose()
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 		app.openSwitchTool()
 	}
 	app.modal = app.switchTool != nil && app.switchTool.shown
@@ -1170,22 +1167,22 @@ func offlineCase(t *testing.T, scene string, look Look) *boardApp {
 	app.offlineResumeCaptured(members, nil)
 	switch scene {
 	case "offline-resume-pending":
-		app.offlineResumeKey("a")
+		app.key(plainKey(tui.CharKey('a')))
 		if _, _, ok := app.offlineResumeOffer(); !ok {
 			t.Fatal("core-1 starts")
 		}
 	case "offline-resume-results":
-		app.offlineResumeKey("a")
+		app.key(plainKey(tui.CharKey('a')))
 		app.offlineResumeOffer()
 		app.offlineResumeRelaunched(members[0].identity, relaunchResume, nil)
 		app.offlineResumeOffer()
 		app.offlineResumeRelaunched(members[1].identity, relaunchResume, newError("TERMINAL_RELAUNCH_REFUSED", "night-1 has no recorded folder in the built-in capture; nothing started"))
-		app.offlineResumeKey("down")
-		app.offlineResumeKey("down")
-		app.offlineResumeKey("n")
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+		app.key(plainKey(tui.CharKey('n')))
 		app.offlineResumeOffer()
 		app.offlineResumeRelaunched(members[2].identity, relaunchNew, nil)
-		app.offlineResumeKey("up")
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyUp}))
 	}
 	app.modal = true
 	return app
@@ -1253,7 +1250,7 @@ func frameCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	switch scene {
 	case "frame-ended-dismissed":
-		app.terminal.dismiss(dialogEnded)
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 	case "frame-session-menu":
 		menu := menuSession
 		app.terminal.setMenu(&menu)
@@ -1314,11 +1311,11 @@ func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
 			}
 		}
 		if scene == "terminals-panel-focused" {
-			app.terminalType()
+			app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
 		}
 	} else {
 		app.terminal.apply(1, streamEvent{kind: "screen", screen: terminalScreenOf("\x1b[36mcore-ops-spinner\x1b[0m \u276f cargo build -p tmt-ops\r\n\x1b[32m   Compiling\x1b[0m tmt-tui v0.42.0\r\n\x1b[32m   Compiling\x1b[0m tmt-ops v0.42.0\r\n\x1b[36m    Building\x1b[0m [=======>   ] 371/398: tmt-ops")})
-		app.terminalClose()
+		app.key(plainKey(tui.CharKey('x')))
 		app.modal = true
 	}
 	return app
