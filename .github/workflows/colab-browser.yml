@@ -17,9 +17,10 @@ permissions: {}
 jobs:
   changes:
     name: Select affected Colab browser checks
-    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    # Adding the acceptance label reads the selection too, so a selected head never runs twice.
+    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
-      group: colab-browser-changes-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+      group: colab-browser-changes-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -58,7 +59,7 @@ jobs:
     concurrency:
       group: colab-browser-interop-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_harness == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -221,7 +222,7 @@ jobs:
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_app == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Whole files are balanced by measured duration (#3618), using the acceptance helper.
@@ -287,16 +288,15 @@ jobs:
   colab-binaries:
     name: Colab real executables (built once)
     needs: changes
-    # changes is skipped on label events, where only the label admits acceptance.
     if: >-
       !cancelled() && (
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_served == 'true' ||
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||
-      (github.event_name == 'pull_request' && github.event.action != 'unlabeled' &&
-       github.event.action != 'opened' &&
-       contains(github.event.pull_request.labels.*.name, 'colab-acceptance') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')))
+      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
+       (needs.changes.outputs.colab_acceptance == 'true' ||
+        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       github.event.label.name == 'colab-acceptance' && needs.changes.outputs.colab_acceptance != 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -359,7 +359,7 @@ jobs:
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_served == 'true')
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
     concurrency:
       group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -436,14 +436,15 @@ jobs:
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||
-      (github.event_name == 'pull_request' && github.event.action != 'unlabeled' &&
-       github.event.action != 'opened' &&
-       contains(github.event.pull_request.labels.*.name, 'colab-acceptance') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')))
-    # A PR created with the label gets `opened` and `labeled` for the same head. Only `labeled`
-    # starts the wave, so that head is tested once (#3054). A selected PR runs on `opened` and
-    # `synchronize` without the label.
+      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
+       (needs.changes.outputs.colab_acceptance == 'true' ||
+        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       github.event.label.name == 'colab-acceptance' && needs.changes.outputs.colab_acceptance != 'true'))
+    # Each head is tested once (#3054). A PR whose diff selects acceptance runs on `opened`,
+    # `synchronize` and `reopened`, and adding the label then starts nothing. Otherwise the label
+    # admits it: `labeled` starts the wave (a PR created with the label gets `opened` and
+    # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
     concurrency:
       group: colab-acceptance-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.

@@ -4452,15 +4452,17 @@ describe('required CI gate', () => {
       expect(body).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     }
     expect(job('changes')).toContain(
-      "github.event.action != 'labeled' && github.event.action != 'unlabeled'"
+      "if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')"
     );
+    // A label run reads the selection in its own group, never cancelling the head's own run.
+    expect(job('changes')).toContain("${{ github.event.action == 'labeled' && '-label' || '' }}");
     expect(job('colab-browser')).toContain('needs: changes');
     const app = job('colab-app');
     expect(app).toContain('needs: changes');
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_app == 'true'"
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
     );
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
@@ -4487,7 +4489,7 @@ describe('required CI gate', () => {
     expect(app).not.toContain('cargo');
     expect(workflow).toContain('ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"');
     expect(workflow).toContain(
-      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_harness == 'true'"
+      "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
     );
     expect(workflow).toContain('playwright install --with-deps chromium firefox webkit');
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
@@ -4540,9 +4542,8 @@ describe('required CI gate', () => {
     const binaries = job('colab-binaries');
     expect(binaries).toContain('needs: changes');
     expect(binaries).toMatch(/^ {4}if: >-\n {6}!cancelled\(\) && \(\n/m);
-    expect(binaries).toContain("needs.changes.outputs.colab_served == 'true' ||");
     expect(binaries).toContain(
-      "(github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||"
+      "(github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||"
     );
     // Neither a label edit nor a newer head cancels the build a running wave downloads from.
     expect(binaries).not.toContain('concurrency:');
@@ -4595,21 +4596,65 @@ describe('required CI gate', () => {
     expect(acceptance).toContain(
       "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||"
     );
-    // A PR selected by its diff runs without the label; the label still forces a wave.
-    expect(acceptance).toContain(
-      "(github.event_name == 'pull_request' && needs.changes.outputs.colab_acceptance == 'true') ||"
-    );
-    expect(acceptance).toContain(
-      "github.event_name == 'pull_request' && github.event.action != 'unlabeled'"
-    );
-    // A PR created with the label gets `opened` and `labeled` for one head; only `labeled`
-    // may start a wave, or the same head is tested twice in series (#3054).
-    expect(acceptance).toContain("github.event.action != 'opened' &&");
+    // Evaluate the admission for each event: every head runs once, selected or labeled.
+    const foldedAdmission = (body: string) => {
+      const text = /^ {4}if: >-\n([\s\S]*?)\n {4}[a-z#]/m.exec(body)?.[1];
+      expect(text, 'a folded job condition').toBeDefined();
+      const expression = text!
+        .replace(/\s+/g, ' ')
+        .replace("!cancelled() && needs.colab-binaries.result == 'success' && ", '')
+        .replaceAll(
+          "contains(github.event.pull_request.labels.*.name, 'colab-acceptance')",
+          "github.event.pull_request.labels.includes('colab-acceptance')"
+        )
+        .replaceAll('needs.colab-binaries.result', 'needs.binaries')
+        .replaceAll('needs.changes.', 'needs.changes_.')
+        .replaceAll(' == ', ' === ')
+        .replaceAll(' != ', ' !== ');
+      return new Function('github', 'needs', `return (${expression});`) as (
+        github: unknown,
+        needs: unknown
+      ) => boolean;
+    };
+    const admits = foldedAdmission(acceptance);
+    const event = (
+      event_name: string,
+      action = '',
+      labels: string[] = [],
+      label = '',
+      selected = ''
+    ) =>
+      admits(
+        {
+          event_name,
+          event: { action, label: { name: label }, pull_request: { labels } },
+        },
+        { changes_: { outputs: { colab_acceptance: selected } } }
+      );
+    for (const name of ['schedule', 'workflow_dispatch', 'push'])
+      expect(event(name), name).toBe(true);
+    const label = ['colab-acceptance'];
+    for (const [action, labels, added, selected, expected] of [
+      // Selected by the diff: runs on each new head, label or not; adding the label starts nothing.
+      ['opened', [], '', 'true', true],
+      ['synchronize', [], '', 'true', true],
+      ['reopened', label, '', 'true', true],
+      ['labeled', label, 'colab-acceptance', 'true', false],
+      // Not selected: only the label admits it, and a PR created with it runs on `labeled` alone.
+      ['opened', label, '', 'false', false],
+      ['labeled', label, 'colab-acceptance', 'false', true],
+      ['synchronize', label, '', 'false', true],
+      ['synchronize', [], '', 'false', false],
+      ['labeled', label, 'other', 'false', false],
+      ['unlabeled', [], 'colab-acceptance', '', false],
+    ] as const) {
+      expect(
+        event('pull_request', action, [...labels], added, selected),
+        `${action} ${labels.join()} ${added} selected=${selected}`
+      ).toBe(expected);
+    }
     expect(acceptance).toContain(
       "contains(github.event.pull_request.labels.*.name, 'colab-acceptance')"
-    );
-    expect(acceptance).toContain(
-      "github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance'"
     );
     expect(acceptance).toMatch(/^ {4}concurrency:\n {6}group: colab-acceptance-/m);
     expect(acceptance).toContain('cancel-in-progress: false');
@@ -4681,7 +4726,7 @@ describe('required CI gate', () => {
     const served = job('colab-served');
     expect(served).toContain('needs: [changes, colab-binaries]');
     expect(served).toContain(
-      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || needs.changes.outputs.colab_served == 'true')"
+      "!cancelled() && needs.colab-binaries.result == 'success' &&\n      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))"
     );
     expect(served).toContain(
       "group: colab-served-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}"
