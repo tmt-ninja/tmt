@@ -84,6 +84,8 @@ type newMemberForm struct {
 	notice      *string
 	readable    bool
 	scroll      tui.ScrollState
+	// editorWidth is the painted width the focused editor scrolls within.
+	editorWidth uint16
 }
 
 // discards: Discard shows on a reopened draft beside the first button.
@@ -221,7 +223,7 @@ func (a *boardApp) openMemberForm(destination memberDestination) bool {
 	if destination == destinationSettings {
 		stage = memberStageHosts
 	}
-	a.newMember = &newMemberForm{destination: destination, draft: a.newMemberDraft(a.loginShell()), stage: stage, shown: true, at: focusSlot(slotName)}
+	a.newMember = &newMemberForm{destination: destination, draft: a.newMemberDraft(a.loginShell()), stage: stage, shown: true, at: focusSlot(slotName), editorWidth: 40}
 	return true
 }
 
@@ -595,6 +597,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		area := tui.NewRect(content.X, content.Y+2, content.Width, satSub16(content.Height, 2))
 		layout := c.template.Layout(area.Width)
 		layout.Paint(buffer, area, 0, c.template.Selection(), look.role(clistyle.RoleText), look.selection())
+		c.editorWidth = area.Width
 	default:
 		var lines []string
 		for _, line := range c.bodyLines() {
@@ -670,6 +673,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 			list := c.list
 			layout := list.filter.Layout(area.Width)
 			layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+			c.editorWidth = area.Width
 			typed := uint16(clistyle.DisplayWidth(list.filter.String()))
 			tui.PaintLeft(buffer, tui.NewRect(area.X+typed+2, at, satSub16(area.Width, typed+2), 1), tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
 			y++
@@ -700,6 +704,9 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 			}
 			layout := editor.Layout(textArea.Width)
 			layout.Paint(buffer, textArea, 0, editor.Selection(), look.role(role), look.selection())
+			if focus {
+				c.editorWidth = textArea.Width
+			}
 			if editor.IsEmpty() {
 				placeholder := "session"
 				switch slot {

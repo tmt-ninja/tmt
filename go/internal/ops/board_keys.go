@@ -192,9 +192,7 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		a.confirmEvent(&key, nil)
 		return true
 	case a.newMember != nil && a.newMember.shown:
-		if esc {
-			a.newMemberClose()
-		}
+		a.newMemberKey(key)
 		return true
 	case a.switchTool != nil && a.switchTool.shown:
 		a.switchToolKey(key)
