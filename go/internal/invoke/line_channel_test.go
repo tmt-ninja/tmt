@@ -65,7 +65,7 @@ func TestEndOfOutputAndLimitsFailWithConfirmedCleanup(t *testing.T) {
 	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureOutputLimit || err.Stream != invoke.Stdout {
 		t.Fatalf("frame limit = %+v", err)
 	}
-	channel, _ = startChannel(t, `printf 12345 >&2; read -r line; sleep 2; printf 'ok\n'`, 4)
+	channel, _ = startChannel(t, `printf 12345 >&2; read -r line; exec sleep 30`, 4)
 	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureOutputLimit || err.Stream != invoke.Stderr {
 		t.Fatalf("stderr limit = %+v", err)
 	}
