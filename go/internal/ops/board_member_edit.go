@@ -789,10 +789,12 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	}
 	for i, field := range fields {
 		if c.stage != memberStageForm || fieldRows[i] < offset || fieldRows[i] >= offset+int(content.Height) {
+			e.hits.Fields = append(e.hits.Fields, tui.Rect{})
 			continue
 		}
 		area := tui.NewRect(content.X, content.Y+uint16(fieldRows[i]-offset), content.Width, 1)
 		value := tui.NewRect(area.X+labelWidth, area.Y, satSub16(area.Width, labelWidth), 1)
+		e.hits.Fields = append(e.hits.Fields, value)
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, min(labelWidth, area.Width), 1), tui.StyledLine(field.label(), look.role(clistyle.RoleMuted)))
 		focused := e.dialog.Focus == tui.Focus{Kind: tui.FocusField, Index: i}
 		text := ""
@@ -846,6 +848,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			if field.kind == "after" && value.Width >= 2 {
 				x := min(value.X+uint16(clistyle.DisplayWidth(text))+1, value.Right()-1)
 				tui.PaintLeft(buffer, tui.NewRect(x, value.Y, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
+				e.hits.Fields[len(e.hits.Fields)-1] = tui.NewRect(value.X, value.Y, x-value.X+1, 1)
 			}
 			continue
 		}
@@ -871,7 +874,9 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 	dialog := tui.Dialog{Title: label + " · choose", Kind: tui.DialogList, Placement: tui.PlacementCenter, Buttons: buttons}
 	state := tui.NewDialogState(nil, buttons)
 	areas := dialog.Areas(body, [2]uint16{100, uint16(min(len(rows)+6, 0xffff))}, false)
-	dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	defer func() { c.edit.hits = hits }()
+	c.hits = memberHits{}
 	content := areas.Content
 	c.scroll.Update(content, len(rows)+2, &tui.LineRange{Start: list.row + 2, End: list.row + 3})
 	offset := c.scroll.Offset()
@@ -879,6 +884,8 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 		area := tui.NewRect(content.X, content.Y, content.Width, 1)
 		layout := list.filter.Layout(area.Width)
 		layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+		c.editorWidth = area.Width
+		hits.Fields = append(hits.Fields, area)
 		if list.filter.IsEmpty() {
 			tui.PaintLeft(buffer, area, tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
 		}
@@ -894,6 +901,7 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 			cursor, style = "›", look.selection()
 		}
 		tui.PaintLeft(buffer, area, tui.StyledLine(clistyle.Fit(cursor+" "+choice.label, int(area.Width), clistyle.AlignLeft, clistyle.TruncateEnd), style))
+		c.hits.fields = append(c.hits.fields, memberHit{kind: "choice", row: i, area: area})
 	}
 }
 
