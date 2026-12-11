@@ -673,6 +673,33 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 	case "crud-pool":
 		target := poolTarget()
 		app.workspace.Selected = &target
+	case "crud-leave-squad":
+		app.workspaceBegin(kindRemove)
+	case "crud-rename-reopened":
+		// A kept Rename draft opened again: its title names the agent and
+		// Discard joins Cancel.
+		app.workspaceBegin(kindRenameMember)
+		app.input.text = tui.NewEditor("worker-tw")
+		app.workspaceClose()
+		app.workspaceBegin(kindRenameMember)
+	case "crud-rename-fields", "crud-rename-review", "crud-rename-pending", "crud-rename-success", "crud-rename-conflict":
+		app.workspaceBegin(kindRenameMember)
+		if scene != "crud-rename-fields" {
+			app.input = nil
+			app.workspaceSubmitField("worker-two")
+			draft := app.form
+			if scene != "crud-rename-review" {
+				draft.stage = stagePending
+			}
+			switch scene {
+			case "crud-rename-success":
+				app.finishedMemberRename(*draft.operation.rename, "applied", "worker-two", true, nil)
+			case "crud-rename-conflict":
+				app.finishedMemberRename(*draft.operation.rename, "conflict", "competitor", false, nil)
+			}
+		}
 	}
+	// A shown form is the open overlay (App::overlay Workspace).
+	app.modal = app.form != nil && app.form.shown
 	return app
 }
