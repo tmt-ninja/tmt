@@ -81,10 +81,13 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 		a.renderMemberTiles(buffer, tui.NewRect(area.X, y, area.Width, bottom-y), &y, memberRow, *member, squad)
 		y++
 	} else if satSub16(bottom, y) >= statTileRows && area.Width >= 40 {
+		// The native board reads overview_squad_usage's partial flag as
+		// "exact", so "~" marks a complete total here; the oracle records
+		// that inversion (reported to the TUI lead) and the port keeps it.
 		tokens := "—"
 		if selectedSquad != nil {
 			if total, partial, known := a.overviewSquadUsage(selectedSquad); known {
-				tokens = map[bool]string{true: "~", false: ""}[partial] + sourceTokens(total)
+				tokens = map[bool]string{true: "", false: "~"}[partial] + sourceTokens(total)
 			}
 		} else {
 			sum, exact, known := uint64(0), true, true
@@ -98,7 +101,7 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 					known = false
 					break
 				}
-				sum, exact = sum+total, exact && !partial
+				sum, exact = sum+total, exact && partial
 			}
 			if known {
 				tokens = map[bool]string{true: "", false: "~"}[exact] + sourceTokens(sum)
@@ -137,7 +140,7 @@ func (a *boardApp) renderMeasure(buffer *tui.Buffer, area tui.Rect) {
 		if paintDigestMatrix(buffer, tui.NewRect(area.X, y+1, area.Width, height), matrix.rows, look) {
 			note = matrix.note
 		}
-		rule(y, "Digest by agent", tui.StyledLine(note, look.role(clistyle.RoleMuted)))
+		rule(y, "Digest by agent", neutralLine(note, look))
 	}
 }
 

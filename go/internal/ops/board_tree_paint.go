@@ -330,12 +330,37 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 			}
 			a.tinted = a.tinted || inConversation
+			tokens := "—"
+			switch row.Target.Kind {
+			case TargetMember:
+				tokens = a.memberTokens(row.Target.Identity)
+			case TargetSquad:
+				for i := range snapshot.Roster.Squads {
+					if snapshot.Roster.Squads[i].RoomID == row.Target.Room {
+						if text, ok := a.squadTokens(&snapshot.Roster.Squads[i]); ok {
+							tokens = text
+						}
+					}
+				}
+			}
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
 				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				folds: row.Target.Kind == TargetMember && expanded, state: state, statePrimaryWidth: primaryWidth,
-				stateAttention: attention, tokens: "—", session: sanitize(session), selected: selected,
+				stateAttention: attention, tokens: tokens, session: sanitize(session), selected: selected,
 				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
 			}, look)
+			if slot, ok := slotOf(slots, FieldActivity); ok && (row.Target.Kind == TargetMember || row.Target.Kind == TargetSquad) {
+				var values []*float64
+				if row.Target.Kind == TargetMember {
+					values = a.memberActivityCells(row.Target.Identity)
+				} else {
+					values = a.squadActivityCells(row.Target.Room)
+				}
+				cell := tui.NewRect(slot.X, stripe.Y, slot.Width, 1).Intersect(stripe)
+				if paintActivityCells(buffer, cell, values, selected, look) && selected {
+					a.ink = append(a.ink, cell)
+				}
+			}
 			for _, rect := range []*tui.Rect{painted.state, painted.task} {
 				if rect != nil {
 					a.ink = append(a.ink, *rect)

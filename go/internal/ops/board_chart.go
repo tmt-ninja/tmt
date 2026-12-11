@@ -476,6 +476,7 @@ type usageChart struct {
 	observed     *observedSeries
 	remembered   []string
 	reservedRows uint16
+	quotaWindow  quotaWindow
 }
 
 func newUsageChart() *usageChart { return &usageChart{selection: defaultChartSelection()} }
@@ -516,7 +517,7 @@ func (a *boardApp) refreshChart(now uint64) {
 
 func (a *boardApp) resolveChart(width uint16, now uint64) {
 	a.refreshChart(now)
-	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection), false)
+	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection), a.tab == TabAgents && a.quotasVisible())
 	a.chart.viewport = plot
 	if next := a.chart.each.resolve(a.chart.selection.rangeMinutes, plot); next != a.chart.selection {
 		a.chart.selection = next
@@ -609,7 +610,7 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 	data := chartSparkData(a.chart.observed, a.chart.selection)
 	painted := uint16(1)
 	if !a.view.historyPending && area.Width >= 40 {
-		if plot, _ := sparkPlotLayout(area.Width, data, false); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
+		if plot, _ := sparkPlotLayout(area.Width, data, a.tab == TabAgents && a.quotasVisible()); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
 			painted = a.paintChart(buffer, area, now)
 		} else {
 			a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
@@ -627,6 +628,15 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	a.resolveChart(area.Width, now)
 	a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
 	rows := chartSparkData(a.chart.observed, a.chart.selection)
+	_, quotaWidth := sparkPlotLayout(area.Width, rows, a.tab == TabAgents && a.quotasVisible())
+	var quotas []*tui.Line
+	for _, row := range rows.rows {
+		if !row.quota || quotaWidth == 0 {
+			continue
+		}
+		line := quotaUsageRow(a.quotaProjection(row.name), quotaWidth, a.look)
+		quotas = append(quotas, &line)
+	}
 	scale := sparkScale(rows.rows)
 	from, to := a.chart.window(rows.buckets)
 	for index := range rows.rows {
@@ -639,14 +649,23 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	if to < len(a.chart.observed.buckets) {
 		rows.axis[2] += "  "
 	}
-	scene, err := newSparkScene(rows, area.Width, 0, scale, false)
+	scene, err := newSparkScene(rows, area.Width, quotaWidth, scale, false)
 	if err != nil {
 		panic(err)
 	}
 	plot := tui.NewRect(area.X, area.Y+1, area.Width, scene.rows)
 	layer := tui.EmptyBuffer(plot)
-	if _, err := scene.paint(layer, a.look, nil, nil); err != nil {
+	hits, err := scene.paint(layer, a.look, quotas, nil)
+	if err != nil {
 		panic(err)
+	}
+	if quotaWidth > 0 {
+		for _, hit := range hits {
+			if len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == "heading-quota" {
+				rect := tui.NewRect(uint16(hit.Rect.X)+3, uint16(hit.Rect.Y), quotaWidth, 1).Intersect(plot)
+				a.paintQuotaControls(layer, rect)
+			}
+		}
 	}
 	for y := plot.Y; y < plot.Bottom(); y++ {
 		for x := plot.X; x < plot.Right(); x++ {

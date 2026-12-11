@@ -110,7 +110,9 @@ func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *O
 			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted))
 		used += chipWidth
 	}
-	// A member's checklist chip joins with S6.
+	if target != nil {
+		used += a.paintChecklistChip(buffer, keep, tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1), *target)
+	}
 	return tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1)
 }
 
@@ -243,3 +245,58 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 }
 
 func itoa(value int) string { return strconv.Itoa(value) }
+
+// checklistCap is the keycap of the action that opens the member's list.
+func (a *boardApp) checklistCap() *tui.Span {
+	if key := a.uiKey("MemberNotes", "ctrl-l"); key != "" {
+		span := a.controlSpan(key, "MemberNotes")
+		return &span
+	}
+	return nil
+}
+
+// paintChecklistChip is " C  Checklist 2 " after the tabs; it returns the
+// width it took, or none when the target has no list or the title needs the room.
+func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rect, target OpsTarget) uint16 {
+	const minTitle = 14
+	if target.Kind != TargetMember || !target.HasRoom {
+		return 0
+	}
+	cap := a.checklistCap()
+	if int(rest.Width) < keep {
+		keep = 0
+	}
+	active := a.rightTab == RightChecklist
+	room := int(rest.Width)
+	if active {
+		minimum := clistyle.DisplayWidth(" C ")
+		if cap != nil {
+			minimum += cap.Width()
+		}
+		room -= min(keep, max(int(rest.Width)-minimum, 0))
+	} else {
+		room -= max(keep, minTitle)
+	}
+	full := "Checklist"
+	if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+		full = checklistChip(&summary)
+	}
+	choices := []string{full, "Checklist"}
+	if active {
+		choices = []string{full, "Checklist", "Check", "C"}
+	}
+	for _, text := range choices {
+		var spans []tui.Span
+		if cap != nil {
+			spans = append(spans, *cap)
+		}
+		spans = append(spans, tui.StyledSpan(" "+text+" ", a.role(clistyle.RoleMuted)))
+		line := tui.LineFromSpans(spans...)
+		if line.Width() <= room {
+			width := uint16(line.Width())
+			tui.PaintLeft(buffer, tui.NewRect(rest.X, rest.Y, width, 1), line)
+			return width
+		}
+	}
+	return 0
+}
