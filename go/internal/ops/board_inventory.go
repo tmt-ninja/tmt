@@ -13,6 +13,8 @@ type boardInventory struct {
 type inventoryAgent struct {
 	parameters *Object
 	name       string
+	// canonical is Core's canonical name, empty when it does not say.
+	canonical string
 	// runtime and model are read once from the row (inventory.rs Agent).
 	runtime, model *string
 	// hue is the provider's published hue (inventory.rs provider_hue).
@@ -51,7 +53,8 @@ func inventoryFromListed(listed *Object) boardInventory {
 				parameters.Set(key, row.Get(key))
 			}
 		}
-		agent := inventoryAgent{parameters: parameters, name: name, hue: providerHue(row)}
+		canonical, _ := Str(row.Get("canonicalName"))
+		agent := inventoryAgent{parameters: parameters, name: name, canonical: canonical, hue: providerHue(row)}
 		if text, ok := Str(row.Get("runningDriver")); ok {
 			agent.runtime = &text
 		}
