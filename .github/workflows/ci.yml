@@ -943,9 +943,102 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
+  # legs, which run on dispatch only until phase 2 deletes them.
+  go-checks:
+    name: Go checks
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Format, vet every flavour and build
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go vet -tags nativecompat ./...
+          go vet -tags nativecompat,trial ./...
+          sh scripts/check-schema-copy.sh
+          go build ./...
+      - name: Architecture tests
+        run: env -u TMUX -u TMUX_PANE go test -count=1 ./internal/archtest
+
+  go-tests:
+    name: Go tests (${{ matrix.flavour }}, ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        flavour: [standalone, nativecompat]
+        shard: [ordinary-cli-0, ordinary-cli-1, ordinary-rest]
+    defaults:
+      run:
+        working-directory: go
+    env:
+      CGO_ENABLED: '0'
+      # One exact-name list (owned by go.yml) is skipped by the parallel run and
+      # run alone at -p 1, so the real capture budget shares no CPU (#7400).
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install tmux
+        uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Select the flavour and the workspace budget list
+        working-directory: .
+        env:
+          FLAVOUR: ${{ matrix.flavour }}
+        run: |
+          python3 -I - <<'PY2'
+          import os, re, tomllib
+          from pathlib import Path
+          workflow = Path(".github/workflows/go.yml").read_text()
+          values = dict(re.findall(r"^  (WORKSPACE_BUDGET_(?:TESTS|COUNT)): '([^']*)'$", workflow, re.M))
+          if set(values) != {"WORKSPACE_BUDGET_TESTS", "WORKSPACE_BUDGET_COUNT"}:
+              raise SystemExit("go.yml workspace budget list not found")
+          lines = [f"{key}={value}" for key, value in sorted(values.items())]
+          if os.environ["FLAVOUR"] == "nativecompat":
+              version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
+              lines.append(f"GOFLAGS=-tags=nativecompat -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version={version}")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write("\n".join(lines) + "\n")
+          PY2
+      - name: Test the shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+      - name: Workspace budget tests
+        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
+        run: |
+          listed=$(go test -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+
   unit-tests:
     name: Unit tests
-    needs: [changes, unit-tooling, unit-shell]
+    needs: [changes, unit-tooling, unit-shell, go-checks, go-tests]
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.verify == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -954,6 +1047,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tooling
+      - name: Require the Go suites on full native scope
+        env:
+          SCOPE: ${{ needs.changes.outputs.native_scope }}
+          GO_CHECKS: ${{ needs.go-checks.result }}
+          GO_TESTS: ${{ needs.go-tests.result }}
+        run: |
+          if [ "$SCOPE" = full ]; then expected=success; else expected=skipped; fi
+          test "$GO_CHECKS" = "$expected" && test "$GO_TESTS" = "$expected" || {
+            echo "::error::Go checks $GO_CHECKS and Go tests $GO_TESTS; expected $expected for native scope $SCOPE"; exit 1; }
       - name: Require exactly the selected successful consumers
         working-directory: typescript
         env:
@@ -1385,6 +1487,8 @@ jobs:
       - native-rust
       - unit-tooling
       - unit-shell
+      - go-checks
+      - go-tests
       - unit-tests
       - docker-e2e-shard-1
       - docker-e2e-shard-2

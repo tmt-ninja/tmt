@@ -82,6 +82,13 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
+On full native scope the same context also requires the Go suites: `Go checks`
+(gofmt, vet for the standalone, nativecompat and trial flavours, build and
+`internal/archtest`) and `Go tests`, the standalone and nativecompat flavours
+each in `race-shards.py`'s three ordinary shards with the workspace budget tests
+alone at `-p 1`. They are skipped on narrower scope. The Rust-oracle pair legs
+stay in `go.yml` on dispatch only.
+
 ## Worker gates
 
 `Native Rust contracts` aggregates fmt/Clippy, workspace test/build, native process
