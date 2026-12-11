@@ -19,6 +19,9 @@ type boardMoving struct {
 	member, name   string
 	source, target *string
 	order          *movingOrder
+	// applying: its membership operation is on the lane; awaitingRoster:
+	// it applied and the landing waits for the roster to show it.
+	applying, awaitingRoster bool
 }
 
 func sameRoom(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }

@@ -52,6 +52,8 @@ type boardApp struct {
 	quit bool
 	// jobs wait for the loop to hand them to the action lane.
 	jobs []LaneJob
+	// savingPlacement: a placement write is on the lane.
+	savingPlacement bool
 	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
 	clipboard []string
 	// lastClick is the previous row press, for double-click.
