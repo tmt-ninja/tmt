@@ -53,7 +53,9 @@ type boardApp struct {
 	// jobs wait for the loop to hand them to the action lane.
 	jobs []LaneJob
 	// savingPlacement: a placement write is on the lane.
-	savingPlacement bool
+	// placementPruneFailed: a prune save failed; no other prune runs this session.
+	placementPruneFailed bool
+	savingPlacement      bool
 	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
 	clipboard []string
 	// lastClick is the previous row press, for double-click.
