@@ -217,10 +217,14 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 			a.offlineResumeKey(string(key.Code.Char))
 		}
 		return true
-	case a.form != nil && a.form.shown:
+	case a.form != nil && a.form.shown && a.form.close != nil:
+		// The Close and delete dialog's own keys join with its lane job.
 		if esc {
 			a.workspaceClose()
 		}
+		return true
+	case a.form != nil && a.form.shown:
+		a.workspaceFormKey(key)
 		return true
 	}
 	return false
