@@ -164,6 +164,35 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		}
 		selected := memberTarget(&squad.RoomID, "44444444-4444-4444-8444-000000000150")
 		app.workspace.Selected = &selected
+	case "idle-alert", "idle-alert-overview":
+		// idle_alert::populate: five members of product, ages from the frame clock.
+		const minute = uint64(60_000)
+		squad := &home.workspace.Roster.Squads[0]
+		for index, person := range []struct {
+			name          string
+			phase         Phase
+			ago           uint64
+			state         string
+			waiting, over bool
+		}{
+			{"lead", PhaseIdle, 35 * minute, "idle", false, true},
+			{"worker-2", PhaseWorking, 4 * minute, "working", false, false},
+			{"worker-3", PhaseIdle, 32 * minute, "review", false, true},
+			{"worker-4", PhaseIdle, 41 * minute, "blocked", true, false},
+			{"night-1", PhaseIdle, 9 * 60 * minute, "hold", false, false},
+		} {
+			id := fmt.Sprintf("55555555-5555-4555-8555-%012d", index+1)
+			home.workspace.Roster.Members[id] = &OpsMember{ID: id, Name: person.name, State: ptr(person.state), Waiting: person.waiting,
+				Presence: ptr(true), Activity: ObservedActivity{Phase: person.phase, SinceMS: ptr(app.nowMS - person.ago)}}
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr(person.state), Waiting: person.waiting, IdleOver: person.over}
+			if index == 0 {
+				squad.Lead = ptr(id)
+			}
+			row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":%q,"presence":"active","pane":{"location":{"host":"tmux"}}}`, id, person.name, person.state)))
+			home.workspace.Rows[memberTarget(&squad.RoomID, id)] = row.(*Object)
+		}
+		squad.IdleAlert = &IdleAlertSetting{Enabled: true, AfterMS: 30 * minute}
 	case "pool":
 		home.workspace.Roster.Squads[0].Members = nil
 		pool := OpsTarget{Kind: TargetMember, Identity: sceneMember}
@@ -197,7 +226,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)
