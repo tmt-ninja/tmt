@@ -23,7 +23,8 @@ The CLI acquires caller-host evidence only for caller-scoped operations; explici
 and stored bindings retain their own authority. Caller-process observation failures retain typed adapter causes through the driver registry to bounded CLI context.
 The CLI composes terminal operations through the host, tmux and PTY adapters;
 delivery owns the input policy. Extensions use public Core commands such as
-`tmt ls --json` and `tmt whoami`. Herdr's display name can follow an identity
+`tmt ls --json` and `tmt whoami`; whoami's `callerKind` tells them whether the
+caller may act as the recorded user ([caller kind](../../../../contracts/identity-status-v1.md#caller-kind)). Herdr's display name can follow an identity
 without becoming identity evidence. Host-neutral code uses typed endpoint
 evidence and treats evidence from another host as unknown. Core's delivery policy rewrites ASCII `!` to
 fullwidth `！` in typed text and the ESC of a bracketed-paste marker to `␛`. The built-in host uses this seam in process.

@@ -455,3 +455,24 @@ start inside the first turn; agy documents only a pre-model boundary.
 Provider evidence and audited pins: [#6447 evidence table](https://github.com/tmt-ninja/tmt/issues/6447#issuecomment-6910558066),
 [Claude contract](https://code.claude.com/docs/en/hooks#sessionstart), and
 [Pi input queue](https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3512-L3523).
+
+## Caller kind
+
+`tmt whoami --json` reports `callerKind`: `"human"`, `"agent"` or `"unknown"`.
+It appears on every whoami result: bound and unbound panes, after
+`sessionState`, and whoami's failures such as `PANE_NOT_FOUND`, as a top-level
+member beside `error`. No other command's failure document carries it, and
+text output is unchanged.
+
+- `agent`: `TMT_AGENT` is present, even empty, a provider session variable is
+  set, or a provider executable is in the caller's bounded process ancestry.
+  `tmt run` sets `TMT_AGENT`, so its children are always agents.
+- `unknown`: that ancestry cannot be read within its 1 s budget.
+- `human`: none of the above.
+
+Doubt is never `human`. An extension may act as the recorded user only for
+`human`; `agent` and `unknown` callers must name an identity.
+
+`callerKind` is local attribution evidence, not authentication. A process that
+clears its environment and runs outside a provider's ancestry reads as `human`,
+so the value never grants authority beyond what the caller could already do.

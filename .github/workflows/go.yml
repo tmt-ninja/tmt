@@ -1883,6 +1883,8 @@ jobs:
                   "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/rust/target/debug/examples/recording-cli-fixture,readonly",
                   "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
+                  # Tests that tolerate a Go-only field on the frozen native oracle read the arm.
+                  "--env", f"TMT_PARITY_ARM={runtime}",
                   # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                   "--env", "TMT_PERFORMANCE_BASELINE=1",
                   "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",

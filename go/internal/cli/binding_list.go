@@ -446,7 +446,8 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 		Session       *bindingCallerSession `json:"session,omitempty"`
 		InterfaceKind string                `json:"interfaceKind"`
 		SessionState  string                `json:"sessionState"`
-	}{boundIdentityJSON(identity, claim.pane.PaneID), session, "container", state}, render: func(w io.Writer) error {
+		CallerKind    string                `json:"callerKind,omitempty"`
+	}{boundIdentityJSON(identity, claim.pane.PaneID), session, "container", state, b.callerKind}, render: func(w io.Writer) error {
 		if identity != nil {
 			_, err := fmt.Fprintf(w, "%s (%s) on pane %s\n", identity.Name, identity.Lifetime, claim.pane.PaneID)
 			return err

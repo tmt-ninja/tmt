@@ -11,6 +11,7 @@ import {
 } from './harness.js';
 import { readRealTmuxCli, releaseRealTmuxCli, spawnRealTmuxCli } from './real-tmux-caller.js';
 import { installTmuxTrace } from './tmux-trace.js';
+import { checkedCallerKind } from './cli-assertions.js';
 
 const UNBOUND_PANE_COUNT = 200;
 
@@ -124,7 +125,7 @@ describe('scoped identity operations in a large tmux session', { concurrent: fal
         // steady-state costs. No identity is bound and no pane metadata seeded.
         const initialized = await fixture.runJsonCli<WhoamiResult>(['whoami']);
         expect(initialized.code).toBe(0);
-        expect(json(initialized)).toEqual({
+        expect(checkedCallerKind(json(initialized), 'human')).toEqual({
           bound: false,
           pane: fixture.pane,
           interfaceKind: 'container',
@@ -135,7 +136,7 @@ describe('scoped identity operations in a large tmux session', { concurrent: fal
         const smallWhoami = await fixture.runJsonCli<WhoamiResult>(['whoami']);
         const smallDurationMs = performance.now() - smallStartedAt;
         expect(smallWhoami.code).toBe(0);
-        expect(json(smallWhoami)).toEqual({
+        expect(checkedCallerKind(json(smallWhoami), 'human')).toEqual({
           bound: false,
           pane: fixture.pane,
           interfaceKind: 'container',
@@ -157,7 +158,7 @@ describe('scoped identity operations in a large tmux session', { concurrent: fal
         const largeWhoami = await fixture.runJsonCli<WhoamiResult>(['whoami']);
         const largeDurationMs = performance.now() - largeStartedAt;
         expect(largeWhoami.code).toBe(0);
-        expect(json(largeWhoami)).toEqual({
+        expect(checkedCallerKind(json(largeWhoami), 'human')).toEqual({
           bound: false,
           pane: fixture.pane,
           interfaceKind: 'container',
@@ -260,7 +261,7 @@ describe('scoped identity operations in a large tmux session', { concurrent: fal
 
         const whoami = await fixture.runJsonCli<WhoamiResult>(['whoami']);
         expect(whoami.code).toBe(0);
-        expect(json(whoami)).toEqual({
+        expect(checkedCallerKind(json(whoami), 'human')).toEqual({
           interfaceKind: 'container',
           sessionState: 'unknown',
           bound: true,

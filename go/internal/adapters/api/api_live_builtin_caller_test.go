@@ -68,7 +68,14 @@ func TestBuiltInMemberPaneNameWhoamiUnbindMatchesNative(t *testing.T) {
 	if !strings.HasPrefix(answers["go"][1], "unbind --json -> 0 ") {
 		t.Errorf("Go in a built-in member pane: unbind must succeed: %q", answers["go"])
 	}
-	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.Join(answers["go"], "\n") {
+	// Go's whoami adds callerKind (#7421), which the native oracle predates.
+	for _, row := range answers["go"] {
+		if strings.HasPrefix(row, "whoami --json -> 0 ") && !strings.HasSuffix(row, `,"callerKind":"agent"}`) {
+			t.Errorf("Go whoami in a built-in member pane must report callerKind agent: %q", row)
+		}
+	}
+	goRows := strings.Join(answers["go"], "\n")
+	if native, ok := answers["native"]; ok && strings.Join(native, "\n") != strings.ReplaceAll(goRows, `,"callerKind":"agent"`, "") {
 		t.Fatalf("built-in member pane name, whoami and unbind\n    go: %q\nnative: %q", answers["go"], native)
 	}
 }

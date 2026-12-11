@@ -138,3 +138,20 @@ export async function pointerWake(fixture: E2EFixture, requestId: string): Promi
   );
   return wake.line ?? '';
 }
+
+/**
+ * whoami's callerKind (#7421), checked and removed before an exact shape
+ * comparison. Go always reports it; only the frozen native oracle, which the
+ * go.yml parity legs select explicitly with TMT_PARITY_ARM=native, predates it.
+ */
+export function checkedCallerKind<T extends object>(
+  document: T | undefined,
+  kind: 'human' | 'agent' | 'unknown'
+): Omit<T, 'callerKind'> | undefined {
+  // A missing document is left for the caller's exact comparison to reject.
+  if (document === undefined) return undefined;
+  const { callerKind, ...rest } = document as T & { callerKind?: unknown };
+  if (process.env.TMT_PARITY_ARM === 'native') expect(callerKind).toBeUndefined();
+  else expect(callerKind).toBe(kind);
+  return rest;
+}

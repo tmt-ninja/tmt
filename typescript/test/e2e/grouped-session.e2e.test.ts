@@ -4,6 +4,7 @@ import { durableIdentity, durableState } from './identity-state-oracle.js';
 import { processState, withE2EFixture, type CliResult, type E2EFixture } from './harness.js';
 import { readRealTmuxCli, releaseRealTmuxCli, spawnRealTmuxCli } from './real-tmux-caller.js';
 import { installTmuxTrace } from './tmux-trace.js';
+import { checkedCallerKind } from './cli-assertions.js';
 
 interface BindingResult {
   bound: true;
@@ -180,7 +181,7 @@ async function exerciseBoundMockPane(
 
   trace.clear();
   const whoami = await fixture.runJsonCli<WhoamiResult>(['whoami'], { pane: pane.pane });
-  expect(json(whoami)).toEqual({
+  expect(checkedCallerKind(json(whoami), 'human')).toEqual({
     interfaceKind: 'container',
     sessionState: 'unknown',
     bound: true,

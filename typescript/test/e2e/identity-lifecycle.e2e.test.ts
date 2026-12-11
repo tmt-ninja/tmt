@@ -1,4 +1,4 @@
-import { unknownActivity, withoutAddress } from './cli-assertions.js';
+import { unknownActivity, withoutAddress, checkedCallerKind } from './cli-assertions.js';
 import { describe, expect, it } from 'vite-plus/test';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
@@ -121,7 +121,7 @@ describe('global identity lifecycle', { concurrent: false }, () => {
 
       const initial = await fixture.runJsonCli<{ bound: false; pane: string }>(['whoami']);
       expect(initial.code).toBe(0);
-      expect(json(initial)).toEqual({
+      expect(checkedCallerKind(json(initial), 'human')).toEqual({
         bound: false,
         pane,
         interfaceKind: 'container',
@@ -155,7 +155,7 @@ describe('global identity lifecycle', { concurrent: false }, () => {
         'whoami',
       ]);
       expect(whoamiJson.code).toBe(0);
-      expect(json(whoamiJson)).toEqual({
+      expect(checkedCallerKind(json(whoamiJson), 'human')).toEqual({
         ...initialBinding,
         interfaceKind: 'container',
         sessionState: 'unknown',
@@ -218,7 +218,7 @@ describe('global identity lifecycle', { concurrent: false }, () => {
 
       const finalWhoami = await fixture.runJsonCli<{ bound: false; pane: string }>(['whoami']);
       expect(finalWhoami.code).toBe(0);
-      expect(json(finalWhoami)).toEqual({
+      expect(checkedCallerKind(json(finalWhoami), 'human')).toEqual({
         bound: false,
         pane,
         interfaceKind: 'container',
@@ -463,7 +463,7 @@ describe('global identity lifecycle', { concurrent: false }, () => {
 
       const whoami = await fixture.runJsonCli<{ bound: false; pane: string }>(['whoami']);
       expect(whoami.code).toBe(0);
-      expect(json(whoami)).toEqual({
+      expect(checkedCallerKind(json(whoami), 'human')).toEqual({
         bound: false,
         pane: restarted.pane,
         interfaceKind: 'container',

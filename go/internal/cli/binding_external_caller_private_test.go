@@ -94,7 +94,7 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 			t.Fatalf("Go in an approved external caller pane, missing %s:\n%s", want, results["go"])
 		}
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
+	if native, ok := results["native"]; ok && native != withoutCallerKind(results["go"]) {
 		t.Fatalf("external caller name, whoami and unbind\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }

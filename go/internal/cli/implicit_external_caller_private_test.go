@@ -109,7 +109,7 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 			t.Fatalf("Go implicit external caller, missing %s:\n%s", want, results["go"])
 		}
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
+	if native, ok := results["native"]; ok && native != withoutCallerKind(results["go"]) {
 		t.Fatalf("implicit external caller\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }

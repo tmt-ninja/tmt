@@ -76,12 +76,28 @@ type bindingCLI struct {
 	// ptyCaller is instead the caller's built-in member pane, authenticated
 	// by its supervisor (selectPTYCaller).
 	ptyCaller *pty.MemberCallerEvidence
-	now       func() uint64
+	// callerKind is whoami --json's caller verdict, empty otherwise.
+	callerKind string
+	now        func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
 // Host effects are composed outside Store.Read and Store.Write.
 func (app application) runBinding(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
+	// whoami --json reports the caller kind on every result, so an extension
+	// never reads a missing pane as the user (#7421). It is read once, within
+	// its own 1 s budget, before the pane checks.
+	var callerKind string
+	if inv.path[0] == "whoami" && inv.json {
+		callerKind = app.caller.callerKind(ctx, os.Getpid(), time.Second)
+		defer func() {
+			if failure, ok := report.(*output.Failure); ok && failure != nil {
+				copied := *failure
+				copied.CallerKind = callerKind
+				report = &copied
+			}
+		}()
+	}
 	if inv.path[0] == "add" && inv.has("expect") {
 		return app.runGuardedAdd(ctx, root, inv)
 	}
@@ -95,6 +111,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
+	cli.callerKind = callerKind
 	switch inv.path[0] {
 	case "add", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
