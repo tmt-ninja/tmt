@@ -64,3 +64,39 @@ func TestEditDocumentMatchesTomlEdit(t *testing.T) {
 		}
 	}
 }
+
+// testdata/toml_edit_settings.json holds toml_edit 0.25.15's own output for
+// Config::insert_setting and the view/reset removal, recorded from a probe
+// program running the same operations over the same documents.
+func TestSettingEditsMatchTomlEdit(t *testing.T) {
+	data, err := os.ReadFile("testdata/toml_edit_settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Op, Text, Value string
+		Path            []string
+		Want            struct{ Text, Error *string }
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		doc, err := parseEditDocument(c.Text)
+		if err != nil {
+			t.Fatalf("%q: %v", c.Text, err)
+		}
+		if c.Op == "insert" {
+			err = doc.insertSetting(c.Path, c.Value)
+		} else {
+			err = doc.removeSetting(c.Path)
+		}
+		if (err != nil) != (c.Want.Error != nil) {
+			t.Errorf("%s %v %q: error %v, want %v", c.Op, c.Path, c.Text, err, c.Want.Error)
+			continue
+		}
+		if err == nil && doc.String() != *c.Want.Text {
+			t.Errorf("%s %v %q:\n got %q\nwant %q", c.Op, c.Path, c.Text, doc.String(), *c.Want.Text)
+		}
+	}
+}
