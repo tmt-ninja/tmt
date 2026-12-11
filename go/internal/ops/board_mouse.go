@@ -158,7 +158,11 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.closeMemberEvent(nil, &event)
 		return true
 	}
-	return a.newMember != nil && a.newMember.shown || a.switchTool != nil && a.switchTool.shown ||
+	if a.newMember != nil && a.newMember.shown {
+		a.newMemberMouse(event)
+		return true
+	}
+	return a.switchTool != nil && a.switchTool.shown ||
 		a.offline.dialog != nil && a.offline.dialog.shown || a.form != nil && a.form.shown
 }
 
