@@ -297,7 +297,13 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					if squad != nil {
 						lead = squad.Lead
 					}
-					state, _ = teamStrip(members, lead, stateWidth, look, a.glyphs(), false)
+					animate := false
+					if squad != nil && !snapshot.Preferences.MotionOff {
+						for _, member := range members {
+							animate = animate || member.state != nil && *member.state == "working"
+						}
+					}
+					state, _ = teamStrip(members, lead, stateWidth, look, a.glyphs(), animate && a.nowMS/600%2 == 0)
 				}
 				width := state.Width()
 				primaryWidth = &width

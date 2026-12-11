@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,11 +66,69 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 	}
 }
 
+// populatedBoard is populated_board: squads with agents dealt round robin.
+func populatedBoard(t *testing.T, look Look, squads, agents int) *boardApp {
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	workspace.Roster.Members = map[string]*OpsMember{}
+	workspace.Roster.Squads = nil
+	for target := range workspace.Rows {
+		if target != poolTarget() {
+			delete(workspace.Rows, target)
+		}
+	}
+	workspace.SquadLooks = map[string]Look{}
+	for ordinal := range squads {
+		id, name := fmt.Sprintf("55555555-5555-4555-8555-%012d", ordinal), fmt.Sprintf("squad-%02d", ordinal)
+		row, _ := Decode([]byte(fmt.Sprintf(`{"name":%q,"roomId":%q,"revision":1}`, name, id)))
+		workspace.Rows[squadTarget(id)] = row.(*Object)
+		workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: id, Name: name, MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
+	}
+	for ordinal := range agents {
+		id, name := fmt.Sprintf("66666666-6666-4666-8666-%012d", ordinal), fmt.Sprintf("agent-%05d", ordinal)
+		state, phase := "working", PhaseWorking
+		if ordinal == 0 {
+			state, phase = "blocked", PhaseIdle
+		}
+		workspace.Roster.Members[id] = &OpsMember{ID: id, Name: name, State: ptr(state), Presence: ptr(true), Activity: ObservedActivity{Phase: phase}}
+		var room *string
+		if squads > 0 {
+			squad := &workspace.Roster.Squads[ordinal%squads]
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr(state)}
+			if ordinal < squads {
+				squad.Lead = ptr(id)
+			}
+			room = &squad.RoomID
+		}
+		row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":%q,"task":"Bounded observed task","presence":"active"}`, id, name, state)))
+		workspace.Rows[memberTarget(room, id)] = row.(*Object)
+	}
+	app.workspace.Expanded = map[string]bool{}
+	for _, squad := range workspace.Roster.Squads {
+		app.workspace.Expanded[squad.RoomID] = true
+		workspace.SquadLooks[squad.RoomID] = look
+	}
+	app.workspace.PoolExpanded = true
+	pool := poolTarget()
+	app.workspace.Selected = &pool
+	return app
+}
+
 // sceneCase is capture_case for the scenes ported so far.
 func sceneCase(t *testing.T, scene string, look Look) *boardApp {
-	app := sceneBoard(t, look)
+	var app *boardApp
+	switch scene {
+	case "squads-eight":
+		app = populatedBoard(t, look, 8, 150)
+	case "squads-thirty-six":
+		app = populatedBoard(t, look, 36, 150)
+	default:
+		app = sceneBoard(t, look)
+	}
 	home := app.view.home
 	switch scene {
+	case "squads-eight", "squads-thirty-six":
 	case "overview":
 	case "empty":
 		home.workspace.Roster.Members = map[string]*OpsMember{}
@@ -116,14 +175,16 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 	}
 }
 
-func TestEmptySceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, look := range boardLooks() {
-		for _, width := range []uint16{160, 100, 80, 60} {
-			for _, height := range []uint16{36, 8} {
-				app := sceneCase(t, "empty", look.look)
-				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-				app.renderFrame(buffer)
-				assertFrame(t, "empty", look.name, buffer)
+func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six"} {
+		for _, look := range boardLooks() {
+			for _, width := range []uint16{160, 100, 80, 60} {
+				for _, height := range []uint16{36, 8} {
+					app := sceneCase(t, scene, look.look)
+					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+					app.renderFrame(buffer)
+					assertFrame(t, scene, look.name, buffer)
+				}
 			}
 		}
 	}
