@@ -1,0 +1,124 @@
+package invoke_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+// Ports of tmt-invoke line_channel_tests.rs for the ordinary exchange,
+// streaming receive, close and terminate.
+
+func startChannel(t *testing.T, script string, limit int) (*invoke.LineChannel, fixture) {
+	t.Helper()
+	f := newFixture(t, script)
+	channel, err := invoke.StartLineChannel(invoke.LineChannelOptions{
+		Program: filepath.Join(f.dir, "child"), Deadline: time.Now().Add(startBudget), MaxFrameBytes: limit,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return channel, f
+}
+
+func TestExchangesAnswerInOrderAndCloseReturnsStatusAndStderr(t *testing.T) {
+	channel, _ := startChannel(t, `while IFS= read -r line; do printf 'got %s\n' "$line"; printf e >&2; done; exit 3`, 64)
+	for _, request := range []string{"one", "two", ""} {
+		frame, err := channel.Exchange([]byte(request), time.Now().Add(startBudget), nil)
+		if err != nil || string(frame) != "got "+request {
+			t.Fatalf("%q -> %q, %+v", request, frame, err)
+		}
+	}
+	output, err := channel.Close(time.Now().Add(startBudget), nil)
+	if err != nil || output.Status.Code != 3 || string(output.Stderr) != "eee" {
+		t.Fatalf("close = %+v, %+v", output, err)
+	}
+	if _, err := channel.Exchange([]byte("late"), time.Now().Add(startBudget), nil); err == nil {
+		t.Fatal("a closed channel exchanged")
+	}
+}
+
+func TestBadFramesAndUnexpectedOutputCloseTheChannel(t *testing.T) {
+	channel, _ := startChannel(t, `while IFS= read -r line; do printf 'a\nb\n'; done`, 64)
+	if _, err := channel.Exchange([]byte("x\ny"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureIO {
+		t.Fatalf("newline payload = %+v", err)
+	}
+	_, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil)
+	if err == nil || err.Kind != invoke.FailureIO || err.Cleanup != invoke.CleanupConfirmed || !strings.Contains(err.Cause.Error(), "unexpected output") {
+		t.Fatalf("two frames = %+v", err)
+	}
+	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil {
+		t.Fatal("a failed channel exchanged again")
+	}
+}
+
+func TestEndOfOutputAndLimitsFailWithConfirmedCleanup(t *testing.T) {
+	channel, _ := startChannel(t, `read -r line; exit 0`, 64)
+	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureIO || err.Cleanup != invoke.CleanupConfirmed {
+		t.Fatalf("eof = %+v", err)
+	}
+	channel, _ = startChannel(t, `read -r line; printf '12345\n'`, 4)
+	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureOutputLimit || err.Stream != invoke.Stdout {
+		t.Fatalf("frame limit = %+v", err)
+	}
+	channel, _ = startChannel(t, `printf 12345 >&2; read -r line; exec sleep 30`, 4)
+	if _, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err == nil || err.Kind != invoke.FailureOutputLimit || err.Stream != invoke.Stderr {
+		t.Fatalf("stderr limit = %+v", err)
+	}
+}
+
+func TestSilentChildMeetsTheDeadlineAndIsGone(t *testing.T) {
+	channel, f := startChannel(t, `echo $$ > pid; sleep 30`, 64)
+	ready(t, filepath.Join(f.dir, "pid"))
+	started := time.Now()
+	_, err := channel.Exchange([]byte("x"), time.Now().Add(300*time.Millisecond), nil)
+	if err == nil || err.Kind != invoke.FailureDeadline || err.Cleanup != invoke.CleanupConfirmed || time.Since(started) > 3*time.Second {
+		t.Fatalf("deadline = %+v after %v", err, time.Since(started))
+	}
+	gone(t, filepath.Join(f.dir, "pid"))
+}
+
+func TestReceiveReadsStreamedFramesAndTerminateStopsTheGroup(t *testing.T) {
+	channel, f := startChannel(t, `echo $$ > pid; printf 'a\nb\n'; printf c; sleep 1; printf '\n'; sleep 30`, 64)
+	for _, want := range []string{"a", "b", "c"} {
+		frame, err := channel.Receive(time.Now().Add(startBudget), nil)
+		if err != nil || string(frame) != want {
+			t.Fatalf("receive %q = %q, %+v", want, frame, err)
+		}
+	}
+	output, err := channel.Terminate(time.Now().Add(startBudget))
+	if err != nil || !output.Status.Signaled || output.Status.Signal != 15 {
+		t.Fatalf("terminate = %+v, %+v", output, err)
+	}
+	gone(t, filepath.Join(f.dir, "pid"))
+	if _, statErr := os.Stat(f.dir); statErr != nil {
+		t.Fatal(statErr)
+	}
+}
+
+func TestCloseAfterStderrEndedAndAFailedReceiveIsReaped(t *testing.T) {
+	channel, _ := startChannel(t, `exec 2>&-; read -r line; printf 'ok\n'; read -r line; exit 0`, 64)
+	if frame, err := channel.Exchange([]byte("x"), time.Now().Add(startBudget), nil); err != nil || string(frame) != "ok" {
+		t.Fatalf("exchange = %q, %+v", frame, err)
+	}
+	output, err := channel.Close(time.Now().Add(startBudget), nil)
+	if err != nil || !output.Status.Success() || len(output.Stderr) != 0 {
+		t.Fatalf("close after stderr ended = %+v, %+v", output, err)
+	}
+	for _, script := range []string{`echo $$ > pid; printf '12345\n'; sleep 30`, `echo $$ > pid; exec 1>&-; sleep 30`} {
+		channel, f := startChannel(t, script, 4)
+		ready(t, filepath.Join(f.dir, "pid"))
+		_, err := channel.Receive(time.Now().Add(startBudget), nil)
+		if err == nil || err.Cleanup != invoke.CleanupConfirmed {
+			t.Fatalf("%s: receive = %+v", script, err)
+		}
+		gone(t, filepath.Join(f.dir, "pid"))
+		if _, err := channel.Receive(time.Now().Add(startBudget), nil); err == nil {
+			t.Fatal("a failed channel received again")
+		}
+	}
+}

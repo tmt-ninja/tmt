@@ -206,8 +206,10 @@ func TestLayerRules(t *testing.T) {
 			if (imp == "modernc.org/libc" || strings.HasPrefix(imp, "modernc.org/libc/")) && f.pkg != sqliteOpenPackage {
 				fail("only sqliteopen may bind the translated SQLite callback ABI")
 			}
-			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/extstate") {
-				fail("only adapters and extstate import internal/sys")
+			// invoke's bounded child capture owns its process group through sys;
+			// ops uses its syscall wrappers for cache locks and no-follow reads.
+			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/invoke") && !under(f.pkg, "internal/ops") && !under(f.pkg, "internal/extstate") {
+				fail("only adapters, invoke, ops and extstate import internal/sys")
 			}
 			// The shared SQLite opener serves exactly its named stores.
 			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") {
@@ -261,7 +263,8 @@ func TestLayerRules(t *testing.T) {
 					fail("flavor is a leaf with no imports")
 				}
 			case under(f.pkg, "internal/clistyle"), under(f.pkg, "internal/output"), under(f.pkg, "internal/invoke"), under(f.pkg, "internal/home"):
-				if internal && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
+				invokeSys := under(f.pkg, "internal/invoke") && under(target, "internal/sys")
+				if internal && !invokeSys && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
 					fail("leaf packages import no other TMT package except output and flavor")
 				}
 			case under(f.pkg, "internal/extstate"):
@@ -276,6 +279,17 @@ func TestLayerRules(t *testing.T) {
 			case under(f.pkg, "cmd/tmt"):
 				if internal && target != "internal/cli" {
 					fail("the entry point imports only internal/cli")
+				}
+			case under(f.pkg, "cmd/tmt-ops"):
+				if internal && target != "internal/ops" {
+					fail("the tmt-ops entry point imports only internal/ops")
+				}
+			case under(f.pkg, "internal/ops"):
+				// Ops reaches Core only through public tmt commands and `tmt api`.
+				for _, owner := range []string{"internal/adapters", "internal/cli", "internal/core", "internal/ports"} {
+					if internal && under(target, owner) {
+						fail("ops reaches Core only through the tmt process, never " + owner)
+					}
 				}
 			}
 		}
