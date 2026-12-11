@@ -77,6 +77,23 @@ type Document struct {
 	limit                         int64
 	// Admit, when set, checks the open current file before it is read.
 	Admit func(*os.File) error
+	// siblingLock replaces the document-locks lock with a writer's own
+	// lock file beside the document (WithSiblingLock).
+	siblingLock string
+}
+
+// WithSiblingLock serializes with a native writer that locks a sibling file
+// instead of document-locks (Digest's .digest.toml.lock): the lock is that
+// file (0600, flock), and the destination bytes are checked again before
+// the rename, as that writer does. Staging, publication and cleanup stay
+// this package's.
+func (d *Document) WithSiblingLock(name string) (*Document, error) {
+	if name == "" || name != filepath.Base(name) || name == "." || name == ".." {
+		return nil, &Error{Path: d.destination, Reason: "sibling lock must be a file name"}
+	}
+	copied := *d
+	copied.siblingLock = name
+	return &copied, nil
 }
 
 // New admits absolute paths, a byte bound and the exact retry text.
@@ -131,7 +148,12 @@ func (d *Document) locked(ctx context.Context, work func(dir *os.Root, parent *o
 	if info.Mode&0170000 != 0040000 || info.UID != uint32(os.Geteuid()) || info.Mode&022 != 0 {
 		return unsafe(resolved, "document parent must be owned and not writable by other users")
 	}
-	lock, err := d.openLock(fmt.Sprintf("%016x-%016x.lock", info.Device, info.Inode))
+	var lock *os.File
+	if d.siblingLock != "" {
+		lock, err = openSiblingLock(parent, filepath.Join(resolved, d.siblingLock), d.siblingLock)
+	} else {
+		lock, err = d.openLock(fmt.Sprintf("%016x-%016x.lock", info.Device, info.Inode))
+	}
 	if err != nil {
 		return err
 	}
@@ -180,6 +202,19 @@ func (d *Document) openLock(filename string) (*os.File, error) {
 	if err != nil || lockInfo.UID != uint32(os.Geteuid()) || lockInfo.Mode&0170777 != 0100600 {
 		lock.Close()
 		return nil, unsafe(path, "document lock must be an owned private regular file")
+	}
+	return lock, nil
+}
+
+func openSiblingLock(parent *os.File, path, name string) (*os.File, error) {
+	lock, err := sys.OpenEntryNoFollow(parent, name, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, ioError(path, "open lock", err)
+	}
+	info, err := sys.FingerprintFile(lock)
+	if err != nil || info.UID != uint32(os.Geteuid()) || info.Mode&0170000 != 0100000 {
+		lock.Close()
+		return nil, unsafe(path, "document lock must be an owned regular file")
 	}
 	return lock, nil
 }
@@ -308,11 +343,11 @@ func (d *Document) Update(ctx context.Context, change func(current []byte) ([]by
 			}
 			return nil
 		}
-		return d.publish(dir, parent, name, stagingPath, destination, next, mode)
+		return d.publish(dir, parent, name, stagingPath, destination, next, mode, current)
 	})
 }
 
-func (d *Document) publish(dir *os.Root, parent *os.File, name, stagingPath, destination string, body []byte, mode os.FileMode) (result error) {
+func (d *Document) publish(dir *os.Root, parent *os.File, name, stagingPath, destination string, body []byte, mode os.FileMode, original []byte) (result error) {
 	stage, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return ioError(stagingPath, "create document staging", err)
@@ -354,6 +389,15 @@ func (d *Document) publish(dir *os.Root, parent *os.File, name, stagingPath, des
 	}
 	if err := stage.Sync(); err != nil {
 		return ioError(destination, "sync document staging", err)
+	}
+	if d.siblingLock != "" {
+		now, _, err := d.current(parent, destination, true)
+		if err != nil {
+			return err
+		}
+		if (now == nil) != (original == nil) || !bytes.Equal(now, original) {
+			return &Error{Path: destination, Reason: "document changed during the edit; retry"}
+		}
 	}
 	if err := dir.Rename(name, filepath.Base(destination)); err != nil {
 		return ioError(destination, "publish document", err)
