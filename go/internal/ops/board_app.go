@@ -50,6 +50,8 @@ type boardApp struct {
 	tabHits []tabHit
 	// quit: the person asked to leave the board.
 	quit bool
+	// lastClick is the previous row press, for double-click.
+	lastClick *lastClick
 	// hits are the painted rows, quota lines and timer footers a press reaches.
 	hits []boardHit
 	// terminals are the built-in members\' extra terminals.

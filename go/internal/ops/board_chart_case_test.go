@@ -1318,5 +1318,29 @@ func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
 		app.key(plainKey(tui.CharKey('x')))
 		app.modal = true
 	}
+	if scene == "terminals-panel-selected" {
+		// A real drag over the painted "On branch", as the native capture_at does.
+		buffer := tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1]))
+		app.renderFrame(buffer)
+		x, y, found := uint16(0), uint16(0), false
+		for row := uint16(0); row < sceneSize[1] && !found; row++ {
+			for column := uint16(0); column < sceneSize[0] && !found; column++ {
+				text := ""
+				for at := column; at < sceneSize[0]; at++ {
+					text += buffer.At(at, row).Symbol
+				}
+				x, y, found = column, row, strings.HasPrefix(text, "On branch")
+			}
+		}
+		if !found {
+			t.Fatal("terminal fixture has a visible branch line")
+		}
+		for _, step := range []struct {
+			kind   tui.MouseEventKind
+			column uint16
+		}{{tui.MouseDown, x}, {tui.MouseDrag, x + 9}, {tui.MouseUp, x + 9}} {
+			app.mouse(tui.MouseEvent{Kind: step.kind, Button: tui.MouseLeft, Column: step.column, Row: y})
+		}
+	}
 	return app
 }
