@@ -1,0 +1,36 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDiffDrawsOnlyChangedCellsAndRedrawsAfterAWideSymbol(t *testing.T) {
+	area := NewRect(0, 0, 4, 1)
+	before, after := EmptyBuffer(area), EmptyBuffer(area)
+	before.Content[0].Symbol, before.Content[1].Symbol = "界", ""
+	after.Content[0].Symbol, after.Content[2].Symbol = "a", "b"
+	updates := Diff(before, after)
+	var at []uint16
+	for _, update := range updates {
+		at = append(at, update.X)
+	}
+	// The wide symbol's covered cell is drawn again; the unchanged last one is not.
+	if len(at) != 3 || at[0] != 0 || at[1] != 1 || at[2] != 2 {
+		t.Fatalf("updates at %v", at)
+	}
+	if len(Diff(after, after)) != 0 {
+		t.Fatal("an unchanged frame draws nothing")
+	}
+}
+
+func TestWriteUpdatesMovesOnlyAcrossGapsAndChangesOnlyNewAttributes(t *testing.T) {
+	bold := BufferCell{Symbol: "x", Fg: RGBColor(1, 2, 3), Bg: ResetColor, Modifier: ModifierBold | ModifierDim}
+	plain := BufferCell{Symbol: "y", Fg: RedColor, Bg: IndexedColor(7), Modifier: ModifierDim}
+	var out strings.Builder
+	WriteUpdates(&out, []CellUpdate{{X: 1, Y: 0, Cell: bold}, {X: 2, Y: 0, Cell: bold}, {X: 0, Y: 2, Cell: plain}})
+	want := "\x1b[1;2H\x1b[1;2m\x1b[38;2;1;2;3mxx\x1b[3;1H\x1b[22;2m\x1b[31m\x1b[48;5;7my\x1b[39m\x1b[49m\x1b[0m"
+	if out.String() != want {
+		t.Fatalf("%q", out.String())
+	}
+}
