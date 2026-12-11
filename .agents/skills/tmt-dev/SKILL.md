@@ -17,7 +17,7 @@ Read the relevant reference sections before running checks:
 - [Coding and verification patterns](references/coding-conventions.md): language
   conventions, command/effect patterns, transaction rules and detailed test techniques.
 - [Development procedures](references/development.md): setup, disk/worktrees,
-  native builds, tooling checks, Project tracking and CI-wake command usage.
+  Go CLI and Rust extension builds, tooling checks, Project tracking and CI-wake command usage.
 - [Focused checks](references/focused-checks.md): driver/runtime, request-ID,
   caller lifecycle, output style and executable-fixture publication checks.
 - [tmt-layout](../tmt-layout/SKILL.md): additions, moves and the tracked-file guard.
@@ -33,8 +33,10 @@ choosing checks. Reuse existing ports/helpers; map observable assertions across
 replacements, not just test totals. When a workflow spans PRs, inspect its integrated
 ownership, transitions, retries and partial-failure cleanup.
 
-For Rust executable fixtures, follow the [publication controls](references/focused-checks.md#executable-fixtures-and-snapshots)
-and native architecture guard; never substitute stale binaries or lockfiles.
+For Core changes, use the [Go checks](references/development.md#go-checks) and
+[architecture guard](references/development.md#architecture-guard). Follow the
+[publication controls](references/focused-checks.md#executable-fixtures-and-snapshots)
+for executable fixtures.
 For installed-agent guidance, use [installed guidance verification](../tmt-core-runtime/references/install-architecture.md#installed-guidance-verification):
 matching bytes alone do not prove invocation behavior. Process/archive producers
 must supply CLI and independently owned companions; the [fixture contract](../tmt-release/references/installation-fixtures.md#process-fixture-builds)

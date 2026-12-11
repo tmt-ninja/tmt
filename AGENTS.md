@@ -2,15 +2,14 @@
 
 ## Required development context
 
-Read this file before every task. Read [ARCHITECTURE.md](ARCHITECTURE.md) for any
-code change or work touching two squads, and load the skills for each affected
-area below. Inspect the issue and relevant source before planning. Skills live at
-`.agents/skills/<name>/SKILL.md`.
+Read this file before every task. Read [ARCHITECTURE.md](ARCHITECTURE.md) for
+code or cross-squad work. Inspect the issue and source before planning, then load
+the relevant skills below.
 
 | Paths or work                                  | Skill or guide                   |
 | ---------------------------------------------- | -------------------------------- |
 | Implementation, checks, worktrees and tracking | `tmt-dev`                        |
-| `rust/crates/`, `drivers/`, installed guidance | `tmt-core-runtime`               |
+| `go/` runtime, drivers and installed guidance  | `tmt-core-runtime`               |
 | `typescript/test/{native,e2e,support}`         | `tmt-e2e`                        |
 | `.github/`, CI, release and installer tooling  | `tmt-release`                    |
 | `extensions/tmt-ops` and board paths           | `tmt-ops-dev` and `tmt-tui`      |
@@ -21,11 +20,12 @@ area below. Inspect the issue and relevant source before planning. Skills live a
 | Blog, handbook prose and translations          | [site/README.md](site/README.md) |
 | New or moved files                             | `tmt-layout`                     |
 
-Read required instructions completely once per task, in bounded chunks; reread
-when they change or you are uncertain. Locate relevant sections before broad
-reads, keep bulk evidence in artifacts, and hand off decisions, risks and paths
-rather than transcripts. Resolve missing or contradictory guidance against code
+Read required instructions fully in bounded chunks; reread on change or doubt.
+Locate relevant sections first, keep bulk evidence in artifacts, and hand off
+decisions, risks and paths. Resolve missing or contradictory guidance against code
 and its owner before relying on it; do not invent behavior.
+
+Core CI is `go.yml` (Go build, vet, tests and `go/internal/archtest`).
 
 ## Ownership and review
 

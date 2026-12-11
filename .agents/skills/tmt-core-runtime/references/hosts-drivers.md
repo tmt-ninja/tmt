@@ -11,9 +11,9 @@ channels and the driver protocol. The owner map is in
 
 ### Process, tmux and host effects
 
-`tmt-adapters::process` owns bounded child execution and byte observations (stream caps,
+`go/internal/adapters/process` owns bounded child execution and byte observations (stream caps,
 monotonic deadlines, group cleanup, reaping and invocation-owned SIGINT forwarding) and
-native-first process-incarnation acquisition. `process::interactive` owns direct terminal children. `tmux` pins caller or recorded
+native-first process-incarnation acquisition. The process adapter owns direct terminal children. `tmux` pins caller or recorded
 sockets, with bounded budgets and no ambient fallback; a failed paste
 or Enter is uncertain and never retried as unsent; [pane cosmetics](#host-port) own only pane-local badge overrides.
 
@@ -21,19 +21,13 @@ Driver-owned consumption attribution uses completed-record evidence ([consumptio
 
 The CLI acquires caller-host evidence only for caller-scoped operations; explicit senders
 and stored bindings retain their own authority. Caller-process observation failures retain typed adapter causes through the driver registry to bounded CLI context.
-The CLI and the `delivery` and `pane_badge` adapters reach a terminal only through
-`tmt-adapters::host::Host`; extensions never do (they read `tmt ls --json` and
-`tmt whoami`), and the architecture guard rejects extension code that names the host
-port, the tmux module or core's `binding`, `endpoint` or `host` model. Each built-in or external host implements `host::driver::HostDriver`,
-and one binding policy in `host::driver::{status, send, focus, swap_into}` decides which
-evidence makes a binding present and when input is blocked. A host with agent
-names (Herdr) shows the identity's name as the agent's; the host's name is never
-evidence and never copied back. Endpoint identity is
-opaque to everything but its host: `HostKind` is pure data, evidence from another
-host is `Unknown`, and only `tmt-core/src/host.rs`, `tmt-adapters/src/host.rs` and
-`tmux/` may spell a built-in host's name. Core's delivery policy rewrites ASCII `!` to
+The CLI composes terminal operations through the host, tmux and PTY adapters;
+delivery owns the input policy. Extensions use public Core commands such as
+`tmt ls --json` and `tmt whoami`. Herdr's display name can follow an identity
+without becoming identity evidence. Host-neutral code uses typed endpoint
+evidence and treats evidence from another host as unknown. Core's delivery policy rewrites ASCII `!` to
 fullwidth `！` in typed text and the ESC of a bracketed-paste marker to `␛`. The built-in host uses this seam in process.
-`tmt-adapters::pty` owns per-member supervisors, crash residue cleanup under nonblocking
+`go/internal/adapters/pty` owns per-member supervisors, crash residue cleanup under nonblocking
 flocks, current screens, job-control pause and resume, terminals kept for relaunch until closed, bounded startup output and live attach with a streamed initial screen; CLI restores terminal modes and attaches interactive new built-in launches after confirmation.
 [Terminal stream v1](../../../../contracts/terminal-stream-v1.md) and the
 [host reference](#built-in-host) own snapshots and lifecycle.
@@ -97,7 +91,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   identity, also while exiting (BSD `ps` flag `E`, shown as `?E` on Darwin); ordinary runtime
   observations treat zombies, an exiting process and a process being reaped (`X`) as gone. An
   exiting process may still hold its descriptors.
-- `process::interactive` runs direct-terminal children: terminal interrupts reach the child,
+- The process adapter runs direct-terminal children: terminal interrupts reach the child,
   wrapper TERM/HUP are forwarded to the owned child only, and a notification failure degrades
   supervision instead of killing a live agent. Abandonment terminates, then kills and reaps
   that child, never the shared process group.
@@ -120,7 +114,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   drivers add nothing. `check` is bounded diagnostics,
   never a response channel. `response_input` polls against the deadline before each read and
   never mutates stdin flags.
-- A leaf probe such as `ps` never forks and stays in its caller's process group, so a supervisor's group kill also ends it; `process::interactive` owns direct terminal children without taking the shared process group.
+- A leaf probe such as `ps` never forks and stays in its caller's process group, so a supervisor's group kill also ends it; the process adapter owns direct terminal children without taking the shared process group.
 
 ## Host port
 
@@ -257,7 +251,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   the caller pane", naming the bound that ran out), never a fallback to tmux's "no pane". A
   driver that answered no pane, or a pane outside the caller's ancestry, is still absence. Both
   messages come from `tmux::caller_budget_message`. Every other command keeps `Host::for_caller`
-  and its 1 s. The architecture suite pins both call-site lists (`required_caller.rs`).
+  and its 1 s. The architecture suite pins both call-site lists (the caller admission code).
   Hooks and the caller-session worker use `Host::for_verified_caller` instead, which uses a
   host only when the caller's locators name exactly that host or prove a nested caller's
   owner. No locator keeps tmux (outside any host), and tmux variables alone keep the tmux
@@ -265,7 +259,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   (`Callers::conclusive`: a driver error, a changed or unopenable approved executable or a
   non-text variable is not); anything less refuses and never tries another host. tmux
   variables beside exactly one external host's (nested, in either order) admit only the
-  owner that one pinned ancestry proves (`host/nested.rs`). `process::ancestry::pinned_chain`
+  owner that one pinned ancestry proves (the host adapter). `process::ancestry::pinned_chain`
   reads the caller's chain once, each entry's parent and start from one native read or one
   UTC `ps` row, and refuses a parent that started after its child (a reused pid). A link
   whose parent is PID 1 ends it unread: PID 1 is a fixed anchor, never an entry (#7368). The
@@ -409,7 +403,7 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   within the driver's own 3 s `BUDGET`, not the hook capture's.
 - **Ownership.** `tmt-pty-protocol` is a dependency-free leaf for the frames
   (`kind: u8`, `length: u32`, payload of at most 64 KiB; strict decode; the version is in
-  `Hello`/`Welcome`). `tmt-adapters::pty` owns the effects (`Supervisor`, `Connection`);
+  `Hello`/`Welcome`). `go/internal/adapters/pty` owns the effects (`Supervisor`, `Connection`);
   `tmt-sys` owns only the system calls (`spawn_on_terminal`, `set_window_size`,
   `peer_uid`, `process_cwd`). Core-internal controls use kinds `0x20–0x2f` and `0xa0–0xaf` on the same socket at version 1; these are separate from the attach stream.
 - **Current directory.** A snapshot reports the member process's live directory as the pane
@@ -532,13 +526,10 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   `Runtime.session_env`. `verified_stop` closes a member's terminals with `close_all`
   (parallel, one 5 s bound) before its kept terminal on `stop --close`, `identity.remove`
   and `tmt rm`, and reports leftovers as `terminalsLeft`.
-- **Tests** run real pseudo-terminals with `sh` programs, in process
-  (`tmt-adapters/src/pty/tests.rs`) and as a process (`tmt-cli/tests/pty_supervisor.rs`:
-  terminal ownership, SIGKILL hang-up and restart, second supervisor, refused starts).
-  `tmt-cli/tests/pty_host.rs` drives the public CLI with a `PATH` that has no tmux
-  (`pty_host/relaunch.rs`: kept terminal, relaunch kinds, refusals, `tmt rm`;
-  `pty_host/member_terminals.rs`: extra terminals, limit, busy close, stop --close, remove, owner loss); its
-  `pty_host/e2e.rs` story runs two replying members through talk, attach and detach, then
+- **Tests** use the PTY adapter and Go CLI fixtures under `go/internal/adapters/pty`
+  and `go/internal/cli`. Verify supervisor ownership, restart, refused starts,
+  kept terminals and relaunch, explicit close, remove and owner loss with private
+  sockets. The two-member scenario uses Talk, attach and detach, then
   loses one supervisor and explicitly resumes its recorded session in a new pane: identity,
   retained exchanges and exactly-once processing survive; queued work is never silently
   replayed, the other member stays available, and old/new supervisor files are absent before
@@ -555,14 +546,14 @@ plugin arguments or persistent provider settings.
 `drivers/claude/plugins/tmt-allowance` is the first-party mod that hands Claude's rate-limit
 windows to `tmt __allowance claude` (#5187). The marketplace stays picker-only. Intake keeps
 nothing without usage consent and never opens the SQL store: it writes one private JSON file
-under the data root, and `claude/allowance.rs` returns the newer of that entry and the
+under the data root, and the Claude allowance reader returns the newer of that entry and the
 `cachedUsageUtilization` cache ([extension API](../../../../contracts/extension-api.md)).
 `allowance::accounts` lists every account of that store and of the ambient root for the
 storage-free `consumption.limits`, through the lifecycle slot `account_limits` (#5418).
 Consented setup installs it (see [setup and uninstall](identity-bindings.md#hooks-setup-and-uninstall));
 its own test runs under `claude plugin test`.
 The lifecycle slot `skill_roots` names the directories a harness reads invokable skills from
-and its composer sigil; `runtime/skills.rs` walks them for the read-only
+and its composer sigil; the install adapter walks them for the read-only
 `skills.list` (#5531). The [agent skills](../../../../contracts/extension-api.md#agent-skills)
 contract owns the directories, bounds and stamp.
 The lifecycle slot `launch_choices` gives each driver's best-effort model and effort list for
@@ -612,13 +603,13 @@ contract owns the shape and sources.
   | `full`  | Claude, Codex, Antigravity (`agy`), Pi | detection, launch, skills, lifecycle hooks (activity, model, consumption), resume, optional message channel (Pi: opt-in channel on 1.6.1, no question forms) |
   | `basic` | Gemini, OpenCode, Muse, Cursor Agent   | detection, skills and `tmt install`; optional caller evidence; no driver launch, activity, model, usage or resume, so those stay blank, never idle           |
 
-  | Driver                                                                       | Min version assumed                                                                                                                                                                                          | `identify_caller` (`Independent` / `Ambiguous`)                                                                                                                                                              | Startup readiness (`startup_ready`)                                                                                                                           | Finals & prompt capture                                                                                                                                                                                        | Usage                                                                                                                                                                                                | Forms                                                                                                                                        | `resume --model`                                                                                                                | Shared-host behaviour                                                                                                                                                                                                                                     |
-  | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | [`claude`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs)       | Channel >=2.1.285 (2.x) ([`channel.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude/channel.rs)); forms 2.1.325 ([`forms.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude/forms.rs)) | `None`; uses `caller_session` + pane check ([`claude.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs))                                                                                       | Yes on startup/resume `SessionStart` + `startup_input` ([`claude.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs))                            | `UserPromptSubmit` (folds queued); `Stop`/transcript ([`claude.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs), [`descriptor.rs`](../../../../rust/crates/tmt-core/src/driver/descriptor.rs)) | JSONL tokens + allowance mod ([`claude.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs), [`allowance.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude/allowance.rs))     | `PreToolUse`/`PermissionRequest`; keys on 2.1.325 ([`forms.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude/forms.rs))           | `--resume <id> --model` (+ `--effort`) ([`claude.rs`](../../../../rust/crates/tmt-adapters/src/drivers/claude.rs))              | `CLAUDE_JOB_DIR` hint; MCP channel gates paste ([claude-channel-v1](../../../../contracts/claude-channel-v1.md))                                                                                                                                          |
-  | [`codex`](../../../../rust/crates/tmt-adapters/src/drivers/codex.rs)         | Channel 0.159.2, 0.159.3, 0.160.0 ([`channel.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex/channel.rs), [codex-channel-v1](../../../../contracts/codex-channel-v1.md))                         | `Independent` vs `Ambiguous` on `app-server` ([`caller.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex/caller.rs))                                                                               | Unknown; inherits `false`, no `startup_input` ([`lifecycle.rs`](../../../../rust/crates/tmt-adapters/src/runtime/lifecycle.rs))                               | `UserPromptSubmit`; `Stop`/rollout; `Interrupt` clears ([`codex.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex.rs))                                                                               | Rollout `token_count` + family rollup ([`codex.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex.rs), [`consumption.rs`](../../../../rust/crates/tmt-adapters/src/runtime/consumption.rs)) | None ([`codex.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex.rs))                                                               | `resume -m <model>` before id ([`codex.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex.rs))                         | `Ambiguous` mode; requires channel record ([codex-channel-v1](../../../../contracts/codex-channel-v1.md), [`channel_hooks.rs`](../../../../rust/crates/tmt-adapters/src/drivers/codex/channel_hooks.rs))                                                  |
-  | [`agy`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs)             | None enforced; CLI flags baseline 1.5.9 ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                                                                                | `None`; uses `caller_session` + pane check ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                                                                             | Unknown; `SessionStart` fires pre-turn, not boot ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                        | `PreInvocation(1)` input; `Stop`/transcript; skips canceled ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                                                              | `PLANNER_RESPONSE` `MODEL` input+cache tokens ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                                                                  | `PreToolUse` `ask_question`; terminal-only answers ([`provider_form.rs`](../../../../rust/crates/tmt-adapters/src/runtime/provider_form.rs)) | `--conversation <id> --model` before `--`; rejects effort ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs)) | None; excludes subagents and battle mode ([`agy.rs`](../../../../rust/crates/tmt-adapters/src/drivers/agy.rs))                                                                                                                                            |
-  | [`pi`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs)               | `>=1.3.0` (`MIN_VERSION`) launch; `>=1.5.2` (`STARTUP_IDLE_VERSION`) readiness ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs))                                                           | `Independent` vs `Ambiguous` on `pi-rpc`/`--mode rpc` ([`caller.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi/caller.rs))                                                                         | Yes on `>=1.5.2` (`STARTUP_IDLE_VERSION`) `tui && isIdle` + `startup_input`; else Unknown ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs)) | `before_agent_start`; `agent_settled`/JSONL; aborted clears ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs))                                                                                | Session JSONL under `perLaunch` consent ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs), [setup](identity-bindings.md#hooks-setup-and-uninstall))                                 | None ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs))                                                                     | `--session <id> --model` (+ `--thinking`) ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs))                   | `Ambiguous` refuses (`pi-shared-rpc`); [interactive Pi channel](../../../../contracts/pi-channel-v1.md) ([`pi.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi.rs), [`caller.rs`](../../../../rust/crates/tmt-adapters/src/drivers/pi/caller.rs)) |
-  | [`cursor-agent`](../../../../rust/crates/tmt-adapters/src/drivers/cursor.rs) | Versions tested: none (synthetic only); [documented alias](https://cursor.com/changelog/cli-jan-08-2026)                                                                                                     | Dedicated interactive `cursor-agent` ancestry: `Independent`, session `None`; ACP/worker/unknown/conflicting: `Ambiguous` ([`caller.rs`](../../../../rust/crates/tmt-adapters/src/drivers/cursor/caller.rs)) | Unknown; no runtime or hooks                                                                                                                                  | None; candidate hook events remain unwired                                                                                                                                                                     | None                                                                                                                                                                                                 | None                                                                                                                                         | Unsupported                                                                                                                     | No shared-server correlation; ambiguous evidence refuses inherited panes                                                                                                                                                                                  |
+  | Driver                                                      | Min version assumed                                                                                      | `identify_caller` (`Independent` / `Ambiguous`)                                                                           | Startup readiness (`startup_ready`)                                                       | Finals & prompt capture                                     | Usage                                                                                             | Forms                                              | `resume --model`                                          | Shared-host behaviour                                                                                            |
+  | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+  | [`claude`](../../../../go/internal/adapters/drivers/claude) | Channel >=2.1.285 (2.x); forms 2.1.325                                                                   | `None`; uses `caller_session` + pane check                                                                                | Yes on startup/resume `SessionStart` + `startup_input`                                    | `UserPromptSubmit` (folds queued); `Stop`/transcript        | JSONL tokens + allowance mod                                                                      | `PreToolUse`/`PermissionRequest`; keys on 2.1.325  | `--resume <id> --model` (+ `--effort`)                    | `CLAUDE_JOB_DIR` hint; MCP channel gates paste ([claude-channel-v1](../../../../contracts/claude-channel-v1.md)) |
+  | [`codex`](../../../../go/internal/adapters/channel)         | Channel 0.159.2, 0.159.3, 0.160.0 ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        | `Independent` vs `Ambiguous` on `app-server`                                                                              | Unknown; no startup input                                                                 | `UserPromptSubmit`; `Stop`/rollout; `Interrupt` clears      | Rollout `token_count` + family rollup                                                             | None                                               | `resume -m <model>` before id                             | `Ambiguous` mode; requires channel record ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        |
+  | [`agy`](../../../../go/internal/adapters/drivers/agy)       | None enforced; CLI flags baseline 1.5.9                                                                  | `None`; uses `caller_session` + pane check                                                                                | Unknown; `SessionStart` fires pre-turn, not boot                                          | `PreInvocation(1)` input; `Stop`/transcript; skips canceled | `PLANNER_RESPONSE` `MODEL` input+cache tokens                                                     | `PreToolUse` `ask_question`; terminal-only answers | `--conversation <id> --model` before `--`; rejects effort | None; excludes subagents and battle mode                                                                         |
+  | [`pi`](../../../../go/internal/adapters/drivers/pi)         | `>=1.3.0` (`MIN_VERSION`) launch; `>=1.5.2` (`STARTUP_IDLE_VERSION`) readiness                           | `Independent` vs `Ambiguous` on `pi-rpc`/`--mode rpc`                                                                     | Yes on `>=1.5.2` (`STARTUP_IDLE_VERSION`) `tui && isIdle` + `startup_input`; else Unknown | `before_agent_start`; `agent_settled`/JSONL; aborted clears | Session JSONL under `perLaunch` consent ([setup](identity-bindings.md#hooks-setup-and-uninstall)) | None                                               | `--session <id> --model` (+ `--thinking`)                 | `Ambiguous` refuses (`pi-shared-rpc`); [interactive Pi channel](../../../../contracts/pi-channel-v1.md)          |
+  | [`cursor-agent`](../../../../go/internal/adapters/drivers)  | Versions tested: none (synthetic only); [documented alias](https://cursor.com/changelog/cli-jan-08-2026) | Dedicated interactive `cursor-agent` ancestry: `Independent`, session `None`; ACP/worker/unknown/conflicting: `Ambiguous` | Unknown; no runtime or hooks                                                              | None; candidate hook events remain unwired                  | None                                                                                              | None                                               | Unsupported                                               | No shared-server correlation; ambiguous evidence refuses inherited panes                                         |
 
   Covers the four `full` drivers and Cursor's basic caller slice; other basic drivers
   have detection/skills only. Cursor detection checks only `cursor-agent` on PATH, without
@@ -657,10 +648,9 @@ contract owns the shape and sources.
   uncertain; only unsupported falls through automatically. The `session` interface kind is
   reserved, not shipped.
 
-- Pure declarations live in `tmt-core/src/driver/descriptor.rs` and
-  `tmt_core::driver::ALL`; adapter implementations live in `drivers/<name>.rs`.
-  Only these owners spell a driver's name; the architecture guard rejects exact
-  driver-name production literals elsewhere.
+- Core owns provider declarations in `go/internal/core`; implementations live
+  under `go/internal/adapters/drivers`. Reuse the descriptor when selecting or
+  displaying a driver.
 
 ## Agent launch environment
 
@@ -696,7 +686,7 @@ check; `--no-open` and `--json` keep their precedence.
   without rewriting its remembered choice; enabled launches retain driver defaults
   and Required remembered-channel policy. Positively ended enrollments do not block
   paste into an admitted new launch; live or unverifiable pane evidence still does.
-- `tmt run --channel` (`run_command/channel.rs`) is the only entry that enrolls.
+- `tmt run --channel` (the Go run command) is the only entry that enrolls.
   `ChannelError::Unsupported` becomes `CHANNEL_UNSUPPORTED`. A default-mode failure before
   foreground startup may fall back to the original command with one reason line, only when
   binding authority and pane enrollment evidence allow; the launcher never recovers

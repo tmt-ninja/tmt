@@ -1,8 +1,8 @@
 # Workspace recovery snapshots
 
-Core's pure `workspace` values describe remembered structure. The adapters own
-capture, the versioned JSON codec and private publication; `ConfigPaths` alone
-chooses the location. Snapshots are recovery input, never authority for binding,
+Core's workspace values describe remembered structure.
+`go/internal/adapters/workspace` owns capture, the versioned JSON codec and
+private publication. `go/internal/home` chooses the location. Snapshots are recovery input, never authority for binding,
 presence, delivery or launching a provider. No SQLite migration, extension
 registry, Core timer, daemon or detached worker participates.
 
@@ -13,8 +13,7 @@ publication lock; CLI owns preview, consent and restore composition.
 
 ## Capture and publication owners
 
-`ConfigPaths` selects the private socket directory. The built-in host makes one
-bounded `list-panes -a -F` topology read. PID/start observations are batched, and
+The resolved home selects the private socket directory. The tmux host makes one bounded `list-panes -a -F` topology read. PID/start observations are batched, and
 native ancestry is cached across panes without a per-pane subprocess fallback.
 Unknown ancestry omits an optional command annotation. One read-only joined
 storage projection supplies current unretired bindings and preferences without
@@ -24,20 +23,19 @@ identity is annotated. Mismatch never retires or repairs durable state. External
 hosts without a capture port skip.
 
 The built-in host has its own store ([contract](../../../../contracts/workspace-v1.md#built-in-host-snapshots)).
-`workspace::Store::{Socket, Builtin}` picks the directory and the `Recovery` trait gives each
-document kind its codec, counts and shrink judgment, so publication, the index, retention,
-named saves and selection stay one implementation; the tmux store's bytes are pinned by a test.
+The workspace adapter picks the directory and applies each document kind's
+codec, counts and shrink judgment. Publication, index, retention, named saves
+and selection have shared rules and the tmux store's bytes are pinned by tests.
 Built-in capture reads the bound built-in identities through the same read-only projection and
-checks each member through `Host::observe_snapshot` and `identity_for_pane`. The pure
-`builtin::BuiltinSnapshot::covers`, `against` and `without` own its shrink rule, the merge of
-newly started members into the baseline and explicit-stop removal;
-`stop_command` and `rm` call `workspace::forget_builtin_member` after their own effect.
-Built-in restore (`workspace_restore_command/builtin.rs`) is a sequential loop over the
+checks each member through the host adapter. The built-in snapshot owns its
+shrink rule, baseline merge and explicit-stop removal. Stop and rm update
+recovery after their own effect.
+Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
 recorded members: it rechecks each through `builtin_member_check` (that member alone, on
 the host it is bound to now) and `member_plan` at that member's turn and starts it only by running ordinary `tmt resume --host pty` as a bounded child
-(`UnixCommandRunner::execute_in`) in the recorded folder, never by spawning a supervisor.
-`workspace_snapshot_command` alone resolves implicit selection (no `--socket`, no `--host`);
-`saved::socket_stores` reads the tmux sockets back from their stores for its advisory hint.
+through the process adapter in the recorded folder, never by spawning a supervisor.
+The CLI snapshot command resolves implicit selection (no `--socket`, no `--host`);
+The workspace adapter reads the tmux sockets back from their stores for its advisory hint.
 
 Publication keeps immutable generation bytes ahead of the atomic catalogue,
 then updates the legacy projection and prunes only verified owned orphans.

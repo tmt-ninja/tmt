@@ -1,36 +1,28 @@
 # Installation and upgrade fixtures
 
-Installation and upgrade sandboxes use the one `withReleaseSandbox` helper in
-`test/support/native-installation.ts`. They require a real debug CLI injected to the shared non-publishing preparation
-version, at the selected Cargo target's
-`debug/native-release-fixture/tmt`, with its Herdr companion beside it. They never
-label a development executable as an alpha or relax channel checks. CI builds
-this fixture only when the existing native test selection includes installation
-or upgrade tests; it reuses the production injection action, verifies the source
-gate after the debug build, reports build seconds, then restores the reviewed
-workspace version and lock before running tests. Other process tests keep the
-development CLI.
+Installation and upgrade sandboxes use `withReleaseSandbox` in
+`typescript/test/support/native-installation.ts`. They require a real Core fixture
+at the installation harness's selected `native-release-fixture/tmt` path. Build
+`go/cmd/tmt` with `-tags nativecompat` and inject the shared non-publishing
+preparation version through the linker. Build and place the separate Herdr
+executable beside it. Run the existing version and source checks. Ordinary
+process cases use the checkout's Go development build.
 
-For local installation-fixture preparation, start with a clean, committed task
-checkout and follow the [version-injection procedure](main-cuts.md) using
-`product=cli`, an empty tag and a snapshot outside the checkout. Use the
-[synthetic preparation version](#synthetic-preparation-version) below. Build
-only `tmt-cli --bin tmt` in debug mode, copy it and the independently built Herdr
-companion into `debug/native-release-fixture/`, and verify the source gate again.
-After that succeeds, restore only `rust/Cargo.toml` and `rust/Cargo.lock` from the
-captured commit and confirm `git diff --exit-code HEAD --` before running tests.
-Retain the fixture, build time and source-gate evidence in the delivery record;
-never publish this synthetic version. Shared-host Cargo limits still apply.
+For a local fixture, start with a clean, committed task checkout. Use the same
+synthetic version, Go linker symbol and fixture destination as the
+[`go.yml`](../../../../.github/workflows/go.yml) process setup. Prove the
+fixture's `tmt --version` and verify that the checkout is unchanged before
+running installation or upgrade tests. Keep the fixture private and never
+publish its version.
 
 ## Process fixture builds
 
-**Fixture builds belong in the process job itself.** Process and archive fixtures
-need the CLI and Herdr together (`cargo build --locked -p tmt-cli -p
-tmt-driver-herdr --bins`); full and Ops scopes' extension archive scenarios also
-need `tmt-ops`, `tmt-remote`, `tmt-colab` and `tmt-digest`.
-Colab's verifier needs `cargo build --locked -p
-tmt-test-support --example colab-runtime-fixture`. Another job's build or a warm
-local target does not supply them.
+Build the Go CLI and Herdr independently. The process job may receive these as
+verified same-run artifacts. Extension archive cases also need `tmt-ops`,
+`tmt-remote`, `tmt-colab` and `tmt-digest` for the selected scenarios.
+Colab's verifier needs `cargo build --locked -p tmt-test-support --example
+colab-runtime-fixture`. Explicitly bind the selected binaries to the fixture
+environment.
 
 ## Synthetic preparation version
 
@@ -67,7 +59,7 @@ cargo build --locked --manifest-path rust/Cargo.toml -p tmt-test-support --examp
 
 The example is selected from `rust/target/debug/examples/recording-cli-fixture`,
 matching the host architecture.
-Both native-process CI scopes build it. The synthetic driver archive's
+Build it for any selected native extension-upgrade proof. The synthetic driver archive's
 `NATIVE-INSTALL.md` contains JSON with absolute `executable` and `log` fixture
 paths; the driver records the first two arguments and replaces itself with the
 selected CLI, preserving argv, stdio, cwd, environment and exit behavior.

@@ -107,7 +107,7 @@ If `{{binary}}` is missing, use the installed absolute path and complete one-tim
 PATH setup; do not repeatedly append exports on every upgrade. If another
 installation is selected, inspect its owner before changing or removing it.
 
-The selected Rust executable embeds this exact skill plus the focused
+The selected released `tmt` executable embeds this exact skill plus the focused
 `tmt-inbox` skill; viewing and installation
 work after moving the binary, without Node or a checkout. Native installs link
 an immutable digest-addressed source under TMT's global directory
