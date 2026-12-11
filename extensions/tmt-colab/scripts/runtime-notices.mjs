@@ -7,6 +7,8 @@ import { join } from 'node:path';
 const MARK = '<!-- page runtime -->';
 const packages = [
   ['dayjs', 'MIT'],
+  ['acorn', 'MIT'],
+  ['es-module-lexer', 'MIT'],
   ['htm', 'Apache-2.0'],
   ['@tailwindcss/browser', 'MIT'],
 ];
@@ -22,7 +24,9 @@ let added = `${MARK}\n`;
 for (const [name, license] of packages) {
   const root = join(modules, name);
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  added += `\n## ${name} - ${version} (${license})\n\n${readFileSync(join(root, 'LICENSE'), 'utf8').trim()}\n`;
+  const heading = `## ${name} - ${version} (${license})`;
+  const text = readFileSync(join(root, 'LICENSE'), 'utf8').trim();
+  if (!base.includes(heading)) added += `\n${heading}\n\n${text}\n`;
 }
 const emojiLicense = new URL('../../../design/browser-ui/src/emoji-picker/LICENSE.unicode', import.meta.url);
 added += `\n## Unicode Emoji 17.0 and CLDR 48 (Unicode-3.0)\n\n${readFileSync(emojiLicense, 'utf8').trim()}\n`;

@@ -6235,9 +6235,45 @@ undeclared group is absent from that component's `libs`. The groups are:
   at most 64 characters; day deltas are integers within ±36,600. Parsing and arithmetic
   return ISO UTC text and never imply the current time or the system time zone.
 
-Only the trusted runtime imports these libraries. Declaring them adds no module resolution,
-network access, parent transport or outside capability. Source admission and the frame
-policy remain the same.
+The trusted runtime provides the listed built-in groups. Declaring a library adds no module
+resolution, network access, parent transport or outside capability. Component source admission
+and the frame policy stay the same.
+
+### Added design-system libraries (#7450)
+
+The owner can open **Libraries** in a runtime 4 or 5 Design system and enter an npm package with
+an exact numeric version (optionally a prerelease) and a unique lowercase alias. The confirmation
+names the package, version and `esm.sh`. The first successful intake of a runtime 4 draft moves
+that draft to runtime 5 in the same save. Published releases retain their runtime. A page, renderer, annotation, Chat request or agent CLI
+cannot initiate intake. The mounted owner-only `POST /api/design-libraries/intake` accepts
+`{package, version}` and returns `{package, version, sourceUrl, source}` to the trusted Design
+chrome. It stores nothing. Non-owner requests are denied before acquisition.
+
+Native Colab requests `https://esm.sh/<package>@<version>?bundle&external=react,react-dom&target=es2022`
+over normally verified TLS, with a generic user agent and no cookies or credentials. It follows
+one terminal bundle path from the stub on the exact origin, package and version. A default
+re-export may repeat that path. Redirects, path traversal, extra modules and other hosts are
+refused. The stub is limited to 4 KiB and the terminal body to 256 KiB, with a single four-second
+deadline and no retries. Native returns an explicit refusal or timeout without publishing data.
+
+Design chrome parses the JavaScript without evaluating it. The package must lower to one
+synchronous classic script with a final local export list. Only `react`, `react-dom` and
+`react/jsx-runtime` may be external, mapped to the pinned runtime's existing React instances.
+Dynamic imports, import metadata, top-level await and additional files are refused. Package
+installation scripts never run. The verified result is stored as one attachment of the Design
+root along with its SHA-256 and acquisition metadata. The root's `userLibraries` records
+`{name, package, version, sourceUrl, sha256, attachment}`. A failed download or parse creates
+no attachment. The root records at most eight distinct aliases and rejects a repeated package
+version instead of replacing its bytes.
+
+A release includes the declarations it uses as `userLibraries` entries
+`{name, package, version, sourceUrl, sha256, script}`, with up to 256 KiB of combined script
+bytes. The release hash covers these exact bytes and metadata. The opaque frame and standalone
+verify each stored digest before executing an inline classic script and only expose its frozen
+exports under the declared `libs[alias]`. Missing, mismatched or failing libraries produce the
+library-unavailable notice. The release retains its original bytes after other intakes. Integrity
+means equality to the stored digest. esm.sh builds the response, so the digest does not establish
+npm provenance. Rendering, opening, serve startup and standalone export never contact esm.sh.
 
 The tmt GUI Work display tags render authored work rows, counts, ratios, completions, field chips
 and the Next line using the Work home stylesheet. They accept display values only. Counts, cells
@@ -8362,8 +8398,9 @@ A React page that uses nothing else gets exactly the bytes it got before the des
   of each chunk of its build. When the file opens, while its head parses, the binder checks each
   chunk's SHA-256 and leaves out one that differs (a component that needs it draws "Part
   unavailable"; without the base no component is defined), checks the bundle's own hash against
-  `{lock}` and a locked page's pin against `{lock}`, matches each runtime 5 library artifact's
-  bytes and digest to the copy's verified build chunks, checks `{terminal}`'s length and SHA-256
+  `{lock}` and a locked page's pin against `{lock}`, matches each built-in library's
+  version to the verified runtime and verifies each added library's stored script digest before
+  execution, checks `{terminal}`'s length and SHA-256
   against the build's renderer and hands verified bytes once to the terminal chunk (otherwise a page
   that writes a TerminalFrame says `TerminalFrame is unavailable in standalone export.`), and then
   writes the chunks, the seal and the

@@ -5,6 +5,7 @@
 // runtime pin records its bytes (verify-runtime.mjs), so both exports read the binder as a pinned file.
 import { createHash } from 'node:crypto';
 import { builtChunks } from './runtime-chunks.mjs';
+import { designIntakeBoundary } from './design-intake-boundary.mjs';
 
 export const BINDER_FILE = 'assets/colab-standalone-binder.js';
 
@@ -40,6 +41,7 @@ export function standaloneBinderPlugin({ build }) {
       const [output] = [].concat(
         await build({
           configFile: false,
+          plugins: [designIntakeBoundary(false)],
           logLevel: 'warn',
           root: app.pathname,
           define: {

@@ -15,8 +15,8 @@ import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
 import { AdmissionRefusedError, register, remoteSdk } from './registration.js';
 import { classify } from './connection-state.js';
 import { Live, type LiveSession, type LiveSessionOwner } from './live.js';
-import { requireValue } from '@tmt/colab-client';
-import { verifyRegistration } from './registration.js';
+import { exactKeys, requireValue } from '@tmt/colab-client';
+import { jsonResponse, verifyRegistration } from './registration.js';
 import { clearRecovery, recoverSession } from './session-recovery.js';
 import { text } from './strings.js';
 import { LocalDraftStore } from './draft-store.js';
@@ -426,6 +426,50 @@ export async function mountedTransport(
         return current.remote ?? undefined;
       },
       management,
+      intakeDesignLibrary(name, version) {
+        return owned(async () => {
+          const response = await fetch(new URL('api/design-libraries/intake', mount), {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ package: name, version }),
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(7000)]),
+          });
+          if (!response.ok) {
+            const error: unknown = await jsonResponse(response, 1024).catch(
+              (failure: unknown) => failure,
+            );
+            switch (error instanceof AdmissionRefusedError ? error.code : undefined) {
+              case 'invalid-package':
+                throw new Error('Enter an npm package with an exact version.');
+              case 'package-too-large':
+                throw new Error('The library exceeds the intake byte limit.');
+              case 'unsupported-package-entry':
+                throw new Error('esm.sh did not return one supported package bundle.');
+              case 'intake-deadline':
+                throw new Error('esm.sh did not finish the download in time.');
+              case 'intake-redirect':
+                throw new Error('esm.sh returned an unexpected redirect.');
+              case 'owner-required':
+                throw new Error('Only the owner can add a library.');
+              default:
+                throw new Error('Could not download this version from esm.sh.');
+            }
+          }
+          // JSON escaping can expand the bounded UTF-8 payload to six bytes per input byte.
+          const data = await jsonResponse(response, 6 * 256 * 1024 + 1024);
+          exactKeys(data, ['package', 'version', 'sourceUrl', 'source']);
+          requireValue(
+            data.package === name &&
+              data.version === version &&
+              typeof data.sourceUrl === 'string' &&
+              typeof data.source === 'string',
+          );
+          return { package: name, version, sourceUrl: data.sourceUrl, source: data.source };
+        });
+      },
       remotePresence,
       watchPages: (changed) => pageListFeed.watch(changed),
       spaceHome(signal) {

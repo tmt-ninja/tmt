@@ -1,9 +1,12 @@
-import * as React from 'react';
+import ReactDefault, * as React from 'react';
+import ReactDOM, * as ReactDOMExports from 'react-dom';
+import * as jsxRuntime from 'react/jsx-runtime';
 import { createRoot } from 'react-dom/client';
 import htm from 'htm';
 import { icons } from '../icons.js';
 import { installScopePortals } from '../ds-scope.js';
 import { libraries, sharedParts, ui } from '../entry.js';
+import { sha256Hex } from '../../sha256.js';
 
 type WorkPage = {
   title: string;
@@ -46,6 +49,30 @@ registerBlockData?.((value) => {
     workListeners.forEach((listener) => listener());
   }
 });
+const modules = Object.freeze({
+  react: Object.freeze({ ...React, default: ReactDefault }),
+  'react-dom': Object.freeze({ ...ReactDOMExports, default: ReactDOM }),
+  'react/jsx-runtime': Object.freeze({ ...jsxRuntime, default: jsxRuntime }),
+});
+
+/** The actual opaque frame or standalone verifies the stored bytes before adding a classic script. */
+function loadLibrary(script: string, digest: string): object | undefined {
+  if (sha256Hex(new TextEncoder().encode(script)) !== digest) return;
+  const element = document.createElement('script') as HTMLScriptElement & {
+    tmtModules?: typeof modules;
+    tmtLibrary?: unknown;
+  };
+  element.tmtModules = modules;
+  element.textContent =
+    'try{document.currentScript.tmtLibrary=' +
+    script +
+    '(document.currentScript.tmtModules);}catch{}';
+  document.head.append(element);
+  element.remove();
+  const library = element.tmtLibrary;
+  if (library && typeof library === 'object') return Object.freeze(library);
+}
+
 /**
  * The `react` page-runtime chunk (#1693, #6077): what a page that asks for React, or one whose
  * design-system components run on it, finds on `window.tmt`, with no network and no build step.
@@ -58,6 +85,7 @@ const runtime = Object.freeze({
   html: htm.bind(React.createElement),
   icons,
   libraries,
+  loadLibrary,
   sharedParts,
   sharedData: Object.freeze({ page: useWorkPage }),
   ui,

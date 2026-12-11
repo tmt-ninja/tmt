@@ -2544,6 +2544,7 @@ dependencies = [
  "tmt-invoke",
  "tmt-test-support",
  "tungstenite",
+ "ureq",
  "yrs",
 ]
 

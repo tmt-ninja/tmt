@@ -1,15 +1,24 @@
 import { builtIn, BUILT_IN_SYSTEM } from './design-system.js';
 export { BUILT_IN_SYSTEM } from './design-system.js';
 import type { attachment } from '@tmt/colab-client';
+import { sha256Hex as digestBytes } from './sha256.js';
 import {
   buildBundle,
   BUILTIN_LIBRARIES,
+  USER_LIBRARY_BYTES,
+  USER_LIBRARY_COUNT,
+  validLibraryPackage,
+  validUserLibraryAlias,
+  userLibrarySourceUrl,
+  type UserLibraryArtifact,
+  type UserLibraryReference,
   type Bundle,
   type ComponentDoc,
   type DesignSystemConfig,
 } from '../../../../../design/systems/compiler.mjs';
 import {
   DesignDraftError,
+  DesignLibraryUnavailable,
   type DesignSystemBundle,
   type DesignSystemLock,
   type DesignSystemSource,
@@ -136,6 +145,114 @@ async function readyFiles(page: Snapshot) {
   if (!files) throw new Error('This page cannot read its files here.');
   await files.attachments.settle?.();
   return files;
+}
+
+/** Save one owner-confirmed, parse-only intake. The metadata and attached file share one save. */
+export async function addDesignLibrary(
+  transport: PageTransport,
+  rootId: string,
+  choice: { alias: string; package: string; version: string },
+  lower: (source: string, alias: string) => string,
+): Promise<void> {
+  const download = transport.intakeDesignLibrary;
+  if (
+    !download ||
+    !validUserLibraryAlias(choice.alias) ||
+    !validLibraryPackage(choice.package, choice.version)
+  )
+    throw new Error('Choose a library name and exact package version.');
+  await withPage(transport, rootId, async (root) => {
+    const config = readBlock<DesignSystemConfig>(root.source, 'design-system');
+    const binding = root.binding;
+    if (!config || !['4', '5'].includes(config.runtime) || !binding?.canMetadata?.())
+      throw new Error('Only the owner of a supported design system can add libraries.');
+    const libraries = config.userLibraries ?? [];
+    if (libraries.length >= USER_LIBRARY_COUNT)
+      throw new Error('This design system has reached its library limit.');
+    if (libraries.some((item) => item.name === choice.alias))
+      throw new Error('This library name is already in use. Choose a different name.');
+    if (
+      libraries.some((item) => item.package === choice.package && item.version === choice.version)
+    )
+      throw new Error('This package version is already stored.');
+    const files = await readyFiles(root);
+    const source = await download(choice.package, choice.version);
+    if (
+      source.package !== choice.package ||
+      source.version !== choice.version ||
+      source.sourceUrl !== userLibrarySourceUrl(choice.package, choice.version)
+    )
+      throw new Error('The server returned a different library.');
+    const script = lower(source.source, choice.alias);
+    const bytes = new TextEncoder().encode(script);
+    if (bytes.byteLength > USER_LIBRARY_BYTES) throw new Error('The library is too large.');
+    const sha256 = digestBytes(bytes);
+    const stored = await files.attachments.upload(
+      { filename: `library-${sha256}.txt`, mediaType: 'text/plain', bytes },
+      { kind: 'document', source: root.source },
+      () => {},
+    );
+    const item: UserLibraryReference = {
+      name: choice.alias,
+      package: choice.package,
+      version: choice.version,
+      sourceUrl: source.sourceUrl,
+      sha256,
+      attachment: stored.original.descriptor.attachmentId,
+    };
+    try {
+      const next = { ...config, runtime: '5', userLibraries: [...libraries, item] };
+      await files.add([stored], {
+        base: root.source,
+        source: writeBlock(root.source, 'design-system', next),
+      });
+    } catch (error) {
+      if (!(error instanceof SaveOutcomeUnknown))
+        await files.attachments.discard(stored.original).catch(() => {});
+      throw error;
+    }
+  });
+}
+
+async function readUserLibraries(
+  transport: PageTransport,
+  rootId: string,
+  references: readonly UserLibraryReference[],
+  components: readonly ComponentDoc[],
+): Promise<readonly UserLibraryArtifact[]> {
+  if (!Array.isArray(references) || references.length > USER_LIBRARY_COUNT)
+    throw new DesignDraftError('This design system has an invalid library list.');
+  const names = new Set(components.flatMap((component) => component.libraries ?? []));
+  const selected = references.filter((item) => item && names.has(item.name));
+  if (!selected.length) return [];
+  return withPage(transport, rootId, async (root) => {
+    const files = await readyFiles(root);
+    const artifacts: UserLibraryArtifact[] = [];
+    let size = 0;
+    for (const { attachment: id, name, package: pkg, version, sourceUrl, sha256 } of selected) {
+      const descriptor = root.attachments?.find((entry) => entry.attachmentId === id);
+      if (
+        !descriptor ||
+        Number(descriptor.plaintextBytes) > USER_LIBRARY_BYTES - size ||
+        !validUserLibraryAlias(name) ||
+        !validLibraryPackage(pkg, version) ||
+        sourceUrl !== userLibrarySourceUrl(pkg, version) ||
+        !/^[0-9a-f]{64}$/.test(sha256)
+      )
+        throw new DesignLibraryUnavailable(`Add or repair the ${name} library in Design.`);
+      const bytes = await files.attachments.open({ kind: 'document' }, descriptor).catch(() => {
+        throw new DesignLibraryUnavailable(`The ${name} library could not be read.`);
+      });
+      size += bytes.byteLength;
+      if (size > USER_LIBRARY_BYTES || digestBytes(bytes) !== sha256)
+        throw new DesignLibraryUnavailable(
+          `The ${name} library does not match its stored digest or size limit.`,
+        );
+      const script = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      artifacts.push({ name, package: pkg, version, sourceUrl, sha256, script });
+    }
+    return artifacts;
+  });
 }
 
 /** Component pages a draft compile reads at once: with a follow's root and the shown page, a tab
@@ -444,9 +561,12 @@ async function draftOf(
   await Promise.all(Array.from({ length: DRAFT_READS }, reader));
   const read = components as ComponentDoc[];
   try {
-    return await buildBundle(rootId, { ...config, version }, read, sha256Hex);
+    const libraries = await readUserLibraries(transport, rootId, config.userLibraries ?? [], read);
+    return await buildBundle(rootId, { ...config, version }, read, sha256Hex, libraries);
   } catch (error) {
-    throw new DesignDraftError(error instanceof Error ? error.message : String(error));
+    throw error instanceof DesignDraftError
+      ? error
+      : new DesignDraftError(error instanceof Error ? error.message : String(error));
   }
 }
 

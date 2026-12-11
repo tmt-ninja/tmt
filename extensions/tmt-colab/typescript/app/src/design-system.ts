@@ -14,6 +14,7 @@ import {
   validateCapabilities,
   validateLibraryManifest,
   type LibraryVersion,
+  type UserLibraryArtifact,
   BLOCK_UI_PARTS,
   type Bundle,
   type Finding,
@@ -69,6 +70,7 @@ export interface DesignSystemBundle {
   readonly prefix: string;
   readonly tokensCss: string;
   readonly libraries?: readonly LibraryVersion[];
+  readonly userLibraries?: readonly UserLibraryArtifact[];
   readonly components: readonly DesignSystemComponent[];
   readonly hash: string;
 }
@@ -157,6 +159,7 @@ export type DesignSystemFailure =
   | 'library-unavailable';
 /** A draft that does not compile, naming what to fix in Design. */
 export class DesignDraftError extends Error {}
+export class DesignLibraryUnavailable extends DesignDraftError {}
 /** Where a page's bundle comes from, read by the caller with the access it has. */
 export interface DesignSystemSource {
   /** A locked release: the system root page's release attachment. Undefined when the release or
@@ -296,6 +299,14 @@ export function frameDesignSystem(
     version: pin.lock?.version ?? bundle.version,
     lock: pin.lock ? `${pin.lock.version}#${pin.lock.hash}` : 'follow',
   }).replace(/</g, '\\u003c');
+  const installedLibraries = bundle.userLibraries?.length
+    ? `const installed=Object.create(null);for(const {name,sha256,script} of ${JSON.stringify(
+        bundle.userLibraries.map(({ name, sha256, script }) => ({ name, sha256, script })),
+      ).replace(
+        /</g,
+        '\\u003c',
+      )}){const entry=t.loadLibrary?.(script,sha256);if(!entry){${noticeFrame('library-unavailable').script}return;}installed[name]=entry;}Object.freeze(installed);`
+    : '';
   // Build the author API only for runtime 5 and only from sealed runtime exports.
   const libraries =
     bundle.runtime === '5'
@@ -318,7 +329,7 @@ const builtins = {
   layers,
   dates: t.libraries?.dates
 };
-const declaredLibraries = names => freezeEntries(names.map(name => [name, builtins[name]]));`
+const declaredLibraries = names => freezeEntries(names.map(name => [name, ${installedLibraries ? 'installed[name]??' : ''}builtins[name]]));`
       : '';
   const libraryBinding =
     bundle.runtime === '5' ? 'const libs=declaredLibraries(spec.libraries);' : '';
@@ -327,8 +338,9 @@ const declaredLibraries = names => freezeEntries(names.map(name => [name, builti
       ? 'Object.values(libs).some(value=>value===undefined)?Unavailable:factories[index](skeleton)'
       : 'factories[index](skeleton)';
   const script = `(()=>{const t=window.tmt;const meta=${meta},prefix=${prefix},pagePin=Object.freeze(${pagePin});
-const factories=[${bundle.components.map(({ code }) => `(function(){${code}})()`).join(',')}];
 if(!t||!t.React||!t.html||!t.createRoot)return;
+${installedLibraries}
+const factories=[${bundle.components.map(({ code }) => `(function(){${code}})()`).join(',')}];
 const React=t.React,cn=(...parts)=>parts.filter(Boolean).join(' ');
 const Unavailable=()=>React.createElement('span',{role:'status','data-tmt-part-unavailable':''},'Part unavailable');
 ${libraries}
@@ -400,7 +412,7 @@ function outcome(pin: DesignSystemPin, from: DesignSystemSource): Promise<Outcom
           ? bundle
           : { failure: 'newer-runtime' },
       (error: unknown) => ({
-        failure: 'draft-broken',
+        failure: error instanceof DesignLibraryUnavailable ? 'library-unavailable' : 'draft-broken',
         ...(error instanceof DesignDraftError && { detail: error.message }),
       }),
     );

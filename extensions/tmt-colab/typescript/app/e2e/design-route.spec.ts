@@ -35,7 +35,11 @@ async function open(
   owner = true,
   routeBase = base,
   terminal = false,
-  { at = '/', holdHome = false }: { at?: string; holdHome?: boolean } = {},
+  {
+    at = '/',
+    holdHome = false,
+    libraryIntake = false,
+  }: { at?: string; holdHome?: boolean; libraryIntake?: boolean } = {},
 ) {
   // Match the native door's renderer entry; Vite otherwise returns the parent SPA.
   await page.route('**/colab/renderer.html', async (route) =>
@@ -58,7 +62,7 @@ async function open(
   await page.route('**/src/main.tsx', (route) =>
     route.fulfill({
       contentType: 'text/javascript',
-      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}${at}',${owner},{terminal:${terminal},holdHome:${holdHome}});`,
+      body: `import {mountDesign} from '/test/design-route-browser.tsx'; void mountDesign('${routeBase}${at}',${owner},{terminal:${terminal},holdHome:${holdHome},libraryIntake:${libraryIntake}});`,
     }),
   );
   await page.goto(`${routeBase}${at}`);
@@ -1500,3 +1504,51 @@ for (const width of [1440, 390]) {
     }
   }
 }
+
+test('Design library confirmation names the package and host', async ({ browser }) => {
+  test.setTimeout(90000);
+  for (const width of [1440, 390]) {
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await browser.newPage({ viewport: { width, height: 950 }, colorScheme: theme });
+      const external: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).hostname === 'esm.sh') external.push(request.url());
+      });
+      try {
+        await open(page, true, base, false, { libraryIntake: true });
+        await pickSystem(page, 'Acme');
+        await newSystem(page);
+        const reference = page.getByRole('dialog', { name: 'New design system', exact: true });
+        await expect(reference).toBeVisible();
+        await capture(page, `library-reference-${width}-${theme}.png`);
+        await reference.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+        await page.getByRole('button', { name: 'Libraries', exact: true }).click();
+        const libraries = page.getByRole('dialog', { name: 'Libraries', exact: true });
+        await libraries
+          .getByRole('textbox', { name: 'Package and exact version' })
+          .fill('@radix-ui/react-checkbox@1.3.3');
+        await libraries.getByRole('textbox', { name: 'Library name' }).fill('checkbox');
+        await capture(page, `library-input-${width}-${theme}.png`);
+        await libraries.getByRole('button', { name: 'Continue', exact: true }).click();
+        const confirm = page.getByRole('dialog', { name: 'Confirm library download', exact: true });
+        await expect(
+          confirm.getByText('@radix-ui/react-checkbox@1.3.3', { exact: true }),
+        ).toBeVisible();
+        await expect(confirm.getByText('esm.sh', { exact: true })).toBeVisible();
+        await expect(confirm).toContainText(
+          'This draft will move to runtime 5. Published releases keep their runtime.',
+        );
+        await expect(confirm.getByRole('alert')).toHaveCount(0);
+        await capture(page, `library-confirm-${width}-${theme}.png`);
+        await confirm.getByRole('button', { name: 'Back', exact: true }).click();
+        await expect(libraries.getByRole('textbox', { name: 'Library name' })).toHaveValue(
+          'checkbox',
+        );
+        expect(external).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+});

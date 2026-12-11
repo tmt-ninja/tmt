@@ -107,7 +107,14 @@ on a component's definition, listing only the groups it uses. The component fact
 Dialog and Popover wrappers on `libs.layers`, or the UTC `parse`, `format` and `addDays`
 helpers on `libs.dates`. Supply an explicit date. The contract lists every supported name
 and input. The page runtime supplies the approved libraries offline, including in a standalone
-copy. A locked release renders when the runtime carries the exact library versions it records.
+copy. A locked release renders when the runtime carries the exact built-in versions it records
+and its added scripts match their stored digests.
+
+An owner can add a package with an exact version in the Design tab’s **Libraries** dialog.
+Declare the stored alias in a component’s `libraries` and use `libs[alias]` in its factory.
+Only the owner confirms the download. Never fetch a package from a component or add a CDN
+script to a page. The [Colab contract](../../contracts/colab-v1.md#added-design-system-libraries-7450)
+owns admission, release locking and offline execution.
 
 ## Limits
 

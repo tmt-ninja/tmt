@@ -11,6 +11,7 @@ import { tuiOracle } from '@tmt/browser-ui/docs-oracle';
 import { entryOf, isBuild } from './src/build-stamp.ts';
 import { runtimeBuildOptions, runtimeChunksPlugin } from '../../scripts/runtime-chunks.mjs';
 import { standaloneBinderPlugin } from '../../scripts/standalone-binder.mjs';
+import { designIntakeBoundary } from '../../scripts/design-intake-boundary.mjs';
 
 /**
  * The app build the Colab module is made beside (#4282): the hashed entry of the `dist/index.html`
@@ -160,6 +161,7 @@ export default defineConfig(({ mode }) => ({
           }),
         ]
       : []),
+    designIntakeBoundary(!['reader', 'runtime', 'recovery'].includes(mode)),
     mermaidFiveKinds(),
     react(),
     designTokens(),

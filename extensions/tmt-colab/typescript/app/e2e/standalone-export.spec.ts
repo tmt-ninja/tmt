@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { standaloneDocument } from '../src/standalone.js';
 import { buildBundle } from '../../../../../design/systems/compiler.mjs';
+import { lowerUserLibrary } from '../src/design-library-lower.js';
 import { sealedRuntimeScript, servePageRuntime } from './page-runtime.js';
 
 // The standalone copy of an opted-in page (#1693), built from the real runtime and opened from
@@ -482,6 +483,130 @@ test('declared runtime 5 libraries draw and interact offline, and refuse unsuppo
   } finally {
     await refused.context.close();
   }
+});
+
+test('an added library renders from verified local bytes in the frame and offline export', async ({
+  browser,
+  page,
+}) => {
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  const input = readFileSync(
+    new URL(
+      '../../../contracts/vectors/design-library-intake/checkbox.module.mjs',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const script = lowerUserLibrary(input, 'checkbox');
+  const release = await buildBundle(
+    'local',
+    {
+      schema: 1,
+      kind: 'design-system',
+      name: 'Local',
+      version: '1.0.0',
+      runtime: '5',
+      prefix: 'local',
+      tokens: { css: '' },
+      components: [],
+      releases: [],
+    },
+    [
+      {
+        schema: 1,
+        kind: 'component',
+        tag: 'checkbox',
+        props: {},
+        slots: ['default'],
+        libraries: ['checkbox'],
+        css: '',
+        source: `export default ({ React, libs }) => () =>
+        React.createElement(libs.checkbox.Root, { 'aria-label': 'Enable option' }, 'Option',
+          React.createElement(libs.checkbox.Indicator, null, 'Selected'));`,
+      },
+    ],
+    async (text) => digest(text),
+    [
+      {
+        name: 'checkbox',
+        package: '@radix-ui/react-checkbox',
+        version: '1.3.3',
+        sourceUrl:
+          'https://esm.sh/@radix-ui/react-checkbox@1.3.3?bundle&external=react,react-dom&target=es2022',
+        sha256: digest(script),
+        script,
+      },
+    ],
+  );
+  const sourceFor = (hash: string) =>
+    `<meta name="tmt-ds" content="local@1.0.0#${hash}"><local-checkbox></local-checkbox>`;
+  const made = await exportPinned(page, sourceFor(release.hash), release);
+  expect(made.outcome).toEqual({ included: true });
+  const origin = new URL(page.url()).origin;
+  const outside: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin) outside.push(url.href);
+  });
+  await page.evaluate(
+    async ({ source, release }) => {
+      const path = '/src/renderer.ts';
+      const { mountRenderer } = await import(path);
+      const host = document.createElement('div');
+      host.id = 'local-library-frame';
+      host.style.cssText = 'width:100%;height:400px';
+      document.body.replaceChildren(host);
+      await mountRenderer(host, source, {
+        signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
+        },
+        designSystem: {
+          release: async () => release,
+          draft: async () => release,
+          watch: () => () => {},
+        },
+      });
+    },
+    { source: sourceFor(release.hash), release },
+  );
+  await expect(page.locator('#local-library-frame')).toHaveAttribute('data-state', 'ready');
+  const frame = page.frameLocator('#local-library-frame iframe');
+  const live = frame.getByRole('checkbox', { name: 'Enable option' });
+  await expect(live).toHaveAttribute('aria-checked', 'false');
+  await live.click();
+  await expect(frame.getByText('Selected')).toBeVisible();
+
+  const copy = await openOffline(browser, made.document!, 'added-library.html');
+  try {
+    const checkbox = copy.opened.getByRole('checkbox', { name: 'Enable option' });
+    await expect(checkbox).toHaveAttribute('aria-checked', 'false');
+    await checkbox.click();
+    await expect(copy.opened.getByText('Selected')).toBeVisible();
+    expect(copy.problems).toEqual([]);
+    expect(copy.requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
+  } finally {
+    await copy.context.close();
+  }
+
+  const { hash: _, ...body } = release;
+  body.userLibraries = body.userLibraries!.map((item) => ({
+    ...item,
+    script: '(function(){globalThis.tamperedLibraryRan=true;return {};})',
+  }));
+  const hash = `sha256-${digest(JSON.stringify(body))}`;
+  const tampered = await exportPinned(page, sourceFor(hash), { ...body, hash });
+  const refused = await openOffline(browser, tampered.document!, 'tampered-library.html');
+  try {
+    await expect(refused.opened.locator('[data-tmt-ds-notice]')).toContainText(
+      'libraries are unavailable',
+    );
+    expect(await refused.opened.evaluate(() => 'tamperedLibraryRan' in globalThis)).toBe(false);
+    expect(refused.requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
+  } finally {
+    await refused.context.close();
+  }
+  expect(outside).toEqual([]);
 });
 
 test('a plain page exported from the app compiles its Tailwind classes offline, with no reset and no React', async ({

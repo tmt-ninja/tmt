@@ -114,11 +114,35 @@ export function validateComponent(doc, where = 'component') {
     fail(`${where}: css must be text without <!-- or </style`);
 }
 
+export const USER_LIBRARY_BYTES = 256 * 1024;
+export const USER_LIBRARY_COUNT = 8;
+const USER_LIBRARY_ALIAS = /^[a-z][a-z0-9-]{0,63}$/;
+const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const VERSION_NUMBER = '(?:0|[1-9]\\d*)';
+const PACKAGE_VERSION = new RegExp(
+  `^${VERSION_NUMBER}\\.${VERSION_NUMBER}\\.${VERSION_NUMBER}(?:-[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*)?$`
+);
+export function validLibraryPackage(name, version) {
+  return typeof name === 'string' && name.length <= 214 && PACKAGE_NAME.test(name) &&
+    typeof version === 'string' && version.length <= 64 && PACKAGE_VERSION.test(version) &&
+    (!version.includes('-') || version.slice(version.indexOf('-') + 1).split('.')
+      .every((part) => !/^0\d+$/.test(part)));
+}
+
+export function validUserLibraryAlias(name) {
+  return typeof name === 'string' && USER_LIBRARY_ALIAS.test(name) && !Object.hasOwn(BUILTIN_LIBRARIES, name);
+}
+
+export function userLibrarySourceUrl(name, version) {
+  return `https://esm.sh/${name}@${version}?bundle&external=react,react-dom&target=es2022`;
+}
+
 /** Validate the same capability rules for authoring documents and untrusted stored bundles. */
 export function validateCapabilities(bundle, prefixed = true) {
   if (!bundle || !Array.isArray(bundle.components) || typeof bundle.prefix !== 'string')
     fail('Invalid component capabilities');
   const { runtime, prefix, components } = bundle;
+  const users = new Set((bundle.userLibraries ?? []).map((library) => library.name));
   const tags = components.map((doc) => doc?.tag);
   if (tags.some((tag) => typeof tag !== 'string') || new Set(tags).size !== tags.length)
     fail('two components share a tag or have an invalid tag');
@@ -143,8 +167,9 @@ export function validateCapabilities(bundle, prefixed = true) {
     const libraries = doc.libraries;
     if (libraries !== undefined && (runtime !== '5' || !Array.isArray(libraries) ||
         new Set(libraries).size !== libraries.length ||
-        libraries.some((name) => typeof name !== 'string' || !Object.hasOwn(BUILTIN_LIBRARIES, name))))
-      fail(`${doc.tag}: unknown or duplicate built-in library`);
+        libraries.some((name) => typeof name !== 'string' ||
+          (!Object.hasOwn(BUILTIN_LIBRARIES, name) && !users.has(name)))))
+      fail(`${doc.tag}: unknown or duplicate library`);
     const required = doc.requires;
     if (required === undefined) continue;
     if (!['3', '4', '5'].includes(runtime) || !Array.isArray(required) ||
@@ -162,10 +187,10 @@ export function validateCapabilities(bundle, prefixed = true) {
  * carries what an agent reads to use the release (`tmt colab design show`): the principles and
  * each component's examples, with the system's own tags.
  */
-export async function buildBundle(system, config, components, sha256Hex) {
+export async function buildBundle(system, config, components, sha256Hex, userLibraries = []) {
   validateSystem(config, config.name);
   components.forEach((doc, index) => validateComponent(doc, `component ${index + 1}`));
-  validateCapabilities({ runtime: config.runtime, prefix: config.prefix, components }, false);
+  validateCapabilities({ runtime: config.runtime, prefix: config.prefix, components, userLibraries }, false);
   const libraries = libraryVersions(components);
   const body = {
     schema: SCHEMA,
@@ -177,6 +202,7 @@ export async function buildBundle(system, config, components, sha256Hex) {
     tokensCss: config.tokens.css,
     principles: config.principles ?? null,
     ...(config.runtime === '5' ? { libraries } : {}),
+    ...(userLibraries.length ? { userLibraries } : {}),
     components: components.map((doc) => ({
       tag: `${config.prefix}-${doc.tag}`,
       props: doc.props,
@@ -207,7 +233,8 @@ function libraryVersions(components) {
 /** Validate the exact group projection independently of which versions this build carries. */
 export function validateLibraryManifest(bundle) {
   if (bundle.runtime !== '5') {
-    if (bundle.libraries !== undefined) fail('Built-in libraries require runtime 5');
+    if (bundle.libraries !== undefined || bundle.userLibraries !== undefined)
+      fail('Libraries require runtime 5');
     return;
   }
   const expected = libraryVersions(bundle.components);
@@ -217,6 +244,26 @@ export function validateLibraryManifest(bundle) {
         typeof library.version !== 'string' || library.version.length > 128 ||
         !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/.test(library.version)))
     fail('Invalid built-in library manifest');
+  const added = bundle.userLibraries;
+  if (added === undefined) return;
+  if (!Array.isArray(added) || !added.length || added.length > USER_LIBRARY_COUNT)
+    fail('Invalid added library manifest');
+  const names = new Set();
+  let bytes = 0;
+  const encoder = new TextEncoder();
+  for (const item of added) {
+    if (!item || Object.keys(item).length !== 6 || !validUserLibraryAlias(item.name) ||
+        names.has(item.name) || !validLibraryPackage(item.package, item.version) ||
+        item.sourceUrl !== userLibrarySourceUrl(item.package, item.version) ||
+        typeof item.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(item.sha256) ||
+        typeof item.script !== 'string' || !item.script || item.script.length > USER_LIBRARY_BYTES ||
+        /<!--|<script|<\/script/i.test(item.script) ||
+        !bundle.components.some((component) => component.libraries?.includes(item.name)))
+      fail('Invalid added library manifest');
+    names.add(item.name);
+    bytes += encoder.encode(item.script).byteLength;
+    if (bytes > USER_LIBRARY_BYTES) fail('Added libraries exceed the bundle limit');
+  }
 }
 
 /** The one component tag within two single-character edits of an unknown one with the system's
