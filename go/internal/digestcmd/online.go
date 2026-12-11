@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -41,6 +42,19 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 	path, failure := discoverCore()
 	if failure != nil {
 		return writeFailure(selected, stdout, stderr, *failure)
+	}
+	if selected.route == globalRoute {
+		client := coreClient{program: path, runner: process.Runner{}}
+		message, failure := client.globalSettings(context.Background(), selected, time.Now(), func() bool {
+			return process.StartDetached(path, []string{"digest", "tick"}, os.Environ()) == nil
+		})
+		if failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		if err := clistyle.WriteSuccess(stdout, clistyle.OutputTerminal(stdout, false, nil), message); err != nil {
+			return 1
+		}
+		return 0
 	}
 	if selected.route == tickRoute {
 		if !selected.has("component-lease") {

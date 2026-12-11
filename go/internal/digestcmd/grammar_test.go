@@ -1,6 +1,10 @@
 package digestcmd
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
+)
 
 func TestDurationMillisMatchesDigestSettingsGrammar(t *testing.T) {
 	for _, test := range []struct {
@@ -9,11 +13,11 @@ func TestDurationMillisMatchesDigestSettingsGrammar(t *testing.T) {
 	}{
 		{"5", 5000}, {"0.001s", 1}, {"1.5m", 90_000}, {"0.000000125d", 0},
 		{"0.000000125h", 0}, {"0.000000125s", 0}, {"1.000000000s", 1000},
-		{"9007199254740991ms", safeMillis}, {"9007199254740992ms", 0},
+		{"9007199254740991ms", settings.MaxMillis}, {"9007199254740992ms", 0},
 		{"18446744073709551615h", 0}, {"1.0000000000s", 0}, {"1.s", 0},
 		{".1s", 0}, {"+1s", 0}, {"1e3s", 0}, {"0s", 0}, {"-1s", 0},
 	} {
-		got, ok := durationMillis(test.text)
+		got, ok := settings.DurationMillis(test.text)
 		if ok != (test.want != 0) || got != test.want {
 			t.Errorf("durationMillis(%q) = %d, %t, want %d, %t", test.text, got, ok, test.want, test.want != 0)
 		}

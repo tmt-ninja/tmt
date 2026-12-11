@@ -38,3 +38,16 @@ func tryLock(file *os.File, mode int) (bool, error) {
 	}
 	return lockErr == nil, lockErr
 }
+
+// LockExclusive waits for the native flock used by cross-executable state writers.
+// Closing the file releases the lock.
+func LockExclusive(file *os.File) error {
+	return controlFile(file, func(fd int) error {
+		for {
+			err := syscall.Flock(fd, syscall.LOCK_EX)
+			if !errors.Is(err, syscall.EINTR) {
+				return err
+			}
+		}
+	})
+}

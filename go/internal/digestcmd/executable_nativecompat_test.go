@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,5 +113,60 @@ func runDigestExecutable(t *testing.T, root string, env []string, executable str
 	default:
 		t.Fatalf("run %s %q: %v (%s)", executable, args, err, stderr.String())
 		return executableResult{}
+	}
+}
+
+func TestDigestGlobalSettingsMatchNative(t *testing.T) {
+	pair := []string{os.Getenv("TMT_GO_PARITY_DIGEST_NATIVE"), os.Getenv("TMT_GO_PARITY_DIGEST_GO")}
+	for _, path := range pair {
+		if !filepath.IsAbs(path) {
+			t.Fatal("Digest parity requires both verified absolute executable paths")
+		}
+	}
+	type snapshot struct {
+		off, on         executableResult
+		offFile, onFile string
+	}
+	var results []snapshot
+	for _, binary := range pair {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := filepath.Join(root, "digest.toml")
+		initial := "# owner comment\ndefault = '30m'\nflushCount = 5\nfuture = 'keep'\n" +
+			"\n[members.10000000-0000-4000-8000-000000000001]\nmode = 'off'\nsetAtMs = 1\n"
+		if err := os.WriteFile(config, []byte(initial), 0600); err != nil {
+			t.Fatal(err)
+		}
+		core := filepath.Join(root, "fake-core")
+		script := "#!/bin/sh\ncase \"$*\" in\n" +
+			"  'config show --json') printf '%s\\n' '{\"paths\":{\"global\":" + strconv.Quote(filepath.Join(root, "config.json")) + "}}' ;;\n" +
+			"  'digest tick') exit 0 ;;\n  *) exit 9 ;;\nesac\n"
+		if err := os.WriteFile(core, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"),
+			"TMT_GO_HOME=" + filepath.Join(root, "go"), "TMT_EXECUTABLE=" + core, "NO_COLOR=1", "LC_ALL=C"}
+		read := func() string {
+			t.Helper()
+			data, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		var got snapshot
+		got.off = runDigestExecutable(t, root, env, binary, "global", "off")
+		got.offFile = read()
+		got.on = runDigestExecutable(t, root, env, binary, "global", "on")
+		got.onFile = read()
+		if got.off.code != 0 || got.on.code != 0 || !strings.Contains(got.offFile, "enabled = false\n") || got.onFile != initial {
+			t.Fatalf("%s: global toggle did not preserve settings: %+v", binary, got)
+		}
+		results = append(results, got)
+	}
+	if results[0] != results[1] {
+		t.Fatalf("global toggle Go = %+v, native = %+v", results[1], results[0])
 	}
 }
