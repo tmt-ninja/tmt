@@ -58,6 +58,11 @@ func (o *Object) Get(key string) any {
 	return nil
 }
 
+// Clone copies the object's entries; values are shared.
+func (o *Object) Clone() *Object {
+	return &Object{keys: append([]string(nil), o.keys...), values: append([]any(nil), o.values...)}
+}
+
 // Has reports a member.
 func (o *Object) Has(key string) bool {
 	if o == nil {
