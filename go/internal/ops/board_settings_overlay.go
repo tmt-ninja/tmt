@@ -32,6 +32,7 @@ type settingsEdit struct {
 type settingsOverlay struct {
 	editing     *settingsEdit
 	prompt      *pickerState
+	providers   *providerSection
 	settings    *BoardSettings
 	config      *Config
 	displayPath string
@@ -198,7 +199,7 @@ func pickKey(id string) string {
 	return map[string]string{"theme": "theme.base", "view": "board.view", "window": "board.token_rate.window"}[id]
 }
 
-func settingsListRows(settings *BoardSettings, picks []settingsPick) []tui.ListRow {
+func settingsListRows(settings *BoardSettings, picks []settingsPick, providers *providerSection) []tui.ListRow {
 	var rows []tui.ListRow
 	grouped := false
 	for _, pick := range picks {
@@ -207,6 +208,14 @@ func settingsListRows(settings *BoardSettings, picks []settingsPick) []tui.ListR
 			grouped = true
 		}
 		rows = append(rows, tui.ListRow{ID: "pick:" + pick.id})
+	}
+	if providers != nil {
+		rows = append(rows, tui.ListRow{ID: providersGroup, Disabled: true})
+		if !providers.loading && providers.unavailable == "" {
+			for _, provider := range providers.providers {
+				rows = append(rows, tui.ListRow{ID: "provider:" + provider.provider})
+			}
+		}
 	}
 	previous := ""
 	for index, entry := range settings.Entries {
@@ -238,7 +247,7 @@ func openSettingsOverlay(config *Config, context *string, section *int, window *
 	if window != nil {
 		overlay.picks = append(overlay.picks, settingsPick{"window", "Token window", *window, "Enter next"})
 	}
-	overlay.ui = newPickerState(settingsListRows(settings, overlay.picks))
+	overlay.ui = newPickerState(settingsListRows(settings, overlay.picks, nil))
 	if scope := overlay.scope(); scope != nil {
 		for _, entry := range settings.Entries {
 			path := append([]string{"squad", *scope}, strings.Split(entry.Key, ".")...)
@@ -349,6 +358,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		}
 		rows = append(rows, map[string]any{"id": id, "disabled": false, "lines": []any{map[string]any{"id": "line:0", "cursor": cursor, "mark": mark, "name": pick.name, "value": clistyle.Escape(pick.value), "source": source}}, "provider_lines": empty, "description": empty, "heading": empty})
 	}
+	rows = append(rows, o.providerRows(rowWidth)...)
 	previous := ""
 	for index, entry := range o.settings.Entries {
 		group, short := settingName(entry.Key)
@@ -440,6 +450,9 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		reset = "r reset · "
 	}
 	footer := "↑↓ select · " + space + "Enter edit · " + reset + "PgUp/PgDn page · Esc close"
+	if strings.HasPrefix(selected, "provider:") {
+		footer = "↑↓ select · PgUp/PgDn page · Esc close"
+	}
 	overrides := empty
 	if count := len(o.overrides); count > 0 {
 		differ := "settings differ"
@@ -521,4 +534,22 @@ func (a *boardApp) renderSettingsPrompt(buffer *tui.Buffer, body tui.Rect) {
 	edit := o.editing
 	o.prompt.renderModal(settingsFile, o.template, map[string]any{"rows": []any{}, "query": edit.name + ": " + edit.text[:edit.cursor] + "▏" + edit.text[edit.cursor:],
 		"status": status, "footer": "Enter save · Esc keep · Ctrl-U clear", "notes": []any{}}, buffer, a.look, body)
+}
+
+// newSettingsOverlay is Overlay::new: the projection alone, no picks.
+func newSettingsOverlay(settings *BoardSettings) *settingsOverlay {
+	groupEntries(settings)
+	return &settingsOverlay{settings: settings, displayPath: settings.Path, overrides: map[string]bool{}, rebound: map[string]bool{},
+		ui: newPickerState(settingsListRows(settings, nil, nil))}
+}
+
+// finishProviders holds a providers read; a closed or settled section
+// ignores it.
+func (o *settingsOverlay) finishProviders(providers []settingsProvider, unavailable string) bool {
+	if o.providers == nil || !o.providers.loading {
+		return false
+	}
+	o.providers = &providerSection{providers: providers, unavailable: unavailable}
+	o.ui.reconcile(settingsListRows(o.settings, o.picks, o.providers))
+	return true
 }
