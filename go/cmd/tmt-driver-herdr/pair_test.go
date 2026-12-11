@@ -194,6 +194,47 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 			}
 		})
 	}
+	t.Run("existing_marker_round_trip", func(t *testing.T) {
+		publisher := binary
+		if oracle != "" {
+			publisher = oracle
+		}
+		// The 81st rune must live in the continuation key. The reader
+		// uses the actual state the publisher left on disk.
+		firstPart := strings.Repeat("界", 80)
+		name := firstPart + "A"
+		marker := fmt.Sprintf(`{"name":%q,"canonicalName":"worker","identityId":"identity","bindingId":"binding","serverId":"server","panePid":20}`, name)
+		state := fixtureState{Version: "0.9.1", Name: new("old"), Tokens: map[string]string{"other": "untouched"}}
+		published := runCompanion(t, publisher, world, tools, "publish", request(t, body+`,"panePid":20,"marker":`+marker), "", state)
+		assertResult(t, published, 0, `{"ok":{}}`)
+		if published.State.Tokens["tmt_name"] != firstPart || published.State.Tokens["tmt_name_2"] != "A" ||
+			published.State.Tokens["other"] != "untouched" {
+			t.Fatalf("unexpected on-disk marker keys: %v", published.State.Tokens)
+		}
+
+		statePath := filepath.Join(world, "herdr.json")
+		before, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"__tmt-driver", "1", "snapshot"}
+		input := request(t, `"panes":["term_worker"]`)
+		got := runDriverCommand(t, binary, world, tools, input, args)
+		want := `{"ok":{"panes":[{"id":"term_worker","target":"w1:p2E","cwd":"/fixture","command":"sh","panePid":20,"suggestedName":null,"agentName":"old","marker":` + marker + `}]}}`
+		assertResult(t, fixtureReceipt{Status: got.Status, Out: got.Out, Err: got.Err}, 0, want)
+		if oracle != "" {
+			native := runDriverCommand(t, oracle, world, tools, input, args)
+			if got != native {
+				t.Fatalf("Go result %+v, native %+v", got, native)
+			}
+			t.Log("Rust-published multi-part marker read unchanged by both companions")
+		}
+		after, err := os.ReadFile(statePath)
+		if err != nil || !bytes.Equal(after, before) {
+			t.Fatalf("snapshot changed marker state: %v", err)
+		}
+	})
+
 	for _, row := range []struct {
 		name   string
 		args   []string
