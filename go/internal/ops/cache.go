@@ -16,6 +16,12 @@ func cacheReplace(path string, contents []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	return cacheReplaceIf(path, contents, func() error { return nil })
+}
+
+// cacheReplaceIf publishes in an existing directory, calling beforePublish
+// after the staging file is written and before the rename.
+func cacheReplaceIf(path string, contents []byte, beforePublish func() error) error {
 	// Path::with_extension: the staging name replaces the final extension.
 	base := path
 	if dot := strings.LastIndexByte(filepath.Base(path), '.'); dot > 0 {
@@ -29,6 +35,9 @@ func cacheReplace(path string, contents []byte) error {
 	_, err = file.Write(contents)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil {
+		err = beforePublish()
 	}
 	if err == nil {
 		err = os.Rename(temporary, path)

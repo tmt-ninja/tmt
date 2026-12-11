@@ -216,27 +216,39 @@ func CallerSquad(core *Core, explicit *string) (*Squad, *SquadError) {
 
 // Back returns to the pane the last jump left.
 func Back(core *Core) (Outcome, *SquadError) {
-	view, err := core.JSON("focus", "--client")
+	focus, err := backFocus(core)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if focus == nil {
+		return done(Obj("back", nil, "message", "Nothing to go back to.")), nil
+	}
+	return done(Obj("back", Obj("focused", Obj("pane", focus.pane), "client", focus.client))), nil
+}
+
+// backFocus is back::back: focus the client's last pane, nil when none.
+func backFocus(core *Core) (*focusResult, *SquadError) {
+	view, err := core.JSON("focus", "--client")
+	if err != nil {
+		return nil, err
 	}
 	client, _ := Str(Path(view, "client"))
 	stack, serr := backStackFor(client)
 	if serr != nil {
-		return Outcome{}, actionFailed(serr.Error())
+		return nil, actionFailed(serr.Error())
 	}
 	pane, ok, serr := stack.pop()
 	if serr != nil {
-		return Outcome{}, actionFailed(serr.Error())
+		return nil, actionFailed(serr.Error())
 	}
 	if !ok {
-		return done(Obj("back", nil, "message", "Nothing to go back to.")), nil
+		return nil, nil
 	}
 	focus, err := focusPane(core, pane)
 	if err != nil {
-		return Outcome{}, err
+		return nil, err
 	}
-	return done(Obj("back", Obj("focused", Obj("pane", focus.pane), "client", focus.client))), nil
+	return &focus, nil
 }
 
 // configProgram is an argv setting such as opener or clipboard.
@@ -245,7 +257,12 @@ func (c *Config) configProgram(key string) ([]string, *SquadError) {
 	if item == nil {
 		return nil, nil
 	}
-	malformed := invalidConfig("`" + key + "` must be a program argv, for example [\"pbcopy\"].")
+	return programItem(item, key)
+}
+
+// programItem is config.rs program: a runnable argv without controls.
+func programItem(item any, place string) ([]string, *SquadError) {
+	malformed := invalidConfig("`" + place + "` must be a program argv, for example [\"pbcopy\"].")
 	items, ok := item.([]any)
 	if !ok {
 		return nil, malformed

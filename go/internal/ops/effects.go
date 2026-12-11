@@ -171,8 +171,13 @@ type effectRun struct {
 }
 
 func runEffect(program string, args []string, input []byte) (*effectRun, *invoke.Error) {
+	return runBounded(program, args, input, effectTimeout, 64*1024)
+}
+
+// runBounded is runner::run: one bounded child, stdin from input.
+func runBounded(program string, args []string, input []byte, timeout time.Duration, limit int) (*effectRun, *invoke.Error) {
 	output, err := invoke.Run(invoke.Request{Program: program, Args: args, Input: input,
-		Deadline: time.Now().Add(effectTimeout), MaxStreamBytes: 64 * 1024}, nil)
+		Deadline: time.Now().Add(timeout), MaxStreamBytes: limit}, nil)
 	if err != nil {
 		return nil, err
 	}
