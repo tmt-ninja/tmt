@@ -151,3 +151,46 @@ func TestTheUserCannotJoinAndOthersStillDo(t *testing.T) {
 		t.Fatalf("%q", text)
 	}
 }
+
+func cappedMetadata(role string) *Object {
+	metadata := Obj("squad.p.role", role)
+	for i := 0; i < 63; i++ {
+		metadata.Set("fixture"+string(rune('a'+i/26))+string(rune('a'+i%26)), "value")
+	}
+	return metadata
+}
+
+func TestSelectingAndClearingLeadsChangeOnlyMarkers(t *testing.T) {
+	f := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", Obj("squad.p.role", "reviews every merge")))
+	outcome, err := SetLead(f.core, f.squad, ptr("rin"))
+	if err != nil || Encode(outcome.Document.Get("replaced")) != `["sol"]` {
+		t.Fatal(err)
+	}
+	rin, _ := f.value("rin", "lead.marker")
+	sol, _ := f.value("sol", "lead.marker")
+	if rin != "true" || sol != "false" || strings.Contains(f.calls(), "meta set squad.p.role") || strings.Contains(f.calls(), "meta rm squad.p.role") {
+		t.Fatal(f.calls())
+	}
+	if text := membershipText("lead", outcome.Document, plain); text != "✓ rin leads squad p (replaces sol; sol remains a member)\n" {
+		t.Fatalf("%q", text)
+	}
+	g := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", Obj("squad.p.role", "reviewer", "squad.p.lead.marker", "true")), rosterMember("worker", Obj("squad.p.state", "blocked")))
+	cleared, err := SetLead(g.core, g.squad, nil)
+	if err != nil || cleared.Document.Get("lead") != nil || Encode(cleared.Document.Get("replaced")) != `["sol","rin"]` || strings.Contains(g.calls(), "room join") {
+		t.Fatal(err, Encode(cleared.Document))
+	}
+	if text := membershipText("lead", cleared.Document, plain); text != "✓ Squad p has no lead; sol, rin remain members\n" {
+		t.Fatalf("%q", text)
+	}
+}
+
+func TestLeadPreflightRefusesCappedMetadataBeforeWrites(t *testing.T) {
+	f := newMemberFixture(t, rosterMember("sol", cappedMetadata("lead")), rosterMember("rin", Obj("squad.p.role", "reviewer")))
+	if _, err := SetLead(f.core, f.squad, ptr("rin")); err == nil || err.Message != "An identity may have at most 64 metadata entries." || strings.Contains(f.calls(), "meta set") || strings.Contains(f.calls(), "room join") {
+		t.Fatal(err)
+	}
+	g := newMemberFixture(t, rosterMember("sol", Obj("squad.p.role", "lead")), rosterMember("rin", cappedMetadata("lead")))
+	if _, err := SetLead(g.core, g.squad, nil); err == nil || err.Code != "IDENTITY_METADATA_INVALID" || strings.Contains(g.calls(), "meta set") {
+		t.Fatal(err)
+	}
+}

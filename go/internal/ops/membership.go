@@ -350,6 +350,8 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 		return "Squad " + name + " already exists (room squad-" + name + ")" + you + ".\n"
 	case "me":
 		return meText(document, term)
+	case "lead":
+		return leadText(document, term)
 	case "add":
 		var b strings.Builder
 		results, _ := Arr(Path(document, "results"))
@@ -384,6 +386,11 @@ func membershipFailures(command string, document any) [][2]string {
 	message := func(value any) string { s, _ := Str(Path(value, "message")); return s }
 	var failures [][2]string
 	switch command {
+	case "lead":
+		if status, _ := Str(Path(document, "coreLeads", "status")); status == "failed" {
+			message, _ := publicationMessage(Path(document, "coreLeads"))
+			failures = append(failures, [2]string{message, ""})
+		}
 	case "add":
 		results, _ := Arr(Path(document, "results"))
 		for _, result := range results {
@@ -411,4 +418,40 @@ func membershipFailures(command string, document any) [][2]string {
 		}
 	}
 	return failures
+}
+
+func leadText(document any, term clistyle.Terminal) string {
+	object, _ := document.(*Object)
+	if publication := object.Get("coreLeads"); publication != nil {
+		squad := object.Clone()
+		squad.Remove("coreLeads")
+		output := leadText(squad, term)
+		if preview, err := leadsPreviewFrom(publication); err == nil {
+			output += preview.Text() + "\n"
+		} else if status, _ := Str(Path(publication, "status")); status != "failed" {
+			if message, ok := publicationMessage(publication); ok {
+				output += message + "\n"
+			}
+		}
+		return output
+	}
+	text := func(path ...string) string { s, _ := Str(Path(document, path...)); return s }
+	replacedList, _ := Arr(object.Get("replaced"))
+	replaced := joinStrings(object.Get("replaced"), func(s string) string { return s })
+	retained := ""
+	switch {
+	case replaced == "":
+	case len(replacedList) == 1:
+		retained = "; " + replaced + " remains a member"
+	default:
+		retained = "; " + replaced + " remain members"
+	}
+	if object.Get("lead") == nil {
+		return doneLine(term, "Squad "+text("squad")+" has no lead"+retained)
+	}
+	suffix := ""
+	if replaced != "" {
+		suffix = " (replaces " + replaced + retained + ")"
+	}
+	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix)
 }

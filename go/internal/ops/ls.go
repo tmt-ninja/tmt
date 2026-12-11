@@ -265,6 +265,13 @@ func (a *app) runMembership(command string, sub *Matches) int {
 		if err != nil {
 			return Outcome{}, err
 		}
+		if command == "lead" {
+			outcome, err := SetLead(core, squad, value("name"))
+			if err != nil {
+				return Outcome{}, err
+			}
+			return publishLeads(core, outcome, a.consent(sub), a.asker()), nil
+		}
 		if command == "add" {
 			layout, err := config.Layout(squad.Name)
 			if err != nil {
@@ -279,3 +286,10 @@ func (a *app) runMembership(command string, sub *Matches) int {
 		return membershipText(command, outcome.Document, term)
 	}, membershipFailures(command, outcome.Document))
 }
+
+func (a *app) consent(sub *Matches) Consent {
+	interaction := clistyle.DetectInteraction(a.json, a.streams.Stdin, a.streams.Stdout, a.streams.Stderr)
+	return NewConsent(sub.Flag("yes"), interaction.Prompt())
+}
+
+func (a *app) asker() asker { return asker{stdin: a.streams.Stdin, stderr: a.streams.Stderr} }
