@@ -156,6 +156,8 @@ type workspaceDraft struct {
 	reopened     bool
 	review       tui.DialogState
 	fieldsButton *reviewButton
+	// close is the Close and delete dialog's state on a RemoveMember draft.
+	close *closeDialog
 }
 
 func (d *workspaceDraft) prompts() []string {
@@ -596,6 +598,9 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 	}
 	a.form = &workspaceDraft{kind: kind, room: room, member: member, identities: snapshot.Roster.Members, shown: true,
 		timerImpact: timers, losesLead: losesLead, review: reviewStart(kind, false)}
+	if kind == kindRemoveMember {
+		a.form.close = &closeDialog{}
+	}
 	a.workspaceFormNext()
 	if dropped != "" {
 		a.say("Dropped the kept " + dropped + " draft.")

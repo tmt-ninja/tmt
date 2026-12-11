@@ -46,6 +46,10 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	if draft == nil || !draft.shown {
 		return
 	}
+	if draft.close != nil {
+		a.renderCloseMember(buffer, draft, body)
+		return
+	}
 	draft.controls = [3]*tui.Rect{}
 	look := a.look
 	short := body.Height < 8

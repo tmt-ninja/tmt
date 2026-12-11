@@ -675,6 +675,36 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		app.workspace.Selected = &target
 	case "crud-leave-squad":
 		app.workspaceBegin(kindRemove)
+	case "close-member-confirm", "close-member-delete-focused", "close-member-refused", "close-member-signalled",
+		"close-member-unavailable", "close-member-running", "close-member-pending", "close-member-pane-kept":
+		app.workspaceBegin(kindRemoveMember)
+		draft := app.form
+		switch scene {
+		case "close-member-pending":
+			draft.stage = stagePending
+		case "close-member-delete-focused":
+			draft.review.Focus = tui.Focus{Kind: tui.FocusButtons}
+		case "close-member-confirm":
+		default:
+			step, code, message, signalled := closeStepStop, "RUNTIME_CONFLICT", "The agent shares a runtime; quit it yourself in its pane.", ptr(false)
+			switch scene {
+			case "close-member-signalled":
+				code, message, signalled = "PROCESS_ERROR", "The agent did not exit within three seconds.", ptr(true)
+			case "close-member-unavailable":
+				code, message = "RESUME_UNAVAILABLE", "No recorded agent session."
+			case "close-member-running":
+				step, code, message, signalled = closeStepDelete, "AGENT_RUNNING", "The recorded agent is still running or unproven.", nil
+			case "close-member-pane-kept":
+				step, code, message, signalled = closeStepDelete, "API_UNAVAILABLE", "Core command did not complete.", nil
+			}
+			err := newError(code, message)
+			err.Signalled = signalled
+			outcome := &closeOutcome{kind: "refused", step: step, err: err}
+			if scene == "close-member-pane-kept" {
+				outcome.paneReason = ptr("The pane was opened by you.")
+			}
+			draft.stage, draft.close.result = stageResult, outcome
+		}
 	case "crud-moving", "crud-moving-pool":
 		app.tab = TabAgents
 		app.workspace.Expanded[sceneRoom] = true
