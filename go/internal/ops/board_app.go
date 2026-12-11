@@ -94,7 +94,9 @@ type boardApp struct {
 	moving *boardMoving
 	// driverKeys is the held key observation; driverChipArea where its chip
 	// painted this frame.
-	driverKeys     *KeyObservation
+	driverKeys *KeyObservation
+	// terminalKeys is the open keys form.
+	terminalKeys   *terminalKeysForm
 	driverChipArea *tui.Rect
 	rowsEnd        uint16
 	// Frame-scoped paint records, cleared by renderFrame.

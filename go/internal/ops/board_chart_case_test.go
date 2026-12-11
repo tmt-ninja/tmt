@@ -530,7 +530,11 @@ func driverCase(t *testing.T, scene string, look Look) *boardApp {
 	case strings.Contains(scene, "herdr"):
 		driver, pane = KeyHerdr, ptr("w1:p1")
 	}
-	keys := &KeyObservation{Driver: driver, Pane: pane, ShowGuide: true}
+	back := &DriverKey{Key: "G", Prefix: true}
+	if driver == KeyHosted {
+		back = &DriverKey{Key: "C-g"}
+	}
+	keys := &KeyObservation{Driver: driver, Pane: pane, ShowGuide: true, Settings: DriverKeys{Back: back}}
 	taken := strings.HasSuffix(scene, "taken")
 	if !taken && (driver == KeyHosted || !strings.Contains(scene, "-setup-")) {
 		keys.ReturnKey = ptr(label)
@@ -544,6 +548,23 @@ func driverCase(t *testing.T, scene string, look Look) *boardApp {
 		keys.Rows = append(keys.Rows, KeyRow{Slot: "popup", Label: "C-b S", Description: "Open the board as a popup"})
 	}
 	app.driver, app.driverKeys = driver.Table(), keys
+	switch {
+	case strings.Contains(scene, "-setup-"):
+		form := newTerminalKeysForm(keys, "back", true)
+		switch {
+		case strings.HasSuffix(scene, "-z"):
+			form.page = keysJump
+		case strings.HasSuffix(scene, "-copy"):
+			form.page, form.state.Focus = keysInstructions, tui.Focus{Kind: tui.FocusButtons}
+			form.instructions = "Add this line to ~/.tmux.conf if it is missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nReload: tmux source-file ~/.tmux.conf\nCheck: tmux list-keys -T prefix G"
+			if driver == KeyHerdr {
+				form.instructions = "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"pane\"\ncommand = \"tmt ops hotkeys invoke return; exit $?\"\nRun herdr config check, then reload Herdr."
+			}
+		}
+		app.terminalKeys, app.modal = form, true
+	case strings.HasSuffix(scene, "-edit"):
+		app.terminalKeys, app.modal = newTerminalKeysForm(keys, "back", false), true
+	}
 	if strings.HasSuffix(scene, "-keys") || taken {
 		// One frame places the chip; the menu opens under it.
 		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))

@@ -58,7 +58,7 @@ func (a *boardApp) driverChip() *topBarDriver {
 
 // terminalKeysOpen is the keys menu or setup form being open.
 func (a *boardApp) terminalKeysOpen() bool {
-	return a.menu != nil && a.menu.title == "Terminal keys"
+	return a.terminalKeys != nil || a.menu != nil && a.menu.title == "Terminal keys"
 }
 
 // openDriverKeys opens the keys menu under the chip.
