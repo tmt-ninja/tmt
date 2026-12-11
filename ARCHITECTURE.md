@@ -229,6 +229,8 @@ no private Core or Remote crate or state dependency. The Rust extension checks e
 dependency and decoder boundaries. The pure Go model in `go/internal/colabmodel`
 reads the same frozen wire vectors. The sole native writer owns the capacity-triggered
 content cut, edit and bounded recovery receipt in one Colab store transaction.
+The Go `internal/adapters/storage/colabstore` uses the same extension-owned
+`space.db`, migration versions, private layout and pre-upgrade backup names.
 
 Trusted parent chrome admits discussion and sends and resolves reply block references
 against the visible page projection. Author HTML runs in an opaque
