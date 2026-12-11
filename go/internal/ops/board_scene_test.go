@@ -123,6 +123,20 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
+	case "measure-agent", "measure-squad":
+		// measure_frames: one squad of 24 with Digest rows, timers and rates.
+		app = populatedBoard(t, look, 1, 24)
+		app.rightTab = RightMeasure
+		populateLowerBand(t, app)
+		populateFinal(t, app)
+		room := app.view.home.workspace.Roster.Squads[0].RoomID
+		target := memberTarget(&room, "66666666-6666-4666-8666-000000000000")
+		if scene == "measure-squad" {
+			target = squadTarget(room)
+		}
+		app.workspace.Selected = &target
+		app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+		return app
 	case "search-tree-matches", "search-tree-empty":
 		// search_frames: a committed search over eight squads of 28 agents.
 		app = populatedBoard(t, look, 8, 28)

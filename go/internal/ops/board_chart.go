@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"sort"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -70,15 +71,181 @@ type observedSeries struct {
 	buckets []chartInterval
 }
 
-// projectSeries is rate::series::project over no acquired rates yet.
-func projectSeries(grid chartGrid, expected int) *observedSeries {
+// projectSeries is rate::series::project: interval totals over the held
+// rings, never a second history store. Retained rollups for ranges past an
+// hour join with the retained history reader; until then those members
+// read as unobserved.
+func projectSeries(grid chartGrid, rates []*boardRate, expected []string, several map[string]bool) *observedSeries {
+	wanted := map[string]bool{}
+	for _, id := range expected {
+		wanted[id] = true
+	}
+	members := map[string]*rateMember{}
+	for _, rate := range rates {
+		for _, id := range sortedKeys(rate.members) {
+			if !wanted[id] {
+				continue
+			}
+			candidate := rate.members[id]
+			if old, ok := members[id]; !ok || rankCompare(seriesRank(candidate, grid), seriesRank(old, grid)) > 0 {
+				members[id] = candidate
+			}
+		}
+	}
 	buckets := make([]chartInterval, grid.count())
 	for index := range buckets {
 		from := grid.start() + int64(index)*int64(grid.eachMS)
 		buckets[index] = chartInterval{fromMS: from, toMS: from + int64(grid.eachMS), providers: map[string]*big.Int{},
-			identities: expected, sourceIdentityMS: new(big.Int), scopeComplete: true}
+			identities: len(wanted), sourceIdentityMS: new(big.Int), scopeComplete: true}
 	}
-	return &observedSeries{grid: grid, buckets: buckets}
+	drivers := map[string]bool{}
+	for _, id := range sortedKeys(members) {
+		member := members[id]
+		for index, evidence := range seriesIntervals(member, grid) {
+			bucket := &buckets[index]
+			bucket.boundaryCut = bucket.boundaryCut || evidence.cut
+			if evidence.sourceDuration {
+				bucket.durationIdentities++
+				bucket.sourceIdentityMS.Add(bucket.sourceIdentityMS, new(big.Int).SetUint64(evidence.coveredMS))
+			}
+			if evidence.sourceDuration && evidence.coveredMS == grid.eachMS && !evidence.gap && !evidence.cut {
+				bucket.completeIDs++
+			}
+			if !evidence.known {
+				continue
+			}
+			bucket.observedIdentities++
+			for _, driver := range sortedU16(evidence.providers) {
+				name, ok := member.nameOf(driver, several)
+				if !ok {
+					continue
+				}
+				if bucket.providers[name] == nil {
+					bucket.providers[name] = new(big.Int)
+				}
+				bucket.providers[name].Add(bucket.providers[name], new(big.Int).SetUint64(evidence.providers[driver]))
+			}
+			if bucket.tokens == nil {
+				bucket.tokens = new(big.Int)
+			}
+			bucket.tokens.Add(bucket.tokens, new(big.Int).SetUint64(evidence.tokens))
+		}
+		if member.currentDriver != nil {
+			if name, ok := member.nameOf(*member.currentDriver, several); ok {
+				drivers[name] = true
+			}
+		}
+	}
+	for _, bucket := range buckets {
+		for name := range bucket.providers {
+			drivers[name] = true
+		}
+	}
+	return &observedSeries{drivers: sortedKeys(drivers), grid: grid, buckets: buckets}
+}
+
+type seriesEvidence struct {
+	tokens                          uint64
+	providers                       map[uint16]uint64
+	known, sourceDuration, gap, cut bool
+	coveredMS                       uint64
+}
+
+func seriesIntervals(member *rateMember, grid chartGrid) []seriesEvidence {
+	values := make([]seriesEvidence, grid.count())
+	if grid.rangeMS > 3_600_000 {
+		return values
+	}
+	for _, bucket := range member.buckets {
+		if bucket.history && bucket.sourceFrom == nil || bucket.slot == nil {
+			continue
+		}
+		to := int64((*bucket.slot + 1) * rateSlotMS)
+		from := to - int64(rateSlotMS)
+		if bucket.sourceFrom != nil {
+			from = int64(*bucket.sourceFrom)
+		}
+		if to <= from || to <= grid.start() || from >= grid.throughMS {
+			continue
+		}
+		first := int(uint64(max(from, grid.start())-grid.start()) / grid.eachMS)
+		last := int(uint64(min(to, grid.throughMS)-1-grid.start()) / grid.eachMS)
+		if from < grid.start() || to > grid.throughMS || first != last {
+			for index := first; index <= last; index++ {
+				values[index].cut = true
+			}
+			continue
+		}
+		value := &values[first]
+		value.gap = value.gap || bucket.gap
+		value.known = value.known || bucket.evidence || bucket.tokens > 0
+		value.tokens += bucket.tokens
+		for driver, part := range member.providerTokens(bucket) {
+			if value.providers == nil {
+				value.providers = map[uint16]uint64{}
+			}
+			value.providers[driver] += part
+		}
+		switch {
+		case bucket.history && bucket.coveredMS != nil:
+			value.sourceDuration = true
+			value.known = value.known || *bucket.coveredMS > 0
+			value.coveredMS += uint64(*bucket.coveredMS)
+		case bucket.history:
+			value.gap = true
+		}
+	}
+	return values
+}
+
+type seriesRankKey struct {
+	complete         bool
+	covered, observe uint64
+}
+
+func seriesRank(member *rateMember, grid chartGrid) seriesRankKey {
+	if grid.rangeMS > 3_600_000 {
+		return seriesRankKey{}
+	}
+	reading, slots, ok := member.reading(uint64(grid.throughMS), TokenWindow(grid.rangeMS))
+	if !ok {
+		return seriesRankKey{}
+	}
+	return seriesRankKey{!reading.partial, slots, reading.span}
+}
+
+func rankCompare(a, b seriesRankKey) int {
+	switch {
+	case a.complete != b.complete:
+		return map[bool]int{true: 1, false: -1}[a.complete]
+	case a.covered != b.covered:
+		return map[bool]int{true: 1, false: -1}[a.covered > b.covered]
+	case a.observe != b.observe:
+		return map[bool]int{true: 1, false: -1}[a.observe > b.observe]
+	}
+	return 0
+}
+
+func sortedU16[V any](values map[uint16]V) []uint16 {
+	keys := make([]uint16, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	return keys
+}
+
+// nameOf is a ring driver's board name: the driver, or driver.account when
+// the limits name several accounts for it.
+func (m *rateMember) nameOf(id uint16, several map[string]bool) (string, bool) {
+	if int(id) >= len(m.drivers) {
+		return "", false
+	}
+	driver := m.drivers[id]
+	if m.account != nil && m.account[0] == driver && several[driver] {
+		return driver + "." + m.account[1], true
+	}
+	return driver, true
 }
 
 // chartSelection is the Each and Range of a chart in minutes.
@@ -330,7 +497,16 @@ func (a *boardApp) refreshChart(now uint64) {
 	}
 	if chart.observed == nil || chart.observed.grid != grid {
 		roster := &a.snapshot().Roster
-		observed := projectSeries(grid, len(roster.Members))
+		var rates []*boardRate
+		if a.view != nil {
+			for _, name := range sortedKeys(a.view.homeRate) {
+				if meter := a.homeMeter(name); meter != nil && a.view.homeRate[name].settings.Enabled {
+					rates = append(rates, meter.rate)
+				}
+			}
+		}
+		// Several accounts per driver come from the limits standings.
+		observed := projectSeries(grid, rates, sortedKeys(roster.Members), nil)
 		for index := range observed.buckets {
 			observed.buckets[index].scopeComplete = roster.Observation == ObservationComplete && roster.MembershipComplete
 		}

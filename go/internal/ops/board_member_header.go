@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -186,4 +187,108 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	}
 	tui.PaintLeft(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), status)
 	return y + 1
+}
+
+// renderMemberTiles paints an agent's four Measure cells: TOK, STATE,
+// DIGEST and TIMERS.
+func (a *boardApp) renderMemberTiles(buffer *tui.Buffer, area tui.Rect, y *uint16, row *Object, target OpsTarget, squad *OpsSquad) {
+	if target.Kind != TargetMember || satSub16(area.Bottom(), *y) < statTileRows {
+		return
+	}
+	look, id := a.look, target.Identity
+	tileArea := tui.NewRect(area.X, *y, area.Width, statTileRows)
+	tracks := statTracks(tileArea, 4)
+	trackWidth := func(index int) int {
+		if index < len(tracks) {
+			return int(satSub16(tracks[index].Width, 2))
+		}
+		return 0
+	}
+	reading, hasReading := a.overviewMemberUsage(id)
+	trend := a.overviewMemberTrend(id, 8)
+	var values []*uint64
+	for _, value := range trend {
+		if value == nil {
+			values = append(values, nil)
+		} else {
+			values = append(values, ptr(uint64(*value)))
+		}
+	}
+	scale := sparkScale([]sparkRow{{values: values}})
+	spark := ""
+	for _, value := range values {
+		spark += sparkGlyph(value, scale)
+	}
+	tokenValue := tui.StyledLine("—", look.role(clistyle.RoleDim))
+	if hasReading {
+		token := tokenLabel(reading, true)
+		gap := min(max(trackWidth(0)-(clistyle.DisplayWidth(token)+clistyle.DisplayWidth(spark)), 0), 2)
+		if gap == 0 {
+			spark = ""
+		}
+		tokenValue = tui.LineFromSpans(tui.StyledSpan(token, look.role(clistyle.RoleText)),
+			tui.RawSpan(strings.Repeat(" ", gap)), tui.StyledSpan(spark, look.role(clistyle.RoleMuted)))
+	}
+	detail := "—"
+	if squad != nil {
+		total, partial, known := a.overviewSquadUsage(squad)
+		share := shareLabel(reading, hasReading, total, partial, known)
+		detail = share + " of " + squad.Name
+		if clistyle.DisplayWidth(detail) > trackWidth(0) {
+			detail = share + " " + squad.Name
+		}
+	}
+	labels := memberDigestLabels(&a.labels, id)
+	if len(labels) == 0 && len(a.labels.of(id)) == 0 {
+		// Supplied modes win; otherwise Core's live Digest policy labels.
+		for _, chip := range rowChips(&a.labels, row, a.nowMS) {
+			labels = append(labels, columnLabel{text: chip.text})
+		}
+	}
+	digest, digestRole := "—", clistyle.RoleDim
+	if len(labels) > 0 {
+		digest, digestRole = singleLine(labels[0].text), clistyle.RoleText
+		if labels[0].actionable {
+			digest += " ▾"
+		}
+	}
+	var detailChips []rowChip
+	for index, label := range labels {
+		if index == 0 {
+			continue
+		}
+		text := singleLine(label.text)
+		if index > 1 {
+			text = " · " + text
+		}
+		detailChips = append(detailChips, rowChip{text: text, role: clistyle.RoleMuted})
+	}
+	shownChips := chipsPrefix(detailChips, trackWidth(2))
+	digestDetail := ""
+	for _, chip := range detailChips[:shownChips] {
+		digestDetail += chip.text
+	}
+	if estimate, ok := a.compactSavingsCaption(a.digestSavings([]string{id}), trackWidth(2)); ok {
+		digestDetail = estimate
+	}
+	scope := cronCountScope{owner: id, byOwner: true}
+	if target.HasRoom {
+		scope.room = target.Room
+	}
+	timers, timersKnown := a.cron.counts.count(scope)
+	timersValue, timersDetail := "—", tui.Line{}
+	if timersKnown {
+		timersValue = "none"
+		if timers.total > 0 {
+			timersValue = strconv.FormatUint(uint64(timers.total), 10)
+			timersDetail = neutralLine(strconv.FormatUint(uint64(timers.active), 10)+" on", look)
+		}
+	}
+	paintStatTiles(buffer, tileArea, []statTile{
+		{label: a.tokRange().Caption(), value: tokenValue, detail: neutralLine(detail, look)},
+		{label: "STATE", value: a.memberState(target, trackWidth(1))},
+		{label: "DIGEST", value: tui.StyledLine(digest, look.role(digestRole)), detail: neutralLine(digestDetail, look)},
+		{label: "TIMERS", value: tui.StyledLine(timersValue, look.role(clistyle.RoleText)), detail: timersDetail},
+	}, look)
+	*y += statTileRows
 }

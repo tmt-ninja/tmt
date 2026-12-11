@@ -406,7 +406,11 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 		a.paintTree(buffer, *place.list, split)
 	}
 	if place.conversation != nil {
-		a.renderFocus(buffer, *place.conversation)
+		if a.tab == TabAgents && a.rightTab == RightMeasure {
+			a.renderMeasure(buffer, *place.conversation)
+		} else {
+			a.renderFocus(buffer, *place.conversation)
+		}
 	}
 	if place.list != nil && place.conversation != nil && place.list.Y < place.conversation.Y && !place.conversation.IsEmpty() {
 		// The stacked split keeps a separator stroke at the strip's right end.
