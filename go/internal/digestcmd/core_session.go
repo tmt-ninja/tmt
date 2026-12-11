@@ -3,23 +3,34 @@ package digestcmd
 import (
 	"context"
 	"encoding/json"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type coreLineSession interface {
-	Exchange(context.Context, []byte) ([]byte, error)
-	Close() error
+	Exchange([]byte, time.Time, func() bool) ([]byte, *invoke.Error)
+	Close(time.Time, func() bool) (*invoke.Output, *invoke.Error)
 }
 
 type persistentAPI struct {
-	dial         func(context.Context, string) (coreLineSession, error)
+	dial         func(invoke.LineChannelOptions, func() bool) (coreLineSession, *invoke.Error)
 	capabilities json.RawMessage
 	ndjson       bool
 	channel      coreLineSession
 }
 
-func (c coreClient) persistent(dial func(context.Context, string) (coreLineSession, error)) coreClient {
+func (c coreClient) persistent(dial func(invoke.LineChannelOptions, func() bool) (coreLineSession, *invoke.Error)) coreClient {
 	c.session = &persistentAPI{dial: dial}
 	return c
+}
+
+func dialCoreSession(options invoke.LineChannelOptions, stop func() bool) (coreLineSession, *invoke.Error) {
+	channel, err := invoke.StartLineChannel(options, stop)
+	if err != nil {
+		return nil, err
+	}
+	return channel, nil
 }
 
 func (c coreClient) negotiate(ctx context.Context) (json.RawMessage, *operationError) {
@@ -42,19 +53,20 @@ func (c coreClient) negotiate(ctx context.Context) (json.RawMessage, *operationE
 }
 
 func (c coreClient) exchange(ctx context.Context, data []byte) (json.RawMessage, *operationError) {
-	ctx, cancel := context.WithTimeout(ctx, coreCallTimeout)
-	defer cancel()
+	deadline, stop := coreDeadline(ctx), coreStop(ctx)
 	if c.session.channel == nil {
-		channel, err := c.session.dial(ctx, c.program)
+		channel, err := c.session.dial(invoke.LineChannelOptions{
+			Program: c.program, Args: []string{"api", "--session"}, Deadline: deadline, MaxFrameBytes: coreFrameBytes,
+		}, stop)
 		if err != nil {
-			return nil, &operationError{"CORE_UNAVAILABLE", invocationFailure(err)}
+			return nil, &operationError{"CORE_UNAVAILABLE", err.Error()}
 		}
 		c.session.channel = channel
 	}
-	reply, err := c.session.channel.Exchange(ctx, data)
+	reply, err := c.session.channel.Exchange(data, deadline, stop)
 	if err != nil {
 		c.session.close()
-		return nil, &operationError{"CORE_UNAVAILABLE", invocationFailure(err)}
+		return nil, &operationError{"CORE_UNAVAILABLE", err.Error()}
 	}
 	if !validCoreDocument(reply) {
 		c.session.close()
@@ -73,7 +85,7 @@ func (s *persistentAPI) close() {
 	if s.channel != nil {
 		// Digest drops the session on failure and when the invocation ends.
 		// The current request is never replayed.
-		_ = s.channel.Close()
+		_, _ = s.channel.Close(time.Now().Add(time.Second), nil)
 		s.channel = nil
 	}
 }
