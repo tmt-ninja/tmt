@@ -225,6 +225,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		for at := offset; at < len(rows) && at-offset < int(viewport.Height); at++ {
 			y := viewport.Y + uint16(at-offset)
 			stripe := tui.NewRect(viewport.X, y, viewport.Width, 1)
+			a.rowsEnd = max(a.rowsEnd, y+1)
 			row := &rows[at]
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {

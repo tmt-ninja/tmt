@@ -82,6 +82,10 @@ type boardApp struct {
 	// pointer; idleHoverArea is where this frame painted it.
 	idleAlertHover *string
 	idleHoverArea  *tui.Rect
+	// idleEditor is the open idle-alert editor; rowsEnd is the row after
+	// the last tree row this frame painted.
+	idleEditor *idleEditor
+	rowsEnd    uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

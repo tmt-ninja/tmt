@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -233,5 +234,64 @@ func quotaCase(t *testing.T, scene string, look Look) *boardApp {
 	app.limits = []limitStanding{{provider: boardProviderNamed("codex"), burn: ptr(0.4),
 		latest: &limitReading{observedAtMs: chartNow - 60_000, weekly: limitWindow{78, resets}}}}
 	app.quotaDetails, app.modal = &quotaDetails{}, true
+	return app
+}
+
+// idleEditorCase is idle_alert_editor::tests::captures::case over the
+// idle-alert-overview fixture.
+func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneCase(t, "idle-alert-overview", look)
+	open := func() *idleEditor {
+		squad := app.workspaceSquad()
+		if squad == nil {
+			return nil
+		}
+		return &idleEditor{room: squad.RoomID, name: squad.Name, pending: true}
+	}
+	switch scene {
+	case "idle-editor-loading", "idle-editor-unavailable":
+		app.idleEditor = open()
+		if scene == "idle-editor-unavailable" {
+			app.idleEditor.pending = false
+			app.idleEditor.notice = ptr("✕ Refused · configuration unavailable")
+		}
+	default:
+		editor := open()
+		config, err := ReadConfig(filepath.Join(t.TempDir(), "idle-editor.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor.pending = false
+		setting, serr := config.IdleAlert(editor.name)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		editor.enabled, editor.after = setting.Enabled, tui.NewEditor(idleThreshold(setting.After))
+		preview, perr := config.PreviewSetting(ptr("product"), "idle_alert.enabled", "true")
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		editor.config, editor.enabled = preview, true
+		switch scene {
+		case "idle-editor-off":
+			editor.enabled = false
+		case "idle-editor-impact":
+			editor.after, editor.focus = tui.NewEditor("45m"), 1
+		case "idle-editor-invalid":
+			editor.after, editor.focus = tui.NewEditor("90x"), 1
+		case "idle-editor-saving":
+			editor.pending = true
+		case "idle-editor-saved":
+			editor.notice = ptr("✓ Saved · squad idle alert")
+		case "idle-editor-refused":
+			editor.notice = ptr("✕ Refused · configuration changed. Draft kept.")
+		case "idle-editor-partial":
+			editor.notice = ptr("✕ Refused · After saved, Alert not changed")
+		case "idle-editor-unknown":
+			app.view.home.workspace.Roster.Squads[0].Observation = ObservationUnavailable
+		}
+		app.idleEditor = editor
+	}
+	app.modal = app.idleEditor != nil
 	return app
 }

@@ -128,7 +128,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.counters.begin()
-	a.idleHoverArea = nil
+	a.idleHoverArea, a.rowsEnd = nil, 0
 	defer a.counters.finish()
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
@@ -151,6 +151,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintFooter(buffer, footer)
 	// Help is the lowest overlay: dialogs opened from it paint above.
 	a.renderHelp(buffer, body)
+	a.renderIdleEditor(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
