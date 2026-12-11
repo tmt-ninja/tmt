@@ -1,0 +1,672 @@
+{
+ "[\"--nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument '--nope' found\\n\\nUsage: tmt ops [OPTIONS] [COMMAND]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"--nope\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument '--nope' found\n\nUsage: tmt ops [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"--version\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"--version\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "ops 0.1.0-alpha.382\n"
+ },
+ "[\"-V\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"-V\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "ops 0.1.0-alpha.382\n"
+ },
+ "[\"__complete\", \"help\", \"sq\", \"--json\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": ""
+ },
+ "[\"__complete\", \"help\", \"sq\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "squad\n"
+ },
+ "[\"__complete\", \"hotkeys\", \"install\", \"--\", \"--json\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": ""
+ },
+ "[\"__complete\", \"hotkeys\", \"install\", \"--\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "--config\n--help\n--json\n--print\n--yes\n"
+ },
+ "[\"__complete\", \"squad\", \"l\", \"--json\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": ""
+ },
+ "[\"__complete\", \"squad\", \"l\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "layout\nlead\nls\n"
+ },
+ "[\"__complete\", \"squad\", \"ls\", \"--\", \"--json\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": ""
+ },
+ "[\"__complete\", \"squad\", \"ls\", \"--\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "--help\n--json\n--refresh-fields\n--squad\n--tab\n"
+ },
+ "[\"help\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"help\", \"nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unrecognized subcommand 'nope'\\n\\nUsage: tmt ops [OPTIONS] [COMMAND]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"help\", \"nope\"]": {
+  "exit": 1,
+  "stderr": "error: unrecognized subcommand 'nope'\n\nUsage: tmt ops [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"help\", \"squad\", \"ls\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"help\", \"squad\", \"ls\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "List members or a board tab as text, or JSON with --json\n\nUsage: tmt ops squad ls [OPTIONS]\n\nOptions:\n  -h, --help            Print help\n      --squad <NAME>    Select a squad; optional when exactly one exists\n      --json            Output one JSON document\n      --tab <NAME>      List the same rows as a built-in or configured board tab\n      --refresh-fields  Run field providers that are due before listing\n\nExamples:\n  # List every member and its state\n  tmt ops squad ls\n\n  # List every squad lead\n  tmt ops squad ls --tab leads\n\n  # Read the squad from a script\n  tmt ops squad ls --json\n"
+ },
+ "[\"help\", \"squad\", \"nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unrecognized subcommand 'nope'\\n\\nUsage: tmt ops [OPTIONS] [COMMAND]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"help\", \"squad\", \"nope\"]": {
+  "exit": 1,
+  "stderr": "error: unrecognized subcommand 'nope'\n\nUsage: tmt ops [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"help\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "TMT Ops: squads and a terminal board\n\nUsage: tmt ops [OPTIONS] [COMMAND]\n\nCommands:\n  squad     Manage squads and their members (alias: sq)\n  ui        Open the terminal board (lists the members without a terminal)\n  hotkeys   Generate tmux keys for the Ops board\n  playbook  Optional layouts for lead agents to propose (squad never runs them)\n  limits    Show the sampled weekly-limit history the board keeps\n  skill     The tmt-ops skill for lead agents\n\nOptions:\n  -h, --help  Print help\n      --json  Output one JSON document\n\nExamples:\n  # Open the board\n  tmt ops ui\n\n  # List squad members\n  tmt ops squad ls\n"
+ },
+ "[\"hotkeys\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: 'tmt ops hotkeys' requires a subcommand but one was not provided\\n  [subcommands: install, rm, remove, show, invoke]\\n\\nUsage: tmt ops hotkeys [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"hotkeys\", \"invoke\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <slot>\\n\\nUsage: tmt ops hotkeys invoke --json <slot>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"hotkeys\", \"invoke\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'x' for '<slot>'\\n  [possible values: return, popup, pane, lead]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"hotkeys\", \"invoke\", \"x\"]": {
+  "exit": 1,
+  "stderr": "error: invalid value 'x' for '<slot>'\n  [possible values: return, popup, pane, lead]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"hotkeys\", \"invoke\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <slot>\n\nUsage: tmt ops hotkeys invoke <slot>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"hotkeys\"]": {
+  "exit": 1,
+  "stderr": "error: 'tmt ops hotkeys' requires a subcommand but one was not provided\n  [subcommands: install, rm, remove, show, invoke]\n\nUsage: tmt ops hotkeys [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"limits\", \"extra\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument 'extra' found\\n\\nUsage: tmt ops limits [OPTIONS]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"limits\", \"extra\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument 'extra' found\n\nUsage: tmt ops limits [OPTIONS]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unrecognized subcommand 'nope'\\n\\nUsage: tmt ops [OPTIONS] [COMMAND]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"nope\"]": {
+  "exit": 1,
+  "stderr": "error: unrecognized subcommand 'nope'\n\nUsage: tmt ops [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"playbook\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: 'tmt ops playbook' requires a subcommand but one was not provided\\n  [subcommands: ls, list, show, install, rm, remove]\\n\\nUsage: tmt ops playbook [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"playbook\", \"install\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <playbook>\\n\\nUsage: tmt ops playbook install --json <playbook>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"playbook\", \"install\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <playbook>\n\nUsage: tmt ops playbook install <playbook>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"playbook\"]": {
+  "exit": 1,
+  "stderr": "error: 'tmt ops playbook' requires a subcommand but one was not provided\n  [subcommands: ls, list, show, install, rm, remove]\n\nUsage: tmt ops playbook [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"skill\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: 'tmt ops skill' requires a subcommand but one was not provided\\n  [subcommands: show]\\n\\nUsage: tmt ops skill [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"skill\", \"show\", \"nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'nope' for '[name]'\\n  [possible values: views, layout, appearance, snapshots, activity, cron, checklists, conversations, keys, idle-alerts, configuration, markup]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"skill\", \"show\", \"nope\"]": {
+  "exit": 1,
+  "stderr": "error: invalid value 'nope' for '[name]'\n  [possible values: views, layout, appearance, snapshots, activity, cron, checklists, conversations, keys, idle-alerts, configuration, markup]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"skill\"]": {
+  "exit": 1,
+  "stderr": "error: 'tmt ops skill' requires a subcommand but one was not provided\n  [subcommands: show]\n\nUsage: tmt ops skill [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"sq\", \"help\", \"cron\", \"add\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"sq\", \"help\", \"cron\", \"add\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "Create a time-based job for a squad member\n\nUsage: tmt ops squad cron add [OPTIONS] <--every <every>|--at <at>|--cron <expression>> <squad> <member> <message>\n\nArguments:\n  <squad>    Squad name\n  <member>   Member to own the job\n  <message>  Exact message to send\n\nOptions:\n  -h, --help                 Print help\n      --every <every>        Elapsed interval: positive whole s, m, h or d\n      --identity <identity>  Explicit actor; otherwise verified caller, then recorded user\n      --from <from>          Anchor an interval at HH:MM\n      --json                 Output one JSON document\n      --at <at>              Local time HH:MM\n      --on <on>              Days: weekdays or mon,thu\n      --cron <expression>    Standard five-field cron expression\n      --paused               Create the job paused\n\nExamples:\n  # Send a reminder every thirty minutes\n  tmt ops squad cron add product worker --every 30m 'Review the queue'\n\n  # Schedule a weekday reminder\n  tmt ops squad cron add product worker --at 09:00 --on weekdays 'Review the queue'\n\n  # Use five-field cron syntax\n  tmt ops squad cron add product worker --cron '0 */3 * * *' 'Review the queue'\n"
+ },
+ "[\"squad\", \"-h\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"squad\", \"-h\", \"x\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "Manage squads and their members (alias: sq)\n\nUsage: tmt ops squad [OPTIONS] [COMMAND]\n\nCommands:\n  init       Create the squad room squad-<name>; never asks anything\n  me         Show or set which identity is you (for \u25c6 waiting on you)\n  lead       Choose or clear a lead, then preview publishing all Ops leads to Core\n  add        Add running agents to the squad\n  rm         Remove a member and clear its squad fields; the agent keeps running\n  delete     Delete a squad and move its agents to Common pool\n  rename     Rename a squad while retaining its room and history\n  set        Set member fields such as state, task, pending, note or links (field= clears)\n  ls         List members or a board tab as text, or JSON with --json\n  jump       Show a member's pane in your tmux client (tmt focus)\n  back       Return your tmux client to where its last squad jump came from\n  open       Open a member's http(s) link: pr_link, link or another *_link field\n  copy       Copy a member's summary to the clipboard\n  layout     Check markup authoring files offline\n  config     Inspect effective Squad board settings\n  theme      Choose a board theme; CLI colors stay unchanged\n  view       Choose a board pane arrangement and fold defaults\n  cron       Manage time-based Squad jobs\n  digest     Show, set or clear a member digest window\n  checklist  Operate manually authored room-owned checklists\n\nOptions:\n  -h, --help  Print help\n      --json  Output one JSON document\n\nExamples:\n  # Create a squad\n  tmt ops squad init product\n\n  # List every member\n  tmt ops squad ls\n"
+ },
+ "[\"squad\", \"add\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <names>...\\n\\nUsage: tmt ops squad add --json <names>...\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"add\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <names>...\n\nUsage: tmt ops squad add <names>...\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"done\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <ITEM>\\n\\nUsage: tmt ops squad checklist done --json <ITEM>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"done\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <ITEM>\n\nUsage: tmt ops squad checklist done <ITEM>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"edit\", \"--room\", \"r\", \"--checklist\", \"c\", \"--item\", \"i\", \"--expect-revision\", \"1\", \"--body\", \"b\", \"--clear-body\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--body <TEXT>' cannot be used with '--clear-body'\\n\\nUsage: tmt ops squad checklist edit --room <UUID> --item <UUID> --expect-revision <POSITIVE> --checklist <UUID> --json <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"edit\", \"--room\", \"r\", \"--checklist\", \"c\", \"--item\", \"i\", \"--expect-revision\", \"1\", \"--body\", \"b\", \"--clear-body\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--body <TEXT>' cannot be used with '--clear-body'\n\nUsage: tmt ops squad checklist edit --room <UUID> --item <UUID> --expect-revision <POSITIVE> --checklist <UUID> <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"edit\", \"--room\", \"r\", \"--item\", \"i\", \"--expect-revision\", \"1\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  --checklist <UUID>\\n  <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\\n\\nUsage: tmt ops squad checklist edit --room <UUID> --item <UUID> --expect-revision <POSITIVE> --json --checklist <UUID> <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"edit\", \"--room\", \"r\", \"--item\", \"i\", \"--expect-revision\", \"1\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  --checklist <UUID>\n  <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\n\nUsage: tmt ops squad checklist edit --room <UUID> --item <UUID> --expect-revision <POSITIVE> --checklist <UUID> <--title <TEXT>|--body <TEXT>|--clear-body|--reference <HTTP(S)>|--clear-reference>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"events\", \"--room\", \"r\", \"--after\", \"-1\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"CHECKLIST_INPUT_INVALID\",\"message\":\"Expected a hyphenated UUID.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"events\", \"--room\", \"r\", \"--after\", \"-1\"]": {
+  "exit": 1,
+  "stderr": "error: Expected a hyphenated UUID\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"ls\", \"--completion\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'x' for '--completion <STATE>'\\n  [possible values: open, complete]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"ls\", \"--completion\", \"x\"]": {
+  "exit": 1,
+  "stderr": "error: invalid value 'x' for '--completion <STATE>'\n  [possible values: open, complete]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"ls\", \"--member\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  --room <UUID>\\n\\nUsage: tmt ops squad checklist ls --room <UUID> --member <NAME|UUID> --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"ls\", \"--member\", \"x\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  --room <UUID>\n\nUsage: tmt ops squad checklist ls --room <UUID> --member <NAME|UUID>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"checklist\", \"show\", \"--room\", \"r\", \"--item\", \"i\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  --checklist <UUID>\\n\\nUsage: tmt ops squad checklist show --room <UUID> --item <UUID|PREFIX> --json --checklist <UUID>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"checklist\", \"show\", \"--room\", \"r\", \"--item\", \"i\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  --checklist <UUID>\n\nUsage: tmt ops squad checklist show --room <UUID> --item <UUID|PREFIX> --checklist <UUID>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"config\", \"show\", \"--squad\", \"a\", \"--tab\", \"b\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--squad <NAME>' cannot be used with '--tab <NAME>'\\n\\nUsage: tmt ops squad config show --squad <NAME> --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"config\", \"show\", \"--squad\", \"a\", \"--tab\", \"b\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--squad <NAME>' cannot be used with '--tab <NAME>'\n\nUsage: tmt ops squad config show --squad <NAME>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"copy\", \"m\", \"--format\", \"-x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"SQUAD_CORE_UNAVAILABLE\",\"message\":\"Could not find the tmt executable; run through `tmt ops squad`.\"}}\n"
+ },
+ "[\"squad\", \"copy\", \"m\", \"--format\", \"-x\"]": {
+  "exit": 1,
+  "stderr": "error: Could not find the tmt executable; run through `tmt ops squad`\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"--identity\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: 'tmt ops squad cron' requires a subcommand but one was not provided\\n  [subcommands: ls, list, show, add, edit, rm, pause, resume, reassign, send, run, tick, clock]\\n\\nUsage: tmt ops squad cron [OPTIONS] <COMMAND>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"--identity\", \"x\"]": {
+  "exit": 1,
+  "stderr": "error: 'tmt ops squad cron' requires a subcommand but one was not provided\n  [subcommands: ls, list, show, add, edit, rm, pause, resume, reassign, send, run, tick, clock]\n\nUsage: tmt ops squad cron [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\", \"--every\", \"1h\", \"--at\", \"09:00\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--every <every>' cannot be used with '--at <at>'\\n\\nUsage: tmt ops squad cron add --json <--every <every>|--at <at>|--cron <expression>> <squad> <member> <message>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\", \"--every\", \"1h\", \"--at\", \"09:00\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--every <every>' cannot be used with '--at <at>'\n\nUsage: tmt ops squad cron add <--every <every>|--at <at>|--cron <expression>> <squad> <member> <message>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <--every <every>|--at <at>|--cron <expression>>\\n\\nUsage: tmt ops squad cron add --json <--every <every>|--at <at>|--cron <expression>> <squad> <member> <message>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\", \"--on\", \"mon\", \"--every\", \"1h\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"SQUAD_CORE_UNAVAILABLE\",\"message\":\"Could not find the tmt executable; run through `tmt ops squad`.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\", \"--on\", \"mon\", \"--every\", \"1h\"]": {
+  "exit": 1,
+  "stderr": "error: Could not find the tmt executable; run through `tmt ops squad`\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"add\", \"s\", \"m\", \"msg\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <--every <every>|--at <at>|--cron <expression>>\n\nUsage: tmt ops squad cron add <--every <every>|--at <at>|--cron <expression>> <squad> <member> <message>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"edit\", \"s\", \"c1\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <--message <message>|--every <every>|--at <at>|--cron <expression>>\\n\\nUsage: tmt ops squad cron edit --json <--message <message>|--every <every>|--at <at>|--cron <expression>> <squad> <id>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"edit\", \"s\", \"c1\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <--message <message>|--every <every>|--at <at>|--cron <expression>>\n\nUsage: tmt ops squad cron edit <--message <message>|--every <every>|--at <at>|--cron <expression>> <squad> <id>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"cron\", \"ls\", \"--squad\", \"a\", \"--squad\", \"b\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--squad <squad>' cannot be used multiple times\\n\\nUsage: tmt ops squad cron ls [OPTIONS]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"cron\", \"ls\", \"--squad\", \"a\", \"--squad\", \"b\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--squad <squad>' cannot be used multiple times\n\nUsage: tmt ops squad cron ls [OPTIONS]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"delete\", \"x\", \"--print\", \"--yes\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--print' cannot be used with '--yes'\\n\\nUsage: tmt ops squad delete --print --json <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"delete\", \"x\", \"--print\", \"--yes\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--print' cannot be used with '--yes'\n\nUsage: tmt ops squad delete --print <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"digest\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <member>\\n\\nUsage: tmt ops squad digest --json <member> [duration]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"digest\", \"m\", \"5m\", \"extra\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the subcommand 'extra' cannot be used with:\\n  <member>\\n  [duration]\\n\\nUsage: tmt ops squad digest [OPTIONS] <member> [duration]\\n       tmt ops squad digest <COMMAND>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"digest\", \"m\", \"5m\", \"extra\"]": {
+  "exit": 1,
+  "stderr": "error: the subcommand 'extra' cannot be used with:\n  <member>\n  [duration]\n\nUsage: tmt ops squad digest [OPTIONS] <member> [duration]\n       tmt ops squad digest <COMMAND>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"digest\", \"m\", \"suggest\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"SQUAD_CORE_UNAVAILABLE\",\"message\":\"Could not find the tmt executable; run through `tmt ops squad`.\"}}\n"
+ },
+ "[\"squad\", \"digest\", \"m\", \"suggest\"]": {
+  "exit": 1,
+  "stderr": "error: Could not find the tmt executable; run through `tmt ops squad`\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"digest\", \"suggest\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  --plan <plan>\\n  --set <set>\\n\\nUsage: tmt ops squad digest suggest --plan <plan> --set <set> --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"digest\", \"suggest\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  --plan <plan>\n  --set <set>\n\nUsage: tmt ops squad digest suggest --plan <plan> --set <set>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"digest\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <member>\n\nUsage: tmt ops squad digest <member> [duration]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"help\", \"ls\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"JSON_UNSUPPORTED\",\"message\":\"This command does not support --json.\"}}\n"
+ },
+ "[\"squad\", \"help\", \"ls\"]": {
+  "exit": 0,
+  "stderr": "",
+  "stdout": "List members or a board tab as text, or JSON with --json\n\nUsage: tmt ops squad ls [OPTIONS]\n\nOptions:\n  -h, --help            Print help\n      --squad <NAME>    Select a squad; optional when exactly one exists\n      --json            Output one JSON document\n      --tab <NAME>      List the same rows as a built-in or configured board tab\n      --refresh-fields  Run field providers that are due before listing\n\nExamples:\n  # List every member and its state\n  tmt ops squad ls\n\n  # List every squad lead\n  tmt ops squad ls --tab leads\n\n  # Read the squad from a script\n  tmt ops squad ls --json\n"
+ },
+ "[\"squad\", \"init\", \"--\", \"-x\", \"y\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument 'y' found\\n\\nUsage: tmt ops squad init [OPTIONS] <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"init\", \"--\", \"-x\", \"y\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument 'y' found\n\nUsage: tmt ops squad init [OPTIONS] <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"init\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <name>\\n\\nUsage: tmt ops squad init --json <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"init\", \"-x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument '-x' found\\n\\n  tip: to pass '-x' as a value, use '-- -x'\\n\\nUsage: tmt ops squad init [OPTIONS] <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"init\", \"-x\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument '-x' found\n\n  tip: to pass '-x' as a value, use '-- -x'\n\nUsage: tmt ops squad init [OPTIONS] <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"init\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <name>\n\nUsage: tmt ops squad init <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"jump\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <member>\\n\\nUsage: tmt ops squad jump --json <member>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"jump\", \"x\", \"--lead\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '[member]' cannot be used with '--lead'\\n\\nUsage: tmt ops squad jump --json <member>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"jump\", \"x\", \"--lead\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '[member]' cannot be used with '--lead'\n\nUsage: tmt ops squad jump <member>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"jump\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <member>\n\nUsage: tmt ops squad jump <member>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"layout\", \"validate\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <file>\\n\\nUsage: tmt ops squad layout validate --json <file>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"layout\", \"validate\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <file>\n\nUsage: tmt ops squad layout validate <file>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"lead\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <name>\\n\\nUsage: tmt ops squad lead --json <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"lead\", \"x\", \"--none\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '[name]' cannot be used with '--none'\\n\\nUsage: tmt ops squad lead --json <name>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"lead\", \"x\", \"--none\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '[name]' cannot be used with '--none'\n\nUsage: tmt ops squad lead <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"lead\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <name>\n\nUsage: tmt ops squad lead <name>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"--nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument '--nope' found\\n\\nUsage: tmt ops squad ls [OPTIONS]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"--nope\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument '--nope' found\n\nUsage: tmt ops squad ls [OPTIONS]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"--sq\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument '--sq' found\\n\\n  tip: a similar argument exists: '--squad'\\n\\nUsage: tmt ops squad ls --squad <NAME>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"--sq\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument '--sq' found\n\n  tip: a similar argument exists: '--squad'\n\nUsage: tmt ops squad ls --squad <NAME>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"--squad\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: a value is required for '--squad <NAME>' but none was supplied\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"--squad\"]": {
+  "exit": 1,
+  "stderr": "error: a value is required for '--squad <NAME>' but none was supplied\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"--squad=a\", \"--squad=b\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--squad <NAME>' cannot be used multiple times\\n\\nUsage: tmt ops squad ls [OPTIONS]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"--squad=a\", \"--squad=b\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--squad <NAME>' cannot be used multiple times\n\nUsage: tmt ops squad ls [OPTIONS]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"--tab\", \"t\", \"--squad\", \"s\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--tab <NAME>' cannot be used with '--squad <NAME>'\\n\\nUsage: tmt ops squad ls --tab <NAME> --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"--tab\", \"t\", \"--squad\", \"s\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--tab <NAME>' cannot be used with '--squad <NAME>'\n\nUsage: tmt ops squad ls --tab <NAME>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"ls\", \"extra\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument 'extra' found\\n\\nUsage: tmt ops squad ls [OPTIONS]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"ls\", \"extra\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument 'extra' found\n\nUsage: tmt ops squad ls [OPTIONS]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"me\", \"a\", \"b\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unexpected argument 'b' found\\n\\nUsage: tmt ops squad me [OPTIONS] [name]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"me\", \"a\", \"b\"]": {
+  "exit": 1,
+  "stderr": "error: unexpected argument 'b' found\n\nUsage: tmt ops squad me [OPTIONS] [name]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"nope\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: unrecognized subcommand 'nope'\\n\\n  tip: a similar subcommand exists: 'open'\\n\\nUsage: tmt ops squad [OPTIONS] [COMMAND]\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"nope\"]": {
+  "exit": 1,
+  "stderr": "error: unrecognized subcommand 'nope'\n\n  tip: a similar subcommand exists: 'open'\n\nUsage: tmt ops squad [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"rename\", \"a\", \"b\", \"--repair\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  --room-id <room-id>\\n\\nUsage: tmt ops squad rename --room-id <room-id> --repair --json <old> <new>\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"rename\", \"a\", \"b\", \"--repair\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  --room-id <room-id>\n\nUsage: tmt ops squad rename --room-id <room-id> --repair <old> <new>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"squad\", \"set\", \"m\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the following required arguments were not provided:\\n  <fields>...\\n\\nUsage: tmt ops squad set --json <member> <fields>...\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"squad\", \"set\", \"m\"]": {
+  "exit": 1,
+  "stderr": "error: the following required arguments were not provided:\n  <fields>...\n\nUsage: tmt ops squad set <member> <fields>...\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"ui\", \"--json\", \"--view\", \"BAD\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'BAD' for '--view <NAME>': View name must be 1\u201332 lowercase letters, digits or hyphens.\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--json\", \"--view\", \"BAD\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'BAD' for '--view <NAME>': View name must be 1\u201332 lowercase letters, digits or hyphens.\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--reload-all\", \"--popup\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--reload-all' cannot be used with '--popup'\\n\\nUsage: tmt ops ui --reload-all --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--reload-all\", \"--popup\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--reload-all' cannot be used with '--popup'\n\nUsage: tmt ops ui --reload-all\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"ui\", \"--squad\", \"a\", \"--squad\", \"b\", \"--tabs\", \"x\", \"--reload-all\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: the argument '--squad <NAME>' cannot be used with '--reload-all'\\n\\nUsage: tmt ops ui --squad <NAME> --tabs <NAMES> --json\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--squad\", \"a\", \"--squad\", \"b\", \"--tabs\", \"x\", \"--reload-all\"]": {
+  "exit": 1,
+  "stderr": "error: the argument '--squad <NAME>' cannot be used with '--reload-all'\n\nUsage: tmt ops ui --squad <NAME> --tabs <NAMES>\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"ui\", \"--tab\", \"x\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'x' for '--tab <agents|activity>': Tab must be agents or activity (also 1\u20132; overview opens agents).\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--tab\", \"x\"]": {
+  "exit": 1,
+  "stderr": "error: invalid value 'x' for '--tab <agents|activity>': Tab must be agents or activity (also 1\u20132; overview opens agents).\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ },
+ "[\"ui\", \"--view\", \"BAD\", \"--json\"]": {
+  "exit": 1,
+  "stderr": "",
+  "stdout": "{\"error\":{\"code\":\"USAGE_ERROR\",\"message\":\"error: invalid value 'BAD' for '--view <NAME>': View name must be 1\u201332 lowercase letters, digits or hyphens.\\n\\nFor more information, try '--help'.\"}}\n"
+ },
+ "[\"ui\", \"--view\", \"BAD\"]": {
+  "exit": 1,
+  "stderr": "error: invalid value 'BAD' for '--view <NAME>': View name must be 1\u201332 lowercase letters, digits or hyphens.\n\nFor more information, try '--help'.\n",
+  "stdout": ""
+ }
+}
