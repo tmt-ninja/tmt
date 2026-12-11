@@ -1,8 +1,12 @@
 package digestcmd
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -37,10 +41,40 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 	if failure != nil {
 		return writeFailure(selected, stdout, stderr, *failure)
 	}
-	if selected.route == tickRoute && !selected.has("component-lease") {
-		err := process.ReplaceWithExecutable(path, []string{"tick"}, os.Environ())
-		return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", process.NativeFileErrorText(err)})
+	if selected.route == tickRoute {
+		if !selected.has("component-lease") {
+			err := process.ReplaceWithExecutable(path, []string{"tick"}, os.Environ())
+			return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", process.NativeFileErrorText(err)})
+		}
+		client := coreClient{program: path, runner: process.Runner{}}
+		if failure := client.verifyClock(context.Background(), selected.values["component-lease"], os.Getppid()); failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		until, _ := strconv.ParseInt(selected.values["component-until-ms"], 10, 64)
+		if time.Now().UnixMilli() >= until {
+			return 0
+		}
 	}
 	// Online commands are wired to their real owners in the following slices.
 	return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", "Digest operation is not yet implemented in this build"})
+}
+
+func (c coreClient) verifyClock(ctx context.Context, token string, parent int) *operationError {
+	data, failure := c.api(ctx, "tick.status", struct{}{})
+	if failure != nil {
+		return failure
+	}
+	var status struct {
+		SchemaVersion int    `json:"schemaVersion"`
+		State         string `json:"state"`
+		Holder        struct {
+			Token string `json:"token"`
+			PID   int    `json:"pid"`
+		} `json:"holder"`
+	}
+	if err := json.Unmarshal(data, &status); err != nil ||
+		status.SchemaVersion != 1 || status.State != "running" || status.Holder.Token != token || status.Holder.PID != parent {
+		return &operationError{"DIGEST_CLOCK_LOST", "The unified clock lease or native parent could not be confirmed."}
+	}
+	return nil
 }
