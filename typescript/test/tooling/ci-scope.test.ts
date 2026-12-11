@@ -2912,7 +2912,6 @@ describe('CI diff and command integration', () => {
           native_notices: 'true',
           renderer_proof: 'true',
           wire_contracts: 'true',
-          wire_contracts: 'true',
         });
         expect(fallback.evidence).toContain('diff unreadable; using full verification');
       }
