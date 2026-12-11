@@ -117,8 +117,10 @@ test("subscriptions add one month on each billing day", () => {
   assert.equal(subscriptionsPaid("2026-09-26"), 0);
   assert.equal(subscriptionsPaid("2026-09-27"), 400);
   assert.equal(subscriptionsPaid("2026-11-01"), 800);
-  assert.equal(subscriptionsPaid("2026-11-27"), 1200);
-  assert.equal(subscriptionsPaid("2027-01-30"), 2000);
+  assert.equal(subscriptionsPaid("2026-11-26"), 800);
+  assert.equal(subscriptionsPaid("2026-11-27"), 1100);
+  assert.equal(subscriptionsPaid("2026-12-12"), 1100);
+  assert.equal(subscriptionsPaid("2027-01-30"), 1700);
 });
 
 test("the snapshot is formatted for the home page and never goes backwards", () => {
