@@ -162,7 +162,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		}
 		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
 	}
-	if a.tab != TabAgents || a.framed || a.modal || a.input || a.searching {
+	if a.tab != TabAgents || a.framed || a.modal || a.input != nil || a.searching {
 		return nil, nil, false
 	}
 	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {
@@ -264,6 +264,10 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	}
 	var line tui.Line
 	switch {
+	case a.input != nil:
+		// An open editor without a band of its own reads on the key line;
+		// the conversation's input band joins with the composer.
+		line = tui.Line{Spans: []tui.Span{tui.RawSpan(a.input.prompt + " › " + a.input.text.String() + "▏")}}
 	case a.searching:
 		line = tui.StyledLine("↑↓ move · ⏎ done · Esc clear", a.role(clistyle.RoleText))
 	case a.err != nil:
