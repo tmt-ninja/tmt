@@ -206,8 +206,9 @@ func TestLayerRules(t *testing.T) {
 			if (imp == "modernc.org/libc" || strings.HasPrefix(imp, "modernc.org/libc/")) && f.pkg != sqliteOpenPackage {
 				fail("only sqliteopen may bind the translated SQLite callback ABI")
 			}
-			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/extstate") {
-				fail("only adapters and extstate import internal/sys")
+			// invoke's bounded child capture owns its process group through sys.
+			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/invoke") && !under(f.pkg, "internal/extstate") {
+				fail("only adapters, invoke and extstate import internal/sys")
 			}
 			// The shared SQLite opener serves exactly its named stores.
 			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") {
@@ -261,7 +262,8 @@ func TestLayerRules(t *testing.T) {
 					fail("flavor is a leaf with no imports")
 				}
 			case under(f.pkg, "internal/clistyle"), under(f.pkg, "internal/output"), under(f.pkg, "internal/invoke"), under(f.pkg, "internal/home"):
-				if internal && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
+				invokeSys := under(f.pkg, "internal/invoke") && under(target, "internal/sys")
+				if internal && !invokeSys && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
 					fail("leaf packages import no other TMT package except output and flavor")
 				}
 			case under(f.pkg, "internal/extstate"):
