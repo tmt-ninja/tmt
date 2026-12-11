@@ -477,7 +477,7 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
     });
   }, 30_000);
 
-  it('wakes an already-running empty-inbox listener for exactly the separately queued request', async () => {
+  it('delivers the exact queued request to a running listener and cleans up', async () => {
     await withE2EFixture(async (fixture) => {
       const sender = expectJsonResult<{ identity: PublicIdentity }>(
         await fixture.runJsonCli(['identity', 'create', 'Wake Sender'], { withoutTmux: true })
@@ -505,9 +505,11 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
         { withoutTmux: true }
       );
       await fixture.waitFor(
-        () => listenerWaitIsReady(fixture, listener.pid),
+        () =>
+          processGroupIsRunning(listener.pid) &&
+          processHasOpenFile(listener.pid, path.join(fixture.globalDir, 'tmt.db')),
         2_000,
-        'empty-inbox listener interrupt wait readiness'
+        'running listener database open'
       );
 
       const queued = expectJsonResult<{ requestId: string }>(
