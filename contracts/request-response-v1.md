@@ -16,7 +16,7 @@ the answer: the agent neither repeats it in its pane nor says it replied elsewhe
 and reports a failed submission. Submission means delivered, not successful work;
 nothing said after an accepted reply can undo it. [Architecture](../ARCHITECTURE.md)
 owns implementation boundaries and
-[the Working handbook chapter](../site/src/chapters/working.mdx) provides usage examples.
+[the tmt skill](../skills/tmt/SKILL.md) provides usage examples.
 
 ## Durable final submission
 
