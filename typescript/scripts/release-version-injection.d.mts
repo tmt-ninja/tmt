@@ -13,6 +13,8 @@ export interface VersionSnapshot {
   manifest: string;
   section: string;
   source: string;
+  /** go/VERSION's captured bytes, for a cli cut whose source has the file. */
+  goVersion?: string;
   packages: string[];
   lock: string;
   hashes: Record<string, string>;

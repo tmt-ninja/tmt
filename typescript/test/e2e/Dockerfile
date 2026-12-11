@@ -62,7 +62,7 @@ RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
         -exec cp {} /native-artifacts/adapter-tests ';'; \
   fi
 
-# The shipped CLI is the Go tmt (#6938), built at the workspace version into its Go-owned path.
+# The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
 FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
 WORKDIR /src/go
 COPY go/go.mod go/go.sum ./
@@ -70,7 +70,7 @@ RUN go mod download
 COPY go/cmd/ ./cmd/
 COPY go/internal/ ./internal/
 COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
-COPY rust/Cargo.toml /src/rust/Cargo.toml
+COPY go/VERSION ./VERSION
 RUN sh scripts/build-cli.sh /go-cli/tmt
 
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c

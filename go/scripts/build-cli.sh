@@ -4,8 +4,8 @@
 #
 # Usage: go/scripts/build-cli.sh <out-file> [<goos>/<goarch>] [<version>]
 #
-# The target defaults to the host. The version defaults to the workspace
-# version in rust/Cargo.toml, which the release injection also edits, so an
+# The target defaults to the host. The version defaults to go/VERSION, the
+# CLI's version source, which the release injection also edits, so an
 # injected checkout builds the injected version. A host build is checked
 # with tmt --version before it is accepted.
 set -eu
@@ -17,7 +17,7 @@ fi
 out=$1
 target=${2:-}
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
-version=${3:-$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$repo/rust/Cargo.toml")}
+version=${3:-$(cat "$repo/go/VERSION")}
 printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || {
   echo "Invalid version: $version" >&2
   exit 2

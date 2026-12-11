@@ -15,9 +15,11 @@ explicitly scoped backport is requested. Use its available checks and record
 coverage gaps rather than requiring contexts that branch cannot produce.
 
 The CLI reads the version injected into the Go binary by the release workflow.
-The retained release metadata and extension version inheritance use
-`rust/Cargo.toml`. Keep metadata, packaged `tmt --version` and public guidance
-consistent;
+Development builds read `go/VERSION`, the Go CLI's version source. The retained
+release metadata and extension version inheritance use `rust/Cargo.toml`; until
+`rust/` is deleted its workspace version equals `go/VERSION`, a `cli` injection
+edits both, and `workspace-version.test.ts` pins them equal. Keep metadata,
+packaged `tmt --version` and public guidance consistent;
 the embedded native skill has no separate plugin version. The nested v5 TypeScript
 package is private tooling; npm publishing or a download wrapper needs a separately
 scoped distribution decision. Historical v4 publishing follows that branch's rules.
