@@ -6616,6 +6616,16 @@ readable page-scoped creation statement follow in page-ID order. The number is o
 display data, not authority.
 `tmt colab page create --project NAME` sets the initial project before allocating the page number;
 `tmt colab project set NAME --prefix PREFIX` can change the generated prefix until a work number has been issued with it. The owner then refuses a change, including after the numbered item is deleted. Saving the same prefix remains valid.
+`tmt colab show tmt/colab/COLAB-119 --json` also accepts the bare exact work number
+`COLAB-119`. It resolves in the selected local owner space. A numbered page returns the
+same result as its canonical page ID. A numbered to-do returns
+`{kind: "todo", workNumber, pageId, blockId, revision, block}` and the normal link facts;
+`revision` is the page's content revision and `block` is the current admitted to-do. The
+registry lookup is independent of omissions in the Work list. Foreign or malformed references
+return `COLAB_WORK_REFERENCE_INVALID`, unissued numbers return `COLAB_WORK_ITEM_NOT_FOUND`,
+and a retained number without its live page or to-do returns `COLAB_WORK_ITEM_UNAVAILABLE`.
+The command uses the existing owner read policy and allocates no numbers.
+
 `tmt colab project set NAME --release-tag-prefix PREFIX` sets an optional owner-local filter for
 release tags; `--clear-release-tag-prefix` removes it. A page uses the first canonical project
 with a filter, or accepts any release tag when none has one. A merged PR is released only when

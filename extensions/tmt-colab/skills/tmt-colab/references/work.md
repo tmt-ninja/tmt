@@ -8,6 +8,13 @@ needs its own discussion or owner. To track work within one page, use [heading s
 counts headings; page progress counts direct children. `sectionsOmitted` flags an incomplete
 listing. Use `tmt colab work order show PROJECT --json` for `projectOrdersOmitted` entries.
 
+Resolve an Ops Work reference with `tmt colab show tmt/colab/COLAB-119 --json` or
+`tmt colab show COLAB-119 --json`. The exact number is scoped to the selected local owner space.
+Pages return the usual `show` response. Use its page ID with `tmt colab page read PAGE --json`
+for the source. A to-do returns `kind: "todo"`, `pageId`, `blockId`, `workNumber`, `revision`
+and the current `block`, even when the Work summary omits it. A reserved number whose page or
+to-do is unavailable yields an error.
+
 A request from a Colab comment on a block page can end with a to-do it became: `To-do: TEXT` and
 `Check it when done: tmt colab block props PAGE BLOCK --set checked=true`. Run that command when the
 work is done; the to-do is added only once the request is sent, and a reply never checks it.

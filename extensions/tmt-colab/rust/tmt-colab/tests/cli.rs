@@ -15513,6 +15513,104 @@ fn structured_todo_keeps_its_number_after_edit_delete_and_restore() {
     assert_eq!(number().as_deref(), Some("COLAB-2"));
 }
 
+#[test]
+fn show_resolves_exact_owner_work_references() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&[
+        "page",
+        "create",
+        "--title",
+        "Numbered work",
+        "--project",
+        "Colab",
+        "--no-open",
+        "--json",
+    ]);
+    let page = created["pageId"].as_str().unwrap();
+    let direct = pilot.call(&["show", page, "--json"]);
+    assert_eq!(direct["page"]["workNumber"], "COLAB-1");
+    for reference in ["COLAB-1", "tmt/colab/COLAB-1", &page[..8]] {
+        assert_eq!(pilot.call(&["show", reference, "--json"]), direct);
+    }
+
+    // One more live item than the Work summary carries. Resolve that item using its issued
+    // number and canonical block ID, without relying on the summary projection.
+    let ops: Vec<Value> = (0..=tmt_colab::limits::WORK_TODOS)
+        .map(|n| {
+            json!({
+                "op": "insert",
+                "id": format!("50000000-0000-4000-8000-{n:012}"),
+                "type": "todo",
+                "text": format!("Task {n}"),
+            })
+        })
+        .collect();
+    let file = pilot.root.join("numbered-todos.json");
+    fs::write(&file, serde_json::to_vec(&ops).unwrap()).unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let catalog = pilot.call(&["ls", "--json", "--work"]);
+    let summary = catalog["pages"][0]["summary"]["todos"].as_array().unwrap();
+    assert_eq!(summary.len(), tmt_colab::limits::WORK_TODOS);
+    let blocks = pilot.call(&["block", "ls", page, "--json"]);
+    let outside = blocks["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| !summary.iter().any(|todo| todo["id"] == block["id"]))
+        .unwrap();
+    let block = outside["id"].as_str().unwrap();
+    let layout = tmt_colab::keyring::Layout::existing(&pilot.root.join("selected"))
+        .unwrap()
+        .unwrap();
+    let store = tmt_colab::store::Store::read(&layout).unwrap();
+    let number = store
+        .work_number(&format!("{page}:{block}"))
+        .unwrap()
+        .unwrap();
+    store.close().unwrap();
+    let qualified = format!("tmt/colab/{number}");
+    let todo = pilot.call(&["show", &qualified, "--json"]);
+    assert_eq!(todo, pilot.call(&["show", &number, "--json"]));
+    assert_eq!(todo["kind"], "todo");
+    assert_eq!(todo["workNumber"], number);
+    assert_eq!(todo["pageId"], page);
+    assert_eq!(todo["blockId"], block);
+    assert_eq!(todo["revision"], blocks["revision"]);
+    assert_eq!(todo["block"]["text"], outside["text"]);
+    assert_eq!(todo["block"]["props"], outside["props"]);
+    let human = pilot.command().args(["show", &qualified]).output().unwrap();
+    assert!(human.status.success(), "{human:?}");
+    let human = String::from_utf8(human.stdout).unwrap();
+    for expected in [&number, page, block, outside["text"]["s"].as_str().unwrap()] {
+        assert!(human.contains(expected), "{human}");
+    }
+
+    let refused = |reference: &str, code: &str| {
+        let out = pilot
+            .command()
+            .args(["show", reference, "--json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(error["error"]["code"], code, "{error}");
+    };
+    refused("tmt/github/COLAB-1", "COLAB_WORK_REFERENCE_INVALID");
+    refused("tmt/colab/COLAB-01", "COLAB_WORK_REFERENCE_INVALID");
+    refused("tmt/colab/COLAB-1000", "COLAB_WORK_ITEM_NOT_FOUND");
+    pilot.call(&["block", "delete", page, block, "--json"]);
+    refused(&qualified, "COLAB_WORK_ITEM_UNAVAILABLE");
+    pilot.call(&["delete", page, "--yes", "--json"]);
+    refused("COLAB-1", "COLAB_WORK_ITEM_UNAVAILABLE");
+}
+
 fn owner_list_request(pilot: &Pilot, method: &str, path: &str, context: &Value) -> String {
     let mut socket = UnixStream::connect(pilot.socket()).unwrap();
     socket

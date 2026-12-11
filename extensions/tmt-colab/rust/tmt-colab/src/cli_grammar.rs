@@ -157,7 +157,15 @@ pub fn extend(root: Command) -> Command {
         .arg(Arg::new("expiring").long("expiring").action(ArgAction::SetTrue).help("Show pages that auto-archive within 7 days or are already due."))
         .arg(Arg::new("work").long("work").requires("json").action(ArgAction::SetTrue).help("Include Work home summaries; folds pages when Colab is not serving."))
         .arg(Arg::new("project").long("project").value_name("NAME").help("Only the pages in this project")))
-        .subcommand(cmd!("show", "Inspect one local page", "tmt colab show 10000000-0000-4000-8000-000000000001 --json", "Archived titles and discussions are unavailable. Expiry never deletes your local copy.").arg(page()))
+        .subcommand(cmd!("show", "Inspect one local page or numbered to-do", "tmt colab show tmt/colab/COLAB-119 --json", "Use a page UUID, a unique UUID prefix, or an exact work number with optional tmt/colab/ qualification. Archived titles and discussions are unavailable. Expiry never deletes your local copy.")
+            .arg(page().value_name("PAGE_OR_WORK").help("Local page ID, UUID prefix or exact work number")
+                .value_parser(|value: &str| {
+                    if crate::cli_management::is_work_reference(value) {
+                        Ok(value.to_owned())
+                    } else {
+                        page_operand(value)
+                    }
+                })))
         .subcommand(share)
         .subcommand(mutation(cmd!("retention", "Read or set local retention", "tmt colab retention 10000000-0000-4000-8000-000000000001 forever", "Omit the value to read verified policy. Days must be a positive safe integer; forever has no expiry. Expiry never deletes your local copy. Expiry is when the cloud copy ends; a page this machine never put in the cloud shows local only.")
             .arg(page()).arg(Arg::new("days").index(2))))

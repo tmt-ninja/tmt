@@ -197,6 +197,18 @@ impl super::Store {
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
+    /// The item key for an exact owner-local number. Issued pairs remain unique after deletion.
+    pub fn item_for_work_number(&self, prefix: &str, number: i64) -> StoreResult<Option<String>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT item FROM work_numbers WHERE prefix=? AND n=?",
+                params![prefix, number],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// An issued number, if this owner has allocated one for the item.
     pub fn work_number(&self, item: &str) -> StoreResult<Option<String>> {
         Ok(self
