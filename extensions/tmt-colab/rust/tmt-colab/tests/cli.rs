@@ -18340,6 +18340,52 @@ fn lifecycle_parent_option_points_to_subpage_create() {
     assert!(message.contains("subpage create PARENT --title TITLE") && !message.contains("--open"));
 }
 #[test]
+fn a_team_moves_to_another_page_once_its_holder_is_archived() {
+    // #7508: an archived page is frozen and the team tree leaves it out, so it holds no team.
+    let pilot = Pilot::new(None);
+    let create = |title: &str| {
+        pilot.call(&["page", "create", "--title", title, "--no-open", "--json"])["pageId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (old, new, other) = (
+        create("Go rewrite"),
+        create("Go tracker"),
+        create("Go notes"),
+    );
+    let team_of = |page: &str| pilot.call(&["show", page, "--json"])["page"]["team"].clone();
+    pilot.call(&["page", "set", &old, "--team", "tmt-go", "--json"]);
+    let taken = failure(
+        &pilot,
+        &["page", "set", &new, "--team", "tmt-go", "--json"],
+        "COLAB_TEAM_TAKEN",
+    );
+    assert_eq!(taken["error"]["reason"], "team-taken", "{taken}");
+    assert!(
+        taken["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&old[..8]),
+        "{taken}"
+    );
+    pilot.call(&["archive", &old, "--json"]);
+    pilot.call(&["page", "set", &new, "--team", "tmt-go", "--json"]);
+    assert_eq!(team_of(&new), "tmt-go");
+    // Archiving froze the old page as it was; it keeps the name but no longer holds it.
+    assert_eq!(team_of(&old), "tmt-go");
+    // Unarchiving never refuses: both keep the team, as two writers racing could leave it.
+    assert_eq!(pilot.call(&["unarchive", &old, "--json"])["changed"], true);
+    assert_eq!(team_of(&old), "tmt-go");
+    // A page that does not hold it still cannot take a team a live page holds.
+    failure(
+        &pilot,
+        &["page", "set", &other, "--team", "tmt-go", "--json"],
+        "COLAB_TEAM_TAKEN",
+    );
+}
+
+#[test]
 fn lifecycle_unarchive_restores_the_page_and_preserves_the_active_head() {
     let pilot = Pilot::new(None);
     let page = diagnostic_page(&pilot);

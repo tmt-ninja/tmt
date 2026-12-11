@@ -133,7 +133,9 @@ fn team_holder<'a>(found: &'a work_index::Found, page: &str, team: &str) -> Opti
 }
 
 /// A team has one Work page (#7314): naming a team another page holds is refused, by the CLI's
-/// `page set --team` and the browser's `page.set` alike. Clearing a team needs no admission.
+/// `page set --team` and the browser's `page.set` alike. Clearing a team needs no admission. An
+/// archived page holds no team (#7508): it is frozen, so it could not give the name up, and the
+/// team tree leaves it out, so admission counts the same pages the tree shows.
 pub fn admit_team(
     layout: &Layout,
     store: &Store,
@@ -142,8 +144,10 @@ pub fn admit_team(
     page: &str,
     team: &str,
 ) -> crate::Result<()> {
-    let pages = inspection::all_page_ids(store, key)?;
-    let found = work_index::scan_with_live(layout, store, key, decoder, &pages, Some(&pages))?;
+    let catalog = inspection::catalog(store, key)?;
+    let live = inspection::catalog_page_ids(&catalog);
+    let unarchived = inspection::catalog_active_page_ids(&catalog);
+    let found = work_index::scan_with_live(layout, store, key, decoder, &unarchived, Some(&live))?;
     match team_holder(&found, page, team) {
         Some(other) => Err(Box::new(Refused {
             code: "COLAB_TEAM_TAKEN",
