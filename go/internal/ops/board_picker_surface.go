@@ -152,3 +152,26 @@ func (s *pickerState) renderModal(file string, template *tui.SurfaceTemplate[str
 	}
 	s.frame = &frame
 }
+
+// input routes an event to the list (PickerUi::input). Before the first
+// paint only keys navigate, over the rows as one line each; no hits are
+// made up.
+func (s *pickerState) input(event tui.Event) *tui.PickerInput {
+	var frame tui.ListFrame
+	switch {
+	case s.frame != nil && s.frame.List != nil:
+		frame = *s.frame.List
+	case s.frame == nil && (event.Kind == tui.EventKey || event.Kind == tui.EventPaste):
+		frame = tui.ListFrame{Rows: s.list.Rows(), Viewport: s.list.Scroll.Viewport(), Offset: s.list.Scroll.Offset()}
+		for index, row := range s.list.Rows() {
+			frame.Geometry = append(frame.Geometry, tui.RowGeometry{ID: row.ID, Lines: tui.LineRange{Start: index, End: index + 1}})
+		}
+	default:
+		return nil
+	}
+	picker := tui.Picker{List: s.list}
+	input := picker.InputField(event, frame, tui.PickerFieldList)
+	s.list = picker.List
+	s.frame = nil
+	return input
+}
