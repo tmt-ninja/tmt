@@ -156,6 +156,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderIdleEditor(buffer, body)
 	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
+	a.renderOfflineResume(buffer, body)
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
