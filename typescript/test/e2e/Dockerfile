@@ -31,6 +31,11 @@ COPY contracts/ ../contracts/
 ARG TMT_NATIVE_PROFILE=dev
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
+# 1 also compiles tmt-cli in this image, only for go.yml's mixed SQLite peer and synthetic alpha
+# fixture steps, which build it again offline here until they move off Rust (#6938). The native
+# parity arm runs the pinned release from the native-cli stage below, never this build.
+# ci.yml's Docker E2E tests the Go tmt and leaves it 0.
+ARG TMT_E2E_NATIVE_CLI=0
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
@@ -39,6 +44,9 @@ RUN case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_ou
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
   && mkdir -p /native-artifacts \
+  && if [ "$TMT_E2E_NATIVE_CLI" = 1 ]; then \
+    cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-cli; \
+  fi \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
   && cp "target/$native_output/tmt-ops" /native-artifacts/tmt-ops \
   && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
