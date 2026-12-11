@@ -1,10 +1,7 @@
 package install
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidedSetupCoreSkillsMatchNative(t *testing.T) {
@@ -105,18 +103,11 @@ func TestGuidedSetupCoreSkillsMatchNative(t *testing.T) {
 	})
 }
 
+// nativeGuidedCoreBundle is the generation native links its guides from:
+// the pinned release's own bundle, not this tree's.
 func nativeGuidedCoreBundle(t *testing.T) string {
 	t.Helper()
-	digest := sha256.New()
-	for _, name := range skills.Names() {
-		body, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", name, "SKILL.md"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(body))))
-		digest.Write(body)
-	}
-	return fmt.Sprintf("%x", digest.Sum(nil))
+	return nativeguidance.NativeGeneration(t, os.Getenv("TMT_GO_PARITY_NATIVE"))
 }
 
 func TestGuidedSetupOwnedSkillsMatchNative(t *testing.T) {

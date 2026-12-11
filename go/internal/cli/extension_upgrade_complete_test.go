@@ -27,6 +27,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -484,6 +485,21 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 			environment := tmuxtest.GuardEnv()
 			for key, value := range env {
 				environment = append(environment, key+"="+value)
+			}
+			// Native's exact current link names its own bundle: the pinned
+			// release's guidance, which may differ from this tree's.
+			if nativeSource := filepath.Join(root.Dir, "skill-assets", nativeguidance.NativeGeneration(t, native)); nativeSource != source {
+				relink := func(to string) {
+					t.Helper()
+					if err := os.Remove(coreLink); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Join(to, "tmt"), coreLink); err != nil {
+						t.Fatal(err)
+					}
+				}
+				relink(nativeSource)
+				defer relink(source)
 			}
 			state := snapshotInstallFixture(t, world)
 			got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{

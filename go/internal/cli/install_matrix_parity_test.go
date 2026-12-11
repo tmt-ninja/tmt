@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -125,8 +126,14 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
+	guidance := nativeguidance.Replacer(t, native)
 	for _, json := range []bool{false, true} {
 		goRows, nativeRows := results["go"][json], results["native"][json]
+		for i := range nativeRows {
+			// The skills tree is the guidance's source of truth; the rest is native's.
+			row := &nativeRows[i]
+			row.stdout, row.stderr, row.tree = guidance.Replace(row.stdout), guidance.Replace(row.stderr), guidance.Replace(row.tree)
+		}
 		for i := range goRows {
 			if goRows[i] != nativeRows[i] {
 				t.Errorf("%s (json=%t) differs\n    go: %+v\nnative: %+v", goRows[i].label, json, goRows[i], nativeRows[i])
