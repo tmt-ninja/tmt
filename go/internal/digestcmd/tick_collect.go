@@ -13,6 +13,35 @@ func (p *tickObserver) collectHistory(ctx context.Context, id string) {
 	if failure := p.collectSettlements(ctx, id); failure != nil {
 		p.noteHistoryFailure(id, failure)
 	}
+	if failure := p.collectUsage(ctx, id); failure != nil {
+		p.noteHistoryFailure(id, failure)
+	}
+}
+
+func (p *tickObserver) collectUsage(ctx context.Context, id string) *operationError {
+	if ctx.Err() != nil || p.clock.now().elapsed >= p.minute.elapsedEnd {
+		return nil
+	}
+	cursor, err := p.history.Cursor(ctx, id)
+	if err != nil {
+		return historyFailure(err)
+	}
+	if cursor == nil {
+		return nil
+	}
+	input := struct {
+		Identities []string `json:"identityIds"`
+		Windows    []uint64 `json:"windowsMs"`
+		MaxBuckets int      `json:"maxBuckets"`
+	}{[]string{id}, []uint64{600_000}, 120}
+	data, failure := p.core.api(ctx, "consumption.history", input)
+	if failure != nil {
+		return failure
+	}
+	if err := p.history.CaptureUsage(ctx, id, data); err != nil {
+		return historyFailure(err)
+	}
+	return nil
 }
 
 func (p *tickObserver) collectSettlements(ctx context.Context, id string) *operationError {
