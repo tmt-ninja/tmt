@@ -48,17 +48,11 @@ on:
           layout, checksums and installer; verified on matching hosts); skips the CI suite
         type: boolean
         default: false
-      publish_go_prerelease:
-        description: >-
-          With release_prepare on poc/go only: publish the verified isolated tmt-go build as a
-          GitHub prerelease tagged go-v<version>, never latest and never native's channel
-        type: boolean
-        default: false
 
 # Pushes never cancel each other here (dist has its own group below). A
 # dispatch shares one group per branch, so the newer one cancels the older.
 concurrency:
-  group: go-${{ github.ref }}-${{ (github.event_name != 'workflow_dispatch' || inputs.keep_running || inputs.publish_go_prerelease) && github.run_id || 'dispatch' }}
+  group: go-${{ github.ref }}-${{ (github.event_name != 'workflow_dispatch' || inputs.keep_running) && github.run_id || 'dispatch' }}
   cancel-in-progress: true
 
 permissions:
@@ -194,7 +188,7 @@ jobs:
           trap 'echo "fixture and test (fish completion): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           sudo apt-get install -y fish >/dev/null
           w=$(mktemp -d)
-          go build -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$w/bin/tmt" ./cmd/tmt-go
+          go build -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$w/bin/tmt" ./cmd/tmt
           test "$("$w/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
           export HOME="$w/home" XDG_CONFIG_HOME="$w/home/.config" TMT_HOME="$w/root" TMT_GO_HOME="$w/goroot" PATH="$w/bin:$PATH"
           mkdir -p "$HOME"
@@ -252,7 +246,7 @@ jobs:
           cache: false
       - name: tmux
         run: sudo apt-get install -y tmux >/dev/null
-      # Fixture builds of cmd/tmt-go run without -race under this job's env;
+      # Fixture builds of cmd/tmt run without -race under this job's env;
       # -race test compiles never fill that cache, so warm it once here.
       - name: warm fixture build cache
         run: |
@@ -522,9 +516,8 @@ jobs:
 
   # Only the newest head needs its dist artifacts, so older dist jobs are
   # cancelled. dist starts at once, beside the tests (12-11, #6938): no job
-  # or script downloads the tmt-go artifact, and the prerelease path builds
-  # and verifies its own archives on release_prepare dispatches, where this
-  # job does not run. A red run's tmt-go artifact is untested bytes.
+  # or script downloads the tmt-go artifact, and release_prepare dispatches
+  # build and verify their own archives, where this job does not run. A red run's tmt-go artifact is untested bytes.
   dist:
     if: ${{ !inputs.release_prepare }}
     concurrency:
@@ -546,19 +539,15 @@ jobs:
           trap 'echo "compile (dist): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           version="0.0.0-go.${GITHUB_RUN_NUMBER}+${GITHUB_SHA::10}"
           mkdir -p dist
-          # Two flavors per target: isolated tmt-go, and the native-compatible
-          # tmt (-tags nativecompat) that replaces native after merge.
+          # The shipped tmt (-tags nativecompat) per target.
           # Intel Macs are not a native target since #7275.
           for target in darwin/arm64 linux/arm64 linux/amd64; do
             os=${target%/*}; arch=${target#*/}
-            GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
-              -o "dist/tmt-go-$os-$arch" ./cmd/tmt-go
             GOOS=$os GOARCH=$arch go build -trimpath -tags nativecompat \
               -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
-              -o "dist/tmt-$os-$arch" ./cmd/tmt-go
+              -o "dist/tmt-$os-$arch" ./cmd/tmt
           done
-          (cd dist && sha256sum tmt-go-* tmt-darwin-* tmt-linux-* > SHA256SUMS)
+          (cd dist && sha256sum tmt-darwin-* tmt-linux-* > SHA256SUMS)
           ls -l dist >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -685,7 +674,7 @@ jobs:
           start=$(date +%s)
           trap 'echo "compile (Go CLI and storage probe): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
-          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt-go
+          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$RUNNER_TEMP/tmt-go-parity/bin/tmt" ./cmd/tmt
           test "$("$RUNNER_TEMP/tmt-go-parity/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
           go build -trimpath -tags nativecompat,storageprobe -o "$RUNNER_TEMP/tmt-go-parity/bin/storage-probe-go" ./test/storageprobe
       - name: Give the Go arm the native Ops companion
@@ -1964,9 +1953,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
+      # inject-release-version leaves Node selection to its caller.
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
       - name: Name exact native E2E dependencies
         id: e2e-dependency-key
         working-directory: .
@@ -2310,7 +2299,7 @@ jobs:
           set -euo pipefail
           arm="$RUNNER_TEMP/colab-parity-stage/go"
           mkdir -p "$arm"
-          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt-go
+          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt
           test "$("$arm/tmt" --version)" = "$PARITY_CLI_VERSION"
       - name: Pack and checksum the common files and separate CLIs
         run: |
@@ -3048,335 +3037,3 @@ jobs:
           }
           NODE
           echo "Staged the three Go PR candidate payloads offline." | tee -a "$GITHUB_STEP_SUMMARY"
-
-  go-prerelease-build:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_prepare }}
-    name: Build the tmt-go prerelease archives and installer
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: .
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go/go.mod
-          cache: false
-      - name: Name the prerelease
-        # go-v<core>-alpha.<run number>: its own tag prefix, outside native's
-        # product tags, release-index pointers and alpha numbering.
-        id: version
-        run: |
-          python3 -I - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          committed = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
-          core = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?", committed)
-          if not core:
-              raise SystemExit(f"Invalid workspace version: {committed!r}")
-          version = f"{core.group(1)}-alpha.{os.environ['GITHUB_RUN_NUMBER']}"
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
-              out.write(f"version={version}\ntag=go-v{version}\n")
-          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-              summary.write(f"tmt-go prerelease go-v{version}\n")
-          PY
-      - name: Build the isolated archives, checksums and installer
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/go-prerelease"
-          for target in aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-            go/scripts/go-native-artifact.sh --isolated "$target" "$VERSION" "$out"
-          done
-          grep -hv '^$' "$out"/tmt-go-*.tar.gz.sha256 | sort -k2 > "$out/sha256.sum"
-          python3 -I go/scripts/go-prerelease-installer.py "$VERSION" "$TAG" "$out" > "$out/tmt-go-install.sh"
-          sh -n "$out/tmt-go-install.sh"
-          shellcheck --shell sh "$out/tmt-go-install.sh"
-          ls -l "$out" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: go-prerelease-bundle
-          path: |
-            ${{ runner.temp }}/go-prerelease/tmt-go-*.tar.gz
-            ${{ runner.temp }}/go-prerelease/tmt-go-*.tar.gz.sha256
-            ${{ runner.temp }}/go-prerelease/sha256.sum
-            ${{ runner.temp }}/go-prerelease/tmt-go-install.sh
-          if-no-files-found: error
-          retention-days: 3
-
-  go-prerelease-verify:
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release_prepare && needs.go-prerelease-build.result == 'success' }}
-    name: Verify the tmt-go prerelease (${{ matrix.target }})
-    needs: [go-prerelease-build]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: go-prerelease-bundle
-          path: ${{ runner.temp }}/bundle
-      - name: Install with the prerelease installer into a private prefix and check isolation
-        # Private HOME, XDG roots and TMPDIR; no tmux. The installer takes the
-        # staged archives (same bytes, digests fixed in the installer).
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.go-prerelease-build.outputs.version }}
-        run: |
-          set -euo pipefail
-          bundle="$RUNNER_TEMP/bundle"
-          root="$RUNNER_TEMP/go-prerelease"
-          mkdir -p "$root/home" "$root/config" "$root/data" "$root/state" "$root/cache" "$root/tmp"
-          export HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" \
-            XDG_STATE_HOME="$root/state" XDG_CACHE_HOME="$root/cache" TMPDIR="$root/tmp"
-          unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
-          python3 -I - "$bundle" <<'PY'
-          import hashlib
-          import sys
-          from pathlib import Path
-
-          bundle = Path(sys.argv[1])
-          lines = [line for line in (bundle / "sha256.sum").read_text().splitlines() if line]
-          assert len(lines) == 3, lines
-          for line in lines:
-              digest, name = line.split(" *", 1)
-              assert hashlib.sha256((bundle / name).read_bytes()).hexdigest() == digest, name
-          print("sha256.sum matches the three archives.")
-          PY
-          name="tmt-go-$TARGET"
-          mkdir "$root/extract"
-          tar -xzf "$bundle/$name.tar.gz" -C "$root/extract"
-          binary="$root/extract/$name/tmt-go"
-          if [ "$(uname -s)" = Linux ]; then
-            if readelf -l "$binary" | grep -q INTERP; then
-              echo "tmt-go is not statically linked." >&2
-              exit 1
-            fi
-          else
-            # Go links the system libraries and frameworks on macOS, nothing else.
-            otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/Library/Frameworks/)' && {
-              echo "tmt-go links outside the macOS system libraries." >&2
-              exit 1
-            }
-          fi
-          export TMT_GO_PREFIX="$root/prefix" TMT_GO_INSTALL_BASE="file://$bundle"
-          sh "$bundle/tmt-go-install.sh" | tee "$root/first.txt"
-          grep -q "^Installed tmt-go $VERSION at $root/prefix/bin/tmt-go\$" "$root/first.txt"
-          sh "$bundle/tmt-go-install.sh" | tee "$root/second.txt"
-          grep -q "^Current tmt-go $VERSION at $root/prefix/bin/tmt-go\$" "$root/second.txt"
-          (cd "$root/prefix" && find . | LC_ALL=C sort) > "$root/tree.txt"
-          printf '%s\n' . ./bin ./bin/tmt-go ./lib ./lib/tmt-go "./lib/tmt-go/$VERSION" \
-            "./lib/tmt-go/$VERSION/LICENSE" "./lib/tmt-go/$VERSION/THIRD-PARTY-NOTICES.txt" \
-            "./lib/tmt-go/$VERSION/TMT-GO-INSTALL.md" "./lib/tmt-go/$VERSION/tmt-go" | LC_ALL=C sort > "$root/expected.txt"
-          diff "$root/expected.txt" "$root/tree.txt"
-          [ "$(readlink "$root/prefix/bin/tmt-go")" = "../lib/tmt-go/$VERSION/tmt-go" ]
-          "$root/prefix/bin/tmt-go" --version | tee "$root/version.txt"
-          grep -qF "$VERSION" "$root/version.txt"
-          "$root/prefix/bin/tmt-go" --help > /dev/null
-          # tmt-go upgrade follows only the go-v prerelease channel: a native
-          # channel option is refused offline and nothing under the prefix
-          # changes. The published job upgrades against the real release.
-          set +e
-          "$root/prefix/bin/tmt-go" upgrade --channel alpha --json > "$root/upgrade.json" 2>&1
-          status=$?
-          set -e
-          cat "$root/upgrade.json"
-          [ "$status" -eq 1 ]
-          grep -q '"code":"GO_UPGRADE_UNSUPPORTED_OPTION"' "$root/upgrade.json"
-          (cd "$root/prefix" && find . | LC_ALL=C sort) | diff "$root/tree.txt" -
-          # A foreign bin/tmt-go is refused and left as it was.
-          mkdir -p "$root/foreign/bin"
-          printf 'foreign\n' > "$root/foreign/bin/tmt-go"
-          if TMT_GO_PREFIX="$root/foreign" sh "$bundle/tmt-go-install.sh"; then
-            echo "The installer replaced a foreign bin/tmt-go." >&2
-            exit 1
-          fi
-          [ "$(cat "$root/foreign/bin/tmt-go")" = foreign ] && [ ! -e "$root/foreign/lib" ]
-          # Nothing native and no provider directory under the private roots.
-          for path in "$HOME/.config/tmt" "$XDG_CONFIG_HOME/tmt" "$HOME/.local/bin/tmt" "$HOME/.local/lib/tmt" \
-            "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/.agents" "$HOME/.pi"; do
-            if [ -e "$path" ] || [ -L "$path" ]; then
-              echo "Unexpected path after install: $path" >&2
-              exit 1
-            fi
-          done
-          find "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" -mindepth 1 | sed "s|^$root/||"
-          echo "Installed and checked tmt-go $VERSION on $TARGET." | tee -a "$GITHUB_STEP_SUMMARY"
-
-  go-prerelease-publish:
-    # Publication: only on an explicit dispatch input, only from poc/go, only
-    # after every verify host passed. The only job with a write permission.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release_prepare && inputs.publish_go_prerelease && needs.go-prerelease-verify.result == 'success' }}
-    name: Publish the tmt-go prerelease
-    needs: [go-prerelease-build, go-prerelease-verify]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # The Environment carries Ben as required reviewer and admits poc/go only.
-    environment: go-prerelease
-    permissions:
-      contents: write
-    concurrency:
-      group: go-prerelease-publish
-      cancel-in-progress: false
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - name: Refuse outside poc/go
-        run: |
-          if [ "$GITHUB_REF" != refs/heads/poc/go ]; then
-            echo "The tmt-go prerelease publishes only from poc/go, not $GITHUB_REF." >&2
-            exit 1
-          fi
-      - uses: actions/download-artifact@v4
-        with:
-          name: go-prerelease-bundle
-          path: ${{ runner.temp }}/bundle
-      - name: Publish as a draft, read it back, then release it as a prerelease
-        # Never latest, never a v* tag, never the release-index branch; the
-        # repository's latest release and release-index must not move.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.go-prerelease-build.outputs.version }}
-          TAG: ${{ needs.go-prerelease-build.outputs.tag }}
-        run: |
-          set -euo pipefail
-          repo="$GITHUB_REPOSITORY"
-          bundle="$RUNNER_TEMP/bundle"
-          [[ "$TAG" =~ ^go-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] && [ "$TAG" = "go-v$VERSION" ]
-          if gh api "repos/$repo/git/ref/tags/$TAG" > /dev/null 2> "$RUNNER_TEMP/tag-view.log"; then
-            echo "Tag $TAG already exists." >&2
-            exit 1
-          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/tag-view.log"; then
-            cat "$RUNNER_TEMP/tag-view.log" >&2
-            echo "Could not confirm that tag $TAG is absent." >&2
-            exit 1
-          fi
-          # A draft has no git tag yet; any release under this tag, draft or not,
-          # stops the job. This job never deletes a release or a draft: a leftover
-          # draft is reported with its tag, and removing one needs Ben's
-          # authorization for that exact tag.
-          if gh release view "$TAG" --repo "$repo" > /dev/null 2> "$RUNNER_TEMP/release-view.log"; then
-            echo "A release or draft for $TAG already exists; report it with its tag. Nothing was changed." >&2
-            exit 1
-          elif ! grep -q 'release not found' "$RUNNER_TEMP/release-view.log"; then
-            cat "$RUNNER_TEMP/release-view.log" >&2
-            echo "Could not confirm that no release or draft exists for $TAG." >&2
-            exit 1
-          fi
-          latest_before=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
-          index_before=$(gh api "repos/$repo/git/ref/heads/release-index" --jq .object.sha)
-          assets=(tmt-go-install.sh sha256.sum)
-          for target in aarch64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-            assets+=("tmt-go-$target.tar.gz" "tmt-go-$target.tar.gz.sha256")
-          done
-          cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          Isolated tmt-go $VERSION prerelease (#6938): the Go build under its own names, beside native tmt.
-          Not native's alpha channel and never the latest release.
-
-          Install: \`curl -fsSL https://github.com/$repo/releases/download/$TAG/tmt-go-install.sh | sh\`
-          (installs only ~/.local/bin/tmt-go and ~/.local/lib/tmt-go/$VERSION; set TMT_GO_PREFIX for another prefix).
-          Update with \`tmt-go upgrade\` (newest go-v prerelease) or \`tmt-go upgrade --to <go-v tag>\`. No Herdr driver is bundled.
-          NOTES
-          (cd "$bundle" && gh release create "$TAG" --repo "$repo" --draft --prerelease --latest=false \
-            --target "$GITHUB_SHA" --title "tmt-go $VERSION (prerelease)" --notes-file "$RUNNER_TEMP/notes.md" \
-            "${assets[@]}")
-          mkdir "$RUNNER_TEMP/readback"
-          gh release download "$TAG" --repo "$repo" --dir "$RUNNER_TEMP/readback"
-          diff <(printf '%s\n' "${assets[@]}" | LC_ALL=C sort) <(ls "$RUNNER_TEMP/readback" | LC_ALL=C sort)
-          for asset in "${assets[@]}"; do
-            cmp "$bundle/$asset" "$RUNNER_TEMP/readback/$asset"
-          done
-          gh release edit "$TAG" --repo "$repo" --draft=false --prerelease --latest=false
-          state=$(gh release view "$TAG" --repo "$repo" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
-          [ "$state" = "false true" ]
-          [ "$(gh api "repos/$repo/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA" ]
-          [ "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$latest_before" ]
-          [ "$(gh api "repos/$repo/git/ref/heads/release-index" --jq .object.sha)" = "$index_before" ]
-          echo "Published $TAG as a prerelease; latest stays $latest_before; release-index unchanged." | tee -a "$GITHUB_STEP_SUMMARY"
-
-  go-prerelease-published:
-    if: ${{ !cancelled() && needs.go-prerelease-publish.result == 'success' }}
-    name: Install the published tmt-go prerelease (${{ matrix.target }})
-    needs: [go-prerelease-build, go-prerelease-publish]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: aarch64-unknown-linux-musl
-            runner: ubuntu-24.04-arm
-          - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: go-prerelease-bundle
-          path: ${{ runner.temp }}/bundle
-      - name: Install from the published release URL into a private prefix
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.go-prerelease-build.outputs.version }}
-          TAG: ${{ needs.go-prerelease-build.outputs.tag }}
-          UPGRADE_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/go-prerelease-published"
-          mkdir -p "$root/home" "$root/config" "$root/data" "$root/tmp"
-          export HOME="$root/home" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" TMPDIR="$root/tmp"
-          unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME TMT_GO_INSTALL_BASE
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/tmt-go-install.sh"
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$root/tmt-go-install.sh" "$url"
-          cmp "$root/tmt-go-install.sh" "$RUNNER_TEMP/bundle/tmt-go-install.sh"
-          TMT_GO_PREFIX="$root/prefix" sh "$root/tmt-go-install.sh"
-          "$root/prefix/bin/tmt-go" --version | grep -F "$VERSION"
-          # The published binary reads this release back through tmt-go
-          # upgrade: GitHub's release record, the published checksum and the
-          # archive bytes, verified before anything is written. It is the
-          # running version, so the install stays as it was.
-          (cd "$root/prefix" && find . | LC_ALL=C sort) > "$root/tree.txt"
-          GH_TOKEN="$UPGRADE_TOKEN" "$root/prefix/bin/tmt-go" upgrade --to "$TAG" --json | tee "$root/upgrade.json"
-          python3 -I - "$root/upgrade.json" "$VERSION" "$TAG" "$root/prefix" <<'PY'
-          import json
-          import os
-          import sys
-
-          path, version, tag, prefix = sys.argv[1:]
-          report = json.load(open(path))
-          link = os.path.join(os.path.realpath(prefix), "bin", "tmt-go")
-          expected = {"status": "current", "version": version, "tag": tag, "previous": version,
-                      "link": link, "changed": False, "downgrade": False}
-          assert report == expected, (report, expected)
-          PY
-          (cd "$root/prefix" && find . | LC_ALL=C sort) | diff "$root/tree.txt" -
-          [ "$(readlink "$root/prefix/bin/tmt-go")" = "../lib/tmt-go/$VERSION/tmt-go" ]
-          echo "Installed published $TAG on $TARGET; tmt-go upgrade --to $TAG verified it from the release." | tee -a "$GITHUB_STEP_SUMMARY"

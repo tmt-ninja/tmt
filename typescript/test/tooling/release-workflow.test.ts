@@ -515,6 +515,8 @@ describe('release version gate workflow boundaries', () => {
     }
     expect(callers.sort()).toEqual([
       'ci.yml:native-process-build',
+      'go.yml:release-build',
+      'go.yml:typescript-parity-image',
       'native-release-prepare.yml:assemble',
       'native-release-prepare.yml:build',
       'native-release-prepare.yml:verify',
