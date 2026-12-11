@@ -175,3 +175,26 @@ func TestBoardOracleDecodes(t *testing.T) {
 		t.Fatal(runs)
 	}
 }
+
+// assertFrameRows compares the given rows only, while a scene's other
+// surfaces are still being ported.
+func assertFrameRows(t *testing.T, state, look string, buffer *tui.Buffer, rows ...int) {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := oracle.frames[oracleKey(state, look, buffer.Area.Width, buffer.Area.Height)]
+	if !ok {
+		t.Fatalf("no recorded frame %s", oracleKey(state, look, buffer.Area.Width, buffer.Area.Height))
+	}
+	lines, runs := encodeFrame(buffer)
+	for _, y := range rows {
+		if lines[y] != want.Lines[y] {
+			t.Fatalf("%s %s %dx%d line %d:\n got %q\nwant %q", state, look, buffer.Area.Width, buffer.Area.Height, y, lines[y], want.Lines[y])
+		}
+		if expected := oracle.expandRuns(want.Styles[y]); runs[y] != expected {
+			t.Fatalf("%s %s %dx%d styles %d:\n got %s\nwant %s", state, look, buffer.Area.Width, buffer.Area.Height, y, runs[y], expected)
+		}
+	}
+}
