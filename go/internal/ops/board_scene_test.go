@@ -123,6 +123,20 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
+	case "hidden-group", "hidden-group-open":
+		// visibility_capture_case: the first of three squads is hidden.
+		app = populatedBoard(t, look, 3, 4)
+		snapshot := &app.view.home.workspace
+		preferences := snapshot.Preferences
+		preferences.Hidden = map[string]bool{snapshot.Roster.Squads[0].RoomID: true}
+		snapshot.setPreferences(preferences)
+		snapshot.ShellCounts = snapshot.Roster.counts(nil)
+		hidden := OpsTarget{Kind: TargetHidden}
+		app.workspace.Selected = &hidden
+		if scene == "hidden-group-open" {
+			app.workspace.Visibility.RevealHidden = true
+		}
+		return app
 	default:
 		app = sceneBoard(t, look)
 	}
@@ -176,16 +190,35 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open"} {
 		for _, look := range boardLooks() {
-			for _, width := range []uint16{160, 100, 80, 60} {
-				for _, height := range []uint16{36, 8} {
-					app := sceneCase(t, scene, look.look)
-					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-					app.renderFrame(buffer)
-					assertFrame(t, scene, look.name, buffer)
-				}
+			for _, size := range oracleSizes(t, scene, look.name) {
+				app := sceneCase(t, scene, look.look)
+				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+				app.renderFrame(buffer)
+				assertFrame(t, scene, look.name, buffer)
 			}
 		}
 	}
+}
+
+// oracleSizes are the recorded sizes of a scene in a look.
+func oracleSizes(t *testing.T, state, look string) [][2]uint16 {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sizes [][2]uint16
+	for width := uint16(1); width <= 400; width++ {
+		for height := uint16(1); height <= 200; height++ {
+			if _, ok := oracle.frames[oracleKey(state, look, width, height)]; ok {
+				sizes = append(sizes, [2]uint16{width, height})
+			}
+		}
+	}
+	if len(sizes) == 0 {
+		t.Fatalf("no recorded %s frames in %s", state, look)
+	}
+	return sizes
 }

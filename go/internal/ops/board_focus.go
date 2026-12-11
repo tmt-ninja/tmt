@@ -160,7 +160,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	selected := *a.workspace.Selected
-	if selected.Kind != TargetPool {
+	if selected.Kind == TargetSquad || selected.Kind == TargetMember {
 		// Squad and member panes join with S5 Talk.
 		return
 	}
@@ -177,8 +177,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	contentY := min(area.Y+1, area.Bottom())
 	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), 2))
 	y = metadata.Y
-	line(metadata, muted(" Common pool · select a member to read its exchanges."))
-	y = min(y+1, metadata.Bottom())
+	if selected.Kind == TargetPool {
+		line(metadata, muted(" Common pool · select a member to read its exchanges."))
+		y = min(y+1, metadata.Bottom())
+	}
 	if area.Bottom() <= y {
 		return
 	}
