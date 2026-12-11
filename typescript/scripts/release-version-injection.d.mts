@@ -10,20 +10,20 @@ export interface VersionSnapshot {
   tag: string;
   version: string;
   oldVersion: string;
+  /** go/VERSION for cli; otherwise the Cargo manifest owning the version. */
   manifest: string;
-  section: string;
   source: string;
-  /** go/VERSION's captured bytes, for a cli cut whose source has the file. */
-  goVersion?: string;
-  packages: string[];
-  lock: string;
+  /** Cargo state; absent for cli, whose only version source is go/VERSION. */
+  packages?: string[];
+  lock?: string;
   hashes: Record<string, string>;
   declaration?: import('./release-declaration.mjs').DeclarationRecord | null;
 }
 export function captureVersionState(input: {
   root: string;
   files: string[];
-  metadata: InjectionMetadata;
+  /** Unused, and null in production, for cli. */
+  metadata: InjectionMetadata | null;
   product: string;
   /** Empty or absent means the shared synthetic non-publishing preparation version. */
   tag?: string;
@@ -35,13 +35,13 @@ export function injectVersion(root: string, snapshot: VersionSnapshot): void;
 export function verifyVersionState(
   root: string,
   snapshot: VersionSnapshot,
-  metadata: InjectionMetadata
+  metadata: InjectionMetadata | null
 ): {
   product: string;
   tag: string;
   cut: string;
   changed: string[];
-  packages: string[];
+  packages?: string[];
 };
 export function verifyDistVersions(
   snapshot: VersionSnapshot,

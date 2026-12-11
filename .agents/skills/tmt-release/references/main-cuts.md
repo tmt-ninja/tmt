@@ -15,10 +15,9 @@ explicitly scoped backport is requested. Use its available checks and record
 coverage gaps rather than requiring contexts that branch cannot produce.
 
 The CLI reads the version injected into the Go binary by the release workflow.
-Development builds read `go/VERSION`, the Go CLI's version source. The retained
-release metadata and extension version inheritance use `rust/Cargo.toml`; until
-`rust/` is deleted its workspace version equals `go/VERSION`, a `cli` injection
-edits both, and `workspace-version.test.ts` pins them equal. Keep metadata,
+Development builds read `go/VERSION`, the Go CLI's only version source, and a `cli`
+injection edits only that file. Until `rust/` is deleted its committed workspace
+version equals `go/VERSION`, and `workspace-version.test.ts` pins them equal. Keep metadata,
 packaged `tmt --version` and public guidance consistent;
 the embedded native skill has no separate plugin version. The nested v5 TypeScript
 package is private tooling; npm publishing or a download wrapper needs a separately
@@ -136,7 +135,8 @@ archive extraction, `artifact <checkout> <snapshot> <plan.json> <build.json>
 `__tmt-driver 1 capabilities`; the other products retain their `--version` query.
 Both routes require exact tag/plan/build/binary equality. Recheck `verify` after each stage.
 The checkout stays at its captured cut and may differ only in the exact version
-field and implied local lock entries. Never broaden an allowed diff after failure.
+field and implied local lock entries; a `cli` cut differs only in `go/VERSION`, with no
+Cargo, lock or TOML helper step. Never broaden an allowed diff after failure.
 
 ## Remote and Colab products
 
@@ -263,8 +263,9 @@ published nor distributed, and no product may depend on it in any dependency
 kind. Runtime fixture producers transfer it separately.
 
 `release-version-injection.mjs` captures every tracked hash, exact manifest bytes
-and semantic lock entry. Only the selected local version declaration and implied
-qualified dependency references may change. Build, assembly, archive and upgrade
+and, for extensions, the semantic lock entries. Only the selected local version
+declaration (`go/VERSION` for `cli`, the package's own Cargo version otherwise) and
+implied qualified dependency references may change. Build, assembly, archive and upgrade
 proofs each recheck this contract, including CLI adapter acceptance. Dist plan,
 build manifest and extracted binary must agree. Already-versioned reruns require
 byte-identical source and lock. Preparation uses the [fixture reference's non-publishing

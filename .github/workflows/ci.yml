@@ -689,8 +689,8 @@ jobs:
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
         run: |
           set -euo pipefail
-          # The source gate has proved these are the only edits, implied by the CLI version.
-          git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock go/VERSION
+          # The source gate has proved go/VERSION is the only edit (#6938).
+          git restore --source=HEAD -- go/VERSION
           git diff --exit-code HEAD --
       - name: Compare Go Digest with the independent Rust executable
         working-directory: go

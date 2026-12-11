@@ -58,11 +58,8 @@ function fixture(includeHookQueue = true) {
     tag: 'v5.0.0-alpha.1',
     version: '5.0.0-alpha.1',
     oldVersion: '5.0.0-dev',
-    manifest: 'rust/Cargo.toml',
-    section: 'workspace.package',
-    source: '',
-    lock: '',
-    packages: ['tmt-cli'],
+    manifest: 'go/VERSION',
+    source: '5.0.0-dev\n',
     hashes,
   };
   // Synthetic data tests transport/closure equality; it is not copied private output or native proof.
