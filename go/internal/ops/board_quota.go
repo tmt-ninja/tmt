@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -37,14 +39,46 @@ func (a *boardApp) limitsEnabled() bool {
 }
 
 func (a *boardApp) quotasVisible() bool {
-	return a.limitsEnabled() && a.overviewPanels().Shown(OverviewSubscriptions)
+	return a.limitsEnabled() && a.overviewPanels().Shown(OverviewSubscriptions) && (a.limits == nil || len(a.limits) > 0)
 }
 
-// quotaProjection is a driver row's balance: no standing and no quota
-// report has none.
-func (a *boardApp) quotaProjection(string) quotaProjection { return quotaProjection{} }
+// quotaProjection is a driver row's balance from its standing. Without the
+// provider quota history there are no reports, so a standing's outlook
+// supplies the balance and the pace stays unknown.
+func (a *boardApp) quotaProjection(name string) quotaProjection {
+	driver, account, named := strings.Cut(name, ".")
+	several := false
+	for _, standing := range a.limits {
+		several = several || standing.provider.driver == driver && standing.provider.namesAccount()
+	}
+	for _, standing := range a.limits {
+		match := standing.provider.driver == driver
+		switch {
+		case named:
+			match = match && standing.provider.hasAccount && standing.provider.accountKey == account
+		case several:
+			match = match && !standing.provider.hasAccount
+		}
+		if !match {
+			continue
+		}
+		known := standing.outlook(a.nowMS).known
+		if known == nil {
+			return quotaProjection{}
+		}
+		left := &known.weekly
+		if a.chart.quotaWindow == quotaShort {
+			left = known.short
+		}
+		if left == nil {
+			return quotaProjection{}
+		}
+		return quotaProjection{balance: &limitWindow{left: left.percent, resetsAtMs: a.nowMS + left.resetsInMS}}
+	}
+	return quotaProjection{}
+}
 
-func quotaUsageRow(value quotaProjection, width uint16, look Look) tui.Line {
+func quotaUsageRow(value quotaProjection, now uint64, width uint16, look Look) tui.Line {
 	if value.balance == nil {
 		text := "—"
 		if value.notice != nil {
@@ -54,7 +88,7 @@ func quotaUsageRow(value quotaProjection, width uint16, look Look) tui.Line {
 		}
 		return tui.StyledLine(text, look.role(clistyle.RoleDim))
 	}
-	return tui.Line{}
+	return quotaBalanceRow(*value.balance, quotaPace{}, now, width, look)
 }
 
 // paintQuotaControls paints the 7d and 5h window chips in the heading.

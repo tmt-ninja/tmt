@@ -41,7 +41,10 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 		}
 		attention = &topBarAttention{online: online, ascii: a.asciiGlyphs}
 	}
-	observations := &topBarObservations{}
+	observations := &topBarObservations{now: a.nowMS}
+	if a.limitsEnabled() {
+		observations.limits = a.limits
+	}
 	type control struct{ action, key, label string }
 	var controls []control
 	for _, entry := range [][3]string{{"WorkspaceSnapshots", "w", "Snapshots"}, {"OpenWeb", "g", "Web"}} {

@@ -54,6 +54,8 @@ type boardApp struct {
 	cron                    cronState
 	labels                  suppliedLabels
 	digestWindow            DigestWindow
+	// limits are the held provider standings; nil until the first read.
+	limits []limitStanding
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

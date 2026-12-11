@@ -19,6 +19,8 @@ type sparkRow struct {
 	values       []*uint64
 	total, share string
 	muted, quota bool
+	// driver is a quota row's board name.
+	driver string
 }
 
 type sparkData struct {

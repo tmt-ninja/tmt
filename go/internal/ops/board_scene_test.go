@@ -123,6 +123,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
+	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial":
+		return activityScene(t, scene, look)
 	case "measure-agent", "measure-squad":
 		// measure_frames: one squad of 24 with Digest rows, timers and rates.
 		app = populatedBoard(t, look, 1, 24)
@@ -255,7 +257,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)

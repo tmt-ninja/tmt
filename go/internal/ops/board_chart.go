@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -390,8 +391,13 @@ func chartSummary(observed *observedSeries, minutes uint32) string {
 }
 
 // chartSparkData is project::spark_rows over the display series.
-func chartSparkData(observed *observedSeries, selection chartSelection) sparkData {
+func chartSparkData(observed *observedSeries, selection chartSelection, display chartDisplay) sparkData {
 	drivers := append([]string(nil), observed.drivers...)
+	for driver := range display.drivers {
+		if !slices.Contains(drivers, driver) {
+			drivers = append(drivers, driver)
+		}
+	}
 	var total *big.Int
 	parts := map[string]*big.Int{}
 	for _, bucket := range observed.buckets {
@@ -412,7 +418,11 @@ func chartSparkData(observed *observedSeries, selection chartSelection) sparkDat
 		}
 	}
 	slices.Sort(drivers)
-	data := sparkData{nameWidth: 8, shareCaption: "% of all", showAxis: true, axis: chartAxis(selection.rangeMinutes),
+	nameWidth := uint16(8)
+	for _, name := range display.names {
+		nameWidth = max(nameWidth, uint16(min(utf8.RuneCountInString(name), 24)))
+	}
+	data := sparkData{nameWidth: nameWidth, shareCaption: "% of all", showAxis: true, axis: chartAxis(selection.rangeMinutes),
 		buckets: len(observed.buckets), noData: total == nil}
 	sum := new(big.Int)
 	for _, part := range parts {
@@ -438,7 +448,10 @@ func chartSparkData(observed *observedSeries, selection chartSelection) sparkDat
 		}
 		row := sparkRow{name: "unknown", total: "—", share: "—", muted: driver == nil, quota: driver != nil}
 		if driver != nil {
-			row.name = capitalize(*driver)
+			row.name, row.driver = capitalize(*driver), *driver
+			if name, ok := display.names[*driver]; ok {
+				row.name = name
+			}
 		}
 		for _, bucket := range observed.buckets {
 			if bucket.tokens == nil || !bucket.tokens.IsUint64() {
@@ -517,7 +530,7 @@ func (a *boardApp) refreshChart(now uint64) {
 
 func (a *boardApp) resolveChart(width uint16, now uint64) {
 	a.refreshChart(now)
-	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection), a.tab == TabAgents && a.quotasVisible())
+	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay()), a.tab == TabAgents && a.quotasVisible())
 	a.chart.viewport = plot
 	if next := a.chart.each.resolve(a.chart.selection.rangeMinutes, plot); next != a.chart.selection {
 		a.chart.selection = next
@@ -529,7 +542,7 @@ func (a *boardApp) resolveChart(width uint16, now uint64) {
 // reserveOverviewRows holds room for the providers once seen.
 func (a *boardApp) reserveOverviewRows() uint16 {
 	chart := a.chart
-	data := chartSparkData(chart.observed, chart.selection)
+	data := chartSparkData(chart.observed, chart.selection, a.chartDisplay())
 	displayed := uint16(min(max(len(data.rows), 1), maxRememberedRows))
 	first := uint16(2)
 	if len(chart.remembered) > 0 {
@@ -607,7 +620,7 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 		return
 	}
 	a.refreshChart(now)
-	data := chartSparkData(a.chart.observed, a.chart.selection)
+	data := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay())
 	painted := uint16(1)
 	if !a.view.historyPending && area.Width >= 40 {
 		if plot, _ := sparkPlotLayout(area.Width, data, a.tab == TabAgents && a.quotasVisible()); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
@@ -627,14 +640,14 @@ func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint6
 func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uint16 {
 	a.resolveChart(area.Width, now)
 	a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
-	rows := chartSparkData(a.chart.observed, a.chart.selection)
+	rows := chartSparkData(a.chart.observed, a.chart.selection, a.chartDisplay())
 	_, quotaWidth := sparkPlotLayout(area.Width, rows, a.tab == TabAgents && a.quotasVisible())
 	var quotas []*tui.Line
 	for _, row := range rows.rows {
 		if !row.quota || quotaWidth == 0 {
 			continue
 		}
-		line := quotaUsageRow(a.quotaProjection(row.name), quotaWidth, a.look)
+		line := quotaUsageRow(a.quotaProjection(row.driver), a.nowMS, quotaWidth, a.look)
 		quotas = append(quotas, &line)
 	}
 	scale := sparkScale(rows.rows)
@@ -685,4 +698,26 @@ func setRegionStyle(buffer *tui.Buffer, area tui.Rect, style tui.Style) {
 			buffer.At(x, y).SetStyle(style)
 		}
 	}
+}
+
+// chartDisplay adds the limit standings' drivers to the Agents Usage band,
+// named by their account where a driver has several.
+type chartDisplay struct {
+	drivers map[string]bool
+	names   map[string]string
+}
+
+func (a *boardApp) chartDisplay() chartDisplay {
+	display := chartDisplay{drivers: map[string]bool{}, names: map[string]string{}}
+	if a.tab != TabAgents || !a.quotasVisible() {
+		return display
+	}
+	for _, standing := range a.limits {
+		name := standing.provider.boardName()
+		if standing.provider.namesAccount() {
+			display.names[name] = standing.provider.label()
+		}
+		display.drivers[name] = true
+	}
+	return display
 }

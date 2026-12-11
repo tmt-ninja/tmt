@@ -132,3 +132,125 @@ func populateFinal(t *testing.T, app *boardApp) {
 	app.meters = map[string]*boardMeter{squad.Name: meter}
 	app.view.homeRate = map[string]rateView{squad.Name: {input: input, settings: settings}}
 }
+
+// installRate is install_rate_observation: a squad's meter, seeded.
+func installRate(app *boardApp, name string, input rateInput, settings TokenRate, seeds map[string]*historySeed) {
+	meter := app.meters[name]
+	if meter == nil || meter.room != input.room {
+		meter = newBoardMeter(settings, input, app.nowMS)
+	}
+	if seeds != nil {
+		meter.seed(input, seeds, app.nowMS, false)
+	}
+	if app.meters == nil {
+		app.meters = map[string]*boardMeter{}
+	}
+	if app.view.homeRate == nil {
+		app.view.homeRate = map[string]rateView{}
+	}
+	app.meters[name] = meter
+	app.view.homeRate[name] = rateView{input: input, settings: settings}
+}
+
+const meteredNow = uint64(1_791_600_000_000)
+
+// metered is home::tests::oracle::metered: the overview with the product
+// squad's rate seeded from the contract history and two limit standings.
+func metered(t *testing.T, look Look, now uint64) *boardApp {
+	app := sceneCase(t, "overview", look)
+	app.nowMS = now
+	seed := fixtureSeeds(t, historyFixture(t))["a"]
+	offset := meteredNow/5_000*5_000 - 25_000
+	seed.from += offset
+	seed.through += offset
+	if seed.available != nil {
+		seed.available = ptr(*seed.available + offset)
+	}
+	if seed.sampled != nil {
+		seed.sampled = ptr(*seed.sampled + offset)
+	}
+	for i := range seed.buckets {
+		seed.buckets[i].fromMS += offset
+		seed.buckets[i].toMS += offset
+	}
+	squad := &app.view.home.workspace.Roster.Squads[0]
+	squad.Lead = ptr(sceneMember)
+	input := rateInput{room: squad.RoomID, resumes: map[string]any{sceneMember: seed.latest}, names: map[string]string{sceneMember: "worker"}}
+	settings := TokenRate{Enabled: true, Every: 5 * time.Second, Window: defaultTokenWindows[0], Windows: defaultTokenWindows}
+	installRate(app, "product", input, settings, map[string]*historySeed{sceneMember: seed})
+	const hour = uint64(3_600_000)
+	app.limits = []limitStanding{
+		{provider: boardProviderNamed("claude"), latest: &limitReading{observedAtMs: meteredNow - 60_000,
+			weekly: limitWindow{44, meteredNow + 87*hour}, short: &limitWindow{94, meteredNow + 3*hour}},
+			burn: ptr(1.1), trend: ptr(trendUp)},
+		{provider: boardProviderNamed("codex"), latest: &limitReading{observedAtMs: meteredNow - 60_000,
+			weekly: limitWindow{5, meteredNow + 83*hour}}, burn: ptr(1.5), trend: ptr(trendSame)},
+	}
+	return app
+}
+
+// activityScene is agents_activity_frames for its static states.
+func activityScene(t *testing.T, state string, look Look) *boardApp {
+	windowMS, window := uint64(3_600_000), ActivityWindow(3)
+	switch state {
+	case "activity-1m", "activity-partial":
+		windowMS, window = 60_000, 0
+	case "activity-5m":
+		windowMS, window = 300_000, 1
+	case "activity-10m":
+		windowMS, window = 600_000, 2
+	}
+	offset := windowMS / 12 * 3 / 5
+	now := meteredNow + ceilDiv(offset, 800)*800
+	app := metered(t, look, now)
+	workspace := &app.view.home.workspace
+	preferences := workspace.Preferences
+	preferences.ActivityWindow = window
+	preferences.TokRange = TokHour
+	workspace.setPreferences(preferences)
+	member := workspace.Roster.Members[sceneMember]
+	member.Activity.Phase = PhaseWorking
+	member.Activity.SinceMS = ptr(now - 192_000)
+	room := workspace.Roster.Squads[0].RoomID
+	if state == "activity-squad" {
+		app.workspace.Expanded = map[string]bool{}
+		squad := squadTarget(room)
+		app.workspace.Selected = &squad
+	}
+	seed := fixtureSeeds(t, historyFixture(t))["a"]
+	seed.from, seed.through = meteredNow-3_600_000, now
+	seed.available, seed.sampled = ptr(seed.from), ptr(now)
+	seed.buckets = nil
+	for i := uint64(0); i < 720; i++ {
+		from := seed.from + i*5_000
+		gap := false
+		switch state {
+		case "activity-1m":
+			gap = i == 714
+		case "activity-5m":
+			gap = i >= 705 && i < 710
+		case "activity-10m":
+			gap = i >= 700 && i < 710
+		case "activity-partial":
+			gap = i%17 == 0
+		}
+		age := 719 - i
+		tokens := 2*(1+age/60%6)*(1+age/5*7%12) + age%5
+		if state == "activity-partial" && i == 718 {
+			tokens = 0
+		}
+		slice := historySlice{fromMS: from, toMS: from + 5_000, complete: !gap, gap: gap}
+		if !gap {
+			slice.inputTokens, slice.coveredMS = tokens, 5_000
+			slice.byDriver = []driverTokens{{"codex", tokens}}
+		}
+		seed.buckets = append(seed.buckets, slice)
+	}
+	for from := meteredNow; from < seed.through; from += 5_000 {
+		seed.buckets = append(seed.buckets, historySlice{fromMS: from, toMS: min(from+5_000, now), inputTokens: 25,
+			coveredMS: min(now-from, 5_000), complete: now-from >= 5_000, byDriver: []driverTokens{{"codex", 25}}})
+	}
+	rate := app.view.homeRate["product"]
+	installRate(app, "product", rate.input, rate.settings, map[string]*historySeed{sceneMember: seed})
+	return app
+}

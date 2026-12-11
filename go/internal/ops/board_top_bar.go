@@ -28,8 +28,8 @@ func (a topBarAttention) line(look Look, words bool) tui.Line {
 }
 
 // topBarObservations is held limits and the selected member's context use.
-// Limit standings join when the limits reader is ported.
 type topBarObservations struct {
+	limits  []limitStanding
 	context *topBarContext
 	now     uint64
 }
@@ -41,7 +41,7 @@ type topBarContext struct {
 }
 
 func (o topBarObservations) line(weekly, window bool, width *int, look Look) tui.Line {
-	var spans []tui.Span
+	spans := limitsLine(o.limits, weekly, o.now, look)
 	if o.context != nil {
 		usage := o.context
 		role := clistyle.RoleText
