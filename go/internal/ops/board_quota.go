@@ -2,6 +2,7 @@ package ops
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -23,6 +24,8 @@ func (w quotaWindow) key() string { return [...]string{"7d", "5h"}[w] }
 type quotaProjection struct {
 	balance *limitWindow
 	notice  *string
+	// staleAt is when a retained (no longer current) balance was observed.
+	staleAt *uint64
 }
 
 // limitsEnabled is whether any squad's token rate is on.
@@ -66,6 +69,15 @@ func (a *boardApp) quotaProjectionIn(name string, kind quotaWindow) quotaProject
 		if !match {
 			continue
 		}
+		if standing.current != nil {
+			projection := quotaProjection{balance: standing.currentWindow(kind, a.nowMS), notice: standing.notice()}
+			if projection.balance == nil {
+				if projection.balance = standing.retainedCurrent(kind, a.nowMS); projection.balance != nil {
+					projection.staleAt = ptr(standing.current.report.window(kind).observedAtMs)
+				}
+			}
+			return projection
+		}
 		known := standing.outlook(a.nowMS).known
 		if known == nil {
 			return quotaProjection{}
@@ -86,11 +98,24 @@ func quotaUsageRow(value quotaProjection, now uint64, width uint16, look Look) t
 	if value.balance == nil {
 		text := "—"
 		if value.notice != nil {
-			text = *value.notice
+			head, _, _ := strings.Cut(*value.notice, " · ")
+			switch {
+			case utf8.RuneCountInString(*value.notice) <= int(width):
+				text = *value.notice
+			case utf8.RuneCountInString(head) <= int(width):
+				text = head
+			}
 		} else if width >= 18 {
 			text = "—  no limit source"
 		}
 		return tui.StyledLine(text, look.role(clistyle.RoleDim))
+	}
+	if value.staleAt != nil {
+		text := "last " + limitPercent(value.balance.left) + " · " + limitDuration(satSub64(now, *value.staleAt), true) + " ago"
+		if value.balance.resetsAtMs <= now {
+			text += " · reset passed"
+		}
+		return tui.StyledLine(fit(text, int(width)), look.role(clistyle.RoleMuted))
 	}
 	return quotaBalanceRow(*value.balance, quotaPace{}, now, width, look)
 }

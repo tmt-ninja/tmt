@@ -60,9 +60,11 @@ const (
 // limitStanding is one provider's held quota evidence.
 type limitStanding struct {
 	provider boardProvider
-	latest   *limitReading
-	burn     *float64
-	trend    *limitTrend
+	// current is Core's account source; it overrides held evidence.
+	current *limitCurrent
+	latest  *limitReading
+	burn    *float64
+	trend   *limitTrend
 }
 
 const (
@@ -202,11 +204,23 @@ func outlookOf(latest *limitReading, burn *float64, trend *limitTrend, now uint6
 }
 
 func (s limitStanding) outlook(now uint64) limitOutlook {
+	if s.current != nil && s.current.kind == currentReported {
+		if s.current.report.observedAtMs > now {
+			return limitOutlook{}
+		}
+		if s.latest == nil {
+			age := now - s.current.report.observedAtMs
+			return limitOutlook{ageMS: &age}
+		}
+	}
 	return outlookOf(s.latest, s.burn, s.trend, now)
 }
 
 // window is the standing's balance in one quota window now.
 func (s limitStanding) window(kind quotaWindow, now uint64) *limitWindow {
+	if s.current != nil {
+		return s.currentWindow(kind, now)
+	}
 	known := s.outlook(now).known
 	if known == nil {
 		return nil
@@ -234,6 +248,10 @@ func limitsLine(standings []limitStanding, weekly bool, now uint64, look Look) [
 	var spans []tui.Span
 	muted := look.role(clistyle.RoleMuted)
 	for _, standing := range standings {
+		if notice := standing.notice(); notice != nil {
+			spans = append(spans, tui.StyledSpan("  "+standing.provider.label()+" "+*notice, muted))
+			continue
+		}
 		short := standing.window(quotaShort, now)
 		var week *limitWindow
 		if weekly {

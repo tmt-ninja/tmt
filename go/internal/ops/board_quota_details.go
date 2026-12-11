@@ -97,9 +97,12 @@ func (a *boardApp) quotaDetailLines(now uint64) []string {
 	lines := []string{"Quota pace: last 2h; trend compared with the preceding 2h. Source timestamps determine elapsed time."}
 	for _, standing := range a.limits {
 		lines = append(lines, standing.provider.label())
-		if standing.latest != nil {
-			observed := standing.latest.observedAtMs
-			lines = append(lines, "Held source observed: "+timeIn(observed, now, zone)+" · "+limitAge(satSub64(now, observed))+" ago")
+		if observed := standing.observedAt(); observed != nil {
+			lines = append(lines, "Held source observed: "+timeIn(*observed, now, zone)+" · "+limitAge(satSub64(now, *observed))+" ago")
+		}
+		if notice := standing.notice(); notice != nil {
+			lines = append(lines, *notice)
+			continue
 		}
 		for _, kind := range []quotaWindow{quotaWeekly, quotaShort} {
 			value := a.quotaProjectionIn(standing.provider.boardName(), kind)
@@ -133,11 +136,27 @@ func (a *boardApp) heldQuotaLines(now uint64, zone *time.Location) []string {
 	var lines []string
 	for _, standing := range a.limits {
 		lines = append(lines, standing.provider.label())
-		if standing.latest != nil {
-			observed := standing.latest.observedAtMs
-			lines = append(lines, "Observed: "+timeIn(observed, now, zone)+" · "+limitAge(satSub64(now, observed))+" ago")
+		if observed := standing.observedAt(); observed != nil {
+			lines = append(lines, "Observed: "+timeIn(*observed, now, zone)+" · "+limitAge(satSub64(now, *observed))+" ago")
 		}
 		known := standing.outlook(now).known
+		if standing.current != nil && known == nil {
+			if notice := standing.notice(); notice != nil {
+				lines = append(lines, *notice)
+				continue
+			}
+			any := false
+			for _, kind := range []quotaWindow{quotaWeekly, quotaShort} {
+				if value := standing.window(kind, now); value != nil {
+					lines = append(lines, kind.key()+": "+limitPercent(value.left)+" remaining · reset "+limitReset(satSub64(value.resetsAtMs, now)))
+					any = true
+				}
+			}
+			if !any {
+				lines = append(lines, "Quota unavailable or stale; no remaining balance is inferred")
+			}
+			continue
+		}
 		if known == nil {
 			lines = append(lines, "Quota unavailable or stale; no remaining balance is inferred")
 			continue

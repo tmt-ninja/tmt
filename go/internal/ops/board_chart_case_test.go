@@ -479,3 +479,38 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 	app.shiftMove(shiftNest)
 	return app
 }
+
+// accountCase is the oracle's account_limits_frames: Claude's work account
+// reported, waiting, expired or short-only, beside an expired home account.
+func accountCase(t *testing.T, scene string, look Look) *boardApp {
+	const hour = uint64(3_600_000)
+	app := metered(t, look, meteredNow)
+	work := boardProviderNamed("claude")
+	work.accountKey, work.hasAccount, work.limitProvider.label = "0123456789ab", true, "work"
+	windows := []limitPoint{{observedAtMs: meteredNow - 60_000, windowMinutes: 300, usedPercent: 8, resetsAtMs: meteredNow + hour}}
+	if scene != "account-short" {
+		windows = append(windows, limitPoint{observedAtMs: meteredNow - 60_000, windowMinutes: 10080, usedPercent: 60, resetsAtMs: meteredNow + 24*hour})
+	}
+	current := &limitCurrent{kind: currentReported, report: &limitReport{observedAtMs: meteredNow - 60_000, windows: windows}}
+	switch scene {
+	case "account-waiting", "account-details":
+		current = &limitCurrent{kind: currentWaiting}
+	case "account-expired":
+		current = &limitCurrent{kind: currentExpired}
+	}
+	rows := []limitStanding{{provider: work, current: current}}
+	if scene == "account-multi" || scene == "account-details" {
+		rows[0].provider.shown = true
+		home := boardProviderNamed("claude")
+		home.accountKey, home.hasAccount, home.limitProvider.label, home.shown = "abcdef012345", true, "home", true
+		rows = append(rows, limitStanding{provider: home, current: &limitCurrent{kind: currentExpired}})
+	}
+	app.limits = rows
+	if scene == "account-short" {
+		app.chart.quotaWindow = quotaShort
+	}
+	if scene == "account-details" {
+		app.quotaDetails, app.modal = &quotaDetails{}, true
+	}
+	return app
+}
