@@ -84,8 +84,14 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		return writeExit(stdout, string(result), 0)
 	}
-	if selected.route == decisionsRoute && !selected.has("report") {
-		result, failure := newCoreClient(path).listDecisions(context.Background(), selected.values["since"])
+	if selected.route == decisionsRoute {
+		client := newCoreClient(path)
+		var result []byte
+		if selected.has("report") {
+			result, failure = client.decisionsReport(context.Background(), selected)
+		} else {
+			result, failure = client.listDecisions(context.Background(), selected.values["since"])
+		}
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
