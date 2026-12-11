@@ -30,14 +30,26 @@ func invalid(message string) *Failure {
 }
 
 func parse(data []byte) (Config, *Failure) {
-	cfg := Config{Default: "auto", Enabled: true, FlushCount: 10}
+	document, failure := decode(data)
+	if failure != nil {
+		return Config{}, failure
+	}
+	return validate(document)
+}
+
+func decode(data []byte) (map[string]any, *Failure) {
 	if !utf8.Valid(data) {
-		return cfg, invalid("digest.toml must be UTF-8")
+		return nil, invalid("digest.toml must be UTF-8")
 	}
 	var document map[string]any
 	if err := toml.Unmarshal(data, &document); err != nil {
-		return cfg, invalid("Invalid digest.toml: " + err.Error())
+		return nil, invalid("Invalid digest.toml: " + err.Error())
 	}
+	return document, nil
+}
+
+func validate(document map[string]any) (Config, *Failure) {
+	cfg := Config{Default: "auto", Enabled: true, FlushCount: 10}
 	if value, found := document["default"]; found {
 		mode, ok := value.(string)
 		if !ok {
