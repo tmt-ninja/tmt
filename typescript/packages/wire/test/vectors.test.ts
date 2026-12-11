@@ -17,6 +17,33 @@ const vectors = readdirSync(directory)
   .sort()
   .map((name) => ({ name, raw: readFileSync(directory + name, 'utf8') }));
 
+// The vector's bytes without insignificant whitespace: field order, spelling
+// and any duplicate key survive, unlike a parse and re-stringify.
+function compact(raw: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (inString) {
+      out += c;
+      if (c === '\\') out += raw[++i];
+      else if (c === '"') inString = false;
+    } else if (c === '"') {
+      inString = true;
+      out += c;
+    } else if (!' \t\n\r'.includes(c)) out += c;
+  }
+  return out;
+}
+
+// What the generated codec writes for the vector's request and response.
+function reencoded(vector: Record<string, JsonValue>): string {
+  const descriptor = method(vector.method as string);
+  const request = toJsonString(descriptor.input, fromJson(descriptor.input, vector.request));
+  const response = toJsonString(descriptor.output, fromJson(descriptor.output, vector.response));
+  return `{"method":${JSON.stringify(vector.method)},"request":${request},"response":${response}}`;
+}
+
 function method(name: string): DescMethod {
   const [service, rpc] = name.split('/');
   const found = registry.getService(service)?.methods.find((m) => m.name === rpc);
@@ -38,14 +65,18 @@ describe('contract vectors', () => {
 
   it.each(vectors)('$name round-trips through the generated messages', ({ raw }) => {
     const vector = JSON.parse(raw) as Record<string, JsonValue>;
-    expect(Object.keys(vector).sort()).toEqual(['method', 'request', 'response']);
-    const descriptor = method(vector.method as string);
-    for (const [side, schema] of [
-      ['request', descriptor.input],
-      ['response', descriptor.output],
-    ] as const) {
-      const message = fromJson(schema, vector[side]);
-      expect(toJsonString(schema, message), side).toBe(JSON.stringify(vector[side]));
+    expect(Object.keys(vector)).toEqual(['method', 'request', 'response']);
+    expect(compact(raw)).toBe(reencoded(vector));
+  });
+
+  it('refuses a vector whose bytes the codec would not write (negative control)', () => {
+    // A duplicate key and an exponent spelling both parse to the canonical
+    // value, so only a comparison of the original bytes catches them.
+    for (const raw of [
+      '{"method":"tmt.wire.v1.WireService/Info","request":{},"response":{"wire":9,"wire":1,"minPeer":1}}',
+      '{"method":"tmt.wire.v1.WireService/Info","request":{},"response":{"wire":1e0,"minPeer":1}}',
+    ]) {
+      expect(compact(raw)).not.toBe(reencoded(JSON.parse(raw) as Record<string, JsonValue>));
     }
   });
 });
