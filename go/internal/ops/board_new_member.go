@@ -86,6 +86,24 @@ type newMemberForm struct {
 	scroll      tui.ScrollState
 	// editorWidth is the painted width the focused editor scrolls within.
 	editorWidth uint16
+	// hits are the fields and buttons the last paint drew.
+	hits memberHits
+}
+
+// memberHit is one painted field: a slot, the More line, a Keep choice or
+// an open list's row.
+type memberHit struct {
+	kind  string // slot, more, keep, choice
+	slot  memberSlot
+	saved bool
+	row   int
+	area  tui.Rect
+}
+
+type memberHits struct {
+	fields []memberHit
+	// first and apply are the painted footer buttons; apply only while complete.
+	first, apply, discard *tui.Rect
 }
 
 // discards: Discard shows on a reopened draft beside the first button.
@@ -468,6 +486,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	if c == nil || !c.shown {
 		return
 	}
+	c.hits = memberHits{}
 	if c.edit != nil {
 		a.renderMemberEdit(buffer, body)
 		return
@@ -562,7 +581,19 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		kind = tui.DialogList
 	}
 	dialog := tui.Dialog{Title: title, Kind: kind, Placement: tui.PlacementCenter, Hints: c.hint(unavailable), Buttons: buttons}
-	dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	painted := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hit := func(control memberControl) *tui.Rect {
+		for i, each := range controls {
+			if each == control && i < len(painted.Buttons) {
+				return painted.Buttons[i]
+			}
+		}
+		return nil
+	}
+	c.hits.first, c.hits.discard = hit(controlFirst), hit(controlDiscard)
+	if complete {
+		c.hits.apply = hit(controlApply)
+	}
 	paint := func(text string, row int, role clistyle.Role) {
 		if row < int(content.Height) {
 			tui.PaintLeft(buffer, tui.NewRect(content.X, content.Y+uint16(row), content.Width, 1), tui.StyledLine(safe(text), look.role(role)))
@@ -642,6 +673,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 		focus := c.at == row && c.list == nil
 		if row == focusMore {
 			paint("More", y, clistyle.RoleMuted)
+			c.hits.fields = append(c.hits.fields, memberHit{kind: "more", area: tui.NewRect(content.X, at, content.Width, 1)})
 			style := look.role(clistyle.RoleMuted)
 			if focus {
 				style = look.selection()
@@ -654,6 +686,12 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 		paint(slot.label(), y, clistyle.RoleMuted)
 		switch {
 		case slot == slotKeep:
+			if area.Width >= 7 {
+				c.hits.fields = append(c.hits.fields, memberHit{kind: "keep", saved: true, area: tui.NewRect(area.X, area.Y, 7, 1)})
+			}
+			if area.Width >= 21 {
+				c.hits.fields = append(c.hits.fields, memberHit{kind: "keep", area: tui.NewRect(area.X+10, area.Y, 11, 1)})
+			}
 			text := "● Saved   ○ Temporary"
 			if !c.draft.saved {
 				text = "○ Saved   ● Temporary"
@@ -686,11 +724,14 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 				if index == list.row {
 					cursor, role = "›", clistyle.RoleAccent
 				}
-				tui.PaintLeft(buffer, tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1), tui.StyledLine(cursor+" "+safe(choice.label), look.role(role)))
+				rect := tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1)
+				tui.PaintLeft(buffer, rect, tui.StyledLine(cursor+" "+safe(choice.label), look.role(role)))
+				c.hits.fields = append(c.hits.fields, memberHit{kind: "choice", row: index, area: rect})
 				y++
 			}
 			continue
 		}
+		c.hits.fields = append(c.hits.fields, memberHit{kind: "slot", slot: slot, area: area})
 		var typedWidth int
 		if slot.typed() {
 			editor := &c.draft.fields[slot]

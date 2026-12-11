@@ -151,7 +151,14 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 	if input.Kind != tui.DialogInputChoose {
 		return
 	}
-	act, _ := e.act(c, current, input.Index)
+	a.memberEditChoose(input.Index, current)
+}
+
+// memberEditChoose runs the button at index: close, discard, or Save's checks.
+func (a *boardApp) memberEditChoose(index int, current bool) {
+	c := a.newMember
+	e := c.edit
+	act, _ := e.act(c, current, index)
 	switch act {
 	case editCancel, editClose:
 		a.newMemberClose()
