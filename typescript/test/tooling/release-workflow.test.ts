@@ -2227,3 +2227,23 @@ describe('README GitHub-only install and upgrade origin (#6314)', () => {
     );
   });
 });
+
+describe('cli release version source (#6938, phase 2)', () => {
+  it('reads the cli version from go/VERSION and the other products from Cargo', () => {
+    const prepare = read('.github/workflows/native-release-prepare.yml');
+    const start = prepare.indexOf(
+      '      - name: Merge with cargo-dist and verify bootstrap inputs\n'
+    );
+    expect(start).toBeGreaterThan(0);
+    const step = prepare.slice(start, prepare.indexOf('\n      - ', start + 1));
+    const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
+    expect(cli).toBeGreaterThan(0);
+    expect(step).toContain('            version=$(cat go/VERSION)\n          else\n');
+    expect(step.match(/cargo metadata/g)).toHaveLength(1);
+    expect(step.indexOf('cargo metadata')).toBeGreaterThan(
+      step.indexOf('version=$(cat go/VERSION)')
+    );
+    // The injected checkout's version still has to match the draft tag.
+    expect(step).toContain('if [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" != "$tag" ]; then');
+  });
+});
