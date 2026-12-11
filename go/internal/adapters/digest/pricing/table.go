@@ -5,7 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"maps"
 	"math/bits"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +42,19 @@ type priceRow struct {
 type Table struct {
 	version string
 	rows    []priceRow
+}
+
+// RateStarts returns the UTC millisecond instants where a model can change price.
+func (table *Table) RateStarts() []uint64 {
+	starts := make(map[uint64]bool)
+	for _, row := range table.rows {
+		if row.EffectiveFrom != nil {
+			if midnight, err := time.Parse("2006-01-02", *row.EffectiveFrom); err == nil && midnight.UnixMilli() >= 0 {
+				starts[uint64(midnight.UnixMilli())] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(starts))
 }
 
 type Tokens struct {

@@ -298,7 +298,9 @@ func checkInterval(value string) error {
 func checkInstant(value string) error {
 	normalized := strings.ToUpper(value)
 	instant, err := time.Parse(time.RFC3339Nano, normalized)
-	if err != nil || instant.UnixMilli() < 0 || strings.ContainsRune(value, ',') ||
+	if err != nil || len(normalized) < 20 || normalized[:4] < "2000" ||
+		normalized[10] != 'T' || normalized[13] != ':' || normalized[16] != ':' ||
+		instant.UnixMilli() < 0 || strings.ContainsRune(value, ',') ||
 		(len(value) >= 6 && (value[len(value)-6] == '+' || value[len(value)-6] == '-') &&
 			(value[len(value)-5:len(value)-3] > "23" || value[len(value)-2:] > "59")) {
 		return errors.New("Use an RFC 3339 instant such as 2026-12-01T00:00:00+08:00")
