@@ -274,16 +274,19 @@ func (r *OpsRoster) contains(target OpsTarget) bool {
 
 // OpsWorkspaceSnapshot is the acquired workspace the board paints.
 type OpsWorkspaceSnapshot struct {
-	Roster      OpsRoster
-	ShellCounts ShellCounts
-	HiddenCount int
-	Rows        map[OpsTarget]*Object
-	Hidden      map[string]bool
-	SquadLooks  map[string]Look
-	Keys        map[OpsKeyScope]WorkspaceKeys
-	Hosts       map[string]map[OpsKeyScope]WorkspaceKeys
-	Sections    map[OpsTarget]map[OpsKeyScope]WorkspaceKeys
-	ConfigPath  string
+	Roster          OpsRoster
+	ShellCounts     ShellCounts
+	HiddenCount     int
+	HiddenAttention ShellCounts
+	Rows            map[OpsTarget]*Object
+	Preferences     OpsPreferences
+	LabelsPresent   bool
+	ReadMarkers     ReadMarkers
+	SquadLooks      map[string]Look
+	Keys            map[OpsKeyScope]WorkspaceKeys
+	Hosts           map[string]map[OpsKeyScope]WorkspaceKeys
+	Sections        map[OpsTarget]map[OpsKeyScope]WorkspaceKeys
+	ConfigPath      string
 }
 
 // configure derives counts and the configured keys per scope and host.
@@ -312,13 +315,30 @@ func (s *OpsWorkspaceSnapshot) configure(config *Config) *SquadError {
 			s.Hosts[host][scope] = keys
 		}
 	}
+	preferences, err := config.WorkspacePreferences()
+	if err != nil {
+		return err
+	}
+	s.setPreferences(preferences)
+	if s.ReadMarkers, err = config.ReadMarkers(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *OpsWorkspaceSnapshot) setPreferences(preferences OpsPreferences) {
+	s.LabelsPresent = false
+	for id := range preferences.Labels.Members {
+		s.LabelsPresent = s.LabelsPresent || s.Roster.Members[id] != nil
+	}
 	s.HiddenCount = 0
 	for _, squad := range s.Roster.Squads {
-		if s.Hidden[squad.RoomID] {
+		if preferences.Hidden[squad.RoomID] {
 			s.HiddenCount++
 		}
 	}
-	return nil
+	s.HiddenAttention = s.Roster.counts(preferences.Hidden)
+	s.Preferences = preferences
 }
 
 // OpsVisibility is the session's display scope and hidden-room reveal.
