@@ -396,9 +396,15 @@ func VerifyNativeTransfer(archivePath, manifestPath string, evidence NativeRelea
 	}
 	version, err := parseNativeVersion(evidence.Version)
 	if err != nil || version.channel() != evidence.Channel || evidence.ReleaseID == 0 ||
-		!lowerHex(evidence.ArchiveSHA256, 64) || !lowerHex(evidence.ManifestSHA256, 64) ||
-		evidence.ArchiveName != filepath.Base(archivePath) || evidence.ArchiveName != "tmt-cli-"+target+".tar.gz" {
+		!lowerHex(evidence.ArchiveSHA256, 64) || !lowerHex(evidence.ManifestSHA256, 64) {
 		return NativeCandidate{}, errors.New("Installer handoff release mismatch.")
+	}
+	// Native handoff.rs reads the staged file's own name and lets the
+	// manifest identify it (artifact.rs metadata, archive_root); a staged
+	// archive need not carry the published name.
+	name := filepath.Base(archivePath)
+	if !validNativeArchiveName(name) {
+		return NativeCandidate{}, errors.New("Invalid native archive filename.")
 	}
 
 	manifest, err := readNativeTransferFile(manifestPath, nativeManifestLimit)
@@ -408,7 +414,7 @@ func VerifyNativeTransfer(archivePath, manifestPath string, evidence NativeRelea
 	if fmt.Sprintf("%x", sha256.Sum256(manifest)) != evidence.ManifestSHA256 {
 		return NativeCandidate{}, errors.New("Installer handoff manifest checksum mismatch.")
 	}
-	archive := nativeAsset{Name: evidence.ArchiveName, SHA256: evidence.ArchiveSHA256}
+	archive := nativeAsset{Name: name, SHA256: evidence.ArchiveSHA256}
 	if err := checkNativeManifest(manifest, target, evidence.Version, archive); err != nil {
 		return NativeCandidate{}, err
 	}
