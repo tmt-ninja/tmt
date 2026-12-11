@@ -1,11 +1,14 @@
 import { expect, it } from 'vite-plus/test';
 import {
   answerComment,
+  answerOf,
   canonicalQuestionThread,
   currentAnswer,
+  earlierRoundAnswers,
   type Question,
 } from '../src/questions.js';
 import type { CommentView } from '../src/thread-records.js';
+import { askedForm, blockQuestion, formDigest } from '../src/question-form.js';
 const question: Question = {
   id: '10000000-0000-4000-8000-000000000001',
   title: 'Which colour?',
@@ -141,4 +144,76 @@ it('a bound answer follows its ID across changed titles and quote associations, 
   expect(canonicalQuestionThread(question, [first, second])).toBe(second);
   expect(currentAnswer(question, [forged])).toBeUndefined();
   expect(currentAnswer(question, [{ ...newer, deleted: true }])).toBeUndefined();
+});
+
+it('names the round in an answer from round 2 on, and a first round as it always read (#7452)', () => {
+  // Round 1: the same bytes as before rounds, for a block question as for any other.
+  const first = blockQuestion({
+    id: question.id,
+    text: 'Which colour?',
+    props: { kind: 'single', choices: ['Blue', 'Green'], description: 'Pick one.' },
+  });
+  expect(first.round).toBeUndefined();
+  expect(answerComment(first, ['Blue'], '', false, 'Page', '')).toBe(
+    'Answer to “Which colour?”: Blue\nPage: Page',
+  );
+  expect(askedForm(first)[0]).toBe(1);
+  const second = blockQuestion({
+    id: question.id,
+    text: 'Which colour?',
+    props: {
+      kind: 'single',
+      choices: ['Blue', 'Green'],
+      description: 'Pick one.',
+      round: 2,
+      rounds: [{ round: 1, title: 'Which colour?', kind: 'single', choices: ['Blue'] }],
+    },
+  });
+  expect(second.round).toBe(2);
+  expect(second.rounds).toEqual([
+    { round: 1, title: 'Which colour?', kind: 'single', choices: ['Blue'] },
+  ]);
+  const comment = answerComment(second, ['Green'], '', false, 'Page', '')!;
+  expect(comment).toBe('Answer to “Which colour?” (round 2): Green\nPage: Page');
+  expect(answerOf(second, comment)).toBe('Green');
+  expect(answerOf(first, comment)).toBeUndefined();
+  // The same words in a later round are a new form.
+  expect(askedForm(second)).toEqual([
+    2,
+    2,
+    'Which colour?',
+    'single',
+    [
+      ['Blue', null],
+      ['Green', null],
+    ],
+  ]);
+  expect(formDigest(askedForm(second))).not.toBe(formDigest(askedForm(first)));
+});
+
+it('shows each round its own answer before the recorded forms arrive (#7452)', () => {
+  const asked = {
+    ...question,
+    round: 2,
+    rounds: [{ round: 1, title: 'Which colour?', kind: 'single' as const, choices: ['Blue'] }],
+  };
+  const bound = (record: CommentView) => ({ ...record, questionId: question.id });
+  const first = bound(comment('a', 'a', '1', 'Answer to “Which colour?”: Blue\nPage: Page'));
+  // Unbound: the round-1 answer is round 1's, never round 2's.
+  expect(currentAnswer(asked, [first])).toBeUndefined();
+  expect(earlierRoundAnswers(asked, [first])).toEqual([
+    { round: 1, title: 'Which colour?', answer: 'Blue' },
+  ]);
+  const second = bound(
+    comment('a', 'b', '2', 'Answer to “Which colour?” (round 2): Green\nPage: Page'),
+  );
+  expect(currentAnswer(asked, [first, second])).toBe(second);
+  expect(earlierRoundAnswers(asked, [first, second])[0]!.answer).toBe('Blue');
+  // Once the recorded forms are in, they decide, whatever the words say.
+  const recorded = { ...first, formBinding: { digest: formDigest(askedForm(asked)) } };
+  expect(currentAnswer(asked, [recorded])).toBe(recorded);
+  // A first round reads every unbound answer as before rounds.
+  expect(
+    currentAnswer(question, [bound(comment('a', 'c', '3', 'Answer to “Old”: Blue'))]),
+  ).toBeDefined();
 });

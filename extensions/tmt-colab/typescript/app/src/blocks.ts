@@ -404,6 +404,26 @@ function columns(value: unknown) {
 function choices(value: unknown) {
   for (const item of list(value, 20)) nonempty(item, 256);
 }
+/** The most rounds a question block asks (#7452), and its props with the earlier ones kept. */
+export const QUESTION_ROUNDS = 10;
+const QUESTION_PROPS_BYTES = 80 * 1024;
+/** A question's earlier rounds (#7452): at most nine, numbered 1, 2, … in order, each the title,
+ * kind, choices, Other and description it was asked with. */
+function rounds(value: unknown) {
+  const entries = list(value, QUESTION_ROUNDS - 1);
+  requireValue(entries.length > 0);
+  entries.forEach((entry, index) => {
+    const map = keys(entry, ['round', 'title', 'kind'], ['choices', 'other', 'description']);
+    requireValue(map.round === index + 1);
+    nonempty(map.title, BLOCK_TEXT_BYTES);
+    const title = map.title as string;
+    requireValue(title.trim() !== '' && [...title].length <= 200);
+    requireValue(map.kind === 'single' || map.kind === 'multiple' || map.kind === 'short');
+    if (Object.hasOwn(map, 'choices')) choices(map.choices);
+    if (Object.hasOwn(map, 'other')) requireValue(typeof map.other === 'boolean');
+    if (Object.hasOwn(map, 'description')) description(map.description);
+  });
+}
 function images(value: unknown) {
   for (const image of list(value, 100)) {
     const map = keys(image, ['src'], ['alt', 'caption', 'tag', 'filename', 'status']);
@@ -559,6 +579,9 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
     otherMax: int(1, 2000),
     state: choice('waiting', 'answered', 'dismissed'),
     answer: line(2000),
+    // The serve writes these two, only through `reask` (#7452).
+    round: int(2, QUESTION_ROUNDS),
+    rounds: custom(rounds),
   },
   callout: {
     tone: choice('working', 'waiting', 'review', 'blocked'),
@@ -624,9 +647,11 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
 function propsBytes(type: string): number {
   return type === 'mockup'
     ? 72 * 1024
-    : type === 'image' || type === 'page-view'
-      ? 32 * 1024
-      : BLOCK_PROPS_BYTES;
+    : type === 'question'
+      ? QUESTION_PROPS_BYTES
+      : type === 'image' || type === 'page-view'
+        ? 32 * 1024
+        : BLOCK_PROPS_BYTES;
 }
 
 /** The props of one block: only keys of its type's schema, each valid, within the type's size. */
@@ -640,6 +665,9 @@ export const RETYPE_TYPES = [
   'callout',
   'code',
 ] as const;
+
+/** The text types that turn into a question, and back (#7452): the retype types but code. */
+export const QUESTION_RETYPE_TYPES = RETYPE_TYPES.filter((type) => type !== 'code');
 
 /** Whether a block of `type` may hold the prop `name` with this `value`: a retype keeps a prop the
  * two types share only when its value is one the new type allows (#6742). */
@@ -670,6 +698,12 @@ export function validateProps(type: string, props: unknown) {
   if (type === 'heading' && map.topic === true) requireValue((map.level ?? 2) === 2);
   if (type === 'work-bundle') requireValue(Object.hasOwn(map, 'page'));
   if (type === 'chart') chart(map);
+  // Round N has the N - 1 rounds before it, and the first round has none (#7452).
+  if (type === 'question')
+    requireValue(
+      (typeof map.round === 'number' ? map.round : 1) ===
+        (Array.isArray(map.rounds) ? map.rounds.length : 0) + 1,
+    );
 }
 
 /** One prop's value against its kind. */

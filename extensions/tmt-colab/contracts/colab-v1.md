@@ -1217,7 +1217,9 @@ to 9999999 without a leading zero), no action sets it, and the entry's next stat
 explicitly updates that entry. Omitted agent leaves a new entry unassigned and preserves an
 existing assignment. Repeating an unchanged registration publishes nothing;
 changed routing, group or title is attributed and never reopens it. `question handle PAGE
-ID` and `question reopen PAGE ID` change the editor-owned lifecycle. These closed actions use the ordinary conditional content publisher,
+ID` and `question reopen PAGE ID` change the editor-owned lifecycle. `question reask PAGE BLOCK
+--file FILE` asks an answered or handled question block again in place
+([rounds](#asking-a-question-again-7452)). These closed actions use the ordinary conditional content publisher,
 never a new publication kind or commenter content write.
 
 A bounded public lookup may confirm that a referenced identity is missing; unavailable,
@@ -1282,7 +1284,10 @@ binding, not a new comment kind or authority. Effective question state consumes 
 nondeleted question-bound comments from verified owner-member devices in nondeleted
 threads. The comment keeps its existing shape. The owner records the form locally. Its digest is
 the lowercase SHA-256 of compact UTF-8 JSON encoding
-`[1,prompt,mode,[[choice,description-or-null],...]]` in display order.
+`[1,prompt,mode,[[choice,description-or-null],...]]` in display order. A question block asked
+again (#7452) encodes its second and later rounds as `[2,round,prompt,mode,[...]]`, so the same
+words asked in a later round are a new form; a first round keeps the `[1,...]` encoding, and every
+form recorded before rounds reads unchanged.
 Each group member has its own form. Rust and the browser share the
 [form vectors](vectors/question-form-v1.json). Among answers matching the current form,
 stable comment order (sequence, writer, message ID) chooses the latest;
@@ -3419,6 +3424,7 @@ so in the page's status line until it does.
 | `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                        |
 | `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                                  |
 | `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                                         |
+| `reask`             | `{id, text?, props?}`: an answered or handled question is [asked again](#asking-a-question-again-7452) in its block; `props` may hold `kind`, `choices`, `other`, `otherMax`, `description`                                                  |
 | `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` and `markdown?` |
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
@@ -3432,8 +3438,12 @@ findings), `COLAB_BLOCK_ATTACHMENT` ([attachments](#attachments-on-a-page-of-blo
 #### Question description (#7436)
 
 A question block has a title and a description. The title is the block's text: the decision in one
-line. `props.description` is the background drawn under it, above the choices: plain text, line
-feeds allowed and kept, no other control character, at most 2000 UTF-8 bytes. The shape admits a
+line. `props.description` is the background drawn under it, above the choices: text, line
+feeds allowed and kept, no other control character, at most 2000 UTF-8 bytes. The card draws it as
+a Markdown subset (#7452), the comment parser's with blocks limited to paragraphs and bullet or
+numbered lists: inline `code`, **strong**, _emphasis_ and `[text](link)` links, where a link opens as
+a comment's does. A heading, fence, quote, rule, table, image or HTML stays the literal text written,
+so plain text reads as before. The stored value, HTML export, `question ls` and the Ask are unchanged. The shape admits a
 question without one, so questions made before the prop keep decoding, rendering and taking answers;
 nothing migrates them. The batch validator requires it where a question is asked:
 
@@ -3472,6 +3482,39 @@ editor the page sends no batch these rules refuse either, and says why in a line
 of a question's first description (the step stays taken, so the next undo goes on to the step
 before it), an undo or redo that would make a title longer past the limit, and a copy of a question
 that has no description or whose title is over the limit.
+
+#### Asking a question again (#7452)
+
+A question block that was answered or handled may be asked again in the same block: the next round.
+The block keeps its ID, its thread and everything that points at it; the round asked now is the
+block's title and props, and the rounds before it stay under it.
+
+- `props.round` is the round asked now, 2 to 10 (absent: the first). `props.rounds` lists the
+  rounds before it, oldest first, each `{round, title, kind, choices?, other?, description?}` as it
+  was asked, numbered 1, 2, … in order; round N has N − 1 of them. A question's props hold at most
+  80 KiB. Only the `reask` op writes them: an `insert`, `props` or `retype` that sets or unsets
+  either is refused, and a copy (⌘D) of a question is a new question at its first round.
+- `reask` (`tmt colab question reask PAGE BLOCK --file FILE`, FILE a JSON object with any of
+  `title`, `description`, `kind`, `choices` and `other`) appends the round asked now to `rounds`,
+  sets `round` to the next one and applies the changes; the rest stays. A new title is checked as
+  a question's title is, and the round needs a description. A short answer asks no choices: the
+  earlier round keeps its own. The serve refuses it with `COLAB_INPUT_INVALID` and writes nothing
+  when the question is still open (it is edited in place instead), when one of its verified
+  answers is not yet recorded against its form (the owner serve records each on its first
+  projection, a moment after it arrives), or past the tenth round.
+- A handled question opens again in the same publication; an answered one is open as soon as the
+  round changes its form. Its answers keep going to the same recipient.
+- An answer to round 2 or later reads `Answer to “<question>” (round N): <answer>`; a first round's
+  answer is byte for byte what it was before rounds. The marker is display text: the recorded form,
+  never the words, says which round an answer counts for, and it routes nothing. Until a browser has
+  the serve's recorded forms, its card shows an answer for a round from 2 on only when it was written
+  to that round, so an earlier round's answer never shows as the current one.
+- `question ls` adds `round` and `rounds` to the entry of a question asked again: each earlier
+  round's `round`, `title`, `kind` and `choices`, with the `answer`, `answeredAt` and `answerRef` of
+  the answer recorded against it, when there is one.
+- The card names the round on its status line from round 2 (`Round 2`) and folds the earlier rounds
+  under its actions, closed until opened: `Earlier rounds (N)`, each with its number, title and
+  answer (or `No answer`). It replaces the earlier-answer line such a question would otherwise show.
 
 Two blocks have a side effect that the batch carries in the same publication:
 
@@ -3585,6 +3628,18 @@ the props, as one gesture:
 | any → `heading` | `level` from the op (`level`, or `props`), else none; every other prop goes |
 | any → `code`    | none; the text is the same characters without marks, since code is plain    |
 | any other pair  | the props both types have stay, each only with a value the new type allows  |
+
+A text block of these types but code also turns into a `question`, and a question back into one of
+them (#7452). Into a question the op needs `props`, the question's complete props, and is asked as an
+`insert` of a question is: a titled question needs a description that is not blank
+(`COLAB_INPUT_INVALID` otherwise), its title (the block's text, after the batch's earlier ops) is at
+most 200 code points, and it takes no `group`. The title is plain, so the marks go, as into code. The
+batch registers the question as it registers an inserted one; a question turned back keeps its
+registration and answers, as a deleted question block does. Turn into in the browser offers
+Question… for these text blocks: it opens the question editor in the block's place with the text as
+its title (one line, cut at 200), writes nothing while it is open, and on Done sends the title's
+`text` op when it changed and the `retype` as one gesture, so one undo turns it back with its text,
+props and marks; Esc or focus leaving the editor leaves the block as it was.
 
 A shared name is not enough: `tone` is `default` or `muted` on a paragraph and `working`, `waiting`,
 `review` or `blocked` on a callout, so a toned callout turns into a paragraph without its tone, and
@@ -4308,8 +4363,9 @@ or ` · to thread only`.
 Only trusted explicit Send publishes complete unsent drafts in its own block, in authored order, through
 `sendAnswers`; one-question short-answer Enter uses the same one-answer path.
 Choosing answers, opening/closing rows, render, reload and sync publish nothing. Each
-answer is one plain-text comment, `Answer to “<question>”: <answer>`, followed by page
-title and the visible recipient text. Multiple choices retain authored order;
+answer is one plain-text comment, `Answer to “<question>”: <answer>` (from a question block's
+second round, `Answer to “<question>” (round N): <answer>`; [rounds](#asking-a-question-again-7452)),
+followed by page title and the visible recipient text. Multiple choices retain authored order;
 Other uses `Other: <text>`. Block-page single- and multiple-choice questions always offer one
 built-in Other with a text field, including questions with absent or false legacy `other` props.
 An authored literal Other label counts as that built-in choice on the answer card only. The
@@ -8042,9 +8098,13 @@ starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor
 marker (`tmt-ui-`, `<tmt-icon`). Its message points at `tmt colab template ls`, the starter
 (`tmt colab skill page-style`) and `tmt-question` (`tmt colab skill questions`); it names the
 commands, not the templates they list, which `template ls` may grow. A bare page and a template page
-get none. There is no check that a page asks a decision in prose instead of a `tmt-question`:
-decision wording matched 28 of 67 local pages without a question and 25 of the 30 that already
-had one, so no phrase separates the two.
+get none. Decision wording alone does not show a question asked in prose (it matched 28 of 67
+local pages without a question and 25 of the 30 that already had one), so the check reads only
+the question mark (#7452): `prose-question`, once per page, when a `p` or `li` of the page's own
+prose ends in `?` or `？` (past trailing whitespace), outside a `tmt-question`, a quote, `pre`,
+`code` and anything hidden; and `block-prose-question` from `page check` on a JSON block batch and
+a successful block write when an inserted `paragraph` or `list` block's text does. Both point at
+asking with a question (`tmt colab skill questions`) and leave the text as written.
 
 Reason codes (a block fails every rule listed; title rules wait for exactly one heading and
 the choice-shape rules for a valid kind, so one defect is not reported twice):

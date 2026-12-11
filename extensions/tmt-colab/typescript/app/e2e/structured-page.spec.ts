@@ -1205,6 +1205,86 @@ test('the handle opens the block menu, moves and duplicates, and its grip drags 
     .toHaveLength(3);
 });
 
+test('Turn into Question… asks for the rest in the block, writes once on Done, and one ⌘Z turns it back (#7452)', async ({
+  page,
+}) => {
+  // A page with a creator, as every page that asks has: the answers will go to it.
+  const host = await mountFixture(page, 'spec');
+  const block = host.locator('[data-block-id="first"]');
+  const title = '第一批 13 種區塊。Colab 頁面本身就是 ticket，見 spec 頁。';
+  const sent = () => page.evaluate(() => window.sent.length);
+  await page.evaluate(() =>
+    window.agentBatch([
+      { op: 'text', id: 'first', format: { from: 0, to: 3, mark: 'bold', value: true } },
+    ]),
+  );
+  await expect(block.locator('strong')).toHaveText('第一批');
+  // Every mark it has comes back with it.
+  const marks = await page.evaluate(() => window.serveMarks('first'));
+  expect(marks).toContainEqual({ from: 0, to: 3, mark: 'bold' });
+  const menu = page.getByRole('menu', { name: 'Block actions' });
+  const turn = async () => {
+    await block.hover();
+    await host.getByRole('button', { name: 'Block actions' }).click();
+    await menu.getByRole('menuitem', { name: 'Turn into' }).click();
+    await menu.getByRole('menuitem', { name: 'Question…' }).click();
+  };
+  // The editor opens in the block's place with its text as the title; Esc leaves it as it was.
+  const before = await sent();
+  await turn();
+  const edit = host.getByRole('group', { name: 'Edit question' });
+  await expect(edit.getByLabel('Question')).toHaveValue(title);
+  await page.keyboard.press('Escape');
+  await expect(edit).toHaveCount(0);
+  await expect(block.locator('strong')).toHaveText('第一批');
+  expect(await sent()).toBe(before);
+  // Done without a description keeps it open and writes nothing; with one, one retype.
+  await turn();
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit.getByRole('alert')).toHaveText(
+    'Add a description: the background for this decision.',
+  );
+  expect(await sent()).toBe(before);
+  await edit
+    .getByLabel('Description')
+    .fill('Both **pass** review.\n- List ships now\n- Grid waits');
+  await edit.getByRole('button', { name: 'Add a choice' }).click();
+  await edit.getByLabel('Choice 1', { exact: true }).fill('List');
+  await edit.getByLabel('Choice 1', { exact: true }).press('Enter');
+  await edit.getByLabel('Choice 2', { exact: true }).fill('Grid');
+  await edit.getByRole('button', { name: 'Done' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.sent.slice(-1)))
+    .toEqual([
+      {
+        op: 'retype',
+        id: 'first',
+        type: 'question',
+        props: {
+          kind: 'single',
+          choices: ['List', 'Grid'],
+          other: true,
+          description: 'Both **pass** review.\n- List ships now\n- Grid waits',
+        },
+      },
+    ]);
+  expect(await sent()).toBe(before + 1);
+  // The same block is the question now: its title, and its description in the Markdown subset.
+  await expect(block.getByRole('heading', { name: title })).toBeVisible();
+  const description = block.locator('.tmt-block-question-description');
+  await expect(description.locator('strong')).toHaveText('pass');
+  await expect(description.getByRole('listitem')).toHaveText(['List ships now', 'Grid waits']);
+  await expect(block.getByRole('radio')).toHaveCount(3);
+  // One ⌘Z: the paragraph again, with its text and its bold.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(block.locator('.tmt-block-question')).toHaveCount(0);
+  await expect(block).toHaveText(title);
+  await expect(block.locator('strong')).toHaveText('第一批');
+  await expect.poll(() => page.evaluate(() => window.serveType('first'))).toBe('paragraph');
+  expect(await page.evaluate(() => window.serveMarks('first'))).toEqual(marks);
+});
+
 test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z turns it back', async ({
   page,
 }) => {
@@ -1225,6 +1305,7 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
     'Quote',
     'Callout',
     'Code',
+    'Question…',
   ]);
   await menu.getByRole('menuitem', { name: 'To-do' }).click();
   await expect(menu).toHaveCount(0);
@@ -4934,6 +5015,84 @@ for (const [width, theme] of [
     });
     // Answering never starts editing the block, and sends no block op.
     await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
+    expect(await page.evaluate(() => window.sent)).toEqual([]);
+  });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`a question asked again names its round and folds the earlier one with its answer (#7452) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const host = await mountFixture(page, 'spec');
+    const id = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+    const question = host.locator(`[data-block-id="${id}"]`);
+    await question.getByLabel('圖片', { exact: true }).check();
+    await question.getByRole('button', { name: /Send/ }).click();
+    const first = 'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器';
+    await expect
+      .poll(() => page.evaluate(() => window.answers()))
+      .toEqual([{ body: first, questionId: id }]);
+    // The agent asks the next round in the same block, with the same title (as `question reask`).
+    await page.evaluate(
+      (id) =>
+        window.agentBatch([
+          {
+            op: 'props',
+            id,
+            set: {
+              round: 2,
+              rounds: [
+                {
+                  round: 1,
+                  title: '先做哪個區塊？',
+                  kind: 'single',
+                  choices: ['問題', '圖片', 'Mockup'],
+                  description: '三個區塊都有規格。\n問題先做可以最早拿到回饋。',
+                },
+              ],
+              choices: ['先做上傳', '先做檢視器'],
+              description: '你選了**圖片**。哪一半先做？',
+            },
+            unset: [],
+          },
+        ]),
+      id,
+    );
+    const card = question.getByRole('group', { name: '先做哪個區塊？' });
+    // Round 2 waits for its own answer: round 1's answer is not this round's.
+    await expect(card).toContainText('◆ Waiting for your answer · Round 2');
+    // A new round, not an edit of the one answered: nothing asks to review a change.
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    await expect(card.getByLabel('先做上傳', { exact: true })).toBeVisible();
+    const fold = card.locator('.tmt-block-question-rounds details');
+    await expect(fold.locator('summary')).toHaveText('Earlier rounds (1)');
+    await expect(fold).not.toHaveAttribute('open');
+    await fold.locator('summary').click();
+    await expect(fold.getByRole('listitem')).toHaveText(['Round 1先做哪個區塊？圖片']);
+    await card.getByLabel('先做上傳', { exact: true }).check();
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: capturePath(`structured-question-${width}-${theme}-round-2.png`),
+    });
+    await card.getByRole('button', { name: /Send/ }).click();
+    // The answer names its round; the first round's reads as it always did.
+    await expect
+      .poll(() => page.evaluate(() => window.answers()))
+      .toEqual([
+        { body: first, questionId: id },
+        {
+          body: 'Answer to “先做哪個區塊？” (round 2): 先做上傳\nPage: 區塊編輯器',
+          questionId: id,
+        },
+      ]);
+    await expect(question.getByRole('button', { name: /先做哪個區塊？.*先做上傳/ })).toBeVisible();
     expect(await page.evaluate(() => window.sent)).toEqual([]);
   });
 

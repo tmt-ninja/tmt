@@ -44,6 +44,37 @@ fn styles_itself(tree: &Tree) -> bool {
         .any(|id| tree.name(id) == "style" || tree.attr(id, "style").is_some())
 }
 
+/// Text that ends in a question mark (ASCII or full width), past trailing whitespace: what a
+/// paragraph or list item addressed to the reader ends in when it asks them something (#7452).
+#[must_use]
+pub fn asks_in_prose(text: &str) -> bool {
+    text.trim_end().ends_with(['?', '\u{ff1f}'])
+}
+
+/// A paragraph or list item of the page's own prose that ends in a question mark: outside a
+/// question, a quoted or preformatted passage and anything the page hides.
+fn prose_question(tree: &Tree) -> bool {
+    tree.elements().into_iter().any(|id| {
+        matches!(tree.name(id), "p" | "li")
+            && !tree.excluded(id)
+            && tree
+                .closest(
+                    id,
+                    &[
+                        "tmt-question",
+                        "tmt-questions",
+                        "blockquote",
+                        "pre",
+                        "code",
+                        "template",
+                    ],
+                )
+                .is_none()
+            && !tree.ancestors(id).any(|ancestor| tree.excluded(ancestor))
+            && asks_in_prose(&tree.visible_text_of(id))
+    })
+}
+
 /// The hints for `source`, in a stable order.
 pub(super) fn of(source: &str, tree: &Tree) -> Vec<Hint> {
     let mut hints = Vec::new();
@@ -52,6 +83,12 @@ pub(super) fn of(source: &str, tree: &Tree) -> Vec<Hint> {
     if styles_itself(tree) && !carries_starter(source) {
         hints.push(Hint {
             code: "own-style-only",
+        });
+    }
+    // A question in prose has no answer path: nothing reaches its writer (#7452). Advice only.
+    if prose_question(tree) {
+        hints.push(Hint {
+            code: "prose-question",
         });
     }
     hints
@@ -101,6 +138,34 @@ mod tests {
         assert!(hints("<p class=\"p-4 text-secondary\">Hi</p>").is_empty());
         let report = super::super::check(source).unwrap();
         assert!(report.findings.is_empty(), "{:?}", report.findings);
+    }
+
+    #[test]
+    fn a_paragraph_or_list_item_that_asks_in_prose_is_hinted_once() {
+        assert_eq!(
+            hints("<p>Which layout should ship?</p><ul><li>Grid or list?</li></ul>"),
+            ["prose-question"]
+        );
+        assert_eq!(hints("<ul><li>要哪一個？ </li></ul>"), ["prose-question"]);
+        assert_eq!(
+            hints("<li><p>Should we <b>ship</b> it?</p></li>"),
+            ["prose-question"]
+        );
+    }
+
+    #[test]
+    fn a_question_quoted_preformatted_hidden_or_mid_sentence_is_not() {
+        for source in [
+            "<p>Ship it. Why? Because it passed.</p>",
+            "<h2>What changed?</h2>",
+            "<blockquote><p>Why not?</p></blockquote>",
+            "<pre>Why not?</pre>",
+            "<p hidden>Why not?</p>",
+            "<div hidden><p>Why not?</p></div>",
+            "<tmt-question data-id=\"10000000-0000-4000-8000-000000000001\" data-kind=\"short\"><p data-question>Which one?</p></tmt-question>",
+        ] {
+            assert!(hints(source).is_empty(), "{source}");
+        }
     }
 
     #[test]

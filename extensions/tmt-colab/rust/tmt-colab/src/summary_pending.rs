@@ -160,7 +160,7 @@ pub(crate) fn items(
                 else {
                     return true;
                 };
-                let prefix = format!("Answer to “{}”: ", question.title);
+                let prefix = crate::question_registry::form::answer_prefix(&question.title, 1);
                 let thread = canonical(associated(view, anchors, id), writers, |body| {
                     body.starts_with(&prefix)
                 });

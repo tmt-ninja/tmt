@@ -1093,7 +1093,12 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   the host's `heightHint`, else a first guess; `MockupLoading` is the busy mark a host centres in that
   box while its content loads. `screens` gives a block several screens laid out as `carousel`,
   `grid` or `single`, like `ImageBlock`'s; a screen's content is drawn when it is first shown.
-  `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers.
+  `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers. Its
+  `description` is text with its line breaks kept, or the host's rendering of it (Colab draws a
+  Markdown subset). `QuestionBlockEditor`'s `onDone(asked)` is `true` for Done and `false` when Esc
+  or focus leaving closed it, so a host whose question does not exist yet keeps it only on Done.
+  A question asked again names its `round` (from 2) on the status line, and its `earlierRounds`
+  (`QuestionRound`: number, title, answer) fold under the actions, closed until opened.
   `ImageBlock`'s viewer (#6969) fills the window (or its mockup stage) less the layer gutter and
   opens with the image fitted, never enlarged past its own pixels. Its buttons, `+` and `-`,
   Ctrl+wheel and a trackpad or touch pinch zoom about the pointer; its 1:1 button, `1` or a

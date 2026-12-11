@@ -1,5 +1,5 @@
 import { validQuestionId } from './question-id.js';
-import { askedForm, commentApplies, formDigest } from './question-form.js';
+import { answerCounts, answerPrefix, askedForm, formDigest } from './question-form.js';
 import {
   COMMENT_BYTES,
   compareCommentOrder,
@@ -39,6 +39,17 @@ export interface Question {
   agent: string;
   group: string | null;
   label: string | null;
+  /** The round asked now, from 2 on, for a question block asked again in place (#7452). */
+  round?: number;
+  /** The rounds asked before it, oldest first, each as it was asked. */
+  rounds?: readonly EarlierRound[];
+}
+/** A round of a question block asked before the current one (#7452). */
+export interface EarlierRound {
+  round: number;
+  title: string;
+  kind: QuestionKind;
+  choices: readonly string[];
 }
 export interface QuestionGroup {
   id: string;
@@ -756,15 +767,18 @@ export function answerComment(
           ...(other ? [`Other: ${typed}`] : []),
         ].join('; ')
       : typed;
-  const comment = `Answer to “${question.title}”: ${answer}\nPage: ${pageTitle}${recipient.trim() ? `\n${recipient.trim()}` : ''}`;
+  const comment = `${answerPrefix(question)}${answer}\nPage: ${pageTitle}${recipient.trim() ? `\n${recipient.trim()}` : ''}`;
   return bytes(comment) <= COMMENT_BYTES ? comment : undefined;
 }
 
-const answerPrefix = (question: Pick<Question, 'title'>) => `Answer to “${question.title}”: `;
+export { answerPrefix };
 
 /** The answer a comment body carries for `question`, without the `Page:` line and the recipient
  * mentions `answerComment` appends; undefined for any other comment. */
-export function answerOf(question: Pick<Question, 'title'>, body: string): string | undefined {
+export function answerOf(
+  question: Pick<Question, 'title' | 'round'>,
+  body: string,
+): string | undefined {
   const prefix = answerPrefix(question);
   if (!body.startsWith(prefix)) return undefined;
   const answer = body.slice(prefix.length);
@@ -801,7 +815,7 @@ export function currentAnswer(question: Question, comments: readonly CommentView
       (comment) =>
         comment.deviceAuthor === true &&
         !comment.deleted &&
-        commentApplies(comment, digest) &&
+        answerCounts(question, comment, digest) &&
         (comment.questionId === question.id ||
           (comment.questionId === undefined && comment.body.startsWith(answerPrefix(question)))),
     )
@@ -814,6 +828,35 @@ export function currentAnswer(question: Question, comments: readonly CommentView
         ),
     )
     .at(-1);
+}
+
+/** Each earlier round of a question asked again (#7452), with the latest answer written to it. The
+ * round's marker in the answer picks it: display only, as the serve's recorded forms decide which
+ * answer counts for the round asked now. */
+export function earlierRoundAnswers(
+  question: Pick<Question, 'id' | 'rounds'>,
+  comments: readonly CommentView[],
+): { round: number; title: string; answer?: string }[] {
+  return (question.rounds ?? []).map(({ round, title }) => {
+    const asked = { title, round };
+    const latest = comments
+      .filter(
+        (comment) =>
+          comment.deviceAuthor === true &&
+          !comment.deleted &&
+          comment.questionId === question.id &&
+          answerOf(asked, comment.body) !== undefined,
+      )
+      .sort((a, b) =>
+        compareCommentOrder(
+          { sequence: Number(a.sequence ?? '0'), writer: a.ref.writer, id: a.ref.id },
+          { sequence: Number(b.sequence ?? '0'), writer: b.ref.writer, id: b.ref.id },
+        ),
+      )
+      .at(-1);
+    const answer = latest && answerOf(asked, latest.body);
+    return { round, title, ...(answer !== undefined && { answer }) };
+  });
 }
 
 /** An empty later sibling cannot displace a conversation that already holds a device answer. */

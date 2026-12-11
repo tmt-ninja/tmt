@@ -953,6 +953,33 @@ a.tmt-block-mention:focus-visible {
 .tmt-block-question-note[data-invalid] {
   color: var(--tmt-ui-color-blocked);
 }
+/* The rounds asked before this one (#7452): a quiet fold under the actions, each round on its own
+   lines (its number, what it asked, the answer it got). */
+.tmt-block-question-rounds {
+  margin-top: var(--tmt-ui-space-m);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-block-question-rounds .tmt-ui-disclosure {
+  color: inherit;
+}
+.tmt-block-question-rounds ol {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tmt-block-question-rounds li {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.tmt-block-question-rounds li > span:nth-child(2) {
+  color: var(--tmt-ui-color-text);
+}
+.tmt-block-question-round-answer {
+  white-space: pre-line;
+}
 .tmt-block-question fieldset {
   border: 0;
   margin: 0;

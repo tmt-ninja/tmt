@@ -55,6 +55,10 @@ pub enum Fault {
     QuestionGroup,
     QuestionDescription,
     QuestionTitle,
+    /// `reask` named a question that is still open (#7452): it is edited, not asked again.
+    QuestionReask,
+    /// `reask` found an answer the owner serve has not recorded against its round yet (#7452).
+    QuestionReaskUnrecorded,
     TodoDue,
     DashboardPage,
     HtmlDashboardRead,
@@ -89,6 +93,8 @@ impl Fault {
             Self::QuestionGroup
             | Self::QuestionDescription
             | Self::QuestionTitle
+            | Self::QuestionReask
+            | Self::QuestionReaskUnrecorded
             | Self::TodoDue
             | Self::DashboardPage
             | Self::HtmlDashboardRead
@@ -166,6 +172,8 @@ impl std::fmt::Display for Fault {
             }
             Self::QuestionGroup => "Question blocks do not support the group prop. Use individual blocks or group questions on an HTML page.",
             Self::QuestionDescription => "A question needs a description: keep the title to the decision in one line and put the background in props.description, for example --props '{\"description\":\"What this decides and what each choice means.\"}'. A description cannot be removed or left blank. Nothing was written.",
+            Self::QuestionReaskUnrecorded => "This question has an answer that is not recorded against its round yet. The running tmt colab serve records it a moment after it arrives (start it if it is not running); then ask again. Nothing was written.",
+            Self::QuestionReask => "Only a question that was answered or handled is asked again. This one is still open: change it in place with tmt colab block text or tmt colab block props. Nothing was written.",
             Self::QuestionTitle => {
                 return write!(
                     f,
@@ -702,6 +710,57 @@ fn read_with_meta(
                     }
                 }
             }
+            let recorded = store.owner_read(&key.space_id, &key.owner_public(), |tx| {
+                tx.answer_forms(page)
+            })?;
+            for entry in &mut states {
+                let Some(id) = entry["id"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let Some(block) = blocks.get(&id).filter(|block| block["type"] == "question")
+                else {
+                    continue;
+                };
+                let earlier = crate::question_registry::form::Form::earlier_rounds(block);
+                if earlier.is_empty() {
+                    continue;
+                }
+                // Each earlier round with the answer given to it, read as the current one is.
+                let mut rounds = Vec::new();
+                for (form, asked) in earlier
+                    .into_iter()
+                    .zip(block["props"]["rounds"].as_array().into_iter().flatten())
+                {
+                    let mut forms = forms.clone();
+                    forms.insert(id.clone(), form);
+                    let answered = crate::question_registry::answers::project(
+                        registry,
+                        &conversations,
+                        &view.status_writers,
+                        &forms,
+                        &recorded,
+                    )
+                    .map_err(|_| Fault::Invalid)?
+                    .into_iter()
+                    .find(|state| state["id"] == id.as_str());
+                    let mut round = serde_json::json!({
+                        "round": asked["round"],
+                        "title": asked["title"],
+                        "kind": asked["kind"],
+                    });
+                    if let Some(choices) = asked.get("choices") {
+                        round["choices"] = choices.clone();
+                    }
+                    for name in ["answer", "answeredAt", "answerRef"] {
+                        if let Some(value) = answered.as_ref().and_then(|state| state.get(name)) {
+                            round[name] = value.clone();
+                        }
+                    }
+                    rounds.push(round);
+                }
+                entry["round"] = serde_json::json!(crate::blocks::questions::round(block));
+                entry["rounds"] = serde_json::Value::Array(rounds);
+            }
         }
         states
     } else {
@@ -1189,6 +1248,9 @@ fn prepare_structured(
         body: action.body.clone(),
         attribution,
     };
+    if edit.kind == crate::decoder::StructuredKind::Blocks {
+        reask_admitted(store, key, page, &s, &edit.body, decoder)?;
+    }
     // The browser brings its operation ID and may save a partial diagram draft.
     let prepared =
         s.prepare_structured_batch(key, page, &edit, action.operation_id.is_none(), decoder)?;
@@ -1233,6 +1295,70 @@ fn prepare_structured(
         }),
         receipt,
     ))
+}
+
+/// A question is asked again only once it was answered or handled (#7452); an open one is changed
+/// in place. Read against the page as the batch finds it, with the same verified answers.
+fn reask_admitted(
+    store: &Store,
+    key: &Keyring,
+    page: &str,
+    snapshot: &crate::fold::Snapshot,
+    body: &serde_json::Value,
+    decoder: &mut Decoder,
+) -> Result<()> {
+    use crate::question_registry::{answers, form::Form};
+    let asked: Vec<&str> = body["ops"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|op| op["op"] == "reask")
+        .filter_map(|op| op["id"].as_str())
+        .collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let view = snapshot.materialize(key, page, decoder)?;
+    let registry = view.meta.get("questions").ok_or(Fault::QuestionReask)?;
+    let conversations = crate::discussion::project(key, page, snapshot, &view);
+    let forms = Form::page_forms(&view.source, view.blocks.as_ref());
+    let recorded = store.owner_read(&key.space_id, &key.owner_public(), |tx| {
+        tx.answer_forms(page)
+    })?;
+    let states = answers::project(
+        registry,
+        &conversations,
+        &view.status_writers,
+        &forms,
+        &recorded,
+    )
+    .map_err(|_| Fault::Invalid)?;
+    for id in asked {
+        // An answer counts for the round it was recorded against; one the serve has not recorded
+        // yet would count for the next round, so asking again waits for it.
+        let unrecorded = conversations
+            .threads
+            .iter()
+            .filter(|thread| !thread.deleted)
+            .flat_map(|thread| &thread.comments)
+            .any(|comment| {
+                comment.question_id.as_deref() == Some(id)
+                    && !comment.deleted
+                    && view.status_writers.contains(&comment.writer)
+                    && !recorded.contains_key(&(comment.writer.clone(), comment.id.clone()))
+            });
+        if unrecorded {
+            return Err(Fault::QuestionReaskUnrecorded.into());
+        }
+        let settled = states
+            .iter()
+            .find(|state| state["id"] == id)
+            .is_some_and(|state| matches!(state["state"].as_str(), Some("answered" | "handled")));
+        if !settled {
+            return Err(Fault::QuestionReask.into());
+        }
+    }
+    Ok(())
 }
 
 /// Project both forms against the same verified answers and snapshot that owns the edit.

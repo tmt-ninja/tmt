@@ -3,8 +3,55 @@ use crate::page_check::Question;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Form(u8, String, String, Vec<(String, Option<String>)>);
+/// What a person answered: the prompt, the kind and the choices in display order, and the round
+/// it was asked in (#7452). The first round encodes as `[1,prompt,mode,choices]`, as every form did
+/// before rounds, so its digest and the recorded forms stay the same; a later round as
+/// `[2,round,prompt,mode,choices]`, so asking again with the same words is still a new form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Form {
+    round: u64,
+    prompt: String,
+    kind: String,
+    choices: Vec<(String, Option<String>)>,
+}
+
+type Choices = Vec<(String, Option<String>)>;
+
+impl Serialize for Form {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.round <= 1 {
+            (1u8, &self.prompt, &self.kind, &self.choices).serialize(serializer)
+        } else {
+            (2u8, self.round, &self.prompt, &self.kind, &self.choices).serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Form {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Later(u8, u64, String, String, Choices),
+            First(u8, String, String, Choices),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::First(1, prompt, kind, choices) => Ok(Self {
+                round: 1,
+                prompt,
+                kind,
+                choices,
+            }),
+            Wire::Later(2, round, prompt, kind, choices) if round >= 2 => Ok(Self {
+                round,
+                prompt,
+                kind,
+                choices,
+            }),
+            _ => Err(serde::de::Error::custom("unknown question form version")),
+        }
+    }
+}
 
 pub(crate) type AnswerForms = std::collections::BTreeMap<(String, String), Option<Form>>;
 
@@ -16,32 +63,82 @@ pub fn applies(recorded: Option<&str>, current: Option<&str>) -> bool {
 
 impl From<&Question> for Form {
     fn from(question: &Question) -> Self {
-        Self(
-            1,
-            question.title.clone(),
-            question.kind.clone(),
-            question
+        Self {
+            round: 1,
+            prompt: question.title.clone(),
+            kind: question.kind.clone(),
+            choices: question
                 .choices
                 .iter()
                 .map(|choice| (choice.label.clone(), choice.description.clone()))
                 .collect(),
-        )
+        }
+    }
+}
+
+/// How an answer comment begins: `Answer to “<prompt>”: `, and from round 2 on
+/// `Answer to “<prompt>” (round N): ` (#7452). The marker is display text: the answer's form, never
+/// its words, says which round it answered.
+pub fn answer_prefix(prompt: &str, round: u64) -> String {
+    if round <= 1 {
+        format!("Answer to “{prompt}”: ")
+    } else {
+        format!("Answer to “{prompt}” (round {round}): ")
     }
 }
 
 impl Form {
     pub fn prompt(&self) -> &str {
-        &self.1
+        &self.prompt
+    }
+
+    pub fn round(&self) -> u64 {
+        self.round
     }
 
     pub fn selection<'a>(&self, body: &'a str) -> &'a str {
-        let prefix = format!("Answer to “{}”: ", self.prompt());
+        let prefix = answer_prefix(self.prompt(), self.round);
         body.strip_prefix(&prefix)
             .map(|text| {
                 text.rsplit_once("\nPage: ")
                     .map_or(text, |(answer, _)| answer)
             })
             .unwrap_or(body)
+    }
+
+    /// A question block's form for `round`, from its title and props (or an earlier round's entry,
+    /// which holds the same keys): a short answer asks no choices.
+    fn asked(round: u64, title: &str, props: &serde_json::Value) -> Self {
+        let kind = props["kind"].as_str().unwrap_or("single");
+        let choices = props["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|_| kind != "short")
+            .filter_map(|choice| choice.as_str().map(|label| (label.to_owned(), None)))
+            .collect();
+        Self {
+            round,
+            prompt: title.to_owned(),
+            kind: kind.to_owned(),
+            choices,
+        }
+    }
+
+    /// The forms of a question block's earlier rounds, oldest first (#7452).
+    pub fn earlier_rounds(block: &serde_json::Value) -> Vec<Self> {
+        block["props"]["rounds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|round| {
+                Self::asked(
+                    round["round"].as_u64().unwrap_or(1),
+                    round["title"].as_str().unwrap_or_default(),
+                    round,
+                )
+            })
+            .collect()
     }
 
     pub fn page_forms(
@@ -60,23 +157,10 @@ impl Form {
                             .is_none_or(|parent| parent.get("deleted").is_none())
                 })
                 .map(|(id, block)| {
-                    let kind = block["props"]["kind"].as_str().unwrap_or("single");
-                    let choices = block["props"]["choices"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|_| kind != "short")
-                        .filter_map(|choice| choice.as_str().map(|label| (label.to_owned(), None)))
-                        .collect();
-                    (
-                        id.clone(),
-                        Self(
-                            1,
-                            block["text"]["s"].as_str().unwrap_or_default().to_owned(),
-                            kind.to_owned(),
-                            choices,
-                        ),
-                    )
+                    let props = &block["props"];
+                    let round = props["round"].as_u64().unwrap_or(1);
+                    let title = block["text"]["s"].as_str().unwrap_or_default();
+                    (id.clone(), Self::asked(round, title, props))
                 })
                 .collect();
         }

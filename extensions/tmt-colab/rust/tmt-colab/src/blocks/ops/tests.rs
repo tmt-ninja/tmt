@@ -878,6 +878,76 @@ fn a_batch_is_closed() {
 }
 
 #[test]
+fn a_text_block_turns_into_a_question_asked_as_an_insert_asks_and_back() {
+    // #7452: Turn into question… in the browser, one retype with the question's complete props.
+    let base = must(
+        &empty(),
+        json!([
+            {"op": "insert", "id": bid(1), "type": "paragraph", "text": "Which layout should ship?"},
+            {"op": "text", "id": bid(1), "format": {"from": 0, "to": 5, "mark": "bold", "value": true}},
+            insert(2, "code"),
+            {"op": "insert", "id": bid(3), "type": "list", "text": &"x".repeat(201)},
+        ]),
+    )
+    .next;
+    let props =
+        json!({"kind": "single", "choices": ["List", "Grid"], "description": "Both pass review."});
+    let question = must(
+        &base,
+        json!([{"op": "retype", "id": bid(1), "type": "question", "props": props}]),
+    );
+    let block = &question.next[bid(1)];
+    assert_eq!(block["type"], "question");
+    assert_eq!(block["props"], props);
+    // The same ID and characters; a question's title is plain, so the marks go.
+    assert_eq!(block["text"]["s"], "Which layout should ship?");
+    assert_eq!(block["text"]["marks"], json!([]));
+
+    let refused = |ops: Value, why: Refusal| assert_eq!(run(&base, ops).unwrap_err(), why);
+    // Asked as an insert asks: with its props, a description and a title that fits, never grouped.
+    refused(
+        json!([{"op": "retype", "id": bid(1), "type": "question"}]),
+        Refusal::Invalid,
+    );
+    refused(
+        json!([{"op": "retype", "id": bid(1), "type": "question", "props": {"kind": "short"}}]),
+        Refusal::QuestionDescription,
+    );
+    refused(
+        json!([{"op": "retype", "id": bid(1), "type": "question", "props": {"kind": "short", "description": " "}}]),
+        Refusal::QuestionDescription,
+    );
+    refused(
+        json!([{"op": "retype", "id": bid(1), "type": "question", "props": {"kind": "short", "description": "Why.", "group": bid(9)}}]),
+        Refusal::QuestionGroup,
+    );
+    refused(
+        json!([{"op": "retype", "id": bid(3), "type": "question", "props": {"kind": "short", "description": "Why."}}]),
+        Refusal::QuestionTitle,
+    );
+    // Code holds no question, and a question is no code.
+    refused(
+        json!([{"op": "retype", "id": bid(2), "type": "question", "props": {"kind": "short", "description": "Why."}}]),
+        Refusal::Invalid,
+    );
+    // Undo is the retype back, with the text block's props.
+    let back = must(
+        &question.next,
+        json!([{"op": "retype", "id": bid(1), "type": "paragraph", "props": {}}]),
+    );
+    assert_eq!(back.next[bid(1)]["type"], "paragraph");
+    assert_eq!(back.next[bid(1)]["props"], json!({}));
+    assert_eq!(
+        run(
+            &question.next,
+            json!([{"op": "retype", "id": bid(1), "type": "code"}])
+        )
+        .unwrap_err(),
+        Refusal::Invalid
+    );
+}
+
+#[test]
 fn retype_keeps_the_id_and_text_and_sets_the_new_props_in_place() {
     let base = must(
         &empty(),
@@ -1003,4 +1073,112 @@ fn an_owner_write_persists_the_legacy_code_before_assigning_a_collision() {
     ] }), &json!({"timeMs": 2000})).unwrap();
     assert_eq!(result.next[original]["props"]["code"], "T-ABCD");
     assert_eq!(result.next[inserted]["props"]["code"], "T-ABCD1");
+}
+
+#[test]
+fn a_question_is_asked_again_in_its_block_keeping_each_earlier_round_as_asked() {
+    // #7452: `reask` keeps the round asked now under `rounds` and asks the next one in place.
+    let props = json!({"kind": "single", "choices": ["List", "Grid"], "other": true,
+        "description": "Both pass review."});
+    let base = must(
+        &empty(),
+        json!([
+            {"op": "insert", "id": bid(1), "type": "question", "text": "Which layout?", "props": props},
+            insert(2, "paragraph"),
+        ]),
+    )
+    .next;
+    let second = must(
+        &base,
+        json!([{"op": "reask", "id": bid(1), "props": {"choices": ["List", "Grid", "Both"]}}]),
+    )
+    .next;
+    let block = &second[bid(1)]["props"];
+    assert_eq!(block["round"], 2);
+    assert_eq!(block["choices"], json!(["List", "Grid", "Both"]));
+    assert_eq!(
+        block["rounds"],
+        json!([{"round": 1, "title": "Which layout?", "kind": "single", "choices": ["List", "Grid"],
+            "other": true, "description": "Both pass review."}])
+    );
+    assert_eq!(second[bid(1)]["text"]["s"], "Which layout?");
+    // A new title and a short answer: the earlier round keeps its choices, the next asks none.
+    let third = must(
+        &second,
+        json!([{"op": "reask", "id": bid(1), "text": "Why not both?",
+            "props": {"kind": "short", "description": "One line is enough."}}]),
+    )
+    .next;
+    let block = &third[bid(1)];
+    assert_eq!(block["text"]["s"], "Why not both?");
+    assert_eq!(block["props"]["round"], 3);
+    assert!(block["props"].get("choices").is_none() && block["props"].get("other").is_none());
+    assert_eq!(
+        block["props"]["rounds"][1]["choices"],
+        json!(["List", "Grid", "Both"])
+    );
+    assert_eq!(block["props"]["rounds"][1]["title"], "Which layout?");
+
+    let refused = |base: &Value, ops: Value, why: Refusal| {
+        assert_eq!(run(base, ops).unwrap_err(), why);
+    };
+    // Only a live question, only the keys a round asks, never a blank or long title.
+    refused(
+        &base,
+        json!([{"op": "reask", "id": bid(2)}]),
+        Refusal::Invalid,
+    );
+    refused(
+        &base,
+        json!([{"op": "reask", "id": bid(1), "props": {"agent": "someone"}}]),
+        Refusal::Invalid,
+    );
+    refused(
+        &base,
+        json!([{"op": "reask", "id": bid(1), "text": " "}]),
+        Refusal::Invalid,
+    );
+    refused(
+        &base,
+        json!([{"op": "reask", "id": bid(1), "text": "x".repeat(201)}]),
+        Refusal::QuestionTitle,
+    );
+    refused(
+        &base,
+        json!([{"op": "reask", "id": bid(1), "props": {"description": " "}}]),
+        Refusal::QuestionDescription,
+    );
+    // The serve writes the rounds: no insert, props or retype sets them.
+    refused(
+        &empty(),
+        json!([{"op": "insert", "id": bid(3), "type": "question", "text": "Q",
+            "props": {"kind": "short", "description": "Why.", "round": 2,
+                "rounds": [{"round": 1, "title": "Q", "kind": "short"}]}}]),
+        Refusal::Invalid,
+    );
+    refused(
+        &second,
+        json!([{"op": "props", "id": bid(1), "set": {"round": 3}}]),
+        Refusal::Invalid,
+    );
+    refused(
+        &second,
+        json!([{"op": "props", "id": bid(1), "unset": ["rounds"]}]),
+        Refusal::Invalid,
+    );
+    // Ten rounds at most.
+    let mut asked = second;
+    for _ in 3..=10 {
+        asked = must(&asked, json!([{"op": "reask", "id": bid(1)}])).next;
+    }
+    assert_eq!(asked[bid(1)]["props"]["round"], 10);
+    assert_eq!(
+        asked[bid(1)]["props"]["rounds"].as_array().unwrap().len(),
+        9
+    );
+    refused(
+        &asked,
+        json!([{"op": "reask", "id": bid(1)}]),
+        Refusal::Invalid,
+    );
 }

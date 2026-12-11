@@ -340,6 +340,16 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
                 "waiting",
             ),
             PropSpec::opt("answer", Prop::Text(2000)),
+            // The serve writes these two, only through `reask` (#7452): the round asked now and
+            // the rounds asked before it, oldest first, each as it was asked.
+            PropSpec::opt("round", Prop::Int(2, limits::QUESTION_ROUNDS)),
+            PropSpec::opt(
+                "rounds",
+                Prop::Custom(
+                    rounds,
+                    "array[{round,title,kind,choices?,other?,description?}] (<=9)",
+                ),
+            ),
         ],
         example: BlockExample {
             props: Some(
@@ -595,6 +605,20 @@ pub const RETYPE: [&str; 7] = [
     "code",
 ];
 
+/// The text types a block turns into a question from, and back to (#7452): the retype types but
+/// code, which holds no question.
+pub const QUESTION_RETYPE: [&str; 6] = ["paragraph", "heading", "list", "todo", "quote", "callout"];
+
+/// Whether a `retype` may turn a `from` block into a `to` block: between the retype types (#6742),
+/// or between a question and a text type (#7452).
+#[must_use]
+pub fn retypes(from: &str, to: &str) -> bool {
+    from != to
+        && ((RETYPE.contains(&from) && RETYPE.contains(&to))
+            || (to == "question" && QUESTION_RETYPE.contains(&from))
+            || (from == "question" && QUESTION_RETYPE.contains(&to)))
+}
+
 /// Whether a block of `block_type` may hold the prop `name` with this `value`: a retype keeps a
 /// prop the two types share only when its value is one the new type allows (#6742).
 pub fn keeps_prop(block_type: &str, name: &str, value: &Value) -> bool {
@@ -622,6 +646,7 @@ fn schema(block_type: &str) -> &'static [PropSpec] {
 fn props_bytes(block_type: &str) -> usize {
     match block_type {
         "mockup" => 72 * 1024,
+        "question" => limits::QUESTION_PROPS_BYTES,
         "image" | "page-view" => 32 * 1024,
         _ => limits::BLOCK_PROPS_BYTES,
     }
@@ -676,6 +701,34 @@ fn columns(value: &Value) -> Result<()> {
 }
 fn description(value: &Value) -> Result<()> {
     multiline(value, limits::QUESTION_DESCRIPTION_BYTES).map(drop)
+}
+/// A question's earlier rounds (#7452): at most nine, numbered 1, 2, … in order, each the title,
+/// kind, choices, Other and description it was asked with.
+fn rounds(value: &Value) -> Result<()> {
+    let rounds = list(value, (limits::QUESTION_ROUNDS - 1) as usize)?;
+    require(!rounds.is_empty())?;
+    for (index, round) in rounds.iter().enumerate() {
+        keys(
+            round,
+            &["round", "title", "kind"],
+            &["choices", "other", "description"],
+        )?;
+        require(round["round"].as_u64() == Some(index as u64 + 1))?;
+        let title = nonempty(&round["title"], limits::BLOCK_TEXT_BYTES)?;
+        require(
+            !title.trim().is_empty() && title.chars().count() <= limits::QUESTION_TITLE_POINTS,
+        )?;
+        require(matches!(
+            round["kind"].as_str(),
+            Some("single" | "multiple" | "short")
+        ))?;
+        round.get("choices").map(choices).transpose()?;
+        if let Some(other) = round.get("other") {
+            require(other.is_boolean())?;
+        }
+        round.get("description").map(description).transpose()?;
+    }
+    Ok(())
 }
 fn choices(value: &Value) -> Result<()> {
     list(value, 20)?
@@ -851,6 +904,15 @@ pub fn validate_props(block_type: &str, props: &Value) -> Result<()> {
         }
         "work-bundle" => require(map.contains_key("page")),
         "chart" => chart(map),
+        // Round N has the N - 1 rounds before it, and the first round has none (#7452).
+        "question" => require(
+            map.get("round").and_then(Value::as_u64).unwrap_or(1)
+                == map
+                    .get("rounds")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len) as u64
+                    + 1,
+        ),
         _ => Ok(()),
     }
 }

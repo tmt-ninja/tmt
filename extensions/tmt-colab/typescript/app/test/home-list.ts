@@ -58,7 +58,11 @@ export async function openModuleNavigation(page: Page, scope: Locator = page.loc
 export const workTabs = (page: Page) =>
   page.getByRole('navigation', { name: 'Work views', exact: true }).locator('visible=true');
 
-/** Open the page list through its Work tab, entering Work from another route when necessary. */
+/**
+ * Open the page list through its Work tab, entering Work from another route when necessary. Call it
+ * from a settled view: the address changes before Colab draws the route, so right after a navigation
+ * the Work tabs may not be drawn yet, or may still be the Work that is leaving (#7457).
+ */
 export async function backToPageList(page: Page) {
   if (!(await workTabs(page).isVisible())) {
     const menu = await openModuleNavigation(page);

@@ -64,7 +64,8 @@ export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]
           ...current,
           type: op.type,
           props: op.props ? { ...op.props } : retypedProps(current.props, op.type, op.level),
-          ...(op.type === 'code' && { marks: [] }),
+          // Code and a question's title are plain (#7452).
+          ...((op.type === 'code' || op.type === 'question') && { marks: [] }),
         });
         break;
       }
