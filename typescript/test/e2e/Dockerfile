@@ -31,9 +31,6 @@ COPY contracts/ ../contracts/
 ARG TMT_NATIVE_PROFILE=dev
 # Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
 ARG CARGO_BUILD_JOBS=default
-# 1 also builds the Rust CLI, only for go.yml's native parity arm: it stays the pair oracle
-# until phase 2 (#6938). ci.yml's Docker E2E tests the Go tmt and leaves it 0.
-ARG TMT_E2E_NATIVE_CLI=0
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
@@ -41,11 +38,7 @@ RUN case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_ou
   && cargo build --locked --example tmux-probe -p tmt-adapters \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
-  && mkdir -p /native-artifacts/cli \
-  && if [ "$TMT_E2E_NATIVE_CLI" = 1 ]; then \
-    cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-cli \
-      && cp "target/$native_output/tmt" /native-artifacts/cli/tmt; \
-  fi \
+  && mkdir -p /native-artifacts \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
   && cp "target/$native_output/tmt-ops" /native-artifacts/tmt-ops \
   && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
@@ -58,6 +51,18 @@ RUN if [ "$TMT_E2E_ADAPTER_TESTS" = 0 ]; then \
     cargo test --locked --no-run -p tmt-adapters \
       && find target/debug/deps -maxdepth 1 -type f -name 'tmt_adapters-*' -executable \
         -exec cp {} /native-artifacts/adapter-tests ';'; \
+  fi
+
+# 1 adds the pinned published Rust CLI, only for go.yml's native parity arm (#6938, phase 2).
+# ci.yml's Docker E2E tests the Go tmt and leaves it 0. The pins file owns the release and its
+# sha256; the script refuses an archive whose digest differs before extracting it.
+FROM native-tests AS native-cli
+ARG TMT_E2E_NATIVE_CLI=0
+COPY go/scripts/native-release-oracle.sh ../go/scripts/native-release-oracle.sh
+COPY go/test/parity/native-release.pins ../go/test/parity/native-release.pins
+RUN mkdir /native-cli && if [ "$TMT_E2E_NATIVE_CLI" = 1 ]; then \
+    tmt=$(sh ../go/scripts/native-release-oracle.sh /native-release) \
+      && cp "$tmt" /native-cli/tmt && /native-cli/tmt --version; \
   fi
 
 # The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
@@ -105,8 +110,8 @@ COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
-# Empty unless TMT_E2E_NATIVE_CLI=1: the Rust oracle at its native developer path.
-COPY --from=native-tests /native-artifacts/cli/ /workspace/rust/target/debug/
+# Empty unless TMT_E2E_NATIVE_CLI=1: the pinned Rust release at its native developer path.
+COPY --from=native-cli /native-cli/ /workspace/rust/target/debug/
 # Ops suites find the Ops companion beside the selected CLI, as in a release.
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops

@@ -4,10 +4,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
 import { expectError, fileSnapshot, runCli, withSandbox } from '../support/cli-process.js';
-import { cliVersion as readCliVersion } from '../support/workspace-version.js';
+import { cliVersion as readCliVersion, nativeReleaseArm } from '../support/workspace-version.js';
 import { calibrateTmuxTripwire } from './tmux-tripwire.js';
 
-// The shipped CLI's version source is go/VERSION.
+// The shipped CLI's version source is go/VERSION; on go.yml's native parity arm, the pinned
+// release's.
 const cliVersion = readCliVersion();
 
 // The shared selector validates the repository native build before allocating
@@ -150,7 +151,7 @@ describe('native grammar process contract', () => {
     });
   });
   it('prints version and grammar-backed help without bootstrapping storage', async () => {
-    expect(cliVersion).toBe('5.0.0-dev');
+    expect(cliVersion).toBe(nativeReleaseArm() ? '5.0.0-alpha.771' : '5.0.0-dev');
     await withSandbox(async (sandbox) => {
       const before = fileSnapshot(sandbox.root);
       const version = await runCli(sandbox, ['--version']);
