@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func TestColabStrictSignaturePolicyMatchesCommitted829Corpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	var count, accepted int
+	var count, accepted, smallOrder, noncanonical, mixedOrder int
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		var row struct {
@@ -34,6 +35,23 @@ func TestColabStrictSignaturePolicyMatchesCommitted829Corpus(t *testing.T) {
 		}
 		t.Run(row.Name, func(t *testing.T) {
 			public := vectorHex(t, row.Public)
+			switch {
+			case strings.HasPrefix(row.Name, "small-A-") && strings.HasSuffix(row.Name, "identity-R-zero-S-forgery"):
+				smallOrder++
+				if ValidSigningKey(public) {
+					t.Fatal("admitted a small-order public point")
+				}
+			case strings.HasPrefix(row.Name, "noncanonical-A-"):
+				noncanonical++
+				if ValidSigningKey(public) {
+					t.Fatal("admitted an unreduced public point")
+				}
+			case row.Name == "mixed-A1-R1":
+				mixedOrder++
+				if !ValidSigningKey(public) {
+					t.Fatal("refused a mixed-order public point")
+				}
+			}
 			message := vectorHex(t, row.Message)
 			signature := vectorHex(t, row.Signature)
 			for range 2 {
@@ -48,6 +66,14 @@ func TestColabStrictSignaturePolicyMatchesCommitted829Corpus(t *testing.T) {
 	}
 	if count != 148 || accepted != 9 {
 		t.Fatalf("rows = %d, accepted = %d; want 148 and 9", count, accepted)
+	}
+	if smallOrder != 8 || noncanonical != 19 || mixedOrder != 1 {
+		t.Fatalf("point admission rows: small-order %d, unreduced %d, mixed-order %d; want 8, 19, 1",
+			smallOrder, noncanonical, mixedOrder)
+	}
+	// The native public-point oracle also checks a nonsquare at y=2.
+	if invalid := [32]byte{2}; ValidSigningKey(invalid[:]) {
+		t.Fatal("admitted a public point whose x cannot be recovered")
 	}
 }
 

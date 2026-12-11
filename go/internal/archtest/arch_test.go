@@ -307,7 +307,7 @@ var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golan
 	// The browser<->tmt wire (#6938, Connect foundation; tmt-lead OK 12-11): the
 	// generated messages and Connect handlers under internal/wire.
 	"google.golang.org/protobuf/", "connectrpc.com/connect",
-	// Colab validates canonical Ed25519 points and rejects small-order encodings (#6938).
+	// internal/colabmodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
 	"filippo.io/edwards25519"}
 
 func TestApprovedDependencies(t *testing.T) {
@@ -319,6 +319,9 @@ func TestApprovedDependencies(t *testing.T) {
 			ok := false
 			for _, allowed := range allowedModules {
 				if strings.HasPrefix(imp, allowed) {
+					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/colabmodel") {
+						continue
+					}
 					ok = true
 				}
 			}
