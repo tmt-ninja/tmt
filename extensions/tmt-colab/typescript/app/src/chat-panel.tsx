@@ -32,7 +32,10 @@ import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 
 /** All chat history is page-visible; only this device's designated thread receives its next turn. */
 /** Chat turns mounted on open, and in each batch as the reader scrolls up. */
-export const CHAT_TURN_BATCH = 200;
+export const CHAT_TURN_BATCH = 50;
+
+/** A Chat turn's identity in history order, as its row's React key. */
+const turnKey = (comment: CommentView) => `${comment.ref.writer}:${comment.messageId}`;
 
 export function ChatPanel({
   threads,
@@ -167,12 +170,18 @@ export function ChatPanel({
   const today = new Date().toDateString();
   // Opening mounts the newest turns; older ones mount in batches as the reader scrolls up, and stay
   // (gui-smooth). Every turn's ID still counts, so a batch is never taken for new messages.
-  const [mounted, setMounted] = useState(CHAT_TURN_BATCH);
-  const turnCount = useMemo(
-    () => chats.reduce((sum, thread) => sum + thread.comments.filter((c) => !held(c)).length, 0),
+  const turns = useMemo(
+    () => chats.flatMap((thread) => thread.comments.filter((c) => !held(c)).map(turnKey)),
     [chats, held],
   );
-  const unmounted = Math.max(0, turnCount - mounted);
+  // The window's top is a turn, not a count from the end: arrivals add below it, so a drawn turn is
+  // never unmounted while the Chat is open (#7489). It is set when the Chat first has turns, and only
+  // a scroll to the top moves it; a top that leaves the list falls back to the newest batch.
+  const [top, setTop] = useState<string>();
+  const at = top === undefined ? -1 : turns.indexOf(top);
+  const newest = Math.max(0, turns.length - CHAT_TURN_BATCH);
+  if (at < 0 && turns.length > 0 && top !== turns[newest]) setTop(turns[newest]);
+  const unmounted = at < 0 ? newest : at;
   // A turn's element outlives echo and delivery updates: React keeps an identical element as it
   // is, so a send redraws its own row and not every turn above it (#7489).
   const exchanges = useMemo(() => {
@@ -187,7 +196,7 @@ export function ChatPanel({
           comment,
           <CommentExchange
             readOnly={archived}
-            key={`${comment.ref.writer}:${comment.messageId}`}
+            key={turnKey(comment)}
             comment={comment}
             thread={thread}
             binding={discussion}
@@ -282,7 +291,7 @@ export function ChatPanel({
           data-writer={thread.ref.writer}
         >
           {drawn.map((comment) => (
-            <Fragment key={`${comment.ref.writer}:${comment.messageId}`}>
+            <Fragment key={turnKey(comment)}>
               {dayHeading(comment.at)}
               {saidOn?.(comment)}
               {exchanges.get(comment)}
@@ -324,7 +333,9 @@ export function ChatPanel({
         historyLabel="Chat"
         messageIds={messageIds}
         ownWriter={discussion?.deviceId}
-        earlier={unmounted ? () => setMounted((count) => count + CHAT_TURN_BATCH) : undefined}
+        earlier={
+          unmounted ? () => setTop(turns[Math.max(0, unmounted - CHAT_TURN_BATCH)]) : undefined
+        }
         historyClassName="chat-messages"
         notice={
           <>

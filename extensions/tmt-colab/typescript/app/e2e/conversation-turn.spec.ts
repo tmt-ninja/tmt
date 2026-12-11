@@ -2222,33 +2222,83 @@ for (const width of [390, 1440])
     await expect(host.locator('.chat-panel .conversation-history')).toBeVisible({ timeout: 1000 });
   });
 
+/** Chat turns mounted on open and per scroll to the top (chat-panel.tsx CHAT_TURN_BATCH). */
+const batch = 50;
+
+/** Chat opened on a long history, as a page that has one opens: the turns are there first. */
+async function openLongChat(page: Page, turns: number) {
+  await page.goto('/');
+  await run(page, 'mount');
+  await run(page, 'conversation', { surface: 'chat', state: 'waiting' });
+  await run(page, 'scrollHistory', turns);
+  const host = page.locator('#ask-page-fixture');
+  await expect(host.locator('.status')).toContainText('Live');
+  await (await pageAction(host, 'Chat')).click();
+  await arrived(page.getByTestId('chat-panel'));
+}
+
+const historyEnd = (history: Locator) =>
+  history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+
 test('a long Chat mounts its newest turns, and older ones as the reader scrolls up, keeping what they read in place', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page, 'chat');
+  await openLongChat(page, 450);
   const window = page.getByTestId('chat-panel');
-  await run(page, 'scrollHistory', 450);
   const entries = window.getByTestId('comment-entry');
   const history = window.locator('.conversation-messages');
-  // Opening mounts the newest 200 and reads at the end.
-  await expect(entries).toHaveCount(200);
-  await expect(entries.first()).toContainText('History turn 251.');
+  // Opening mounts the newest batch and reads at the end.
+  await expect(entries).toHaveCount(batch);
+  await expect(entries.first()).toContainText(`History turn ${451 - batch}.`);
   await expect(entries.last()).toContainText('History turn 450.');
-  await expect
-    .poll(() => history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
-    .toBeLessThanOrEqual(1);
-  // At the top the next 200 mount above, and the turn that was first stays where the reader is.
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  // At the top the next batch mounts above, and the turn that was first stays where the reader is.
   await history.evaluate((node) => (node.scrollTop = 0));
-  await expect(entries).toHaveCount(400);
-  await expect(entries.first()).toContainText('History turn 51.');
-  const read = entries.filter({ hasText: 'History turn 251.' });
+  await expect(entries).toHaveCount(2 * batch);
+  await expect(entries.first()).toContainText(`History turn ${451 - 2 * batch}.`);
+  const read = entries.filter({ hasText: `History turn ${451 - batch}.` });
   const [view, turn] = await Promise.all([history.boundingBox(), read.boundingBox()]);
   expect(turn!.y).toBeGreaterThanOrEqual(view!.y);
   expect(turn!.y).toBeLessThan(view!.y + 80);
-  // The last batch mounts the rest; then there is nothing left to mount.
-  await history.evaluate((node) => (node.scrollTop = 0));
-  await expect(entries).toHaveCount(450);
+  // Each further batch mounts at the top; the last mounts the rest, and then nothing is left.
+  for (let count = 3 * batch; count < 450 + batch; count += batch) {
+    await history.evaluate((node) => (node.scrollTop = 0));
+    await expect(entries).toHaveCount(Math.min(count, 450));
+  }
   await expect(entries.first()).toContainText('History turn 1.');
   await expect(window.locator('.conversation-earlier')).toHaveCount(0);
+});
+
+test('an arrival in a long Chat never unmounts a drawn turn, and New messages still jumps to the latest', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openLongChat(page, 120);
+  const window = page.getByTestId('chat-panel');
+  const entries = window.getByTestId('comment-entry');
+  const history = window.locator('.conversation-messages');
+  const jump = window.getByRole('button', { name: 'New messages', exact: true });
+  await expect(entries).toHaveCount(batch);
+  await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  // At the end an arrival is drawn below and followed; the oldest drawn turn stays drawn.
+  await run(page, 'scrollArrival');
+  await expect(entries).toHaveCount(batch + 1);
+  await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
+  await expect(entries.last()).toContainText('A new turn from another browser.');
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await expect(jump).toHaveCount(0);
+  // Reading further up, an arrival keeps the reader's place and offers New messages.
+  await history.evaluate((node) => (node.scrollTop = (node.scrollHeight - node.clientHeight) / 2));
+  const position = await history.evaluate((node) => node.scrollTop);
+  await run(page, 'scrollArrival');
+  await expect(entries).toHaveCount(batch + 2);
+  await expect(entries.first()).toContainText(`History turn ${121 - batch}.`);
+  await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(position);
+  await expect(jump).toBeVisible();
+  await jump.click();
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await expect(jump).toHaveCount(0);
+  await expect(entries).toHaveCount(batch + 2);
 });
