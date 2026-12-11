@@ -4,6 +4,11 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
+// The app owns the refusal words. Its strings name app types inline, so a static import would
+// type-check the whole app here; load them at run time instead.
+const { text } = (await import(new URL('../../app/src/strings.ts', import.meta.url).href)) as {
+  text: { browserUpdate: string; browserUpdateBody: string };
+};
 const corpus = readFileSync(
   new URL('../../../contracts/vectors/ed25519-829.jsonl', import.meta.url),
   'utf8',
@@ -176,7 +181,7 @@ describe('explicit Linux WebKit refusal', () => {
       [
         '--input-type=module',
         '-e',
-        `import {parseRefused,validateRefusal,validateExpectedReport,requireBuiltApp,APP_DIST} from ${JSON.stringify(new URL('./gate.mjs', import.meta.url).href)};${source}`,
+        `import {parseRefused,validateRefusal,validateExpectedReport,requireBuiltApp,APP_DIST,REFUSAL_NOTICE} from ${JSON.stringify(new URL('./gate.mjs', import.meta.url).href)};${source}`,
       ],
       { encoding: 'utf8', timeout: 10000 },
     );
@@ -186,8 +191,8 @@ describe('explicit Linux WebKit refusal', () => {
     probeRefused: true,
     policyMismatches: 8,
     notices: 1,
-    heading: 'Update your browser',
-    body: 'This browser cannot safely verify Colab signatures. Update it or open Colab in another supported browser.',
+    heading: text.browserUpdate,
+    body: text.browserUpdateBody,
     sdkRequests: 0,
     iframes: 0,
     actions: 0,
@@ -240,6 +245,15 @@ describe('explicit Linux WebKit refusal', () => {
     expect(verify([...report, report[2]]).status).toBe(1);
     expect(verify(reports).status).toBe(1);
     expect(run(report)).toBe(1); // The same refusal cannot satisfy default strict mode.
+  });
+  it('expects exactly the notice the app shows a refused browser', () => {
+    // The gate pins the app's words; #7441 renamed them and only the scheduled WebKit run noticed.
+    const notice = call('console.log(JSON.stringify(REFUSAL_NOTICE))');
+    expect(notice.status).toBe(0);
+    expect(JSON.parse(notice.stdout)).toEqual({
+      heading: text.browserUpdate,
+      body: text.browserUpdateBody,
+    });
   });
   it('requires real policy refusal and one notice without activation or actions', () => {
     expect(call(`validateRefusal(${JSON.stringify(refusal)})`).status).toBe(0);
