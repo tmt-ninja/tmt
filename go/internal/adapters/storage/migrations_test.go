@@ -608,6 +608,14 @@ func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
 	}
 }
 
+// separateSQLiteStores are the SQLite databases other than the tmt database
+// whose schema Go sources define, by exact source path: each names its
+// database and the test that checks that schema. No pattern exemptions.
+var separateSQLiteStores = map[string]string{
+	"go/internal/extstate/store.go": "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
+	"go/internal/ops/state.go":      "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
+}
+
 func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 	const storagePath = "go/internal/adapters/storage/"
 	repo, err := filepath.Abs("../../../..")
@@ -702,7 +710,15 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for path := range separateSQLiteStores {
+		if !want[path] {
+			t.Errorf("separate SQLite store %s defines no schema here; remove its entry", path)
+		}
+	}
 	for path := range want {
+		if _, separate := separateSQLiteStores[path]; separate {
+			continue
+		}
 		if _, ok := included[path]; !ok {
 			t.Errorf("schema source missing from the compiled export: %s", path)
 		}
