@@ -53,6 +53,11 @@ type boardApp struct {
 	// jobs wait for the loop to hand them to the action lane.
 	jobs []LaneJob
 	// savingPlacement: a placement write is on the lane.
+	// popup closes the board after a successful jump (ui --popup); opener is
+	// the view's opener program; refreshWanted asks the loop for a read.
+	popup         bool
+	opener        []string
+	refreshWanted bool
 	// placementPruneFailed: a prune save failed; no other prune runs this session.
 	placementPruneFailed bool
 	savingPlacement      bool
