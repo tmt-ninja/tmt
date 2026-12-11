@@ -272,6 +272,10 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			}
 			return publishLeads(core, outcome, a.consent(sub), a.asker()), nil
 		}
+		if command == "rm" {
+			name, _ := sub.Value("name")
+			return RemoveMember(core, squad, name)
+		}
 		if command == "add" {
 			layout, err := config.Layout(squad.Name)
 			if err != nil {

@@ -371,6 +371,15 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 			b.WriteString(doneLine(term, "Added "+name+" to squad "+text("squad")+state))
 		}
 		return b.String()
+	case "rm":
+		if Path(document, "removed") == nil {
+			return ""
+		}
+		suffix := ""
+		if cleared := joinStrings(Path(document, "cleared"), fieldName); cleared != "" {
+			suffix = "; cleared " + cleared
+		}
+		return doneLine(term, "Removed "+text("removed", "name")+" from squad "+text("squad")+suffix)
 	case "set":
 		applied := joinStrings(Path(document, "applied"), fieldName)
 		if applied == "" {
@@ -398,6 +407,22 @@ func membershipFailures(command string, document any) [][2]string {
 				name, _ := Str(object.Get("name"))
 				failures = append(failures, [2]string{"Could not add " + name + ": " + message(object.Get("error")), ""})
 			}
+		}
+	case "rm":
+		if object, ok := document.(*Object); ok && object.Has("failed") {
+			status, ok := Str(Path(object, "failed", "status"))
+			if !ok {
+				status = "Unknown"
+			}
+			stage, ok := Str(Path(object, "failed", "stage"))
+			if !ok {
+				stage = "unknown stage"
+			}
+			paused := ""
+			if names := joinStrings(object.Get("pausedTimers"), func(s string) string { return s }); names != "" {
+				paused = " Timers " + names + " are paused."
+			}
+			failures = append(failures, [2]string{"Removal " + status + " at " + stage + ": " + message(Path(object, "failed", "error")) + paused + " Refresh membership before another attempt.", ""})
 		}
 	case "set":
 		if object, ok := document.(*Object); ok && object.Has("failed") {
@@ -454,4 +479,46 @@ func leadText(document any, term clistyle.Terminal) string {
 		suffix = " (replaces " + replaced + retained + ")"
 	}
 	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix)
+}
+
+// RemoveMember pauses the member's timers, leaves the room, and clears its squad fields.
+func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) {
+	member, _, err := coreIdentity(core, name)
+	if err != nil {
+		return Outcome{}, err
+	}
+	paused, _, leaveErr, err := withDeparturePause(core, squad.RoomID, member.id, func() (any, *SquadError) {
+		return core.JSON("room", "leave", squad.RoomID, "--identity", member.id)
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	cleared := []any{}
+	document := Obj("squad", squad.Name, "removed", nil, "cleared", cleared, "pausedTimers", paused)
+	if leaveErr != nil {
+		return removalFailed(document, "membership", leaveErr), nil
+	}
+	document.Set("removed", Obj("id", member.id, "name", member.name))
+	fields, err := memberFields(core, squad, member.id)
+	if err != nil {
+		return removalFailed(document, "metadata read", err), nil
+	}
+	for _, field := range sortedKeys(fields) {
+		if _, err := core.JSON("identity", "meta", "rm", squad.Prefix()+field, "--identity", member.id); err != nil {
+			return removalFailed(document, "metadata clear", err), nil
+		}
+		cleared = append(cleared, field)
+		document.Set("cleared", cleared)
+	}
+	return done(document), nil
+}
+
+// removalFailed reports where removal stopped; lost transport is Unknown, not Not applied.
+func removalFailed(document *Object, stage string, err *SquadError) Outcome {
+	status := "Not applied"
+	if err.Code == "SQUAD_CORE_UNAVAILABLE" || err.Code == "STORAGE_UNAVAILABLE" {
+		status = "Unknown"
+	}
+	document.Set("failed", Obj("stage", stage, "status", status, "error", errorObject(err)))
+	return Outcome{document, false}
 }
