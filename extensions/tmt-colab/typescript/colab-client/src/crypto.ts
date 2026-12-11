@@ -1,5 +1,5 @@
 import { copy, equal, frame, requireValue, text, type Bytes } from './bytes.js';
-import { mixedMessage, mixedPolicy } from './ed25519-probe.js';
+import { mixedMessage, mixedPolicy, probeAgreement, probeSigner } from './ed25519-probe.js';
 const unhex = (hex: string): Bytes =>
   Uint8Array.from(hex.match(/../g) ?? [], (n) => Number.parseInt(n, 16));
 // Pinned curve25519-dalek 5.0.0 EIGHT_TORSION; masking also rejects sign-bit variants.
@@ -153,18 +153,41 @@ export async function deriveSpaceId(owner: Uint8Array): Promise<string> {
 }
 export async function probeCapabilities(): Promise<void> {
   requireValue(globalThis.isSecureContext === true);
-  const ed = (await crypto.subtle.generateKey('Ed25519', false, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair;
-  const x = (await crypto.subtle.generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
-  const p = new Uint8Array(await crypto.subtle.exportKey('raw', ed.publicKey));
-  requireValue(await strictVerify(p, await sign(ed.privateKey, text('probe')), text('probe')));
+  // Fixed published keys, not fresh ones: the same browser always gets the same answer (#7504).
+  const signer = await crypto.subtle.importKey(
+    'pkcs8',
+    unhex(probeSigner.pkcs8),
+    'Ed25519',
+    false,
+    ['sign'],
+  );
+  requireValue(
+    await strictVerify(
+      unhex(probeSigner.publicKey),
+      await sign(signer, text('probe')),
+      text('probe'),
+    ),
+  );
   const message = unhex(mixedMessage);
   for (const group of mixedPolicy)
     for (const [signature, nativePolicy] of group.answers)
       requireValue(
         (await strictVerify(unhex(group.publicKey), unhex(signature), message)) === nativePolicy,
       );
-  await crypto.subtle.deriveBits({ name: 'X25519', public: x.publicKey }, x.privateKey, 256);
+  const own = await crypto.subtle.importKey('pkcs8', unhex(probeAgreement.pkcs8), 'X25519', false, [
+    'deriveBits',
+  ]);
+  const peer = await crypto.subtle.importKey(
+    'raw',
+    unhex(probeAgreement.peerPublic),
+    'X25519',
+    false,
+    [],
+  );
+  requireValue(
+    equal(
+      new Uint8Array(await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, own, 256)),
+      unhex(probeAgreement.shared),
+    ),
+  );
 }

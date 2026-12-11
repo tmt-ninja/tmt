@@ -69,6 +69,36 @@ describe('colab browser values and immutable crypto', () => {
       vi.unstubAllGlobals();
     }
   });
+  it('probes with the same published keys every time and refuses when either control fails', async () => {
+    vi.stubGlobal('isSecureContext', true);
+    const generating = vi.spyOn(crypto.subtle, 'generateKey');
+    try {
+      // No fresh key: a browser's answer never depends on which random key it drew (#7504).
+      await expect(c.probeCapabilities()).resolves.toBeUndefined();
+      expect(generating).not.toHaveBeenCalled();
+      // A wrong X25519 shared secret refuses.
+      const deriving = vi
+        .spyOn(crypto.subtle, 'deriveBits')
+        .mockResolvedValueOnce(new Uint8Array(32).buffer);
+      try {
+        await expect(c.probeCapabilities()).rejects.toThrow();
+        expect(deriving).toHaveBeenCalledOnce();
+      } finally {
+        deriving.mockRestore();
+      }
+      // A signature the native verifier refuses (the first verify is the signer's own) refuses.
+      const verifying = vi.spyOn(crypto.subtle, 'verify').mockResolvedValueOnce(false);
+      try {
+        await expect(c.probeCapabilities()).rejects.toThrow();
+        expect(verifying).toHaveBeenCalledOnce();
+      } finally {
+        verifying.mockRestore();
+      }
+    } finally {
+      generating.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
   it('fails the capability probe when native verification flips a mixed-order answer', async () => {
     vi.stubGlobal('isSecureContext', true);
     const nativeVerify = crypto.subtle.verify.bind(crypto.subtle);

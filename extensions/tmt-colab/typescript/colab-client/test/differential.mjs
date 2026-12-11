@@ -192,28 +192,56 @@ try {
         try {
           refusal = await Promise.race([
             page.evaluate(
-              async (cases) => {
+              async ({ cases, positive, agreement }) => {
                 const c = window.client;
                 const hex = (s) => Uint8Array.from(s.match(/../g) ?? [], (n) => parseInt(n, 16));
-                // Prove ordinary native operations work; generic setup failures are not policy refusal.
-                const ed = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
-                const x = await crypto.subtle.generateKey('X25519', false, ['deriveBits']);
-                const message = c.text('refusal control');
-                const key = new Uint8Array(await crypto.subtle.exportKey('raw', ed.publicKey));
-                if (!(await c.strictVerify(key, await c.sign(ed.privateKey, message), message)))
-                  throw new Error('Native positive control refused');
-                await crypto.subtle.deriveBits(
-                  { name: 'X25519', public: x.publicKey },
-                  x.privateKey,
-                  256,
+                // An error names the operation that threw, so a refusal that never completed says
+                // where it stopped (#7504). It is still an error: the report stays incomplete.
+                const step = async (name, run) => {
+                  try {
+                    return await run();
+                  } catch (error) {
+                    throw new Error(
+                      `${name}: ${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`,
+                    );
+                  }
+                };
+                // Prove ordinary native operations work; generic setup failures are not policy
+                // refusal. Fixed vectors, not fresh keys, so each run asks the same thing (#7504).
+                const verified = await step('Ed25519 positive control', () =>
+                  c.strictVerify(
+                    hex(positive.public),
+                    hex(positive.signature),
+                    hex(positive.message),
+                  ),
                 );
+                if (!verified) throw new Error('Native positive control refused');
+                const shared = await step('X25519 control', async () => {
+                  const own = await crypto.subtle.importKey(
+                    'pkcs8',
+                    hex(agreement.pkcs8),
+                    'X25519',
+                    false,
+                    ['deriveBits'],
+                  );
+                  const peer = await crypto.subtle.importKey(
+                    'raw',
+                    hex(agreement.peerPublic),
+                    'X25519',
+                    false,
+                    [],
+                  );
+                  return new Uint8Array(
+                    await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, own, 256),
+                  );
+                });
+                if (!c.equal(shared, hex(agreement.shared)))
+                  throw new Error('Native X25519 control disagreed');
                 let policyMismatches = 0;
                 for (const row of cases)
                   if (
-                    (await c.strictVerify(
-                      hex(row.public),
-                      hex(row.signature),
-                      hex(row.message),
+                    (await step(`Ed25519 ${row.name}`, () =>
+                      c.strictVerify(hex(row.public), hex(row.signature), hex(row.message)),
                     )) !== row.nativePolicy
                   )
                     policyMismatches++;
@@ -225,12 +253,25 @@ try {
                     !(error instanceof Error) ||
                     error.message !== 'Invalid colab-v1 value or proof'
                   )
-                    throw error;
+                    throw new Error(
+                      `capability probe: ${error?.name ?? 'Error'}: ${error?.message ?? String(error)}`,
+                    );
                   probeRefused = true;
                 }
                 return { policyMismatches, probeRefused };
               },
-              corpus.filter((row) => row.name.startsWith('mixed-')),
+              {
+                cases: corpus.filter((row) => row.name.startsWith('mixed-')),
+                positive: corpus.find((row) => row.name === 'positive-normal'),
+                // RFC 7748 section 6.1: Alice's private key, Bob's public key and their shared secret.
+                agreement: {
+                  pkcs8:
+                    '302e020100300506032b656e04220420' +
+                    '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a',
+                  peerPublic: 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f',
+                  shared: '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742',
+                },
+              },
             ),
             new Promise((_, reject) => {
               timer = setTimeout(

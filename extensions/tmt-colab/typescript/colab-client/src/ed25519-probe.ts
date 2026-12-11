@@ -1,6 +1,22 @@
 // Public known answers copied from contracts/vectors/ed25519-829.jsonl.
 // Group A and answer R indices preserve every frozen mixed-Ai-Rj native-policy row.
 // client.test.ts checks exact corpus correspondence; no runtime fixture or network access.
+// RFC 8032 section 7.1 TEST 1 and RFC 7748 section 6.1: published test keys that hold no secret. The
+// capability probe uses them instead of fresh keys, so a browser's answer never depends on which
+// random key it drew (#7504). The signer's public key is the mixed-policy key below.
+export const probeSigner = {
+  pkcs8:
+    '302e020100300506032b657004220420' +
+    '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60',
+  publicKey: 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+};
+export const probeAgreement = {
+  pkcs8:
+    '302e020100300506032b656e04220420' +
+    '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a',
+  peerPublic: 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f',
+  shared: '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742',
+};
 export const mixedMessage =
   '746d742d636f6c6162207075626c696320412f522f5320646966666572656e7469616c2066697874757265';
 export const mixedPolicy = [
