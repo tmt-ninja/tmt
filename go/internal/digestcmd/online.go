@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -46,8 +47,11 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 			err := process.ReplaceWithExecutable(path, []string{"tick"}, os.Environ())
 			return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", process.NativeFileErrorText(err)})
 		}
-		client := coreClient{program: path, runner: process.Runner{}}
-		if failure := client.verifyClock(context.Background(), selected.values["component-lease"], os.Getppid()); failure != nil {
+		ctx, stop := interrupt.NotifyTermination(context.Background())
+		defer stop()
+		client := (coreClient{program: path, runner: process.Runner{}}).persistent(startCoreSession)
+		defer client.session.close()
+		if failure := client.verifyClock(ctx, selected.values["component-lease"], os.Getppid()); failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
 		until, _ := strconv.ParseInt(selected.values["component-until-ms"], 10, 64)
