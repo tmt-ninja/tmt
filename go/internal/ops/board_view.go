@@ -126,7 +126,7 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
-	a.ink, a.tinted = nil, false
+	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
 	a.paintTabs(buffer, tabs)
@@ -144,6 +144,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	if divider != nil {
 		paintTopRule(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 1), *divider, a.look)
 	}
+	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
 	if a.modal {
 		a.look.selectedWords(buffer, nil, a.tinted)

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -134,60 +135,105 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if snapshot == nil {
 		return
 	}
-	muted := func(text string) tui.Line { return tui.StyledLine(text, a.role(clistyle.RoleMuted)) }
-	y := area.Y
-	line := func(bounds tui.Rect, text tui.Line) {
-		if y < bounds.Bottom() {
-			tui.PaintLeft(buffer, tui.NewRect(bounds.X, y, bounds.Width, 1), text)
-			y++
-		}
-	}
-	rule := func(title string, note tui.Line) {
-		if satSub16(area.Bottom(), y) < 2 {
-			y = area.Bottom()
-			return
-		}
-		at := tui.NewRect(area.X, y, area.Width, 1)
-		if y == area.Y {
-			at = a.paintTalkMeasure(buffer, at, nil, 0)
-		}
-		paintSectionRule(buffer, at, title, note, false, a.look)
-		y++
-	}
+	look := a.look
+	w := &paneWriter{app: a, buffer: buffer, area: area, y: area.Y}
 	if !a.selectionVisible() {
-		rule("Selection", tui.Line{})
-		line(area, muted(selectionMessage(a.selectionState())))
+		w.rule("Selection", tui.Line{})
+		w.line(area, neutralLine(selectionMessage(a.selectionState()), look))
 		return
 	}
 	selected := *a.workspace.Selected
-	if selected.Kind == TargetSquad || selected.Kind == TargetMember {
-		// Squad and member panes join with S5 Talk.
-		return
-	}
+	raw := snapshot.Rows[selected]
 	title := "Selection unavailable"
-	if raw := snapshot.Rows[selected]; raw != nil {
-		if name, ok := Str(raw.Get("name")); ok {
-			title = name
+	if name, ok := Str(raw.Get("name")); raw != nil && ok {
+		title = name
+	}
+	var squad *OpsSquad
+	if selected.Kind == TargetSquad || selected.Kind == TargetMember && selected.HasRoom {
+		for index := range snapshot.Roster.Squads {
+			if snapshot.Roster.Squads[index].RoomID == selected.Room {
+				squad = &snapshot.Roster.Squads[index]
+			}
 		}
 	}
-	// Line::styled styles the line, not its span: the note's span keeps no style.
-	note := tui.Line{Spans: []tui.Span{tui.RawSpan("—")}, Style: a.role(clistyle.RoleMuted)}
-	titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
-	paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, a.look)
-	contentY := min(area.Y+1, area.Bottom())
-	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), 2))
-	y = metadata.Y
-	if selected.Kind == TargetPool {
-		line(metadata, muted(" Common pool · select a member to read its exchanges."))
-		y = min(y+1, metadata.Bottom())
+	recipient := a.messageTarget()
+	var row *Object
+	if recipient != nil && snapshot.Roster.contains(*recipient) {
+		row = snapshot.Rows[*recipient]
 	}
-	if area.Bottom() <= y {
+	var note tui.Line
+	switch {
+	case selected.Kind == TargetSquad && squad == nil:
+		note = neutralLine("unavailable", look)
+	case selected.Kind == TargetSquad:
+		unique := map[string]bool{}
+		for _, id := range squad.Members {
+			unique[id] = true
+		}
+		waiting := 0
+		for _, state := range squad.MemberStates {
+			if state.Waiting {
+				waiting++
+			}
+		}
+		partial := "~"
+		if squad.Observation == ObservationComplete {
+			partial = ""
+		}
+		spans := []tui.Span{tui.StyledSpan(partial+itoa(len(unique))+" "+plural(len(unique), "member", "members"), look.role(clistyle.RoleMuted))}
+		if waiting > 0 {
+			spans = append(spans, tui.RawSpan(" · "), stateMark(ptr("waiting"), look, a.glyphs()), tui.StyledSpan(" "+partial+itoa(waiting)+" waiting", look.role(clistyle.RoleMuted)))
+		}
+		note = tui.LineFromSpans(spans...)
+	default:
+		note = a.memberState(selected, max(int(area.Width)-8, 0))
+		if snapshot.Roster.memberTargetRow(selected) == nil {
+			note = neutralLine("—", look)
+		}
+	}
+	if selected.Kind == TargetMember && raw != nil {
+		// The member header and its exchanges join with S5 Talk.
 		return
 	}
-	if y == area.Y+1 {
-		y = min(y+1, area.Bottom())
-	} else {
-		rule("Conversation", tui.Line{})
+	titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
+	paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
+	contentY := min(area.Y+1, area.Bottom())
+	plain := row != nil && row.Get("plainProgram") != nil
+	projection := a.composerProjection()
+	admitted := !plain && projection != nil && projection.hasKey && a.composerStart() != ""
+	reserved := uint16(2)
+	padded := composerPadded(a.screen.Height)
+	if admitted {
+		reserved = composerRows(padded) + 3
 	}
-	line(area, muted(" No current recipient observed."))
+	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), reserved))
+	w.y = metadata.Y
+	switch selected.Kind {
+	case TargetSquad:
+		a.renderSquadPane(w, metadata, squad, row)
+	case TargetPool:
+		w.line(metadata, neutralLine(" Common pool · select a member to read its exchanges.", look))
+		w.blank(metadata)
+	}
+	if area.Bottom() <= w.y {
+		return
+	}
+	if w.y == area.Y+1 {
+		w.blank(area)
+	} else {
+		w.rule("Conversation", tui.Line{})
+	}
+	if recipient == nil {
+		w.line(area, neutralLine(" No current recipient observed.", look))
+		return
+	}
+	// A conversation with no observed exchanges paints nothing; the exchange
+	// engine joins with S5 Talk.
+	if admitted {
+		input := min(composerRows(padded), satSub16(area.Bottom(), w.y))
+		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
+		a.inputBand = &band
+	}
 }
+
+func itoa(value int) string { return strconv.Itoa(value) }

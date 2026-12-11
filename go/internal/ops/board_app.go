@@ -39,10 +39,13 @@ type boardApp struct {
 	follow                  bool
 	driver                  string // hosted, tmux or herdr
 	rightTab                rightTab
+	checklists              map[checklistKey]checklistSummary
 	// Frame-scoped paint records, cleared by renderFrame.
-	ink    []tui.Rect
-	tinted bool
-	nowMS  uint64
+	screen    tui.Rect
+	inputBand *tui.Rect
+	ink       []tui.Rect
+	tinted    bool
+	nowMS     uint64
 }
 
 func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {

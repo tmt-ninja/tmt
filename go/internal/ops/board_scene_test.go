@@ -123,7 +123,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
-	case "hidden-group", "hidden-group-open":
+	case "hidden-group", "hidden-group-open", "scope-agents":
 		// visibility_capture_case: the first of three squads is hidden.
 		app = populatedBoard(t, look, 3, 4)
 		snapshot := &app.view.home.workspace
@@ -133,8 +133,14 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		snapshot.ShellCounts = snapshot.Roster.counts(nil)
 		hidden := OpsTarget{Kind: TargetHidden}
 		app.workspace.Selected = &hidden
-		if scene == "hidden-group-open" {
+		switch scene {
+		case "hidden-group-open":
 			app.workspace.Visibility.RevealHidden = true
+		case "scope-agents":
+			room := snapshot.Roster.Squads[1].RoomID
+			app.workspace.Visibility.Scope = []string{room}
+			squad := squadTarget(room)
+			app.workspace.Selected = &squad
 		}
 		return app
 	default:
@@ -190,7 +196,7 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)
