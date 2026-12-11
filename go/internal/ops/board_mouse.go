@@ -1,6 +1,9 @@
 package ops
 
 import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 	"github.com/tmt-ninja/tmt/go/internal/vt100"
 )
@@ -11,20 +14,35 @@ import (
 // doubleClickMS is app.rs DOUBLE_CLICK.
 const doubleClickMS = 400
 
-// panelSelection is a drag over a panel terminal's screen (the
-// conversation source cell selection): reading-order cells [from, to).
-type panelSelection struct {
-	id       string
-	area     tui.Rect
-	from, to int
+// panelSurface is the panel terminal's screen as painted: its rows'
+// symbols, trailing blanks cut (conversation/source.rs snapshot).
+type panelSurface struct {
+	id   string
+	area tui.Rect
+	text string
 }
 
-func (s panelSelection) cells() (int, int) { return min(s.from, s.to), max(s.from, s.to) }
+// panelSelection is a drag over a painted panelSurface (the conversation
+// source cell selection): the selected bytes of the surface's text.
+type panelSelection struct {
+	surface  panelSurface
+	text     tui.Editor
+	dragging bool
+}
 
-func (s panelSelection) place(column, row uint16) int {
-	column = min(max(column, s.area.X), s.area.Right()) - s.area.X
-	row = min(max(row, s.area.Y), s.area.Bottom()-1) - s.area.Y
-	return int(row)*int(s.area.Width) + int(column)
+// snapshotSurface reads the painted cells of area as text.
+func snapshotSurface(buffer *tui.Buffer, id string, area tui.Rect) panelSurface {
+	rows := make([]string, 0, area.Height)
+	for y := area.Y; y < area.Bottom(); y++ {
+		var line strings.Builder
+		for x := area.X; x < area.Right(); {
+			symbol := buffer.At(x, y).Symbol
+			line.WriteString(symbol)
+			x += uint16(max(clistyle.DisplayWidth(symbol), 1))
+		}
+		rows = append(rows, strings.TrimRight(line.String(), " "))
+	}
+	return panelSurface{id: id, area: area, text: strings.Join(rows, "\n")}
 }
 
 func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
@@ -123,7 +141,9 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 		if a.terminal.selection != nil {
 			a.terminal.selection[1] = cell
 		}
-		// On release the selection is copied through the lane.
+		if text, ok := a.terminal.selectedText(); ok && event.Kind == tui.MouseUp {
+			a.copyJob(text, copySelection)
+		}
 	}
 	return true
 }
@@ -139,47 +159,91 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 }
 
 // panelMouse: a press on the selected terminal's screen types into it and
-// starts a cell selection; a drag or release extends that selection.
+// starts a cell selection; a drag extends it; the release copies it.
 func (a *boardApp) panelMouse(event tui.MouseEvent) bool {
 	at := tui.Position{X: event.Column, Y: event.Row}
+	surface := a.terminals.surface
+	place := func(selection *panelSelection, selecting bool) {
+		area := selection.surface.area
+		column := min(max(event.Column, area.X), area.Right()) - area.X
+		row := min(max(event.Row, area.Y), area.Bottom()-1) - area.Y
+		selection.text.Place(area.Width, int(row), int(column), selecting)
+	}
+	// A selection lives only while its painted surface does, under its terminal.
+	fresh := func(selection *panelSelection) bool {
+		_, row := a.selectedTerminal()
+		return surface != nil && *surface == selection.surface && row != nil && row.id == surface.id
+	}
 	switch {
 	case left(event, tui.MouseDown):
 		_, row := a.selectedTerminal()
-		panel := a.terminals.panel
-		if row == nil || row.ended || panel == nil || panel.id != row.id || a.terminal.area == nil || !a.terminal.area.Contains(at) {
+		if row == nil || row.ended || surface == nil || surface.id != row.id || !surface.area.Contains(at) {
 			a.terminals.selection = nil
 			return false
 		}
 		a.terminalType()
-		selection := panelSelection{id: row.id, area: *a.terminal.area}
-		selection.from = selection.place(event.Column, event.Row)
-		selection.to = selection.from
-		a.terminals.selection = &selection
+		selection := &panelSelection{surface: *surface, text: tui.NewEditor(surface.text), dragging: true}
+		place(selection, false)
+		a.terminals.selection = selection
 		return true
 	case left(event, tui.MouseDrag), left(event, tui.MouseUp):
 		selection := a.terminals.selection
 		if selection == nil {
 			return false
 		}
-		selection.to = selection.place(event.Column, event.Row)
-		// On release the selection is copied through the lane.
+		if !fresh(selection) {
+			a.terminals.selection = nil
+			return true
+		}
+		if !selection.dragging {
+			return true
+		}
+		place(selection, true)
+		if event.Kind == tui.MouseUp {
+			selection.dragging = false
+			if picked := selection.text.Selection(); picked.Start < picked.End {
+				a.copyJob(selection.text.String()[picked.Start:picked.End], copySelection)
+			}
+		}
 		return true
 	}
 	return false
 }
 
-// paintPanelSelection highlights the selected cells over the screen just painted.
-func (a *boardApp) paintPanelSelection(buffer *tui.Buffer, id string, area tui.Rect) {
+// paintPanelSelection highlights the selected cells over the surface just
+// painted, only while every selected cell still shows the selected text.
+func (a *boardApp) paintPanelSelection(buffer *tui.Buffer, surface panelSurface) {
 	selection := a.terminals.selection
-	if selection == nil || selection.id != id || selection.area != area {
+	if selection == nil || selection.surface != surface {
 		return
 	}
-	from, to := selection.cells()
+	picked := selection.text.Selection()
+	if picked.Start >= picked.End {
+		return
+	}
+	area := surface.area
+	layout := selection.text.Layout(area.Width)
+	type cell struct{ x, y, width uint16 }
+	var highlights []cell
+	for row, line := range *layout.Lines {
+		if row >= int(area.Height) {
+			break
+		}
+		for _, each := range line.Cells {
+			if each.Source.Start >= picked.End || each.Source.End <= picked.Start {
+				continue
+			}
+			x, y := area.X+uint16(each.Column), area.Y+uint16(row)
+			if x >= area.Right() || buffer.At(x, y).Symbol != each.Text {
+				return
+			}
+			highlights = append(highlights, cell{x, y, uint16(each.Width)})
+		}
+	}
 	style := a.look.selection()
-	for at := from; at < to; at++ {
-		x, y := area.X+uint16(at%int(area.Width)), area.Y+uint16(at/int(area.Width))
-		if y < area.Bottom() {
-			buffer.At(x, y).SetStyle(style)
+	for _, each := range highlights {
+		for x := each.x; x < min(each.x+each.width, area.Right()); x++ {
+			buffer.At(x, each.y).SetStyle(style)
 		}
 	}
 }
