@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -454,6 +455,149 @@ func TestExchangeListenInterruptDuringOpen(t *testing.T) {
 			if !ok || failure.Code != tc.code || failure.Message != tc.message || failure.ExitStatus() != tc.status {
 				t.Fatalf("listener result = %#v, want exit %d %s: %s", report, tc.status, tc.code, tc.message)
 			}
+		})
+	}
+}
+
+// listenAfterFirstWatermark gates the fixture action after the real store has
+// answered the listener's first read, before the listener can sample again.
+type listenAfterFirstWatermark struct {
+	*storage.RequestService
+	afterRead  func(core.IdentityID, uint64)
+	watermarks []uint64
+}
+
+func (s *listenAfterFirstWatermark) IncomingXWatermark(ctx context.Context, identity core.IdentityID, room *core.RoomID) (uint64, error) {
+	watermark, err := s.RequestService.IncomingXWatermark(ctx, identity, room)
+	if err == nil {
+		s.watermarks = append(s.watermarks, watermark)
+		if len(s.watermarks) == 1 {
+			s.afterRead(identity, watermark)
+		}
+	}
+	return watermark, err
+}
+
+func TestExchangeListenerActsAfterItsInitialEmptyRead(t *testing.T) {
+	for _, scenario := range []string{"late queue", "retired identity"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			store, err := storage.Open(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+
+			_, receiver, sender := requestIdentitiesFixture()
+			replacement := *receiver
+			replacement.ID = "33333333-0000-4000-8000-000000000000"
+			now := time.Now().UnixMilli()
+			if err := store.Write(ctx, func(tx ports.StoreTx) error {
+				repo := tx.Identities()
+				if err := repo.Insert(*receiver, uint64(now)); err != nil {
+					return err
+				}
+				return repo.Insert(*sender, uint64(now))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			service := storage.NewRequestService(store, exchangeFixtureClock(now+3))
+			const requestID core.RequestID = "req_after_listener_initial_read"
+			enqueue := func(id core.IdentityID) {
+				t.Helper()
+				_, err := service.Enqueue(ctx, core.PrepareRequest{
+					RequestID: requestID, AttemptID: "a_after_listener_initial_read", Kind: core.RequestKindRequest,
+					Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID},
+					Recipient: &id, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &id},
+					Message: "request queued after initial listener read", ExpiresAtMs: uint64(now + 60_000), RetentionDays: 1,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			gated := &listenAfterFirstWatermark{RequestService: service, afterRead: func(id core.IdentityID, watermark uint64) {
+				if id != receiver.ID || watermark != 0 {
+					t.Fatalf("initial read = %s at revision %d, want %s with no attention", id, watermark, receiver.ID)
+				}
+				if scenario == "late queue" {
+					enqueue(receiver.ID)
+					return
+				}
+				if err := store.Write(ctx, func(tx ports.StoreTx) error {
+					repo := tx.Identities()
+					original, err := repo.FindByID(receiver.ID)
+					if err != nil {
+						return err
+					}
+					if original == nil {
+						return errors.New("original listener identity is missing")
+					}
+					retired, err := repo.Retire(*original, nil, false, uint64(now+1))
+					if err != nil {
+						return err
+					}
+					if !retired {
+						return errors.New("original listener identity was not retired")
+					}
+					return repo.Insert(replacement, uint64(now+2))
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			inv, failure := parse([]string{"--json", "x", "listen", "--identity", receiver.CanonicalName,
+				"--timeout", "5s", "--debounce", "1ms"})
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			var stdout, stderr bytes.Buffer
+			listen := func(requests ports.RequestService) int {
+				t.Helper()
+				stdout.Reset()
+				stderr.Reset()
+				app := application{store: store, requests: requests}
+				report := app.runRequest(ctx, resolvedRoot(root), inv, &stderr)
+				status := publish(&stdout, &stderr, report, true)
+				if stderr.Len() != 0 {
+					t.Fatalf("listener wrote stderr: %q", stderr.String())
+				}
+				return status
+			}
+			assertPage := func(status int, id core.IdentityID) {
+				t.Helper()
+				var page listenReport
+				if err := json.Unmarshal(stdout.Bytes(), &page); err != nil || status != 0 || page.Reason != "messages" ||
+					page.IdentityID != id || page.NextAfter != nil || len(page.Items) != 1 ||
+					page.Items[0].RequestID != requestID || page.Items[0].Revision != 1 ||
+					page.Items[0].Kind != "request" || page.Items[0].Acknowledged {
+					t.Fatalf("listener exit %d, parse %v, page %s, want only unread %s for %s", status, err, &stdout, requestID, id)
+				}
+			}
+			status := listen(gated)
+			if scenario == "late queue" {
+				assertPage(status, receiver.ID)
+				if len(gated.watermarks) < 2 || !slices.Contains(gated.watermarks[1:], uint64(1)) {
+					t.Fatalf("listener never resampled the queued revision: %v", gated.watermarks)
+				}
+				return
+			}
+
+			var retired struct {
+				Error struct{ Code, Message string }
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &retired); err != nil || status != 3 ||
+				retired.Error.Code != "IDENTITY_RETIRED" ||
+				retired.Error.Message != "The selected identity was retired while listening." ||
+				!slices.Equal(gated.watermarks, []uint64{0}) {
+				t.Fatalf("retired listener exit %d, parse %v, response %s, watermarks %v", status, err, &stdout, gated.watermarks)
+			}
+			enqueue(replacement.ID)
+			assertPage(listen(service), replacement.ID)
 		})
 	}
 }
