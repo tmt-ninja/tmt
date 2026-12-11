@@ -161,7 +161,7 @@ func nativeConsentLockPath(t *testing.T, root home.Root) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(root.Dir, documentLocks, fmt.Sprintf("%016x-%016x.lock", info.Device, info.Inode))
+	return filepath.Join(root.Dir, "document-locks", fmt.Sprintf("%016x-%016x.lock", info.Device, info.Inode))
 }
 
 func readUpdateFixture(t *testing.T, path string) []byte {
