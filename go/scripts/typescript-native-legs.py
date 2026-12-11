@@ -26,6 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/go.yml"
+# The CLI version source: inside the excluded go/ tree, so hashed on its own.
+CLI_VERSION = "go/VERSION"
 WEIGHTS = "go/scripts/typescript-parity-weights.json"
 SCRIPT = "go/scripts/typescript-native-legs.py"
 EXCLUDED = ("go/", ".github/workflows/")
@@ -51,7 +53,8 @@ def workflow_inputs(tree):
     # typescript-parity-leg (it defines the case selection) and
     # typescript-parity-image follow each other up to the aggregate job.
     jobs = lines[index("  typescript-parity-leg:\n"):index("  typescript-parity:\n")]
-    start = index("      - &parity-workspace-version\n")
+    # The CLI version step reads go/VERSION, which key() hashes on its own.
+    start = index("      - &parity-cli-version\n")
     end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("      - "))
     return "".join(jobs) + "".join(lines[start:end])
 
@@ -69,6 +72,7 @@ def key(tree="HEAD"):
     for name, data in (
         ("go.yml jobs", workflow_inputs(tree).encode()),
         ("weights", blob(tree, WEIGHTS)),
+        ("cli version", blob(tree, CLI_VERSION)),
         ("script", blob(tree, SCRIPT)),
     ):
         digest.update(f"{name}\0{len(data)}\0".encode() + data)
@@ -118,6 +122,7 @@ def check():
             "    needs: typescript-parity-image\n    runs-on: ubuntu-latest\n    timeout-minutes: 60\n",
             "    needs: typescript-parity-image\n    runs-on: ubuntu-latest\n    timeout-minutes: 61\n")),
         ("the shard weights", WEIGHTS, append),
+        ("the CLI version", CLI_VERSION, append),
     ]
     must_keep = [
         ("a go/-only change", first_file("go/internal/"), append),
