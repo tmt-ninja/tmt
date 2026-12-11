@@ -150,6 +150,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	switch scene {
 	case "squads-eight", "squads-thirty-six":
 	case "overview", "agents":
+	case "agents-header-hover":
+		app.headerHover = headerSortName
 	case "agents-state-sorted":
 		app.workspace.order = &boardOrder{agents: SortAttention}
 	case "dense":
@@ -226,7 +228,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)

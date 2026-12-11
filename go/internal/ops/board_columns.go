@@ -204,9 +204,41 @@ func (a *boardApp) order() boardOrder {
 }
 
 // sortMark is the sorted header's direction; hover marks join with pointer input.
+// headerControl is the Agents header part under the pointer (header_sort::Control).
+type headerControl int
+
+const (
+	headerNone headerControl = iota
+	headerSortName
+	headerSortAttention
+	headerUnit
+	headerWindow
+)
+
+func sortControl(sort OpsSort) headerControl {
+	if sort == SortName {
+		return headerSortName
+	}
+	return headerSortAttention
+}
+
+// lit is a header part's style: the accent while hovered.
+func (a *boardApp) lit(control headerControl, base tui.Style) tui.Style {
+	if a.headerHover != headerNone && a.headerHover == control {
+		return base.Patch(a.role(clistyle.RoleAccent))
+	}
+	return base
+}
+
 func (a *boardApp) sortMark(sort OpsSort) string {
 	order := a.order()
 	if order.agents != sort {
+		if a.headerHover == sortControl(sort) {
+			if a.asciiGlyphs {
+				return "~"
+			}
+			return "↕"
+		}
 		return ""
 	}
 	ascending := (sort == SortName) != order.reversed
@@ -230,7 +262,7 @@ func (a *boardApp) paintAgentsHeader(buffer *tui.Buffer, area tui.Rect, slots []
 	tok, activity := a.tokHeading(), a.activityWindow()
 	for _, slot := range slots {
 		caption := slot.field.caption()
-		align := clistyle.AlignLeft
+		align, style := clistyle.AlignLeft, base
 		switch slot.field {
 		case FieldActivity:
 			caption = "ACTIVITY " + activity.Argument()
@@ -242,7 +274,18 @@ func (a *boardApp) paintAgentsHeader(buffer *tui.Buffer, area tui.Rect, slots []
 				if lead > 0 {
 					spans = append(spans, tui.StyledSpan(" ", base))
 				}
-				spans = append(spans, tui.StyledSpan(unit, base), tui.StyledSpan(" ", base), tui.StyledSpan(window, base))
+				if a.headerHover == headerUnit {
+					// The other unit may be a cell wider: it then takes the mark's cell.
+					other := tokHeading{tokRange: tok.tokRange, money: !tok.money}.unit()
+					pad := max(clistyle.DisplayWidth(unit)-clistyle.DisplayWidth(other), 0)
+					if lead == 0 || clistyle.DisplayWidth(other) > clistyle.DisplayWidth(unit) {
+						spans = spans[:1]
+					}
+					spans = append(spans, tui.StyledSpan(strings.Repeat(" ", pad)+other, a.lit(headerUnit, base)))
+				} else {
+					spans = append(spans, tui.StyledSpan(unit, base))
+				}
+				spans = append(spans, tui.StyledSpan(" ", base), tui.StyledSpan(window, a.lit(headerWindow, base)))
 				tui.PaintLeft(buffer, slot.rect, tui.LineFromSpans(spans...))
 				continue
 			}
@@ -256,7 +299,8 @@ func (a *boardApp) paintAgentsHeader(buffer *tui.Buffer, area tui.Rect, slots []
 			if mark := a.sortMark(sort); mark != "" {
 				caption += " " + mark
 			}
+			style = a.lit(sortControl(sort), base)
 		}
-		tui.PaintLeft(buffer, slot.rect, tui.StyledLine(tui.FitLine(caption, slot.rect.Width, tui.TruncateFlow(), align), base))
+		tui.PaintLeft(buffer, slot.rect, tui.StyledLine(tui.FitLine(caption, slot.rect.Width, tui.TruncateFlow(), align), style))
 	}
 }

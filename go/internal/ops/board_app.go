@@ -40,6 +40,7 @@ type boardApp struct {
 	driver                  string // hosted, tmux or herdr
 	rightTab                rightTab
 	checklists              map[checklistKey]checklistSummary
+	headerHover             headerControl
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
