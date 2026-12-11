@@ -101,6 +101,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.check.outputs.todo == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/native-release-prepare.yml
     with:
       product: ${{ inputs.product }}
@@ -179,16 +180,21 @@ jobs:
     needs: [check, attach]
     if: ${{ !cancelled() && inputs.tag != '' && needs.check.result == 'success' && ((needs.check.outputs.todo == 'true' && needs.attach.result == 'success') || inputs.hold || inputs.rerun || needs.check.outputs.awaiting == 'true') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The Colab gate waits up to 30 minutes for a run still going.
+    timeout-minutes: 40
     permissions:
       # Drafts are only visible to a token that can push, and a hold marker is uploaded to the draft.
       contents: write
       pull-requests: read
       checks: read
+      # The Colab gate reads workflow runs; it never starts or reruns one.
+      actions: read
     outputs:
       held: ${{ steps.gates.outputs.held }}
       skip: ${{ steps.gates.outputs.skip }}
       rerun_gate: ${{ steps.gates.outputs.rerun_gate }}
+      colab_result: ${{ steps.colab.outputs.colab_result }}
+      colab_reason: ${{ steps.colab.outputs.colab_reason }}
     steps:
       # This repository's own ref with its whole history: the gates read the release commit's
       # data through git and the API and never run its code.
@@ -224,6 +230,16 @@ jobs:
           else
             node typescript/scripts/publication-gates.mjs early --product "$PRODUCT" --tag "$RELEASE_TAG"
           fi
+      # The alpha gate (#6938 CI step 1): the release commit's main-push Colab browser run passed,
+      # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
+      - name: Read the release commit's main-push Colab browser run
+        id: colab
+        if: steps.gates.outputs.held == '' && steps.gates.outputs.skip != 'colab'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node typescript/scripts/publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG"
 
   upgrade:
     name: Upgrade proof for ${{ inputs.tag }}
@@ -263,6 +279,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ inputs.tag }}
+          COLAB_RESULT: ${{ needs.gates.outputs.colab_result }}
+          COLAB_REASON: ${{ needs.gates.outputs.colab_reason }}
           UPGRADE_RESULT: ${{ needs.upgrade.result }}
           UPGRADE_OUTCOME: ${{ needs.upgrade.outputs.outcome }}
           UPGRADE_REASON: ${{ needs.upgrade.outputs.reason }}
@@ -270,6 +288,7 @@ jobs:
           RERUN_GATE: ${{ needs.gates.outputs.rerun_gate }}
         run: |
           node typescript/scripts/publication-gates.mjs finish --product "$PRODUCT" --tag "$RELEASE_TAG" \
+            --colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON" \
             --upgrade-result "$UPGRADE_RESULT" --upgrade-outcome "$UPGRADE_OUTCOME" \
             --upgrade-reason "$UPGRADE_REASON" --skip "$SKIP" --rerun-gate "$RERUN_GATE"
 

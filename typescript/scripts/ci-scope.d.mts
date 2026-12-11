@@ -121,6 +121,24 @@ export function selectColabApp(
 ): boolean;
 export function colabAppLockfilesDiffer(...texts: string[]): boolean;
 export function selectColabServed(paths: readonly string[], selectApp?: () => boolean): boolean;
+export interface GoTmtSources {
+  readonly packages: readonly string[];
+  readonly embedded: readonly string[];
+}
+export function selectsColabFull(path: string, map?: ComponentMap): boolean;
+export function selectColabAcceptance(
+  paths: readonly string[],
+  map?: ComponentMap,
+  tmtSources?: () => GoTmtSources | null
+): boolean;
+export function readGoTmtSources(
+  cwd: string,
+  run?: (
+    command: string,
+    args: readonly string[],
+    options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
+  ) => string
+): GoTmtSources;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
 export function selectBrowserUi(paths: readonly string[]): boolean;
 export function selectRendererProof(paths: readonly string[]): boolean;
@@ -183,6 +201,7 @@ export function runCiScope(
       import('node:child_process').SpawnSyncReturns<string>,
       'status' | 'signal' | 'stdout' | 'stderr' | 'error'
     >;
+    readonly readTmtSources?: (cwd: string) => GoTmtSources;
   }
 ): void;
 export function ciGatePasses(selected: string, results: readonly string[]): boolean;

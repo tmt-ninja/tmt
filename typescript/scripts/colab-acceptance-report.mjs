@@ -214,8 +214,13 @@ function outcome(spec, result) {
 function visit(suite) {
   for (const spec of suite.specs ?? []) {
     for (const test of spec.tests ?? []) {
+      // The spec file lets shard weights be refitted from this public evidence alone.
+      const name = path.basename(spec.file ?? '');
       const value = {
         title: spec.title,
+        ...(/^[a-z0-9-]+\.spec\.ts$/.test(name) && sources.has(name)
+          ? { file: `acceptance/${name}` }
+          : {}),
         outcome: test.status,
         expectedStatus: test.expectedStatus,
         results: test.results.map((result) => outcome(spec, result)),

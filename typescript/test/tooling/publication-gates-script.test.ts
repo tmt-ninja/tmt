@@ -109,6 +109,9 @@ if (method === 'POST') {
   const ancestor = read.stdout.trim();
   out({ status: base === head ? 'identical' : ancestor === base ? 'ahead' : ancestor === head ? 'behind' : 'diverged',
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
+} else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
+  const query = new URL('https://api.github.com/' + args[1]).searchParams;
+  out({ workflow_runs: state.colabRuns.filter((run) => run.head_sha === query.get('head_sha') && run.event === query.get('event')) });
 } else if (joined.includes('/releases')) {
   out([state.releases]);
 } else {
@@ -142,6 +145,7 @@ interface Scenario {
   draftCommit?: 'candidate' | 'branch';
   published?: boolean;
   draftTag?: string;
+  colab?: { status?: string; conclusion?: string | null; attempt?: number }[];
 }
 
 function scenario(options: Scenario = {}) {
@@ -283,6 +287,18 @@ function scenario(options: Scenario = {}) {
       },
     ],
     checkRuns: options.checkRuns ?? green,
+    // The candidate's main-push Colab browser runs, oldest first.
+    colabRuns: (options.colab ?? [{}]).map((run, index) => ({
+      id: 9000 + index,
+      head_sha: candidate,
+      head_branch: 'main',
+      event: 'push',
+      path: '.github/workflows/colab-browser.yml',
+      status: run.status ?? 'completed',
+      conclusion: run.conclusion === undefined ? 'success' : run.conclusion,
+      run_attempt: run.attempt ?? 1,
+      html_url: `https://github.test/wkh237/tmt/actions/runs/${9000 + index}`,
+    })),
     assetTexts: {
       '150': JSON.stringify({
         tag: candidateTag,
@@ -426,6 +442,10 @@ const finish = (result: string, outcome: string, more: string[] = []) => [
   'cli',
   '--tag',
   'v5.0.0-alpha.9',
+  '--colab-result',
+  'success',
+  '--colab-reason',
+  'https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) passed',
   '--upgrade-result',
   result,
   '--upgrade-outcome',
@@ -687,6 +707,23 @@ describe('publication-gates.mjs dry', () => {
     }
   };
 
+  it.each([
+    [[{}], 'would pass: https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) passed'],
+    [[{ conclusion: 'failure' }], 'would hold: https://github.test/wkh237/tmt/actions/runs/9000'],
+    [[{ status: 'in_progress', conclusion: null }], 'still running: https://github.test/'],
+    [[], 'would hold: no main-push Colab browser run exists'],
+  ] as const)(
+    'reports the Colab lookup for runs %j and never holds a rehearsal on it',
+    (runs, line) => {
+      const fixture = scenario({ hold: null, colab: [...runs] });
+      publishAfterCheckout(fixture);
+      const result = fixture.run(dry(fixture.candidate));
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.summary).toContain(`- reported, never held in a rehearsal: \`colab\` ${line}`);
+      expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    }
+  );
+
   it('reconciles a tag published after checkout before evaluating the captured dry gates', () => {
     const fixture = scenario({ hold: null });
     publishAfterCheckout(fixture);
@@ -876,7 +913,56 @@ describe('publication-gates.mjs early --release-hold', () => {
   });
 });
 
+describe('publication-gates.mjs colab', () => {
+  const colab = ['colab', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
+
+  it.each([
+    [[{}], 'success', '/runs/9000 (attempt 1) passed'],
+    // The one rerun a tracked flake gets still publishes.
+    [[{ attempt: 2 }], 'success', '/runs/9000 (attempt 2) passed'],
+    [[{ attempt: 3 }], 'failure', 'passed only after more than the one rerun'],
+    [[{ conclusion: 'failure' }], 'failure', '/runs/9000 (attempt 1) concluded failure'],
+    [[{ conclusion: 'cancelled' }], 'failure', 'concluded cancelled'],
+    [[], 'failure', 'no main-push Colab browser run exists'],
+    // The newest run decides.
+    [[{}, { conclusion: 'failure' }], 'failure', '/runs/9001 (attempt 1) concluded failure'],
+  ] as const)('reads the draft commit runs %j as %s', (runs, result, reason) => {
+    const { run, calls } = scenario({ hold: null, colab: [...runs] });
+    const outcome = run(colab);
+    expect(outcome.status, outcome.stderr).toBe(0);
+    expect(outcome.output).toMatch(new RegExp(`^colab_result=${result}\ncolab_reason=.*\n$`));
+    expect(outcome.output).toContain(reason);
+    // It only reads: no run is started, rerun or cancelled.
+    const workflowCalls = calls().filter((call) => call.join(' ').includes('/actions/'));
+    expect(workflowCalls.length).toBeGreaterThan(0);
+    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    for (const call of workflowCalls) expect(call.join(' ')).not.toMatch(/rerun|dispatches|cancel/);
+  });
+});
+
 describe('publication-gates.mjs finish', () => {
+  it('holds at the Colab gate before the upgrade gate, naming the run', () => {
+    const { run, uploaded } = scenario({ hold: null });
+    const reason = 'https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) concluded failure';
+    const result = run(
+      finish('success', 'proved', ['--colab-result', 'failure', '--colab-reason', reason])
+    );
+    expect(result.output).toBe('held=colab\n');
+    expect(uploaded('publication-held.json')).toMatchObject({ gate: 'colab', reason });
+    expect(result.summary).toContain(`- FAILED \`colab\`: ${reason}`);
+    expect(result.summary).not.toContain('`upgrade`');
+  });
+
+  it('holds when the Colab gate did not run, and skips only the gate a released hold names', () => {
+    const { run, uploaded } = scenario({ hold: null });
+    expect(run(finish('success', 'proved', ['--colab-result', ''])).output).toBe('held=colab\n');
+    expect(uploaded('publication-held.json')?.reason).toBe('the Colab browser gate did not run');
+    const released = run(finish('success', 'proved', ['--colab-result', '', '--skip', 'colab']));
+    expect(released.output).toContain('held=\n');
+    expect(released.summary).toContain('- skipped `colab`');
+    expect(released.summary).toContain('- passed `upgrade`');
+  });
+
   it('reports that every gate passed when the upgrade was proved, and removes no marker that is not there', () => {
     const { run, uploaded, calls } = scenario({ hold: null });
     const result = run(finish('success', 'proved'));

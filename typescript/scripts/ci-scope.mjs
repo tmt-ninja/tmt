@@ -809,6 +809,104 @@ export function selectColabServed(paths, selectApp = () => selectColabApp(paths)
   return paths.some((path) => COLAB_SERVED_INPUTS.has(path)) || selectApp();
 }
 
+// Real-binary acceptance drives the shipped Go tmt, tmt-remote and tmt-colab behind a served page
+// (#6938 CI step 1). Until Connect replaces it, a PR selects it for anything those executables
+// are built from or a served page loads; it skips only paths that cannot reach a served page.
+// Shared and unknown inputs fail safe: they select the whole Colab browser suite.
+const COLAB_FULL_ROOTS = ['.github', 'contracts', 'typescript/scripts'];
+// The pnpm lockfile keeps its closure comparison for the component suite (selectColabApp), which
+// skips only on positive evidence; it always selects acceptance.
+const COLAB_FULL_INPUTS = new Set([
+  'typescript/package.json',
+  'rust/Cargo.lock',
+  'rust/Cargo.toml',
+  'go/go.mod',
+  'go/go.sum',
+]);
+const COLAB_FULL_PATTERNS = [/(?:^|\/)(?:[^/]*\.)?Dockerfile$/, /(?:^|\/)schemas?\//];
+// Served-page sources and the executables' own trees; the browser add-on ships separately.
+const COLAB_ACCEPTANCE_ROOTS = [
+  'extensions/tmt-colab',
+  'extensions/tmt-remote',
+  'extensions/tmt-digest',
+  'design/browser-ui',
+  'design/tokens',
+  // Rust is all server-binary source until it is deleted: tmt-remote and tmt-colab build from it.
+  'rust',
+  'go/test/fixtures/provider-script-fixture',
+  'go/test/fixtures/internal/launchopts',
+  'go/scripts/build-cli.sh',
+  PNPM_LOCKFILE,
+  'typescript/pnpm-workspace.yaml',
+];
+const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-addon'];
+
+/** Whether a path is a shared or unknown input that selects the whole Colab browser suite. */
+export function selectsColabFull(path, map = componentMap()) {
+  if (
+    COLAB_FULL_INPUTS.has(path) ||
+    COLAB_FULL_ROOTS.some((root) => within(root, path)) ||
+    COLAB_FULL_PATTERNS.some((pattern) => pattern.test(path))
+  )
+    return true;
+  // go/ has no component rule; its files are classified by the Go build closure below. The pnpm
+  // lockfile and workspace keep their own closure comparison (selectColabApp).
+  if (within('go', path) || path === PNPM_LOCKFILE || path === 'typescript/pnpm-workspace.yaml')
+    return false;
+  return !map.rules.some(({ patterns }) => patterns.some((pattern) => pattern.test(path)));
+}
+
+/**
+ * `tmtSources()` returns the Go tmt's build closure as package directories and embedded files
+ * (readGoTmtSources), or null when it could not be read, which keeps acceptance selected.
+ */
+export function selectColabAcceptance(paths, map = componentMap(), tmtSources = () => null) {
+  let closure;
+  const inGoTmt = (path) => {
+    closure ??= tmtSources() ?? { failed: true };
+    if (closure.failed) return true;
+    if (closure.embedded.some((root) => within(root, path))) return true;
+    return (
+      path.endsWith('.go') &&
+      !path.endsWith('_test.go') &&
+      closure.packages.includes(posix.dirname(path))
+    );
+  };
+  return paths.some(
+    (path) =>
+      selectsColabFull(path, map) ||
+      (COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path)) &&
+        !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path))) ||
+      (within('go', path) && inGoTmt(path))
+  );
+}
+
+/** The repository directories and embedded paths `go build -tags nativecompat ./cmd/tmt` reads. */
+export function readGoTmtSources(cwd, run = runPackedCommand) {
+  const go = resolve(cwd, 'go');
+  const output = run(
+    'go',
+    ['list', '-deps', '-tags', 'nativecompat', '-json=Dir,Standard,Module,EmbedFiles', './cmd/tmt'],
+    { cwd: go, env: process.env, timeoutMs: 120_000 }
+  );
+  const packages = [];
+  const embedded = [];
+  for (const text of output.split(/\n(?=\{)/)) {
+    const entry = JSON.parse(text);
+    if (entry.Standard || entry.Module?.Path !== 'github.com/tmt-ninja/tmt/go') continue;
+    if (entry.Dir !== go && !entry.Dir.startsWith(`${go}/`))
+      throw new Error(`Go package outside the module: ${entry.Dir}`);
+    const dir = posix.join('go', entry.Dir.slice(go.length + 1));
+    packages.push(dir);
+    // Files in an embedded subdirectory count by directory, so an added one is covered too;
+    // files embedded from the package directory itself count one by one.
+    for (const file of entry.EmbedFiles ?? [])
+      embedded.push(posix.join(dir, file.includes('/') ? posix.dirname(file) : file));
+  }
+  if (!packages.includes('go/cmd/tmt')) throw new Error('go list did not report ./cmd/tmt.');
+  return { packages, embedded: [...new Set(embedded)] };
+}
+
 // The cross-screen chrome spec mounts the real router and pages (its fixture imports most of the
 // app) and compares them with the native fallback chrome, so it follows the app suite's inputs
 // plus the Rust files that render that fallback chrome and the producer test that captures it.
@@ -1325,7 +1423,16 @@ function colabAppLockfileAffectsSelection(base, head, cwd, reportFallback, parse
  */
 export function runCiScope(
   args,
-  { cwd, stdout, stderr, summaryFile, env = process.env, request, parseLockfiles }
+  {
+    cwd,
+    stdout,
+    stderr,
+    summaryFile,
+    env = process.env,
+    request,
+    parseLockfiles,
+    readTmtSources = readGoTmtSources,
+  }
 ) {
   if (['main-admit', 'gate-main', 'notify-main-failure'].includes(args[0])) {
     if (args.length !== 1) throw new Error('Unexpected main verification arguments.');
@@ -1459,25 +1566,41 @@ export function runCiScope(
   }
   selection ??= { paths: [], areas: selectCiAreas([]), nativeScope: selectNativeScope([]) };
   if (full) selection.areas = { native: true };
-  const colabHarness = !queue && !seed && !full && selectColabHarness(selection.paths);
+  // Only pull requests run colab-browser.yml; merge groups, seeds and full runs select none of it.
+  const pullRequest = !queue && !seed && !full;
+  // Shared or unknown inputs, or an unreadable diff, select every Colab browser job (fail safe).
+  const colabFull =
+    pullRequest && (Boolean(fallback) || selection.paths.some((path) => selectsColabFull(path)));
+  let goTmtFallback;
+  const colabAcceptance =
+    colabFull ||
+    (pullRequest &&
+      selectColabAcceptance(selection.paths, undefined, () => {
+        try {
+          return readTmtSources(cwd);
+        } catch (error) {
+          goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
+          return null;
+        }
+      }));
+  const colabHarness = colabFull || (pullRequest && selectColabHarness(selection.paths));
   let colabLockfileFallback;
   const colabApp =
-    !queue &&
-    !seed &&
-    !full &&
-    selectColabApp(selection.paths, undefined, () =>
-      colabAppLockfileAffectsSelection(
-        base,
-        head,
-        cwd,
-        (reason) => {
-          colabLockfileFallback = reason;
-        },
-        parseLockfiles
-      )
-    );
+    colabFull ||
+    (pullRequest &&
+      selectColabApp(selection.paths, undefined, () =>
+        colabAppLockfileAffectsSelection(
+          base,
+          head,
+          cwd,
+          (reason) => {
+            colabLockfileFallback = reason;
+          },
+          parseLockfiles
+        )
+      ));
   const colabServed =
-    !queue && !seed && !full && selectColabServed(selection.paths, () => colabApp);
+    colabFull || (pullRequest && selectColabServed(selection.paths, () => colabApp));
   const runtimeProofProduct = (product) =>
     !seed &&
     (full ||
@@ -1508,6 +1631,11 @@ export function runCiScope(
       ? `\nColab app lockfile fallback (keeping the suite selected): ${colabLockfileFallback}\n`
       : '') +
     `\nColab native served PR selection (serve surface, app inputs or served spec): ${colabServed}.\n` +
+    `\nColab real-binary acceptance PR selection (server executables by build closure, served-page sources, or shared and unknown inputs): ${colabAcceptance}.\n` +
+    (colabFull ? '\nShared or unknown inputs select every Colab browser job.\n' : '') +
+    (goTmtFallback
+      ? `\nGo tmt build closure unreadable (keeping acceptance selected): ${goTmtFallback}\n`
+      : '') +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
     `\nNative dependency notices selection: ${nativeNotices}.\n`;
@@ -1521,6 +1649,7 @@ export function runCiScope(
       `colab_harness=${colabHarness}\n` +
       `colab_app=${colabApp}\n` +
       `colab_served=${colabServed}\n` +
+      `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
       `browser_ui=${browserUi}\n` +
       `renderer_proof=${rendererProof}\n` +

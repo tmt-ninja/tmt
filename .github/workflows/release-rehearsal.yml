@@ -79,6 +79,7 @@ jobs:
         product: ${{ fromJSON(needs.changes.outputs.release_rehearsal_products) }}
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/native-release-prepare.yml
     with:
       product: ${{ matrix.product }}
