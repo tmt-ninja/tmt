@@ -225,8 +225,10 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 Colab is an app on Remote, mounted through its owner-only socket. Remote owns the
 door, Host/Origin checks, pairing and grants; Colab owns content admission and
 sealing. Colab reaches Core and Remote only through their public interfaces, with
-no private Core or Remote crate or state dependency. Colab's Rust extension checks enforce its dependency and decoder boundaries. The sole native writer owns the
-capacity-triggered content cut, edit and bounded recovery receipt in one Colab store transaction.
+no private Core or Remote crate or state dependency. The Rust extension checks enforce its
+dependency and decoder boundaries. The pure Go model in `go/internal/colabmodel`
+reads the same frozen wire vectors. The sole native writer owns the capacity-triggered
+content cut, edit and bounded recovery receipt in one Colab store transaction.
 
 Trusted parent chrome admits discussion and sends and resolves reply block references
 against the visible page projection. Author HTML runs in an opaque

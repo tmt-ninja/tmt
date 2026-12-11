@@ -47,6 +47,20 @@ type StatementDeviceRevoke struct {
 	Folds    jsontext.Value `json:"folds"`
 }
 
+// ListsFold reports whether an authenticated revoke retains this fold.
+func (r StatementDeviceRevoke) ListsFold(hash [32]byte) bool {
+	folds, err := decodeBoundedList(r.Folds, 512, decodePayloadString)
+	if err != nil {
+		return false
+	}
+	for _, raw := range folds {
+		if key, err := payloadKey(raw); err == nil && key == hash {
+			return true
+		}
+	}
+	return false
+}
+
 type StatementBridgeAdd struct {
 	MachineID      string         `json:"machineId"`
 	MachineSignKey string         `json:"machineSignKey"`
