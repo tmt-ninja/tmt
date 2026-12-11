@@ -76,6 +76,8 @@ type boardApp struct {
 	help *boardHelp
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
+	// quotaDetails is the open subscriptions Details modal.
+	quotaDetails *quotaDetails
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

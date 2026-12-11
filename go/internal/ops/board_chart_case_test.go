@@ -203,3 +203,35 @@ func chartCase(t *testing.T, name string, look Look, width uint16) *boardApp {
 	}
 	return app
 }
+
+// quotaCase is home::tests::limits::quota_case: a waiting member, sampling
+// on for the product squad and one held Codex standing.
+func quotaCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	workspace.Roster.Members[sceneMember].Waiting = true
+	for index := range workspace.Roster.Squads {
+		if state, ok := workspace.Roster.Squads[index].MemberStates[sceneMember]; ok {
+			state.Waiting = true
+			workspace.Roster.Squads[index].MemberStates[sceneMember] = state
+		}
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	workspace.SquadLooks = nil
+	installRate(app, "product", rateInput{room: sceneRoom, resumes: map[string]any{}, names: map[string]string{}},
+		TokenRate{Enabled: true, Every: 5 * time.Second, Window: TokenWindow(60_000), Windows: defaultTokenWindows}, nil)
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	const hour = uint64(3_600_000)
+	resets := chartNow + 58*hour
+	if scene == "quota-details-week" {
+		resets = chartNow + 5*24*hour + 3*hour
+	}
+	app.limits = []limitStanding{{provider: boardProviderNamed("codex"), burn: ptr(0.4),
+		latest: &limitReading{observedAtMs: chartNow - 60_000, weekly: limitWindow{78, resets}}}}
+	app.quotaDetails, app.modal = &quotaDetails{}, true
+	return app
+}

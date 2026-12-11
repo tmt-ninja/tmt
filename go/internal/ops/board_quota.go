@@ -46,6 +46,10 @@ func (a *boardApp) quotasVisible() bool {
 // provider quota history there are no reports, so a standing's outlook
 // supplies the balance and the pace stays unknown.
 func (a *boardApp) quotaProjection(name string) quotaProjection {
+	return a.quotaProjectionIn(name, a.chart.quotaWindow)
+}
+
+func (a *boardApp) quotaProjectionIn(name string, kind quotaWindow) quotaProjection {
 	driver, account, named := strings.Cut(name, ".")
 	several := false
 	for _, standing := range a.limits {
@@ -67,7 +71,7 @@ func (a *boardApp) quotaProjection(name string) quotaProjection {
 			return quotaProjection{}
 		}
 		left := &known.weekly
-		if a.chart.quotaWindow == quotaShort {
+		if kind == quotaShort {
 			left = known.short
 		}
 		if left == nil {
