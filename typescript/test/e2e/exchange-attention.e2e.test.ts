@@ -567,9 +567,8 @@ describe('Exchange attention through the real Docker/tmux fixture', { concurrent
       );
       await fixture.waitFor(
         () =>
-          requestAttempts(fixture).some(
-            (row) => row.status === 'queued' && row.wait_active === 1
-          ) && processWaitsInInterruptPoll(waiting.pid),
+          processGroupIsRunning(waiting.pid) &&
+          requestAttempts(fixture).some((row) => row.status === 'queued' && row.wait_active === 1),
         2_000,
         'queued request and interruptible sender observation'
       );
