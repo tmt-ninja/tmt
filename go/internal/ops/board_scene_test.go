@@ -90,10 +90,11 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 				for _, height := range []uint16{36, 8} {
 					app := sceneCase(t, scene, look.look)
 					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-					header, tabs, _, _ := workspaceBands(buffer.Area)
+					header, tabs, _, footer := workspaceBands(buffer.Area)
 					app.paintShell(buffer, header)
 					app.paintTabs(buffer, tabs)
-					assertFrameRows(t, scene, look.name, buffer, 0, 1)
+					app.paintFooter(buffer, footer)
+					assertFrameRows(t, scene, look.name, buffer, 0, 1, int(height)-1)
 				}
 			}
 		}

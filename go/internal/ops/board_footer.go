@@ -1,0 +1,277 @@
+package ops
+
+import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The footer's key line (board/view/footer.rs). Notices, input prompts,
+// resize hints and overlay legends join with their owners.
+
+const builtInHost = "pty"
+
+type keyHint struct{ key, label string }
+
+func hintText(hints []keyHint) string {
+	parts := make([]string, len(hints))
+	for index, hint := range hints {
+		parts[index] = hint.key + " " + hint.label
+	}
+	return strings.Join(parts, "  ")
+}
+
+// fitHints drops core hints from the end until the tail fits; the
+// optional note stays only when it evicts nothing.
+func fitHints(hints, tail []keyHint, width int) []keyHint {
+	hints = append([]keyHint(nil), hints...)
+	noteAt := -1
+	var note keyHint
+	for index, hint := range hints {
+		if hint.label == "note" {
+			noteAt, note = index, hint
+			hints = append(hints[:index], hints[index+1:]...)
+			break
+		}
+	}
+	fits := func(hints []keyHint) bool {
+		return clistyle.DisplayWidth(hintText(append(append([]keyHint(nil), hints...), tail...))) <= width
+	}
+	for !fits(hints) {
+		if len(hints) == 0 {
+			if len(tail) > 0 && clistyle.DisplayWidth(hintText(tail[:1])) <= width {
+				return tail[:1]
+			}
+			return nil
+		}
+		hints = hints[:len(hints)-1]
+	}
+	if noteAt >= 0 && noteAt <= len(hints) {
+		with := append(append(append([]keyHint(nil), hints[:noteAt]...), note), hints[noteAt:]...)
+		if fits(with) {
+			hints = with
+		}
+	}
+	return append(hints, tail...)
+}
+
+func paintHints(hints []keyHint, look Look, role clistyle.Role) tui.Line {
+	var spans []tui.Span
+	keyStyle := look.role(role).WithModifier(tui.ModifierBold)
+	for index, hint := range hints {
+		if index > 0 {
+			spans = append(spans, tui.StyledSpan("  ", look.role(clistyle.RoleMuted)))
+		}
+		spans = append(spans, tui.StyledSpan(hint.key, keyStyle), tui.StyledSpan(" "+hint.label, look.role(clistyle.RoleMuted)))
+	}
+	return tui.LineFromSpans(spans...)
+}
+
+func (a *boardApp) selectedBuiltIn() bool {
+	row := a.selectedRow()
+	host, _ := Str(Path(row, "pane", "location", "host"))
+	return row != nil && host == builtInHost
+}
+
+func firstLiteral(action *Action) (string, bool) {
+	if len(action.Args) == 0 {
+		return "", false
+	}
+	return action.Args[0].Literal()
+}
+
+// hintWord is the word a hint shows for an action.
+func (a *boardApp) hintWord(action *Action) string {
+	literal, ok := firstLiteral(action)
+	if !ok {
+		literal = "?"
+	}
+	if action.Verb == "swap" {
+		return "swap " + literal
+	}
+	if a.tab == TabActivity {
+		switch {
+		case action.Verb == "talk" || uiIs(action, "Inspect"):
+			return "chat in Agents"
+		case action.Verb == "next-pane":
+			return "Exchanges"
+		case uiIs(action, "MonitorDetails"):
+			return "details"
+		}
+	}
+	if a.snapshot() != nil && action.Verb == "run" {
+		return "run " + literal
+	}
+	switch action.Verb {
+	case "next-pane":
+		return "pane"
+	case "pick-tab":
+		return "tabs"
+	case "token-window":
+		return "window"
+	case "ask-lead":
+		return "ask lead"
+	case "jump":
+		switch {
+		case ok && literal == "lead":
+			return "jump lead"
+		case a.selectedBuiltIn():
+			return "full screen"
+		}
+		return "host"
+	case "menu":
+		return "menu"
+	case "talk", "reply":
+		if a.tab == TabAgents {
+			return "talk"
+		}
+		return "chat"
+	case "annotate":
+		switch {
+		case ok && literal == "member":
+			return "note member"
+		case a.snapshot() != nil:
+			return "note"
+		}
+		return "write"
+	case "home-message":
+		return "expand"
+	case "view-reply":
+		return "reader"
+	}
+	switch {
+	case uiIs(action, "RevealHidden"):
+		return "hidden"
+	case uiIs(action, "Search") && a.workspace.Query != "":
+		return "edit filter"
+	case action.UI != nil:
+		return action.UI.label
+	}
+	return action.Verb
+}
+
+// agentsLegend is the Agents tab's keys for the selected row, then
+// search, help and quit. Moving, terminal and saved-terminal legends join
+// with their surfaces.
+func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
+	if a.tab != TabAgents || a.framed || a.modal || a.input || a.searching {
+		return nil, nil, false
+	}
+	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {
+		return nil, nil, false
+	}
+	bindings := a.bindings()
+	find := func(name, preferred string) string { return a.effectiveKey(bindings, isUI(name), preferred) }
+	bound := func(key, name string) bool { return bindings[key] != nil && uiIs(bindings[key], name) }
+	if bound("up", "Previous") && bound("down", "Next") && bound("left", "Fold") && bound("right", "Expand") {
+		keys = append(keys, keyHint{"↑↓←→", "move"})
+	} else {
+		for _, entry := range [][3]string{{"Previous", "up", "previous"}, {"Next", "down", "next"}, {"Fold", "left", "fold"}, {"Expand", "right", "expand"}} {
+			if key := find(entry[0], entry[1]); key != "" {
+				keys = append(keys, keyHint{keyLabel(key), entry[2]})
+			}
+		}
+	}
+	if enter := bindings["enter"]; enter != nil && a.rowAllows(enter) &&
+		!(enter.UI != nil && (enter.UI.action == "PaneTalk" || enter.UI.action == "PaneMeasure" || uiIs(enter, "Quit", "Help", "KeepReply"))) {
+		keys = append(keys, keyHint{"⏎", a.hintWord(enter)})
+	}
+	var row [][3]string
+	selected := a.workspace.Selected
+	switch {
+	case a.selectedMember() != nil:
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
+	case selected != nil && selected.Kind == TargetSquad && a.snapshot() != nil && a.snapshot().Preferences.Hidden[selected.Room]:
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
+	case selected != nil && selected.Kind == TargetSquad:
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"DeleteSquad", "x", "delete"}, {"CreateSquad", "N", "create squad"}, {"HideSquad", "H", ""}}
+	case selected != nil && selected.Kind == TargetPool:
+		row = [][3]string{{"NewMember", "n", "new"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}}
+	default:
+		row = [][3]string{{"NewMember", "n", "new"}}
+	}
+	for _, entry := range row {
+		if key := find(entry[0], entry[1]); key != "" {
+			word := entry[2]
+			if word == "" {
+				word = a.hintWord(bindings[key])
+			}
+			keys = append(keys, keyHint{keyLabel(key), word})
+		}
+	}
+	searchWord := "search"
+	if a.workspace.Query != "" {
+		searchWord = "edit filter"
+	}
+	for _, entry := range [][3]string{{"Search", "/", searchWord}, {"Help", "?", "help"}, {"Quit", "q", "quit"}} {
+		if key := find(entry[0], entry[1]); key != "" {
+			tail = append(tail, keyHint{keyLabel(key), entry[2]})
+		}
+	}
+	quit := false
+	for _, action := range bindings {
+		quit = quit || uiIs(action, "Quit")
+	}
+	if !quit {
+		tail = append(tail, keyHint{"Ctrl-C", "quit"})
+	}
+	if a.workspace.Query != "" {
+		tail = append(tail, keyHint{"Esc", "clear filter"})
+	}
+	return keys, tail, true
+}
+
+// agentsLine fits the legend, then offers the label key after talk.
+func (a *boardApp) agentsLine(width int) ([]keyHint, bool) {
+	keys, tail, ok := a.agentsLegend()
+	if !ok {
+		return nil, false
+	}
+	complete := fitHints(keys, tail, 1<<62)
+	fitted := fitHints(keys, tail, width)
+	if hintText(fitted) == hintText(complete) && a.selectedMember() != nil {
+		at := -1
+		for index, hint := range fitted {
+			if hint.key == "⏎" && hint.label == "talk" {
+				at = index + 1
+				break
+			}
+		}
+		if key := a.effectiveKey(a.bindings(), isUI("MemberLabel"), "l"); at >= 0 && key != "" {
+			candidate := append(append(append([]keyHint(nil), fitted[:at]...), keyHint{keyLabel(key), "label"}), fitted[at:]...)
+			if clistyle.DisplayWidth(hintText(candidate)) <= width {
+				fitted = candidate
+			}
+		}
+	}
+	return fitted, true
+}
+
+// paintFooter paints the last row's key line.
+func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
+	area := tui.NewRect(footer.X, satSub16(footer.Bottom(), 1), footer.Width, min(footer.Height, 1))
+	var line tui.Line
+	switch {
+	case a.searching:
+		line = tui.StyledLine("↑↓ move · ⏎ done · Esc clear", a.role(clistyle.RoleText))
+	case a.err != nil:
+		line = tui.StyledLine(*a.err, a.role(clistyle.RoleBlocked))
+	case a.modal:
+	default:
+		width := int(area.Width)
+		if a.tab == TabAgents {
+			width = int(satSub16(area.Width, 1))
+		}
+		hints, ok := a.agentsLine(width)
+		if !ok {
+			// The Activity legend and the Replies guidance join with their panes.
+			return
+		}
+		line = paintHints(hints, a.look, clistyle.RoleText)
+		if a.tab == TabAgents {
+			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
+		}
+	}
+	tui.PaintLeft(buffer, area, line)
+}
