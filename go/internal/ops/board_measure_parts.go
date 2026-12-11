@@ -146,6 +146,10 @@ func (a *boardApp) paintTimersBand(buffer *tui.Buffer, model timersModel, slot t
 				}
 			}
 		}
-		tui.PaintLeft(buffer, slot, timerFooter(model.total-len(model.rows), key, int(slot.Width), look))
+		footer := timerFooter(model.total-len(model.rows), key, int(slot.Width), look)
+		tui.PaintLeft(buffer, slot, footer)
+		if width := min(footer.Width(), int(slot.Width)); width > 1 && a.cron.cron != nil && !a.modal && !a.loading {
+			a.addHit(tui.NewRect(slot.X+1, slot.Y, uint16(width-1), 1), hitAllRoomTimers, 0)
+		}
 	}
 }
