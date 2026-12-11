@@ -29,7 +29,7 @@ import (
 
 var upgradeChannelOption = optionSpec{name: "channel", value: true, help: "Select a release channel"}
 
-func init() {
+func registerUpgradeEntryGrammar() {
 	command := grammar.child("upgrade")
 	command.summary = "Upgrade TMT and offer missing official integrations"
 	command.options = []string{"yes", "channel", "to", "unpin", "allow-schema-ahead"}

@@ -16,7 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-func init() {
+func registerNativeHandoffEntryGrammar() {
 	if !flavor.NativeCompatible {
 		return
 	}

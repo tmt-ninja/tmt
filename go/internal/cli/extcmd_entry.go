@@ -128,7 +128,7 @@ func (app application) runMissingExtension(ctx context.Context, stdout, stderr i
 func missingExtensionUsage(name string) string {
 	// The embedded native help lists visible Core commands in Clap's declaration
 	// order, which is also its tie order for equally similar candidates.
-	page := helpStyleCodes.Replace(helpPages[""])
+	page := helpStyleCodes.Replace(helpPages()[""])
 	_, rows, _ := strings.Cut(page, "\nCommands:\n")
 	rows, _, _ = strings.Cut(rows, "\n\n")
 	var names []string

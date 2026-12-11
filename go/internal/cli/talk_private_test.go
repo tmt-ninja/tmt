@@ -366,6 +366,14 @@ var fixtureBuildCache = struct {
 }{results: make(map[string]fixtureBuildResult)}
 
 func TestMain(m *testing.M) {
+	if os.Getenv(bareVersionChildEnv) == "1" {
+		// TestBareVersionBuildsNoGrammar's child: only --version runs in it.
+		status := Main([]string{"--version"}, os.Stdout, os.Stderr)
+		fmt.Fprintf(os.Stderr, "grammar built=%t\n", grammar.child("upgrade") != nil)
+		os.Exit(status)
+	}
+	// In-package rows read the grammar without parsing first.
+	ensureGrammar()
 	blockPublishedExtensionTransportForTests()
 	finish, err := tmuxtest.BeginGuard()
 	if err != nil {

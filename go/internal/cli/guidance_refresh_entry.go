@@ -19,7 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func init() {
+func registerGuidanceRefreshEntryGrammar() {
 	command := grammar.child("__native-refresh-skills")
 	// A summary, as native's internal("__native-refresh-skills", ...), makes
 	// the parser refuse operands the worker does not take; it stays hidden.

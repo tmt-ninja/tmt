@@ -275,6 +275,7 @@ func (i invocation) has(name string) bool {
 }
 
 func parse(args []string) (invocation, *output.Failure) {
+	ensureGrammar()
 	scan, command := scanArguments(args)
 	parsed := scan.invocation
 	fail := func(code, message string) (invocation, *output.Failure) {

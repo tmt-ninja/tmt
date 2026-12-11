@@ -17,7 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-func init() {
+func registerInstallGuidanceGrammar() {
 	command := grammar.child("install")
 	if command == nil {
 		grammar.children = append(grammar.children, commandSpec{name: "install"})
