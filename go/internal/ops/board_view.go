@@ -153,6 +153,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderTerminalKeys(buffer, body)
 	a.renderHelp(buffer, body)
 	a.renderIdleEditor(buffer, body)
+	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
