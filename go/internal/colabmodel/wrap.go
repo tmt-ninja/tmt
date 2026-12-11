@@ -83,6 +83,10 @@ func ParseWrapJSON(input []byte) (*WrapEnvelope, error) {
 	if len(input) > 2048 {
 		return nil, ErrInvalid
 	}
+	return decodeWrapJSON(input)
+}
+
+func decodeWrapJSON(input []byte) (*WrapEnvelope, error) {
 	var wire wrapWire
 	if err := json.Unmarshal(input, &wire, json.RejectUnknownMembers(true)); err != nil {
 		return nil, ErrInvalid
