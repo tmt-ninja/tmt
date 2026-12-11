@@ -220,7 +220,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			}
 		}
 	}
-	stale := false // A complete, fresh read; the read clock joins with refresh.
+	stale := a.activityStale()
 	a.showTable(buffer, PaneRows, body, len(rows), func(viewport tui.Rect, offset int) {
 		for at := offset; at < len(rows) && at-offset < int(viewport.Height); at++ {
 			y := viewport.Y + uint16(at-offset)

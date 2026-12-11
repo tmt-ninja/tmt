@@ -150,6 +150,21 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	switch scene {
 	case "squads-eight", "squads-thirty-six":
 	case "overview":
+	case "pool":
+		home.workspace.Roster.Squads[0].Members = nil
+		pool := OpsTarget{Kind: TargetMember, Identity: sceneMember}
+		row, _ := Decode([]byte(`{"id":"` + sceneMember + `","name":"worker","state":"working"}`))
+		home.workspace.Rows[pool] = row.(*Object)
+		app.workspace.PoolExpanded = true
+		app.workspace.Selected = &pool
+	case "partial":
+		home.workspace.Roster.Observation = ObservationPartial
+		home.workspace.Roster.MembershipComplete = false
+		home.workspace.Roster.Squads[0].Observation = ObservationPartial
+	case "stale":
+		home.workspace.Roster.Observation = ObservationStale
+		message := "Roster read failed; retained data is stale"
+		app.err = &message
 	case "empty":
 		home.workspace.Roster.Members = map[string]*OpsMember{}
 		home.workspace.Roster.Squads = nil
@@ -167,36 +182,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 	return app
 }
 
-func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
-	for _, look := range boardLooks() {
-		for _, scene := range []string{"empty", "overview"} {
-			for _, width := range []uint16{160, 100, 80, 60} {
-				for _, height := range []uint16{36, 8} {
-					app := sceneCase(t, scene, look.look)
-					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-					app.renderFrame(buffer)
-					_, _, body, _ := workspaceBands(buffer.Area)
-					rows := []int{0, 1, int(height) - 1}
-					if layout, ok := app.agentsBody(body); ok && layout.column == body {
-						end := layout.usage.Bottom()
-						// The overview list shares its column with the composer and its
-						// member pane (S5).
-						if scene == "empty" {
-							end = body.Bottom()
-						}
-						for y := layout.usage.Y; y < end; y++ {
-							rows = append(rows, int(y))
-						}
-					}
-					assertFrameRows(t, scene, look.name, buffer, rows...)
-				}
-			}
-		}
-	}
-}
-
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				app := sceneCase(t, scene, look.look)

@@ -321,3 +321,10 @@ func (a *boardApp) revealTableRange(pane Pane, from, to int, area tui.Rect) {
 }
 
 var _ = strings.Repeat
+
+// activityStale is whether activity reads as stale: the roster read was not
+// complete. The refresh deadline joins with the refresh clock.
+func (a *boardApp) activityStale() bool {
+	snapshot := a.snapshot()
+	return snapshot == nil || snapshot.Roster.Observation != ObservationComplete
+}

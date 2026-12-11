@@ -191,13 +191,14 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 			note = neutralLine("—", look)
 		}
 	}
+	var contentY uint16
 	if selected.Kind == TargetMember && raw != nil {
-		// The member header and its exchanges join with S5 Talk.
-		return
+		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
+	} else {
+		titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
+		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
+		contentY = min(area.Y+1, area.Bottom())
 	}
-	titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
-	paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
-	contentY := min(area.Y+1, area.Bottom())
 	plain := row != nil && row.Get("plainProgram") != nil
 	projection := a.composerProjection()
 	admitted := !plain && projection != nil && projection.hasKey && a.composerStart() != ""
@@ -218,9 +219,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if area.Bottom() <= w.y {
 		return
 	}
-	if w.y == area.Y+1 {
+	memberHeader := selected.Kind == TargetMember && raw != nil
+	if !memberHeader && w.y == area.Y+1 {
 		w.blank(area)
-	} else {
+	} else if !memberHeader {
 		w.rule("Conversation", tui.Line{})
 	}
 	if recipient == nil {
