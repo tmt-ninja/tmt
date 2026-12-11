@@ -162,7 +162,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		}
 		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
 	}
-	if a.tab != TabAgents || a.framed || a.modal || a.input != nil || a.searching {
+	if a.tab != TabAgents || a.isFramed() || a.modal || a.input != nil || a.searching {
 		return nil, nil, false
 	}
 	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {

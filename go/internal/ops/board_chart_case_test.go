@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1140,5 +1141,77 @@ func offlineCase(t *testing.T, scene string, look Look) *boardApp {
 		app.offlineResumeKey("up")
 	}
 	app.modal = true
+	return app
+}
+
+type nullStream struct{}
+
+func (nullStream) Input([]byte)                {}
+func (nullStream) InputAt(uint32, []byte) bool { return true }
+func (nullStream) Resize(ptyprotocol.Size)     {}
+
+// builtIn puts the selected member on the built-in host, so z frames it
+// (terminal_tab/tab.rs tests::built_in).
+func builtIn(app *boardApp) {
+	row := app.snapshot().Rows[*app.workspace.Selected]
+	Path(row, "pane", "location").(*Object).Set("host", builtInHost)
+}
+
+// frameProgram is a build with colours, a bold word, a wide character and
+// the cursor on its sixth row. 你好 is wide-glyph test data, not UI text.
+func frameProgram() *programScreen {
+	screen := tui.NewTerminalScreen(48, 8)
+	screen.Feed([]byte("\x1b[1m$ cargo test\x1b[0m\r\n\x1b[32m   Compiling\x1b[0m tmt-ops v0.1.0\r\n\x1b[33mwarning\x1b[0m: 你好 \x1b[31merror[E0308]\x1b[0m\r\n\x1b[7m running 3 tests \x1b[0m\r\ntest a ... \x1b[32mok\x1b[0m\r\n$ "))
+	return &programScreen{TerminalFrame: screen.Frame()}
+}
+
+// frameCase is terminal_tab/scenes.rs capture_case.
+func frameCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	builtIn(app)
+	app.view.home.workspace.SquadLooks = nil
+	if scene == "frame-members-menu" {
+		roster := &app.view.home.workspace.Roster
+		for n, each := range []struct {
+			name    string
+			phase   Phase
+			waiting bool
+			state   *string
+		}{{"reviewer", PhaseWorking, true, nil}, {"builder", PhaseWorking, false, ptr("blocked")}, {"planner", PhaseIdle, false, nil}, {"scribe", PhaseEnded, false, nil}} {
+			id := "44444444-4444-4444-8444-44444444440" + itoa(n+1)
+			roster.Members[id] = &OpsMember{ID: id, Name: each.name, State: each.state, Waiting: each.waiting, Presence: ptr(true), Activity: ObservedActivity{Phase: each.phase}}
+			squad := &roster.Squads[0]
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: each.state, Waiting: each.waiting}
+		}
+	}
+	app.terminal.connect = func(uint64, streamAddress) terminalStream { return nullStream{} }
+	app.focus = 0
+	app.openMemberFrame(sceneMember)
+	term := memberTerm{paused: scene == "frame-paused", shell: scene == "frame-shell"}
+	if scene == "frame-ended" || scene == "frame-ended-dismissed" {
+		term.ended = ptr("exit 101")
+	}
+	app.applyTerminalLocated(sceneMember, located{kind: locatedStream, address: streamAddress{socket: "/nonexistent/tmt-terminal/oracle.sock", pane: "oracle"}, term: term})
+	if !app.terminalSync() {
+		t.Fatal("the frame opens its stream")
+	}
+	switch scene {
+	case "frame-connecting":
+	case "frame-reconnecting":
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: frameProgram()})
+		app.terminal.apply(1, streamEvent{kind: "connecting", attempt: 2})
+	default:
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: frameProgram()})
+	}
+	switch scene {
+	case "frame-ended-dismissed":
+		app.terminal.dismiss(dialogEnded)
+	case "frame-session-menu":
+		menu := menuSession
+		app.terminal.setMenu(&menu)
+	case "frame-members-menu":
+		app.frameAct(frameHit{kind: hitMenu, menu: menuMembers})
+	}
 	return app
 }
