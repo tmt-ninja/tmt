@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -512,5 +513,36 @@ func accountCase(t *testing.T, scene string, look Look) *boardApp {
 	if scene == "account-details" {
 		app.quotaDetails, app.modal = &quotaDetails{}, true
 	}
+	return app
+}
+
+// driverCase is terminal_keys::tests::capture_case for the chip scenes.
+func driverCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if scene == "terminal-keys-before" {
+		return app
+	}
+	driver, pane, label := KeyTmux, ptr("%5"), "C-b G"
+	switch {
+	case strings.Contains(scene, "hosted"):
+		driver, pane, label = KeyHosted, nil, "C-g"
+	case strings.Contains(scene, "herdr"):
+		driver, pane = KeyHerdr, ptr("w1:p1")
+	}
+	keys := &KeyObservation{Driver: driver, Pane: pane, ShowGuide: true}
+	taken := strings.HasSuffix(scene, "taken")
+	if !taken && (driver == KeyHosted || !strings.Contains(scene, "-setup-")) {
+		keys.ReturnKey = ptr(label)
+	}
+	description := "Go to the Ops board"
+	if taken {
+		description = "Taken: last-window"
+	}
+	keys.Rows = append(keys.Rows, KeyRow{Slot: "back", Label: label, Description: description, Taken: taken})
+	if driver == KeyTmux {
+		keys.Rows = append(keys.Rows, KeyRow{Slot: "popup", Label: "C-b S", Description: "Open the board as a popup"})
+	}
+	app.driver, app.driverKeys = driver.Table(), keys
 	return app
 }

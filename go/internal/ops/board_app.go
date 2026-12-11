@@ -91,8 +91,12 @@ type boardApp struct {
 	menu       *boardMenu
 	labelDraft *labelDraft
 	// moving is the lifted agent.
-	moving  *boardMoving
-	rowsEnd uint16
+	moving *boardMoving
+	// driverKeys is the held key observation; driverChipArea where its chip
+	// painted this frame.
+	driverKeys     *KeyObservation
+	driverChipArea *tui.Rect
+	rowsEnd        uint16
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

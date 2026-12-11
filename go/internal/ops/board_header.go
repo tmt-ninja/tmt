@@ -67,7 +67,9 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 		compact := a.versions.compact()
 		caption.version, caption.ops, caption.compact = &version, ops, &compact
 	}
+	caption.driver = a.driverChip()
 	painted := paintTopBar(buffer, area, caption, attention, observations, a.look, widths)
+	a.driverChipArea = painted.driver
 	if painted.control == nil {
 		return
 	}
