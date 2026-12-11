@@ -1,6 +1,7 @@
 package remoteprotocol
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -29,6 +30,11 @@ type Candidate struct {
 
 func (candidate Candidate) Enrollment() Enrollment {
 	return candidate.enrollment
+}
+
+// Equal compares the exact proofs and canonical transcript retained for retry.
+func (candidate Candidate) Equal(other Candidate) bool {
+	return candidate.mac == other.mac && candidate.signature == other.signature && bytes.Equal(candidate.transcript, other.transcript)
 }
 
 // ParseCandidate admits an exact schema and binds the candidate to the active
