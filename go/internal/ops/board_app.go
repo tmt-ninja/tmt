@@ -70,6 +70,8 @@ type boardApp struct {
 	usageReport *heldUsageReport
 	// localZone reads chart times; nil is UTC.
 	localZone *time.Location
+	// versions are the CLI and Ops versions once read.
+	versions *boardVersions
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

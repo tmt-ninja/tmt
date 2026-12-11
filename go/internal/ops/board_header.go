@@ -61,7 +61,13 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 			widths = append(widths, uint16(clistyle.DisplayWidth(control.label)+2))
 		}
 	}
-	painted := paintTopBar(buffer, area, topBarCaption{}, attention, observations, a.look, widths)
+	caption := topBarCaption{}
+	if a.versions != nil {
+		version, ops := a.versions.named()
+		compact := a.versions.compact()
+		caption.version, caption.ops, caption.compact = &version, ops, &compact
+	}
+	painted := paintTopBar(buffer, area, caption, attention, observations, a.look, widths)
 	if painted.control == nil {
 		return
 	}
