@@ -331,13 +331,18 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			}
 			a.tinted = a.tinted || inConversation
 			tokens := "—"
+			tokenWidth := uint16(0)
+			if slot, ok := slotOf(slots, FieldTokens); ok {
+				tokenWidth = slot.Width
+			}
+			reduced := snapshot.Preferences.MotionOff
 			switch row.Target.Kind {
 			case TargetMember:
-				tokens = a.memberTokens(row.Target.Identity)
+				tokens = a.memberTokens(row.Target.Identity, tokenWidth, reduced)
 			case TargetSquad:
 				for i := range snapshot.Roster.Squads {
 					if snapshot.Roster.Squads[i].RoomID == row.Target.Room {
-						if text, ok := a.squadTokens(&snapshot.Roster.Squads[i]); ok {
+						if text, ok := a.squadTokens(&snapshot.Roster.Squads[i], tokenWidth, reduced); ok {
 							tokens = text
 						}
 					}

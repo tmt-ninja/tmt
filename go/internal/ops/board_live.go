@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
 )
@@ -98,12 +99,28 @@ func (a *boardApp) squadActivityCells(room string) []*float64 {
 }
 
 // memberTokens is a member's TOK cell; squadTokens sums its members once.
-func (a *boardApp) memberTokens(id string) string {
-	reading, ok := a.overviewMemberUsage(id)
-	return tokenLabel(reading, ok)
+func (a *boardApp) memberCounterKey(id string) string {
+	return "agents:member:" + id + ":range:" + a.tokRange().Argument()
 }
 
-func (a *boardApp) squadTokens(squad *OpsSquad) (string, bool) {
+// memberTokens is a member's TOK cell from its live counter.
+func (a *boardApp) memberTokens(id string, width uint16, reduced bool) string {
+	reading, ok := a.overviewMemberUsage(id)
+	if !ok || width == 0 {
+		return tokenLabel(reading, ok)
+	}
+	field := a.counters.live(a.memberCounterKey(id), &reading, reduced, a.nowMS)
+	digits := field.digits()
+	if clistyle.DisplayWidth(digits) <= int(width) {
+		field.nextVisible = true
+	} else {
+		field.settle(field.target)
+		digits = field.digits()
+	}
+	return digits
+}
+
+func (a *boardApp) squadTokens(squad *OpsSquad, width uint16, reduced bool) (string, bool) {
 	seen := map[string]bool{}
 	total, partial, known := uint64(0), squad.Observation != ObservationComplete, false
 	for _, id := range squad.Members {
@@ -113,8 +130,17 @@ func (a *boardApp) squadTokens(squad *OpsSquad) (string, bool) {
 		seen[id] = true
 		reading, ok := a.overviewMemberUsage(id)
 		partial = partial || !ok || reading.partial
-		if ok {
+		if !ok {
+			continue
+		}
+		if width == 0 {
 			known, total = true, total+reading.tokens
+			continue
+		}
+		field := a.counters.live(a.memberCounterKey(id), &reading, reduced, a.nowMS)
+		if value := field.shown(); value != nil {
+			known, total = true, total+*value
+			field.nextVisible = true
 		}
 	}
 	if !known {

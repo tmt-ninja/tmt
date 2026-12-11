@@ -59,6 +59,8 @@ type boardApp struct {
 	// burn and flashes are the tree's motion cues.
 	burn    map[string]uint64
 	flashes map[string]*rowFlash
+	// counters are the tree's easing TOK digits.
+	counters homeCounters
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

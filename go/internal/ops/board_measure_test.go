@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // valuedDocument is digest_dashboard::tests::valued_document: the first
@@ -270,6 +271,17 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 	switch state {
 	case "tokens-5m-burning", "activity-motion-off":
 		app.observeBurn(map[string]*bool{sceneMember: ptr(true)}, future)
+	case "activity-count-mid", "activity-count-settled":
+		// Establish the visible cell, then place the count at a fixed frame.
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		if target, ok := app.overviewMemberUsage(sceneMember); ok {
+			key := app.memberCounterKey(sceneMember)
+			start := target
+			start.tokens /= 2
+			app.counters.live(key, &start, false, now)
+			app.counters.live(key, &target, false, now)
+			app.counters.tick(now + map[bool]uint64{true: 250, false: 800}[state == "activity-count-mid"])
+		}
 	case "activity-row-flash":
 		key := targetKey(memberTarget(&room, sceneMember))
 		app.rowFlashStage(key, false, false, 0, true, future)

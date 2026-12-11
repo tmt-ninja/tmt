@@ -123,7 +123,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 8, 150)
 	case "squads-thirty-six":
 		app = populatedBoard(t, look, 36, 150)
-	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash":
+	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled":
 		return activityScene(t, scene, look)
 	case "measure-agent", "measure-squad":
 		// measure_frames: one squad of 24 with Digest rows, timers and rates.
@@ -257,9 +257,10 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
+				sceneSize = size
 				app := sceneCase(t, scene, look.look)
 				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
 				app.renderFrame(buffer)
@@ -268,6 +269,9 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 		}
 	}
 }
+
+// sceneSize is the frame a scene is built for; count scenes draw once first.
+var sceneSize [2]uint16
 
 // oracleSizes are the recorded sizes of a scene in a look.
 func oracleSizes(t *testing.T, state, look string) [][2]uint16 {

@@ -127,6 +127,8 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
+	a.counters.begin()
+	defer a.counters.finish()
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
 	a.paintTabs(buffer, tabs)
