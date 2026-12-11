@@ -101,9 +101,14 @@ export function ChatPanel({
   const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks, false);
   const messageStates = useMessageStates();
   const visibleEchoes = useMemo(() => echoes.filter((echo) => !echo.awaitingRetention), [echoes]);
+  // Each thread's Asks, matched once per change rather than once per turn drawn (#7489).
+  const threadAsks = useMemo(
+    () => new Map(chats.map((thread) => [thread, conversationAsks(thread, asks, true)] as const)),
+    [chats, asks],
+  );
   const chatRecords = useMemo(
-    () => [...chats.flatMap((thread) => conversationAsks(thread, asks, true)), ...legacy],
-    [chats, asks, legacy],
+    () => [...chats.flatMap((thread) => threadAsks.get(thread)!), ...legacy],
+    [chats, threadAsks, legacy],
   );
   // A line an agent asked to type shows once, in the Chat with that agent on this page.
   const senderSends = useMemo(() => {
@@ -168,9 +173,49 @@ export function ChatPanel({
     [chats, held],
   );
   const unmounted = Math.max(0, turnCount - mounted);
-  const { history, legacyDays, messageIds } = useMemo(() => {
+  // A turn's element outlives echo and delivery updates: React keeps an identical element as it
+  // is, so a send redraws its own row and not every turn above it (#7489).
+  const exchanges = useMemo(() => {
     // Descendant attachment readers consult the binding themselves; invalidate their cached JSX.
     void attachmentScope;
+    const drawn = new Map<CommentView, ReactNode>();
+    let skip = unmounted;
+    for (const thread of chats) {
+      const comments = thread.comments.filter((comment) => !held(comment));
+      for (const comment of comments.slice(Math.min(skip, comments.length)))
+        drawn.set(
+          comment,
+          <CommentExchange
+            readOnly={archived}
+            key={`${comment.ref.writer}:${comment.messageId}`}
+            comment={comment}
+            thread={thread}
+            binding={discussion}
+            ask={binding}
+            asks={asks}
+            threadAsks={threadAsks.get(thread)}
+            blocked={blocked || archived}
+            allowEdit={false}
+            title={title}
+          />,
+        );
+      skip = Math.max(0, skip - comments.length);
+    }
+    return drawn;
+  }, [
+    chats,
+    held,
+    discussion,
+    binding,
+    asks,
+    threadAsks,
+    blocked,
+    archived,
+    title,
+    attachmentScope,
+    unmounted,
+  ]);
+  const { history, legacyDays, messageIds } = useMemo(() => {
     // Called where the verified record will render, so it takes the same day heading.
     const echoTurn = () =>
       visibleEchoes.map((echo) => (
@@ -187,7 +232,8 @@ export function ChatPanel({
           .map((comment) =>
             conversationRecordKey('comment', comment.ref.writer, comment.messageId),
           ),
-        ...conversationAsks(thread, asks, true)
+        ...threadAsks
+          .get(thread)!
           .filter((record) => record.reply !== undefined)
           .map((record) => conversationRecordKey('reply', record.writer, record.operationId)),
       ]),
@@ -239,18 +285,7 @@ export function ChatPanel({
             <Fragment key={`${comment.ref.writer}:${comment.messageId}`}>
               {dayHeading(comment.at)}
               {saidOn?.(comment)}
-              <CommentExchange
-                readOnly={archived}
-                key={`${comment.ref.writer}:${comment.messageId}`}
-                comment={comment}
-                thread={thread}
-                binding={discussion}
-                ask={binding}
-                asks={asks}
-                blocked={blocked || archived}
-                allowEdit={false}
-                title={title}
-              />
+              {exchanges.get(comment)}
             </Fragment>
           ))}
           {thread === own && echoTurn()}
@@ -272,12 +307,8 @@ export function ChatPanel({
     visibleEchoes,
     held,
     discussion,
-    binding,
-    asks,
-    blocked,
-    archived,
-    title,
-    attachmentScope,
+    threadAsks,
+    exchanges,
     today,
     saidOn,
     unmounted,

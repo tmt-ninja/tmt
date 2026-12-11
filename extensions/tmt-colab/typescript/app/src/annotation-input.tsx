@@ -272,6 +272,12 @@ export function AnnotationInput({
     recovery.consumed();
   }, [recovery]); // eslint-disable-line react-hooks/exhaustive-deps
   const sending = useRef(false);
+  // The last send's Asks: the next send's Asks wait for them, keeping each agent's order (#7489).
+  const dispatched = useRef<Promise<void>>(Promise.resolve());
+  // Sends whose Asks are still running. The composer takes new text, but a send in flight still
+  // holds its window as before: only the fence moved, not what Escape and Cancel may close.
+  const delivering = useRef(0);
+  const [deliveringCount, setDeliveringCount] = useState(0);
   const [error, setError] = useState<{
     reference: MessageSendReference;
     occurrence: number;
@@ -316,7 +322,8 @@ export function AnnotationInput({
     const kept = unsent && !unsent.separate ? unsent.edit : edit;
     onDraft?.(kept.value, kept);
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => onBusy?.(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The host still sees a send in flight until its Asks are done, as before (#7489).
+  useEffect(() => onBusy?.(busy || deliveringCount > 0), [busy, deliveringCount]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (initialized.current || !creator) return;
     initialized.current = true;
@@ -437,6 +444,16 @@ export function AnnotationInput({
     let awaitingRetention: string | undefined;
     let failedReference: MessageSendReference | undefined;
     let retained: string | undefined;
+    let finishDispatch = () => {};
+    let asking = false;
+    // Gives up this send's fence once; a later send's fence is its own.
+    const release = () => {
+      if (!ownsSend) return;
+      ownsSend = false;
+      sending.current = false;
+      setBusy(false);
+      setEchoing(false);
+    };
     // With an echo, a failure before the record is reported once, on the failed row.
     const fail = (reference: MessageSendReference) => {
       if (echoed && !origin) failedReference = reference;
@@ -575,6 +592,20 @@ export function AnnotationInput({
         echoHost?.show((echoed = { ...echoed, message: origin.message }));
       }
       if (!separate) files.committed();
+      // Messages reach their agents in the order they were sent: this send's Asks start once the
+      // previous send from this composer has finished asking.
+      const previous = dispatched.current;
+      dispatched.current = new Promise<void>((resolve) => (finishDispatch = resolve));
+      asking = true;
+      setDeliveringCount(++delivering.current);
+      if (chat && echoed) {
+        // Recorded and shown: its recipients' delivery settles on that row, so Chat takes the next
+        // message now instead of waiting for every agent to be reached (#7489). A thread's or an
+        // annotation's composer keeps its send until the Asks are done, as before.
+        setError(undefined);
+        release();
+      }
+      await previous;
       const deliveries: MessageEcho['deliveries'][number][] = [];
       const failures = await sendCommentAsks(
         binding,
@@ -604,7 +635,7 @@ export function AnnotationInput({
       if (echoed) echoed = { ...echoed, deliveries };
       failures.forEach(recordFailure);
       if (!separate && !echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
-      setError(undefined);
+      if (!(chat && echoed)) setError(undefined);
       committed(
         origin.thread,
         sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current,
@@ -622,11 +653,9 @@ export function AnnotationInput({
       }
     } finally {
       // A refused second activation never releases the first send's busy fence.
-      if (ownsSend) {
-        sending.current = false;
-        setBusy(false);
-        setEchoing(false);
-      }
+      release();
+      finishDispatch();
+      if (asking) setDeliveringCount(--delivering.current);
       if (awaitingRetention) echoHost?.remove(awaitingRetention);
       if (echoed && origin) echoHost?.show({ ...echoed, sending: false });
       if (echoed && !origin) {
@@ -918,7 +947,7 @@ export function AnnotationInput({
                       label={text.commentCancel}
                       disabled={busy}
                       onActivate={(event) => {
-                        if (event.isTrusted && !sending.current) cancel();
+                        if (event.isTrusted && !sending.current && !delivering.current) cancel();
                       }}
                     />
                     {/* The recipient line says who is asked; the button's name stays (m3). */}
@@ -970,7 +999,7 @@ export function AnnotationInput({
             // Chat's Escape closes Chat, which keeps the send (#5870). A new thread's window is put
             // away with its first send still running, as its Back does (#7415). Elsewhere a send in
             // flight holds its composer.
-            (!sending.current || chat || (framed && !thread))
+            ((!sending.current && !delivering.current) || chat || (framed && !thread))
           )
             cancel();
         }}
@@ -1004,7 +1033,7 @@ export function AnnotationInput({
             label={text.commentCancel}
             disabled={busy}
             onActivate={(event) => {
-              if (event.isTrusted && !sending.current) cancel();
+              if (event.isTrusted && !sending.current && !delivering.current) cancel();
             }}
           />
         )}

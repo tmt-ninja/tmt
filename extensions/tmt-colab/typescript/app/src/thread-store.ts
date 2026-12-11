@@ -856,8 +856,23 @@ export function conversationAsks(
   includeDeleted = false,
 ) {
   if (!thread) return [];
-  const comments = thread.comments.filter((comment) => includeDeleted || !comment.deleted);
-  return asks.filter((ask) => comments.some((comment) => asksAbout(ask, thread, comment)));
+  // `asksAbout` for every pair, in one pass over each side: a long Chat stays linear (#7489).
+  const writers = new Map<string, Set<string>>();
+  for (const comment of thread.comments) {
+    if (!includeDeleted && comment.deleted) continue;
+    const known = writers.get(comment.messageId);
+    if (known) known.add(comment.ref.writer);
+    else writers.set(comment.messageId, new Set([comment.ref.writer]));
+  }
+  return asks.filter((ask) =>
+    ask.messageIds?.some((id) => {
+      const wrote = writers.get(id);
+      return (
+        wrote !== undefined &&
+        (ask.thread === thread.threadId || (ask.messageIds!.length > 1 && wrote.has(ask.writer)))
+      );
+    }),
+  );
 }
 
 export function captureConversation(
