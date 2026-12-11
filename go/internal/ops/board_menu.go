@@ -82,7 +82,10 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	if len(entries) > 0 && entries[0].kind == choiceHeading {
 		surface.heading = 1
 	}
-	if anchored {
+	if title == "Terminal keys" {
+		footer := "Enter changes a key · Esc closes"
+		surface.footer = &footer
+	} else if anchored {
 		footer := menuFooter
 		copies, shows := true, false
 		for _, entry := range entries {
@@ -207,7 +210,11 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	if menu.anchor != nil {
-		area := menuArea(body, *menu.anchor, uint16(len(menu.entries)+4))
+		screen := body
+		if menu.title == "Terminal keys" {
+			screen = buffer.Area
+		}
+		area := menuArea(screen, *menu.anchor, uint16(len(menu.entries)+4))
 		if area == nil {
 			return
 		}
@@ -217,4 +224,9 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		menu.surface = newMenuSurface(menu.title, menu.entries, menu.anchor != nil)
 	}
 	menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
+	// The keys menu hangs from its chip on a wide screen.
+	if anchor := menu.anchor; anchor != nil && menu.title == "Terminal keys" && buffer.Area.Width >= 100 && body.Y == anchor.Bottom() {
+		x := min(max(anchor.X+anchor.Width/2, body.X+1), body.Right()-2)
+		tui.PaintLeft(buffer, tui.NewRect(x, body.Y, 1, 1), tui.StyledLine("┴", a.look.role(clistyle.RoleDim)))
+	}
 }

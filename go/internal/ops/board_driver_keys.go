@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
 // The held key observation for the board's terminal driver (hotkeys.rs
 // KeyObservation) and the top bar's driver chip. Observing the driver,
 // the keys menu and the setup form's writes join with the input port.
@@ -54,4 +59,31 @@ func (a *boardApp) driverChip() *topBarDriver {
 // terminalKeysOpen is the keys menu or setup form being open.
 func (a *boardApp) terminalKeysOpen() bool {
 	return a.menu != nil && a.menu.title == "Terminal keys"
+}
+
+// openDriverKeys opens the keys menu under the chip.
+func (a *boardApp) openDriverKeys(anchor tui.Rect) {
+	keys := a.driverKeys
+	if keys == nil {
+		return
+	}
+	driver := map[KeyDriver]string{KeyHosted: "TMT hosted", KeyTmux: "tmux", KeyHerdr: "Herdr"}[keys.Driver]
+	heading := driver
+	if keys.Pane != nil {
+		heading = driver + " · Board pane " + singleLine(*keys.Pane)
+	}
+	entries := []boardMenuEntry{{label: heading, kind: choiceHeading}}
+	selected := len(entries)
+	for _, row := range keys.Rows {
+		entry := boardMenuEntry{label: row.Label + " · " + singleLine(row.Description), id: "edit-driver-key:" + row.Slot}
+		if row.Taken {
+			entry.chip = &menuChip{glyph: "◆", role: clistyle.RoleWaiting}
+		}
+		entries = append(entries, entry)
+	}
+	if keys.ReturnKey == nil {
+		entries = append(entries, boardMenuEntry{label: "Set up a return key", id: "setup-driver-keys"})
+	}
+	entries = append(entries, boardMenuEntry{key: hostActionKey, label: "Change what " + hostActionKey + " does on an agent", id: "host-action"})
+	a.menu = &boardMenu{title: "Terminal keys", entries: entries, selected: selected, anchor: &anchor}
 }

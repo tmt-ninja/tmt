@@ -544,5 +544,13 @@ func driverCase(t *testing.T, scene string, look Look) *boardApp {
 		keys.Rows = append(keys.Rows, KeyRow{Slot: "popup", Label: "C-b S", Description: "Open the board as a popup"})
 	}
 	app.driver, app.driverKeys = driver.Table(), keys
+	if strings.HasSuffix(scene, "-keys") || taken {
+		// One frame places the chip; the menu opens under it.
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		if area := app.driverChipArea; area != nil {
+			app.openDriverKeys(*area)
+			app.modal = true
+		}
+	}
 	return app
 }
