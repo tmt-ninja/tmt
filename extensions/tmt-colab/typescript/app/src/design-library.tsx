@@ -447,7 +447,7 @@ export function DesignLibrary({
           )}
           {transport.intakeDesignLibrary &&
             !selected.builtIn &&
-            selected.config.runtime === '5' && (
+            ['4', '5'].includes(selected.config.runtime) && (
               <BrowserAction
                 type="button"
                 variant="secondary"
@@ -610,6 +610,7 @@ export function DesignLibrary({
       {selected && librariesOpen === selected.id && (
         <DesignLibraryDialog
           root={selected.id}
+          advanceDraft={selected.config.runtime === '4'}
           transport={transport}
           libraries={selected.config.userLibraries ?? []}
           onDismiss={() => setLibrariesOpen(undefined)}

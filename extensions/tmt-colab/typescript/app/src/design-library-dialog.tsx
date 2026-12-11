@@ -17,12 +17,14 @@ interface Choice {
 
 export function DesignLibraryDialog({
   root,
+  advanceDraft,
   transport,
   libraries,
   onDismiss,
   onAdded,
 }: {
   root: string;
+  advanceDraft: boolean;
   transport: PageTransport;
   libraries: readonly UserLibraryReference[];
   onDismiss(): void;
@@ -101,6 +103,8 @@ export function DesignLibraryDialog({
             </strong>{' '}
             from <strong>esm.sh</strong> and store it as <code>{confirming.alias}</code> in this
             design system. Its code will run in the page’s sandbox when a component uses it.
+            {advanceDraft &&
+              ' This draft will move to runtime 5. Published releases keep their runtime.'}
           </p>
         ) : (
           <>

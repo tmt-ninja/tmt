@@ -521,7 +521,7 @@ test('an added library renders from verified local bytes in the frame and offlin
         libraries: ['checkbox'],
         css: '',
         source: `export default ({ React, libs }) => () =>
-        React.createElement(libs.checkbox.Root, { 'aria-label': 'Enable option' },
+        React.createElement(libs.checkbox.Root, { 'aria-label': 'Enable option' }, 'Option',
           React.createElement(libs.checkbox.Indicator, null, 'Selected'));`,
       },
     ],
@@ -554,9 +554,13 @@ test('an added library renders from verified local bytes in the frame and offlin
       const { mountRenderer } = await import(path);
       const host = document.createElement('div');
       host.id = 'local-library-frame';
+      host.style.cssText = 'width:100%;height:400px';
       document.body.replaceChildren(host);
       await mountRenderer(host, source, {
         signal: new AbortController().signal,
+        onState: (state: string) => {
+          host.dataset.state = state;
+        },
         designSystem: {
           release: async () => release,
           draft: async () => release,
@@ -566,6 +570,7 @@ test('an added library renders from verified local bytes in the frame and offlin
     },
     { source: sourceFor(release.hash), release },
   );
+  await expect(page.locator('#local-library-frame')).toHaveAttribute('data-state', 'ready');
   const frame = page.frameLocator('#local-library-frame iframe');
   const live = frame.getByRole('checkbox', { name: 'Enable option' });
   await expect(live).toHaveAttribute('aria-checked', 'false');

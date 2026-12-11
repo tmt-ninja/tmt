@@ -6241,9 +6241,10 @@ and the frame policy stay the same.
 
 ### Added design-system libraries (#7450)
 
-The owner can open **Libraries** in a runtime 5 Design system and enter an npm package with
+The owner can open **Libraries** in a runtime 4 or 5 Design system and enter an npm package with
 an exact numeric version (optionally a prerelease) and a unique lowercase alias. The confirmation
-names the package, version and `esm.sh`. A page, renderer, annotation, Chat request or agent CLI
+names the package, version and `esm.sh`. The first successful intake of a runtime 4 draft moves
+that draft to runtime 5 in the same save. Published releases retain their runtime. A page, renderer, annotation, Chat request or agent CLI
 cannot initiate intake. The mounted owner-only `POST /api/design-libraries/intake` accepts
 `{package, version}` and returns `{package, version, sourceUrl, source}` to the trusted Design
 chrome. It stores nothing. Non-owner requests are denied before acquisition.

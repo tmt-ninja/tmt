@@ -265,7 +265,7 @@ it('publishes the exact attached library and leaves the release immutable on lat
     kind: 'design-system',
     name: 'System',
     prefix: 'library',
-    runtime: '5',
+    runtime: '4',
     version: '1.0.0',
     tokens: { css: '' },
     components: [{ tag: 'widget', page: child }],
@@ -280,10 +280,17 @@ it('publishes the exact attached library and leaves the release immutable on lat
       tag: 'widget',
       props: {},
       slots: ['default'],
-      libraries: ['first'],
       css: '',
-      source: 'export default ({libs}) => () => libs.first.label;',
+      source: 'export default () => () => null;',
     }),
+  );
+  const old = await publishDesignSystem(
+    transport,
+    root,
+    binding(root),
+    pages.get(root)!.source,
+    '0.9.0',
+    { pinTree: false },
   );
   const fetchOnce = vi.fn(async (pkg: string, version: string) => ({
     package: pkg,
@@ -300,11 +307,25 @@ it('publishes the exact attached library and leaves the release immutable on lat
   await expect(addDesignLibrary(owner, root, library, reject)).rejects.toThrow(
     'Unsupported bundle',
   );
-  expect(pages.get(root)!.attachments).toHaveLength(0);
+  expect(pages.get(root)!.attachments).toHaveLength(1);
   await addDesignLibrary(owner, root, library, lowered);
   const draft = readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!;
+  expect(draft.runtime).toBe('5');
   expect(draft.userLibraries).toHaveLength(1);
   expect(draft.userLibraries?.[0]?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  write(
+    child,
+    writeBlock('', 'component', {
+      schema: 1,
+      kind: 'component',
+      tag: 'widget',
+      props: {},
+      slots: ['default'],
+      libraries: ['first'],
+      css: '',
+      source: 'export default ({libs}) => () => libs.first.label;',
+    }),
+  );
   const release = await publishDesignSystem(
     owner,
     root,
@@ -325,6 +346,13 @@ it('publishes the exact attached library and leaves the release immutable on lat
     hash: release.bundle.hash,
   });
   expect(locked).toEqual(release.bundle);
+  expect(
+    await pageDesignSystems(owner).release(root, {
+      version: old.bundle.version,
+      hash: old.bundle.hash,
+    }),
+  ).toEqual(old.bundle);
+  expect(old.bundle.runtime).toBe('4');
   expect(fetchOnce).toHaveBeenCalledTimes(3);
 });
 

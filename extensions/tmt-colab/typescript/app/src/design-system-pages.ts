@@ -164,8 +164,8 @@ export async function addDesignLibrary(
   await withPage(transport, rootId, async (root) => {
     const config = readBlock<DesignSystemConfig>(root.source, 'design-system');
     const binding = root.binding;
-    if (!config || config.runtime !== '5' || !binding?.canMetadata?.())
-      throw new Error('Only the owner of a runtime 5 design system can add libraries.');
+    if (!config || !['4', '5'].includes(config.runtime) || !binding?.canMetadata?.())
+      throw new Error('Only the owner of a supported design system can add libraries.');
     const libraries = config.userLibraries ?? [];
     if (libraries.length >= USER_LIBRARY_COUNT)
       throw new Error('This design system has reached its library limit.');
@@ -201,7 +201,7 @@ export async function addDesignLibrary(
       attachment: stored.original.descriptor.attachmentId,
     };
     try {
-      const next = { ...config, userLibraries: [...libraries, item] };
+      const next = { ...config, runtime: '5', userLibraries: [...libraries, item] };
       await files.add([stored], {
         base: root.source,
         source: writeBlock(root.source, 'design-system', next),

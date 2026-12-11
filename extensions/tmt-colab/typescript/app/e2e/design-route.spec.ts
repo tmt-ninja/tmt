@@ -1536,6 +1536,9 @@ test('Design library confirmation names the package and host', async ({ browser 
           confirm.getByText('@radix-ui/react-checkbox@1.3.3', { exact: true }),
         ).toBeVisible();
         await expect(confirm.getByText('esm.sh', { exact: true })).toBeVisible();
+        await expect(confirm).toContainText(
+          'This draft will move to runtime 5. Published releases keep their runtime.',
+        );
         await expect(confirm.getByRole('alert')).toHaveCount(0);
         await capture(page, `library-confirm-${width}-${theme}.png`);
         await confirm.getByRole('button', { name: 'Back', exact: true }).click();
