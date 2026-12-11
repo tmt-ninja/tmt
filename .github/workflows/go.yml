@@ -1880,7 +1880,7 @@ jobs:
                   "--mount", f"type=bind,source={os.environ['PARITY_RUST_TOOLCHAIN']},target=/parity-rust,readonly",
                   "--mount", f"type=bind,source={os.environ['PARITY_CARGO_REGISTRY']},target=/parity-cargo/registry,readonly",
                   "--env", "CARGO_HOME=/parity-cargo",
-                  "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/rust/target/debug/native-release-fixture,readonly",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture'},target=/workspace/go/bin/native-release-fixture,readonly",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-digest'},target=/workspace/rust/target/debug/tmt-digest,readonly",
               ]
               command = ["sh", "-eu", "-c", 'export PATH="/parity-rust/bin:$PATH"; exec pnpm "$@"', "parity"]
