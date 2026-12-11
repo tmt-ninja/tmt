@@ -30,7 +30,8 @@ esac`)
 
 func TestReloadReadsTheHomeIntoTheWorkspaceAndTheFirstFrameShowsIt(t *testing.T) {
 	core := homeTMT(t)
-	board, err := OpenBoard(core)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

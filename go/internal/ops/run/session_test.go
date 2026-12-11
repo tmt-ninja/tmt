@@ -24,6 +24,9 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMT_EXECUTABLE", executable)
+	// The view hint goes to a private cache, never the person's.
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
 	master, slave, err := sys.OpenPTY(100, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -78,4 +81,7 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		t.Fatal("q did not leave the board within 10s")
 	}
 	until("\x1b[?1049l") // the terminal was given back
+	if _, err := os.Stat(filepath.Join(cache, "tmt-ops", "board", "view.json")); err != nil {
+		t.Fatalf("the last view was written on exit: %v", err)
+	}
 }
