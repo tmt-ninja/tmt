@@ -539,19 +539,15 @@ jobs:
           trap 'echo "compile (dist): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           version="0.0.0-go.${GITHUB_RUN_NUMBER}+${GITHUB_SHA::10}"
           mkdir -p dist
-          # Two flavors per target: isolated tmt-go, and the native-compatible
-          # tmt (-tags nativecompat) that replaces native after merge.
+          # The shipped tmt (-tags nativecompat) per target.
           # Intel Macs are not a native target since #7275.
           for target in darwin/arm64 linux/arm64 linux/amd64; do
             os=${target%/*}; arch=${target#*/}
-            GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
-              -o "dist/tmt-go-$os-$arch" ./cmd/tmt
             GOOS=$os GOARCH=$arch go build -trimpath -tags nativecompat \
               -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
               -o "dist/tmt-$os-$arch" ./cmd/tmt
           done
-          (cd dist && sha256sum tmt-go-* tmt-darwin-* tmt-linux-* > SHA256SUMS)
+          (cd dist && sha256sum tmt-darwin-* tmt-linux-* > SHA256SUMS)
           ls -l dist >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -1957,9 +1953,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.14.0
+      # inject-release-version leaves Node selection to its caller.
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-tooling
       - name: Name exact native E2E dependencies
         id: e2e-dependency-key
         working-directory: .
