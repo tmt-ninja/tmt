@@ -48,6 +48,8 @@ type boardApp struct {
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.
 	tabHits []tabHit
+	// quit: the person asked to leave the board.
+	quit bool
 	// hits are the painted rows, quota lines and timer footers a press reaches.
 	hits []boardHit
 	// terminals are the built-in members\' extra terminals.
