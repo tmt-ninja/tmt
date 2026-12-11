@@ -24,6 +24,14 @@ func (p *tickObserver) observe(ctx context.Context) ([]tickObservation, *operati
 	if failure != nil {
 		return nil, failure
 	}
+	for _, id := range ids {
+		if !p.alive(ctx) {
+			break
+		}
+		if _, synced := p.syncModes[id]; !synced && !p.failed[id] {
+			p.collectHistory(ctx, id)
+		}
+	}
 	modes, failure := p.publishReceiving(ctx, config, ids)
 	if modes == nil || failure != nil {
 		return nil, failure
