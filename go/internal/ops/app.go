@@ -115,7 +115,7 @@ func Main(argv []string, streams Streams) int {
 		return notPorted(streams, "skill show")
 	}
 	switch command {
-	case "init", "me", "add", "set", "lead", "rm", "delete", "rename":
+	case "init", "me", "add", "set", "lead", "rm", "delete", "rename", "jump", "back", "open", "copy":
 		return a.runMembership(command, sub)
 	}
 	if command == "layout" {
