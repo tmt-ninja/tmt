@@ -1,0 +1,328 @@
+package ops
+
+import (
+	"sort"
+	"strings"
+)
+
+// The Agents tree projection (board/workspace/mod.rs): the Common pool, the
+// shown squads with their members, then the Hidden group. Member placements
+// (indents) join when placement.rs is ported.
+
+// MemberActivity is a member row's STATE cell inputs (board/activity.rs Member).
+type MemberActivity struct {
+	Activity ObservedActivity
+	Waiting  bool
+	IdleOver bool
+	Task     *string
+}
+
+type OpsTreeRow struct {
+	Target      OpsTarget
+	Title       string
+	Depth       int
+	Lead        bool
+	State       *string
+	Presence    *bool
+	Usage       *uint64
+	Activity    *MemberActivity
+	Count       *int
+	Observation OpsObservation
+}
+
+// SelectionState is where the selected target stands in the shown tree.
+type SelectionState int
+
+const (
+	SelectionNone SelectionState = iota
+	SelectionVisible
+	SelectionHidden
+	SelectionMissing
+	SelectionUnknown
+)
+
+// boardOrder is the session's squad order over the saved preference.
+type boardOrder struct {
+	agents   OpsSort
+	reversed bool
+}
+
+func matchesQuery(text, query string) bool {
+	return strings.Contains(strings.ToLower(sanitize(text)), strings.ToLower(query))
+}
+
+func (v OpsVisibility) shows(room string, preferences OpsPreferences) bool {
+	if len(v.Scope) == 0 {
+		return v.RevealHidden || !preferences.Hidden[room]
+	}
+	return containsString(v.Scope, room)
+}
+
+func (w *OpsWorkspace) selectionState(roster *OpsRoster, rows []OpsTreeRow) SelectionState {
+	if w.Selected == nil {
+		return SelectionNone
+	}
+	for _, row := range rows {
+		if row.Target == *w.Selected {
+			return SelectionVisible
+		}
+	}
+	switch {
+	case roster.contains(*w.Selected):
+		return SelectionHidden
+	case roster.complete():
+		return SelectionMissing
+	}
+	return SelectionUnknown
+}
+
+func (r *OpsRoster) squadMembers(squad *OpsSquad) []*OpsMember {
+	var members []*OpsMember
+	for _, id := range squad.Members {
+		if member := r.Members[id]; member != nil {
+			members = append(members, member)
+		}
+	}
+	return members
+}
+
+// attention ranks a squad: 2 waiting, 1 blocked, else 0.
+func (r *OpsRoster) attention(squad *OpsSquad) int {
+	result := 0
+	for _, id := range squad.Members {
+		state, ok := squad.MemberStates[id]
+		if !ok {
+			continue
+		}
+		if state.Waiting {
+			return 2
+		}
+		if state.State != nil && *state.State == "blocked" {
+			result = 1
+		}
+	}
+	return result
+}
+
+func sortTreeMembers(members []*OpsMember, lead *string) {
+	isLead := func(member *OpsMember) bool { return lead != nil && *lead == member.ID }
+	sort.SliceStable(members, func(i, j int) bool {
+		a, b := members[i], members[j]
+		if isLead(a) != isLead(b) {
+			return isLead(a)
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.ID < b.ID
+	})
+}
+
+func treeMemberRow(member *OpsMember, room *string, lead bool, observation OpsObservation, scope *OpsMembershipState) OpsTreeRow {
+	waiting, task := member.Waiting, member.State
+	if scope != nil {
+		waiting, task = scope.Waiting, scope.State
+	}
+	state := task
+	if waiting {
+		state = ptr("waiting")
+	}
+	return OpsTreeRow{
+		Target:   memberTarget(room, member.ID),
+		Title:    member.Name,
+		Depth:    1,
+		Lead:     lead,
+		State:    state,
+		Presence: member.Presence,
+		Usage:    member.Usage,
+		Activity: &MemberActivity{
+			Activity: member.Activity,
+			Waiting:  waiting,
+			IdleOver: scope != nil && scope.IdleOver,
+			Task:     task,
+		},
+		Observation: observation,
+	}
+}
+
+// projectMembers filters a group's member rows by the query.
+func projectMembers(rows []OpsTreeRow, query string) []OpsTreeRow {
+	var shown []OpsTreeRow
+	for _, row := range rows {
+		if matchesQuery(row.Title, query) {
+			shown = append(shown, row)
+		}
+	}
+	return shown
+}
+
+func (w *OpsWorkspace) rows(roster *OpsRoster, preferences OpsPreferences) []OpsTreeRow {
+	return w.projectRows(roster, preferences, w.Query, false)
+}
+
+func (w *OpsWorkspace) projectRows(roster *OpsRoster, preferences OpsPreferences, query string, expand bool) []OpsTreeRow {
+	query = strings.ToLower(query)
+	matches := func(name string) bool { return matchesQuery(name, query) }
+	pool := roster.pool()
+	showPool := len(w.Visibility.Scope) == 0 && (query == "" || matches("Common pool") || func() bool {
+		for _, member := range pool {
+			if matches(member.Name) {
+				return true
+			}
+		}
+		return false
+	}())
+	var rows []OpsTreeRow
+	complete := roster.complete()
+	if showPool {
+		row := OpsTreeRow{Target: poolTarget(), Title: "Common pool", Observation: roster.Observation}
+		if complete {
+			row.Count, row.Observation = ptr(len(pool)), ObservationComplete
+		} else if roster.Observation == ObservationComplete {
+			row.Observation = ObservationPartial
+		}
+		rows = append(rows, row)
+		if expand || w.PoolExpanded || query != "" {
+			members := append([]*OpsMember(nil), pool...)
+			sortTreeMembers(members, nil)
+			var memberRows []OpsTreeRow
+			for _, member := range members {
+				memberRows = append(memberRows, treeMemberRow(member, nil, false, roster.Observation, nil))
+			}
+			filter := query
+			if matches("Common pool") {
+				filter = ""
+			}
+			rows = append(rows, projectMembers(memberRows, filter)...)
+		}
+	}
+	grouped := len(w.Visibility.Scope) == 0
+	var squads, hidden []*OpsSquad
+	for index := range roster.Squads {
+		squad := &roster.Squads[index]
+		switch {
+		case grouped && preferences.Hidden[squad.RoomID]:
+			hidden = append(hidden, squad)
+		case grouped || w.Visibility.shows(squad.RoomID, preferences):
+			squads = append(squads, squad)
+		}
+	}
+	order := boardOrder{preferences.Sort, preferences.Reversed}
+	if w.order != nil {
+		order = *w.order
+	}
+	less := func(a, b *OpsSquad) bool {
+		compare := 0
+		switch order.agents {
+		case SortName:
+			compare = strings.Compare(a.Name, b.Name)
+		case SortAttention:
+			compare = roster.attention(b) - roster.attention(a)
+		case SortMembers:
+			compare = len(a.Members) - len(b.Members)
+		}
+		if order.reversed {
+			compare = -compare
+		}
+		if compare != 0 {
+			return compare < 0
+		}
+		return a.RoomID < b.RoomID
+	}
+	sort.SliceStable(squads, func(i, j int) bool { return less(squads[i], squads[j]) })
+	sort.SliceStable(hidden, func(i, j int) bool { return less(hidden[i], hidden[j]) })
+	squadRows := func(squad *OpsSquad, depth int) []OpsTreeRow {
+		var members []*OpsMember
+		seen := map[string]bool{}
+		for _, member := range roster.squadMembers(squad) {
+			if !seen[member.ID] {
+				seen[member.ID] = true
+				members = append(members, member)
+			}
+		}
+		squadMatches := matches(squad.Name)
+		anyMatch := squadMatches
+		for _, member := range members {
+			anyMatch = anyMatch || matches(member.Name)
+		}
+		if !anyMatch {
+			return nil
+		}
+		var state *string
+		switch roster.attention(squad) {
+		case 2:
+			state = ptr("waiting")
+		case 1:
+			state = ptr("blocked")
+		default:
+			var best *OpsMembershipState
+			for _, id := range sortedKeys(squad.MemberStates) {
+				member := squad.MemberStates[id]
+				if member.State == nil {
+					continue
+				}
+				if best == nil || rankLess(member.Rank, best.Rank) {
+					copied := member
+					best = &copied
+				}
+			}
+			if best != nil {
+				state = best.State
+			}
+		}
+		row := OpsTreeRow{Target: squadTarget(squad.RoomID), Title: squad.Name, Depth: depth, State: state, Observation: squad.Observation}
+		if squad.Observation == ObservationComplete {
+			unique := map[string]bool{}
+			for _, id := range squad.Members {
+				unique[id] = true
+			}
+			row.Count = ptr(len(unique))
+		}
+		rows := []OpsTreeRow{row}
+		if expand || w.Expanded[squad.RoomID] || query != "" {
+			sortTreeMembers(members, squad.Lead)
+			var memberRows []OpsTreeRow
+			for _, member := range members {
+				membership, ok := squad.MemberStates[member.ID]
+				if !ok {
+					membership = OpsMembershipState{}
+				}
+				lead := squad.Lead != nil && *squad.Lead == member.ID
+				memberRow := treeMemberRow(member, &squad.RoomID, lead, squad.Observation, &membership)
+				memberRow.Depth = depth + 1
+				memberRows = append(memberRows, memberRow)
+			}
+			filter := query
+			if squadMatches {
+				filter = ""
+			}
+			rows = append(rows, projectMembers(memberRows, filter)...)
+		}
+		return rows
+	}
+	for _, squad := range squads {
+		rows = append(rows, squadRows(squad, 0)...)
+	}
+	if len(hidden) > 0 {
+		narrowed := query != ""
+		var children []OpsTreeRow
+		if expand || w.Visibility.RevealHidden || narrowed {
+			for _, squad := range hidden {
+				children = append(children, squadRows(squad, 1)...)
+			}
+		}
+		if len(children) > 0 || !narrowed {
+			rows = append(rows, OpsTreeRow{Target: OpsTarget{Kind: TargetHidden}, Title: "Hidden", Count: ptr(len(hidden)), Observation: roster.Observation})
+			rows = append(rows, children...)
+		}
+	}
+	return rows
+}
+
+// rankLess is Option<Rank> order: None first.
+func rankLess(a, b *Rank) bool {
+	if a == nil || b == nil {
+		return a == nil && b != nil
+	}
+	return a.Less(*b)
+}

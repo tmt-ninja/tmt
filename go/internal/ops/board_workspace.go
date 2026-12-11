@@ -354,4 +354,5 @@ type OpsWorkspace struct {
 	PoolExpanded bool
 	Query        string
 	Visibility   OpsVisibility
+	order        *boardOrder
 }
