@@ -1,6 +1,9 @@
 package ops
 
 import (
+	"reflect"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -19,6 +22,8 @@ type BoardSession struct {
 	refresh *time.Duration
 	// reading: a reload is out; another is not asked for until it lands.
 	reading bool
+	// view is the layer's view hint and writer; nil without a cache directory.
+	view *viewSession
 }
 
 // envDepth is Depth::from_env for the board's own terminal.
@@ -32,9 +37,64 @@ func envDepth() clistyle.Depth {
 	return clistyle.ANSI16
 }
 
-// OpenBoard reads the configuration the board opens with. The first view
+// BoardOptions are `tmt ops ui`'s options.
+type BoardOptions struct {
+	// Squads scope the session to these squads by name.
+	Squads []string
+	// Layer is the view layer (default view.json); Tab an explicit startup tab.
+	Layer, Tab string
+	ResetView  bool
+}
+
+// resolveLaunch is Squad::resolve_launch: a squad by name through its room.
+func resolveLaunch(core *Core, name string) (*Squad, *SquadError) {
+	if !validSquadName(name) {
+		return nil, squadNameInvalid(name)
+	}
+	squad := Squad{Name: name}
+	shown, err := core.API("rooms.roster", Obj("room", roomName(name), "metadataPrefix", squad.Prefix()))
+	return namedRoom(name, shown, err)
+}
+
+// launchScope resolves --squad names once, in order, without repeats.
+func launchScope(core *Core, names []string) ([]string, *SquadError) {
+	var scope []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		squad, err := resolveLaunch(core, name)
+		if err != nil {
+			if err.Code == "SQUAD_NOT_FOUND" {
+				if valid, listErr := ListSquads(core); listErr == nil {
+					var names []string
+					for _, each := range valid {
+						names = append(names, each.Name)
+					}
+					sort.Strings(names)
+					known := "(none)"
+					if len(names) > 0 {
+						known = strings.Join(names, ", ")
+					}
+					return nil, newError(err.Code, err.Message+" Valid squads: "+known+".")
+				}
+			}
+			return nil, err
+		}
+		if !seen[squad.RoomID] {
+			seen[squad.RoomID] = true
+			scope = append(scope, squad.RoomID)
+		}
+	}
+	return scope, nil
+}
+
+// OpenBoard reads what the board opens with: configuration, the view hint
+// of its layer, the member placements and the squad scope. The first view
 // arrives from Reload.
-func OpenBoard(core *Core) (*BoardSession, *SquadError) {
+func OpenBoard(core *Core, options BoardOptions) (*BoardSession, *SquadError) {
+	scope, err := launchScope(core, options.Squads)
+	if err != nil {
+		return nil, err
+	}
 	config, err := LoadConfig(core)
 	if err != nil {
 		return nil, err
@@ -56,7 +116,7 @@ func OpenBoard(core *Core) (*BoardSession, *SquadError) {
 	}
 	app := &boardApp{
 		tab:       TabAgents,
-		workspace: OpsWorkspace{Expanded: map[string]bool{}},
+		workspace: OpsWorkspace{Expanded: map[string]bool{}, Visibility: OpsVisibility{Scope: scope}},
 		look:      Look{Theme: theme, Depth: envDepth()},
 		chart:     newUsageChart(),
 		scrolls:   scrollOffsets{},
@@ -67,7 +127,40 @@ func OpenBoard(core *Core) (*BoardSession, *SquadError) {
 	}
 	// A real session lists built-in members' terminals on its own.
 	app.terminals.automatic = true
-	return &BoardSession{app: app, refresh: refresh}, nil
+	preference, startupNotice := config.StartupTab()
+	tab := options.Tab
+	if tab == "" && preference != "last" {
+		tab = preference
+	}
+	switch tab {
+	case "agents", "overview", "1":
+		app.tab = TabAgents
+	case "activity", "2":
+		app.tab = TabActivity
+	}
+	placementNotice := ""
+	if root, err := stateRoot(core); err != nil {
+		placementNotice = "Member placement unavailable: " + err.Message
+	} else if placements, problem := readPlacements(root); problem != "" {
+		placementNotice = "Member placement unavailable: " + problem
+	} else {
+		app.workspace.Placements = placements
+	}
+	for _, notice := range []string{config.obsoleteWorkNotice(), config.obsoleteBoardNotice(), startupNotice, placementNotice} {
+		if notice != "" {
+			app.notice = &boardNotice{text: notice}
+			break
+		}
+	}
+	board := &BoardSession{app: app, refresh: refresh}
+	if directory := cacheDirectory("board"); directory != "" {
+		board.view = openViewSession(viewLayerPath(directory, options.Layer), tab != "", options.ResetView)
+		if hint := board.view.hint; hint != nil && hint.controls != nil {
+			// The restored Digest window is the app's from the start.
+			app.digestWindow = hint.controls.digestWindow
+		}
+	}
+	return board, nil
 }
 
 // Draw paints the whole frame at width × height.
@@ -83,8 +176,23 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	return buffer
 }
 
-// Input takes one terminal event.
+// Input takes one terminal event. Moving before the view hint applied
+// drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
+	if b.view != nil && b.view.hint != nil {
+		a := b.app
+		selected, tab, pool, query := a.workspace.Selected, a.tab, a.workspace.PoolExpanded, a.workspace.Query
+		expanded := map[string]bool{}
+		for id, open := range a.workspace.Expanded {
+			expanded[id] = open
+		}
+		defer func() {
+			sameSelected := (selected == nil) == (a.workspace.Selected == nil) && (selected == nil || *selected == *a.workspace.Selected)
+			if !sameSelected || a.tab != tab || a.workspace.PoolExpanded != pool || a.workspace.Query != query || !reflect.DeepEqual(expanded, a.workspace.Expanded) {
+				b.view.navigated()
+			}
+		}()
+	}
 	switch event.Kind {
 	case tui.EventKey:
 		b.app.key(event.Key)
@@ -151,4 +259,20 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 		view.me, view.meID = &me.Name, &me.ID
 	}
 	return view, nil
+}
+
+// ViewJob restores a pending view hint once a complete view exists and
+// names the quiet write of the current view, at most every 2s.
+func (b *BoardSession) ViewJob(now time.Time) (LaneJob, bool) {
+	if b.view == nil {
+		return LaneJob{}, false
+	}
+	return b.view.tick(b.app, now)
+}
+
+// Close writes the latest view once, after the lanes joined.
+func (b *BoardSession) Close() {
+	if b.view != nil {
+		b.view.flush(b.app)
+	}
 }
