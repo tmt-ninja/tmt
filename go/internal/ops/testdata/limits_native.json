@@ -1,0 +1,426 @@
+{
+ "bad-version": {
+  "cache": {
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      80.5,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 2
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 0\n    No samples yet: the board samples limits only while it is open.\n"
+ },
+ "bad-version --json": {
+  "cache": {
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      80.5,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 2
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[]}\n"
+ },
+ "empty": {
+  "cache": {
+   "providers": {},
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 0\n    No samples yet: the board samples limits only while it is open.\n"
+ },
+ "empty --json": {
+  "cache": {
+   "providers": {},
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[]}\n"
+ },
+ "invalid-rows": {
+  "cache": {
+   "providers": {
+    "": [],
+    "bad.key": [
+     [
+      1,
+      1,
+      1,
+      null,
+      null
+     ]
+    ],
+    "x": [
+     [
+      0,
+      50,
+      1,
+      null,
+      null
+     ],
+     [
+      5,
+      101,
+      1,
+      null,
+      null
+     ],
+     [
+      6,
+      50,
+      1,
+      null
+     ],
+     [
+      7,
+      50,
+      1,
+      null,
+      null
+     ],
+     [
+      3,
+      50,
+      1,
+      null,
+      null
+     ],
+     "bad"
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 1\n  x  1  50.0% left  0m\n"
+ },
+ "invalid-rows --json": {
+  "cache": {
+   "providers": {
+    "": [],
+    "bad.key": [
+     [
+      1,
+      1,
+      1,
+      null,
+      null
+     ]
+    ],
+    "x": [
+     [
+      0,
+      50,
+      1,
+      null,
+      null
+     ],
+     [
+      5,
+      101,
+      1,
+      null,
+      null
+     ],
+     [
+      6,
+      50,
+      1,
+      null
+     ],
+     [
+      7,
+      50,
+      1,
+      null,
+      null
+     ],
+     [
+      3,
+      50,
+      1,
+      null,
+      null
+     ],
+     "bad"
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[{\"provider\":\"x\",\"windowMinutes\":10080,\"points\":[[7,50.0,1]]}]}\n"
+ },
+ "none": {
+  "cache": null,
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 0\n    No samples yet: the board samples limits only while it is open.\n"
+ },
+ "none --json": {
+  "cache": null,
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[]}\n"
+ },
+ "one-account": {
+  "cache": {
+   "accounts": {
+    "claude.0123456789ab": "work"
+   },
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      90,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.0123456789ab": [
+     [
+      1792001000000,
+      88.125,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 1\n  claude  2  88.13% left  16m\n"
+ },
+ "one-account --json": {
+  "cache": {
+   "accounts": {
+    "claude.0123456789ab": "work"
+   },
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      90,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.0123456789ab": [
+     [
+      1792001000000,
+      88.125,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[{\"provider\":\"claude\",\"windowMinutes\":10080,\"points\":[[1792000000000,90.0,1792500000000],[1792001000000,88.13,1792500000000]],\"account\":{\"key\":\"0123456789ab\",\"label\":\"work\"}}]}\n"
+ },
+ "plain": {
+  "cache": {
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      100,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792090000000,
+      61.456,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "codex": [
+     [
+      1792000000000,
+      80.5,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792003600000,
+      79,
+      1792500000000,
+      40.25,
+      1792010000000
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 2\n  claude  2  61.46% left  1d 1h\n  codex   2  79.0% left   1h\n"
+ },
+ "plain --json": {
+  "cache": {
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      100,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792090000000,
+      61.456,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "codex": [
+     [
+      1792000000000,
+      80.5,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792003600000,
+      79,
+      1792500000000,
+      40.25,
+      1792010000000
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[{\"provider\":\"claude\",\"windowMinutes\":10080,\"points\":[[1792000000000,100.0,1792500000000],[1792090000000,61.46,1792500000000]]},{\"provider\":\"codex\",\"windowMinutes\":10080,\"points\":[[1792000000000,80.5,1792500000000],[1792003600000,79.0,1792500000000]]}]}\n"
+ },
+ "two-accounts": {
+  "cache": {
+   "accounts": {
+    "claude.0123456789ab": "work",
+    "claude.ba9876543210": "home"
+   },
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      90,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.0123456789ab": [
+     [
+      1792001000000,
+      88,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.ba9876543210": [
+     [
+      1792002000000,
+      70,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792900000000,
+      50,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "WEEKLY LIMITS 2\n  claude \u00b7 work  1  88.0% left  0m\n  claude \u00b7 home  2  50.0% left  10d 9h\n"
+ },
+ "two-accounts --json": {
+  "cache": {
+   "accounts": {
+    "claude.0123456789ab": "work",
+    "claude.ba9876543210": "home"
+   },
+   "providers": {
+    "claude": [
+     [
+      1792000000000,
+      90,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.0123456789ab": [
+     [
+      1792001000000,
+      88,
+      1792500000000,
+      null,
+      null
+     ]
+    ],
+    "claude.ba9876543210": [
+     [
+      1792002000000,
+      70,
+      1792500000000,
+      null,
+      null
+     ],
+     [
+      1792900000000,
+      50,
+      1792500000000,
+      null,
+      null
+     ]
+    ]
+   },
+   "version": 1
+  },
+  "exit": 0,
+  "stderr": "",
+  "stdout": "{\"version\":1,\"limitHistory\":[{\"provider\":\"claude\",\"windowMinutes\":10080,\"points\":[[1792001000000,88.0,1792500000000]],\"account\":{\"key\":\"0123456789ab\",\"label\":\"work\"}},{\"provider\":\"claude\",\"windowMinutes\":10080,\"points\":[[1792002000000,70.0,1792500000000],[1792900000000,50.0,1792500000000]],\"account\":{\"key\":\"ba9876543210\",\"label\":\"home\"}}]}\n"
+ }
+}

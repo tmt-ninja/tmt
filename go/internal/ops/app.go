@@ -113,6 +113,15 @@ func Main(argv []string, streams Streams) int {
 		return exitOf(err, 0)
 	}
 	_ = bare
+	if command == "limits" {
+		// One local cache file: no Core, config or storage discovery.
+		document := limitsHistory(cacheDirectory("limits"))
+		if a.json {
+			return a.printDocument(document, 0)
+		}
+		_, err := io.WriteString(streams.Stdout, limitsText(document, clistyle.OutputTerminal(streams.Stdout, false, nil)))
+		return exitOf(err, 0)
+	}
 	return notPorted(streams, command)
 }
 

@@ -312,11 +312,13 @@ func decodeValue(dec *jsontext.Decoder) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			// A token is void after the next read: keep the name first.
+			key := keyTok.String()
 			value, err := decodeValue(dec)
 			if err != nil {
 				return nil, err
 			}
-			o.Set(keyTok.String(), value)
+			o.Set(key, value)
 		}
 		if _, err := dec.ReadToken(); err != nil {
 			return nil, err
