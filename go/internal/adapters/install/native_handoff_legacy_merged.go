@@ -27,7 +27,7 @@ func InstallLegacyNativeHandoff(ctx context.Context, input []byte) (*NativeHando
 		return nil, err
 	}
 	evidence, files := candidate.VerifiedPayload()
-	if err := release.CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
+	if err := release.CheckNativeCLIExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
