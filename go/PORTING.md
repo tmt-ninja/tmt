@@ -2627,6 +2627,27 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     current root exists after each step (where the root moved), where the
     former database's bytes are, and the paths under HOME outside the two
     prefixes. Written, not yet run: open until its run is green.
+- Cutover PR #7461 (run 48707476051): six full Docker cases timed out at the
+  native readiness mechanism before the behavior assertion. Go evidence:
+  - Exchange :507, :692 and :757 observe the Rust leader's self-pipe poll.
+    `TestExchangeListenerLifecycleMatchesNative` checks queued-after-start
+    wake, SIGINT without mutation, and exact identity retirement, respectively.
+  - Exchange :568 observes the same leader syscall plus a durable active wait.
+    `TestExchangeSenderInterruptKeepsQueuedReplyMatchesNative` waits for the
+    active durable attempt, then checks SIGINT, unchanged queued prompt, cleared
+    wait, receipt-bound reply and completed result.
+  - Run harness :975 waits for a libc interposer to pause SQLite close while
+    holding the WAL checkpoint lock. `TestLaunchCloseReplaysDeferredSuspend`
+    checks a real SIGTSTP notification during a gated close and pins replay
+    after its return, including separate close and suspension errors.
+    `TestRunSuspendedHoldsNoStorageMatchesNative` checks a real Ctrl-Z and
+    the absence of open storage after suspension.
+  - Run harness :1138 gates the native libc read of the owned child's stat.
+    Go uses direct kernel reads. `TestStoppedObservationAdmitsOnlyTheExactStoppedChild`,
+    `TestStoppedLaunchKeepsExactOwnershipAsUnknown` and
+    `TestForegroundLaunchAdmissionMatchesNativeOutcomes` pin stopped
+    ownership admission, the durable Unknown row and duplicate refusal.
+
 - TS rows not runnable on the Go arm (LD_PRELOAD gate vs CGO-free static
   binary): `run-harness.e2e.test.ts` 'defers immediate terminal suspension
   until launch storage releases its close lock' (:1075) and 'retains a child

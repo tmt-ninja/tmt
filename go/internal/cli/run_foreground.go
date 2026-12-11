@@ -397,7 +397,7 @@ observeLaunch:
 	stopAssociate()
 	var closeErr error
 	if admitted != nil && plan.closeStore != nil {
-		closeErr = plan.closeStore()
+		closeErr = closeForegroundStorage(plan.closeStore, stderr)
 		// Close releases the database even when checkpointing fails.
 		launchStoreClosed = true
 	}
@@ -502,6 +502,16 @@ observeLaunch:
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)
 	}
 	return process.ForegroundExit(waited)
+}
+
+// Native run.rs:954-965 closes the launch store before releasing a
+// terminal stop. Signal restoration and storage failures are separate.
+func closeForegroundStorage(closeStore func() error, stderr io.Writer) error {
+	closed, restored := process.CloseBeforeSuspend(closeStore)
+	if restored != nil {
+		_ = warn(stderr, flavor.Binary+": could not preserve terminal suspension during launch-state close; the command will not be restarted.")
+	}
+	return closed
 }
 
 // A generic wait error cannot authorize a stale mark. Read ordinary status
@@ -955,7 +965,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	storeClosed := false
 	if plan.closeStore != nil {
 		storeClosed = true
-		if err := plan.closeStore(); err != nil {
+		if err := closeForegroundStorage(plan.closeStore, stderr); err != nil {
 			_ = warn(stderr, flavor.Binary+": could not close launch state before waiting; the command will not be restarted.")
 		}
 	}
