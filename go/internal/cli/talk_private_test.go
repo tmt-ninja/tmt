@@ -381,7 +381,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	var closeRoots func() error
-	if os.Getenv("TMT_GO_CLI_TEST_ADAPTER") == "1" || os.Getenv(focusWorkerEnv) != "" {
+	if os.Getenv("TMT_GO_CLI_TEST_ADAPTER") == "1" || os.Getenv(focusWorkerEnv) != "" || os.Getenv(exchangeListenerWorkerEnv) == "1" {
 		// This re-exec uses the exact roots prepared by its parent.
 		err = clitest.PinProcessRoots(os.Environ())
 	} else {
