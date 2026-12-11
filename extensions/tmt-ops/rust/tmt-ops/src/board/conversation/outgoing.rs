@@ -457,10 +457,9 @@ impl Session {
     }
     fn trim_outgoing(&mut self) {
         while self.outgoing.len() > MAX_ITEMS || self.outgoing_bytes() > MAX_BYTES {
-            let Some(index) = self.outgoing.iter().position(|entry| !entry.pending()) else {
+            let Some(entry) = self.outgoing.pop_front() else {
                 break;
             };
-            let entry = self.outgoing.remove(index).expect("located settled send");
             if let Some(request) = entry.request() {
                 self.sent.retain(|send| send.request != request);
                 self.finals

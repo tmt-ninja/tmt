@@ -69,7 +69,7 @@ pub(in crate::board) fn rows(
 
 #[derive(Clone, Copy)]
 pub(in crate::board) enum Caption<'a> {
-    Message { to: &'a str, checklist: bool },
+    Message { to: &'a str, colab: bool },
     Note { to: &'a str },
 }
 impl Caption<'_> {
@@ -153,7 +153,7 @@ pub(in crate::board) fn paint(
         let muted = muted_style(look, focused);
         let key = base.add_modifier(Modifier::BOLD);
         let placeholder = match caption {
-            Caption::Message { checklist, .. } => {
+            Caption::Message { colab, .. } => {
                 let mut line = Line::from(vec![
                     Span::styled(start, key),
                     Span::styled(format!(" to message {}", caption.recipient()), muted),
@@ -163,17 +163,18 @@ pub(in crate::board) fn paint(
                     (
                         "#",
                         &[
-                            " reference work or a checklist item",
-                            " reference work or checklist",
-                            " work or checklist",
+                            " Colab pages and sections · ## to-dos",
+                            " Colab pages/sections · ## to-dos",
+                            " Colab · ## to-dos",
                         ][..],
                     ),
                 ] {
-                    if symbol == "#" && !checklist {
+                    if symbol == "#" && !colab {
                         break;
                     }
                     let Some(description) = descriptions.iter().copied().find(|description| {
-                        line.width() + description.len() + 4 <= usize::from(editor.width)
+                        line.width() + unicode_width::UnicodeWidthStr::width(*description) + 4
+                            <= usize::from(editor.width)
                     }) else {
                         break;
                     };
@@ -264,9 +265,9 @@ mod tests {
                     depth,
                 };
                 for expected in [
-                    "⏎ to message worker · @ mention an agent · # reference work or a checklist item",
-                    "⏎ to message worker · @ mention an agent · # reference work or checklist",
-                    "⏎ to message worker · @ mention an agent · # work or checklist",
+                    "⏎ to message worker · @ mention an agent · # Colab pages and sections · ## to-dos",
+                    "⏎ to message worker · @ mention an agent · # Colab pages/sections · ## to-dos",
+                    "⏎ to message worker · @ mention an agent · # Colab · ## to-dos",
                     "⏎ to message worker · @ mention an agent",
                 ] {
                     let area =
@@ -277,7 +278,7 @@ mod tests {
                         area,
                         Caption::Message {
                             to: "worker",
-                            checklist: true,
+                            colab: true,
                         },
                         "⏎",
                         focused,
@@ -336,7 +337,7 @@ mod tests {
                 area,
                 Caption::Message {
                     to: "worker",
-                    checklist: true,
+                    colab: true,
                 },
                 "⏎",
                 focused,
@@ -391,7 +392,7 @@ mod tests {
             area,
             Caption::Message {
                 to: "worker",
-                checklist: true,
+                colab: true,
             },
             "⏎",
             true,
@@ -410,7 +411,7 @@ mod tests {
             area,
             Caption::Message {
                 to: "worker",
-                checklist: true,
+                colab: true,
             },
             "⏎",
             true,
@@ -506,7 +507,7 @@ mod viewport_tests {
                         area,
                         Caption::Message {
                             to: "worker",
-                            checklist: true,
+                            colab: true,
                         },
                         "⏎",
                         focused,

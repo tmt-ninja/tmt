@@ -313,11 +313,7 @@ fn composer_caption<'a>(
     } else {
         crate::board::input_field::Caption::Message {
             to: projection.recipient,
-            checklist: if projection.focused {
-                app.checklist_reference_key().is_some()
-            } else {
-                app.conversation_checklist_key().is_some()
-            },
+            colab: app.work.references().is_some(),
         }
     }
 }
