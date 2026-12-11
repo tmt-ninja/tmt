@@ -392,6 +392,7 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
 				app.renderFrame(buffer)
 				assertFrame(t, scene, look.name, buffer)
+				assertBoardState(t, scene, look.name, size[0], size[1], app)
 			}
 		}
 	}
