@@ -273,26 +273,30 @@ def record_ordinary(kind, output):
 
 
 def record_ordinary_shard(shard, output):
+    # ORDINARY_TAGS selects a build flavour (main CI's nativecompat leg). It is an
+    # explicit -tags argument, never GOFLAGS, which tests' own go builds inherit.
+    tags = ["-tags", os.environ["ORDINARY_TAGS"]] if os.environ.get("ORDINARY_TAGS") else []
+    command = [*GO_TEST, *tags]
     budget = budget_pattern()
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
     if shard in ORDINARY_CLI_SHARDS:
-        inventory = list_tests([f"./{CLI}"], GO_TEST)
+        inventory = list_tests([f"./{CLI}"], command)
         candidates = {key for key in inventory if not budget.fullmatch(key[1])}
         expected = balance(candidates, len(ORDINARY_CLI_SHARDS),
                            duration_weights().get(CLI, {}))[ORDINARY_CLI_SHARDS.index(shard)]
         names = sorted(name for _, name in expected)
         args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{CLI}"]
     else:
-        packages = subprocess.check_output(["go", "list", "./..."], text=True).splitlines()
+        packages = subprocess.check_output(["go", "list", *tags, "./..."], text=True).splitlines()
         if packages.count(f"{module}/{CLI}") != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
         packages = [package for package in packages if package != f"{module}/{CLI}"]
-        inventory = list_tests(packages, GO_TEST)
+        inventory = list_tests(packages, command)
         expected = {key for key in inventory if not budget.fullmatch(key[1])}
         args = ["-skip", os.environ["WORKSPACE_BUDGET_TESTS"], *packages]
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
-    status, started, finished = record_tests(GO_TEST, "14m", args)
+    status, started, finished = record_tests(command, "14m", args)
     write_receipt(output, module, status, started, finished, assigned=sorted(expected))
     if status != 0:
         return status
