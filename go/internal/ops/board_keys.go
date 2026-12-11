@@ -226,6 +226,10 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.form != nil && a.form.shown:
 		a.workspaceFormKey(key)
 		return true
+	case a.help != nil:
+		// The lowest overlay: dialogs opened from its rows take keys first.
+		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	}
 	return false
 }
@@ -291,6 +295,8 @@ func (a *boardApp) workspaceAction(name string) {
 	switch name {
 	case "Quit":
 		a.quit = true
+	case "Help":
+		a.openHelp(false)
 	case "Agents":
 		a.tab = TabAgents
 	case "Activity":
