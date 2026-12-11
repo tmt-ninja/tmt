@@ -197,9 +197,7 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		}
 		return true
 	case a.switchTool != nil && a.switchTool.shown:
-		if esc {
-			a.switchToolClose()
-		}
+		a.switchToolKey(key)
 		return true
 	case a.offline.dialog != nil && a.offline.dialog.shown:
 		switch {
