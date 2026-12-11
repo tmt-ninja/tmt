@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // `tmt ops limits`: the weekly-limit samples the board keeps, read-only
@@ -28,9 +29,9 @@ const (
 // each only when absolute, then tmt-ops/<name>.
 func cacheDirectory(name string) string {
 	root := ""
-	if value := os.Getenv("XDG_CACHE_HOME"); filepath.IsAbs(value) {
+	if value := invoke.Getenv("XDG_CACHE_HOME"); filepath.IsAbs(value) {
 		root = value
-	} else if home := os.Getenv("HOME"); filepath.IsAbs(home) {
+	} else if home := invoke.Getenv("HOME"); filepath.IsAbs(home) {
 		root = filepath.Join(home, ".cache")
 	}
 	if root == "" {
