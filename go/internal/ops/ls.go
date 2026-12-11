@@ -260,6 +260,9 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return InitSquad(core, name, value("me"))
 		case "me":
 			return MeCommand(core, value("name"))
+		case "delete":
+			name, _ := sub.Value("name")
+			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), NewConsent(false, a.interaction().Prompt()), a.asker())
 		}
 		squad, err := ResolveSquad(core, value("squad"))
 		if err != nil {
@@ -291,9 +294,12 @@ func (a *app) runMembership(command string, sub *Matches) int {
 	}, membershipFailures(command, outcome.Document))
 }
 
+func (a *app) interaction() clistyle.Interaction {
+	return clistyle.DetectInteraction(a.json, a.streams.Stdin, a.streams.Stdout, a.streams.Stderr)
+}
+
 func (a *app) consent(sub *Matches) Consent {
-	interaction := clistyle.DetectInteraction(a.json, a.streams.Stdin, a.streams.Stdout, a.streams.Stderr)
-	return NewConsent(sub.Flag("yes"), interaction.Prompt())
+	return NewConsent(sub.Flag("yes"), a.interaction().Prompt())
 }
 
 func (a *app) asker() asker { return asker{stdin: a.streams.Stdin, stderr: a.streams.Stderr} }

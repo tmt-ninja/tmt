@@ -352,6 +352,8 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 		return meText(document, term)
 	case "lead":
 		return leadText(document, term)
+	case "delete":
+		return deleteText(document)
 	case "add":
 		var b strings.Builder
 		results, _ := Arr(Path(document, "results"))
