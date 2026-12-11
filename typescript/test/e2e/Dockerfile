@@ -76,7 +76,7 @@ COPY go/test/fixtures/ ./test/fixtures/
 RUN mkdir -p /go-fixtures \
   && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-fixtures/ \
     ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
-    ./test/fixtures/codex-channel-fixture ./test/fixtures/tmux-probe
+    ./test/fixtures/codex-channel-fixture
 
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
@@ -97,7 +97,6 @@ RUN cd typescript && pnpm --filter tmt install --frozen-lockfile
 COPY . .
 # The Rust adapter suite still selects the Rust probe for its command-shape assertions (#7462).
 COPY --from=native-tests /native-artifacts/tmux-probe /opt/tmt-tests/tmux-probe
-COPY --from=go-fixtures /go-fixtures/tmux-probe /opt/tmt-tests/go-tmux-probe
 COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /opt/tmt-tests/codex
 COPY --from=go-fixtures /go-fixtures/codex-channel-fixture /opt/tmt-tests/codex-channel-fixture
 COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/claude
