@@ -1020,8 +1020,11 @@ jobs:
               raise SystemExit("go.yml workspace budget list not found")
           lines = [f"{key}={value}" for key, value in sorted(values.items())]
           if os.environ["FLAVOUR"] == "nativecompat":
+              # Tags stay explicit: tests' own go builds inherit GOFLAGS. The
+              # version flag matches go.yml's pair legs.
               version = tomllib.loads(Path("rust/Cargo.toml").read_text())["workspace"]["package"]["version"]
-              lines.append(f"GOFLAGS=-tags=nativecompat -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version={version}")
+              lines.append("ORDINARY_TAGS=nativecompat")
+              lines.append(f"GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version={version}")
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write("\n".join(lines) + "\n")
           PY2
@@ -1032,9 +1035,10 @@ jobs:
       - name: Workspace budget tests
         if: ${{ !cancelled() && matrix.shard == 'ordinary-rest' }}
         run: |
-          listed=$(go test -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
+          tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
+          listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   unit-tests:
     name: Unit tests
