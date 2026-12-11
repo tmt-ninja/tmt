@@ -675,6 +675,15 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		app.workspace.Selected = &target
 	case "crud-leave-squad":
 		app.workspaceBegin(kindRemove)
+	case "crud-moving", "crud-moving-pool":
+		app.tab = TabAgents
+		app.workspace.Expanded[sceneRoom] = true
+		target := memberTarget(ptr(sceneRoom), sceneMember)
+		app.workspace.Selected = &target
+		app.beginMembershipMove()
+		if scene == "crud-moving-pool" {
+			app.stepMembershipMove(1)
+		}
 	case "crud-rename-reopened":
 		// A kept Rename draft opened again: its title names the agent and
 		// Discard joins Cancel.
