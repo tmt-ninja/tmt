@@ -130,7 +130,11 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 
 // overlayMouse: a shown dialog takes every press.
 func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
-	return a.confirm != nil || a.newMember != nil && a.newMember.shown || a.switchTool != nil && a.switchTool.shown ||
+	if a.confirm != nil {
+		a.confirmEvent(nil, &event)
+		return true
+	}
+	return a.newMember != nil && a.newMember.shown || a.switchTool != nil && a.switchTool.shown ||
 		a.offline.dialog != nil && a.offline.dialog.shown || a.form != nil && a.form.shown
 }
 

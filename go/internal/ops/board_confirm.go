@@ -8,15 +8,17 @@ import (
 )
 
 // The board's confirm dialog (board/confirm.rs): a title, its lines and
-// one action with Cancel, Cancel focused first. The confirmed choice joins
-// with the action lane.
+// one action with Cancel, Cancel focused first.
 
 type boardConfirm struct {
 	title       string
 	lines       []string
 	action      string
 	destructive bool
-	state       tui.DialogState
+	// choose applies the action once confirmed.
+	choose func(a *boardApp)
+	state  tui.DialogState
+	hits   tui.DialogHits
 }
 
 func confirmButtons(action string, destructive bool) []tui.Button {
@@ -31,9 +33,9 @@ func (c *boardConfirm) dialog() tui.Dialog {
 	return tui.Dialog{Title: c.title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter, Hints: hints, Buttons: confirmButtons(c.action, c.destructive)}
 }
 
-func (a *boardApp) confirmWith(title string, lines []string, action string, destructive bool) {
+func (a *boardApp) confirmWith(title string, lines []string, action string, destructive bool, choose func(a *boardApp)) {
 	a.menu = nil
-	a.confirm = &boardConfirm{title: title, lines: lines, action: action, destructive: destructive,
+	a.confirm = &boardConfirm{title: title, lines: lines, action: action, destructive: destructive, choose: choose,
 		state: tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons, Index: 1}}}
 }
 
@@ -61,12 +63,43 @@ func (a *boardApp) renderConfirm(buffer *tui.Buffer, body tui.Rect) {
 		dialog.Title, dialog.Buttons, dialog.Hints = "Enlarge to review · Esc close", []tui.Button{tui.SecondaryButton("Cancel")}, ""
 		lines = nil
 	}
-	dialog.Paint(areas, &c.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	c.hits = dialog.Paint(areas, &c.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 	content := areas.Content
 	for row, line := range lines {
 		if row >= int(content.Height) {
 			break
 		}
 		tui.PaintLeft(buffer, tui.NewRect(content.X, content.Y+uint16(row), content.Width, 1), tui.StyledLine(fit(line, int(content.Width)), look.role(clistyle.RoleText)))
+	}
+}
+
+// confirmEvent is confirm.rs confirm_event: n keeps, y chooses like the
+// action's button; only a painted action applies.
+func (a *boardApp) confirmEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
+	c := a.confirm
+	buttons := confirmButtons(c.action, false)
+	var input tui.DialogInput
+	if key != nil {
+		input = c.state.Key(tui.DialogConfirm, *key, nil, buttons)
+		if input.Kind == tui.DialogInputIgnored && key.Code == tui.CharKey('n') {
+			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: 1}
+		} else if input.Kind == tui.DialogInputIgnored && key.Code == tui.CharKey('y') {
+			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: 0}
+		}
+	} else {
+		input = c.state.Mouse(*mouse, c.hits, buttons)
+	}
+	switch {
+	case input.Kind == tui.DialogInputCancel, input.Kind == tui.DialogInputChoose && input.Index == 1:
+		a.confirm = nil
+	case input.Kind == tui.DialogInputChoose:
+		// A short terminal paints Cancel alone.
+		if len(c.hits.Buttons) != 2 || c.hits.Buttons[0] == nil {
+			return
+		}
+		a.confirm = nil
+		if c.choose != nil {
+			c.choose(a)
+		}
 	}
 }

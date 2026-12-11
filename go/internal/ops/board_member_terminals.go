@@ -73,6 +73,11 @@ type memberTerminals struct {
 	}
 	// selection is a drag over the panel's screen.
 	selection *panelSelection
+	// queued is what the person asked for, in order; out: a job is with the lane.
+	queued []terminalTask
+	out    bool
+	// automatic lists on its own (off in fixtures); swept: the list of every member was asked.
+	automatic, swept bool
 }
 
 func (m *memberTerminals) rows(identity string) []terminalRow {
@@ -255,21 +260,29 @@ func programLabel(program string) string {
 }
 
 // terminalClose closes the selected terminal, asking first while a program
-// runs; the close itself joins with the action lane.
+// runs; an ended row is only dropped.
 func (a *boardApp) terminalClose() {
 	identity, row := a.selectedTerminal()
 	if row == nil {
 		return
 	}
-	if row.busy && !row.ended {
+	if row.ended {
+		a.terminals.forget(identity, row.id)
+		a.selectMemberOf(identity)
+		return
+	}
+	if row.busy {
 		line := "A program is still running. Closing ends it."
 		if row.program != nil {
 			line = "A program is still running (" + programLabel(*row.program) + "). Closing ends it."
 		}
-		a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false)
+		id := row.id
+		a.confirmWith("Close "+row.title()+"?", []string{line}, "Close", false, func(a *boardApp) {
+			a.terminals.close(identity, id, true)
+		})
 		return
 	}
-	_ = identity
+	a.terminals.close(identity, row.id, false)
 }
 
 // renderTerminalPanel is the right panel while a terminal row is selected:
