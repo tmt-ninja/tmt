@@ -662,6 +662,11 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
+		switch relative {
+		case storagePath + "digesthistory/history.go", storagePath + "digesthistory/schema.sql":
+			// Digest owns digest/history/history.sqlite, outside the application handoff.
+			return nil
+		}
 		switch {
 		case strings.HasSuffix(path, ".sql"):
 			want[relative] = true
