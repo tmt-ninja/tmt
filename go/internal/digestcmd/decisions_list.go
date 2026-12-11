@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 

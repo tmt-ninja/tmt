@@ -119,7 +119,8 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	root, _ := c.dataRoot(ctx)
 	fetchAt := time.Now().UnixMilli()
 	observations := make([]tickDocument, len(ids))
-	for i, batch := range slices.Chunk(ids, 256) {
+	for start := 0; start < len(ids); start += 256 {
+		batch := ids[start:min(start+256, len(ids))]
 		keys := make([]string, 0, len(batch))
 		for _, row := range batch {
 			keys = append(keys, row.ID)
@@ -132,7 +133,7 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		if json.Unmarshal(data, &doc) == nil {
 			rows, invalid := orderedDigestRows(doc, "stats", keys)
 			if invalid == nil {
-				copy(observations[i*256:], rows)
+				copy(observations[start:], rows)
 			}
 		}
 	}
