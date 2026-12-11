@@ -37,7 +37,7 @@ func TestGlobalSettingsPreserveMemberAndUnknownSource(t *testing.T) {
 			"[members." + fixtureMember + "]\nmode = '5m'\nsetAtMs = 1\n", GlobalEdit{Mode: "20m", AtMs: 8}, true, "20m"},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			cfg, failure := SaveGlobal(path, step.edit)
+			cfg, failure := SaveGlobal(t.Context(), path, step.edit)
 			if failure != nil || cfg != (Config{Default: step.defaultMode, Enabled: step.enabled, FlushCount: 5}) {
 				t.Fatalf("save = %+v, %+v", cfg, failure)
 			}
@@ -66,7 +66,7 @@ func TestGlobalSettingsRejectInvalidConfigurationBeforeLock(t *testing.T) {
 		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, failure := SaveGlobal(path, GlobalEdit{Mode: "off"}); failure == nil || failure.Code != "DIGEST_SETTINGS_INVALID" {
+		if _, failure := SaveGlobal(t.Context(), path, GlobalEdit{Mode: "off"}); failure == nil || failure.Code != "DIGEST_SETTINGS_INVALID" {
 			t.Errorf("invalid configuration %q: %+v", invalid, failure)
 		}
 		current, err := os.ReadFile(path)
@@ -76,5 +76,42 @@ func TestGlobalSettingsRejectInvalidConfigurationBeforeLock(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, ".digest.toml.lock")); !os.IsNotExist(err) {
 			t.Fatalf("invalid configuration created lock: %v", err)
 		}
+	}
+}
+
+func TestGlobalSettingsKeepAbsentAndExistingNoOpsWhileUsingTheNativeLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "digest.toml")
+	cfg, failure := SaveGlobal(t.Context(), path, GlobalEdit{Mode: "on"})
+	if failure != nil || !cfg.Enabled {
+		t.Fatalf("enable absent settings = %+v, %v", cfg, failure)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("no-op created settings: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(dir, ".digest.toml.lock"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("native lock missing or wrong mode: %v, %v", info, err)
+	}
+	if err := os.WriteFile(path, []byte("default = '30m'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := SaveGlobal(t.Context(), path, GlobalEdit{Mode: "on"}); failure != nil {
+		t.Fatal(failure)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || after.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("no-op replaced existing settings: %v", err)
+	}
+	if _, failure := SaveGlobal(t.Context(), path, GlobalEdit{Mode: "off"}); failure != nil {
+		t.Fatal(failure)
+	}
+	afterChange, err := os.Stat(path)
+	if err != nil || afterChange.Mode().Perm() != 0600 {
+		t.Fatalf("changed settings did not publish native mode 0600: %v, %v", afterChange, err)
 	}
 }

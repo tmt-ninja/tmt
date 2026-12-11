@@ -28,7 +28,7 @@ func (c coreClient) memberSettings(ctx context.Context, selected options, now fu
 		return "", &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
 	}
 	wait, count := selected.autoCaps()
-	config, effective, writeFailure := settings.SaveMember(path, settings.MemberEdit{
+	config, effective, writeFailure := settings.SaveMember(ctx, path, settings.MemberEdit{
 		Identity: id, Mode: selected.operands[1], Setter: setter, AtMs: stamp, MaxWaitMs: wait, MaxCount: count,
 	})
 	if writeFailure != nil {

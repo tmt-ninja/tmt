@@ -34,7 +34,7 @@ func (c coreClient) globalSettings(ctx context.Context, selected options, now fu
 		}
 	}
 	edit.MaxWaitMs, edit.MaxCount = selected.autoCaps()
-	config, writeFailure := settings.SaveGlobal(path, edit)
+	config, writeFailure := settings.SaveGlobal(ctx, path, edit)
 	if writeFailure != nil {
 		return "", &operationError{writeFailure.Code, writeFailure.Message}
 	}
