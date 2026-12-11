@@ -214,8 +214,8 @@ func TestLayerRules(t *testing.T) {
 				fail("only adapters, invoke, ops and extstate import internal/sys")
 			}
 			// The shared SQLite opener serves exactly its named stores.
-			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") {
-				fail("only adapters/storage imports internal/sqliteopen")
+			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") && !under(f.pkg, "internal/extstate") {
+				fail("only adapters/storage and extstate import internal/sqliteopen")
 			}
 			// Test support never reaches production code.
 			if internal && under(target, "test") && !f.test && !under(f.pkg, "test") {
@@ -275,8 +275,8 @@ func TestLayerRules(t *testing.T) {
 				}
 			case under(f.pkg, "internal/extstate"):
 				// The native extension-state document writer: files and locks only.
-				if internal && !under(target, "internal/sys") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
-					fail("extstate imports only internal/sys")
+				if internal && !under(target, "internal/sys") && target != sqliteOpenPackage && !under(target, f.pkg) && !(f.test && under(target, "test")) {
+					fail("extstate imports only internal/sys and internal/sqliteopen")
 				}
 			case under(f.pkg, "internal/adapters"):
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
