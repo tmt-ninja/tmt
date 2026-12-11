@@ -12,7 +12,11 @@ type digestPolicy struct {
 	revision, untilMS, remainingMS, heldCount uint64
 }
 
-func readDigestPolicies(core *Core, ids []string) (map[string]*Object, *SquadError) {
+func (p digestPolicy) row() *Object {
+	return Obj("active", p.active, "digestUntilMs", Num(p.untilMS), "remainingMs", Num(p.remainingMS), "heldCount", Num(p.heldCount))
+}
+
+func readDigestPolicies(core *Core, ids []string) (map[string]digestPolicy, *SquadError) {
 	list := make([]any, len(ids))
 	for i, id := range ids {
 		list[i] = id
@@ -55,14 +59,14 @@ func readDigestPolicies(core *Core, ids []string) (map[string]*Object, *SquadErr
 	if len(read) != len(ids) {
 		return nil, unavailable("Core returned a mismatched digest policy.")
 	}
-	rows := map[string]*Object{}
+	byID := map[string]digestPolicy{}
 	for i, p := range read {
 		if p.identityID != ids[i] {
 			return nil, unavailable("Core returned a mismatched digest policy.")
 		}
-		rows[p.identityID] = Obj("active", p.active, "digestUntilMs", Num(int64(p.untilMS)), "remainingMs", Num(int64(p.remainingMS)), "heldCount", Num(int64(p.heldCount)))
+		byID[p.identityID] = p
 	}
-	return rows, nil
+	return byID, nil
 }
 
 func collectDigestIDs(value any, active map[string]bool, ids map[string]bool) {
@@ -121,11 +125,51 @@ func EnrichDigest(core *Core, documents []*Object, active map[string]bool) {
 	if len(ids) == 0 {
 		return
 	}
-	rows, err := readDigestPolicies(core, ids)
+	policies, err := readDigestPolicies(core, ids)
 	if err != nil {
 		return
+	}
+	rows := map[string]*Object{}
+	for id, policy := range policies {
+		rows[id] = policy.row()
 	}
 	for _, document := range documents {
 		setDigest(document, rows)
 	}
+}
+
+// digestRemaining is the active window left and the held count.
+func digestRemaining(row any, now uint64) (uint64, uint64, bool) {
+	digest := Path(row, "digest")
+	until, ok := U64(Path(digest, "digestUntilMs"))
+	if !ok || Path(digest, "active") != true || until <= now {
+		return 0, 0, false
+	}
+	held, _ := U64(Path(digest, "heldCount"))
+	return until - now, held, true
+}
+
+func digestMinutes(ms uint64) string {
+	minutes := (ms + 59_999) / 60_000
+	hours, rest := minutes/60, minutes%60
+	switch {
+	case hours == 0:
+		return formatUint(rest) + "m"
+	case rest == 0:
+		return formatUint(hours) + "h"
+	}
+	return formatUint(hours) + "h" + formatUint(rest) + "m"
+}
+
+// digestLabel is the policy chip: "digest 25m · 2 held".
+func digestLabel(row any, now uint64) (string, bool) {
+	ms, held, ok := digestRemaining(row, now)
+	if !ok {
+		return "", false
+	}
+	suffix := ""
+	if held != 0 {
+		suffix = " · " + formatUint(held) + " held"
+	}
+	return "digest " + digestMinutes(ms) + suffix, true
 }
