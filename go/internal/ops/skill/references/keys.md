@@ -1,0 +1,134 @@
+# Keys and settings
+
+Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board's `?` and `,` settings panel.
+
+## Inspect board settings
+
+`?` shows the keys with the workspace settings rows below them, and `,` opens the same
+panel on the first settings row: Auto/Side/Stack, Digest window, TOK range, Bindings,
+Launch templates, Theme, Token window, Actions, Panels and, with a squad selected,
+`Squad settings: <squad>`. On the keys, ↑↓ and PgUp/PgDn read and ↓ past the end reaches
+the rows; on the rows, ↑↓ choose and ↑ on the first one reads again. Enter on a value row
+(layout, Digest window, TOK range) applies it and the panel stays open with `(current)`
+moved, so several can be set in a row. Enter on a row that opens a dialog (Theme, Panels,
+Bindings, Launch templates, Actions, Squad settings) opens it above the panel; its Esc or
+an outside press closes just that dialog and shows the panel again on the same row. Esc,
+`q` or `?` close the panel and write nothing; `,` reopens on the last row used. Layout, pins and hidden squads are shared per-user Ops preferences; interactive
+sort belongs to the current view layer. Config saves compare the opening values
+and file bytes, preserving comments and unrelated keys; a conflict keeps the
+current effective choice. Theme can use all-boards or selected-squad scope;
+Common pool has only the shared scope.
+
+`tmt ops sq config show` inspects board defaults. Use `--squad product` for one
+squad or `--tab all` (also `leads` or a configured tab name) for an aggregate
+view, and `--json` for full values and source paths. These scope flags are
+exclusive. Inspection changes no configuration or member state. JSON marks the
+settings supported by `config set`; the board uses the same validation and writer.
+
+Use `tmt ops sq config set KEY VALUE [--squad NAME]` for validated edits. Squad scope
+is required for `layout`, `board.panes`, `board.direction`, `board.sizes`,
+`board.hidden_columns`, `notes.render`, `states.STATE.color`, `reminders.enabled`,
+`reminders.stale_after`, `idle_alert.enabled` and `idle_alert.after`. `board.refresh`, `board.ask_lead`, `board.view` and `board.token_rate.window`
+use the squad layer with `--squad`, otherwise the global Squad board layer.
+The obsolete `board.home_replies` and `board.checklist_enter` keys are ignored with a
+one-line deprecation notice; authored TOML stays unchanged. They are no longer editable. `tabs.order` and `tabs.hide`
+always edit global Squad tab policy. Arrays use JSON;
+other values are unquoted scalar arguments. Examples:
+
+```sh
+tmt ops sq config set notes.render plain --squad product
+tmt ops sq config set board.refresh 10s --squad product
+tmt ops sq config set board.hidden_columns '["pr_link"]' --squad product
+tmt ops sq config set tabs.hide '["leads"]'
+```
+
+Legacy geometry, factory view and tab policy remain authored CLI configuration;
+the workspace reports migration notices instead of applying those arrangements.
+The validated writer preserves unrelated keys and comments and refuses a file
+changed since reading. Provider/run commands and Core/provider configuration
+remain read-only to settings inspection and are never executed by inspection.
+
+For the selected squad, set `reminders.enabled` to `true` or `false`, and
+`reminders.stale_after` to whole s/m/h units from 1m to 24h (for example `30m`).
+`config show --squad <name>` reports effective defaults and their sources.
+After saving, ordinary reload uses the new policy; unknown observed ages remain
+unknown. Disabled reminders produce no
+stale marks or reminder work. These edits install no provider hook and grant no
+extension consent.
+
+## Terminal keys
+
+The chip next to the online count names the terminal and the key that returns
+to Ops. Click it to inspect or change the keys. The first launch offers setup
+when the terminal has no settings. Esc defers setup until the next launch.
+
+On tmux, prefix `G` goes to an open Ops board. It prefers a board for the
+calling agent's squad, then the most recently used board on that server. With
+none open, it opens a popup. Prefix `S` opens a popup and prefix `B` opens a
+split. Herdr uses a zoomed split for Popup, and focusing a pane moves all
+clients attached to that Herdr server. In a hosted board, `z` opens the
+agent's terminal and Ctrl-G returns by default.
+
+The `[tmux]`, `[herdr]`, and `[hosted]` tables in `ops.toml` name the `popup`,
+`pane`, `back`, and `lead` keys. For each key, add `_prefix` to choose whether
+it needs the host prefix, and `_action` to select `go-to-board`, `back` (return
+to the pane before `z`), `popup`, `split`, `lead`, or `command`. A `command`
+action takes an argument array in the corresponding `_command` setting.
+For example, `back = "M-g"` with `back_prefix = false` chooses a direct
+chord. `back = ""` leaves the return key out on tmux and Herdr. Hosted keys
+are direct. `z` stays in `[bind.<host>]`.
+
+The menu checks tmux's prefix and direct-key tables and reads Herdr's
+configuration. If a user binding takes a chord, choose another one. Ops
+generates its own tmux file and displays the instructions for loading it or
+for adding the Herdr configuration block. The Herdr binding runs the configured
+return action from a temporary command pane, which closes after the action.
+
+```sh
+tmt ops hotkeys install --print   # see the generated bindings and source line
+tmt ops hotkeys install           # asks before writing ops.tmux.conf
+tmt ops hotkeys show              # installed keys and any left out
+tmt ops hotkeys rm                # clears the generated file and unbinds Ops keys
+```
+
+Install prints the `source-file` line to add to your tmux configuration for future
+sessions. If you remove the keys, you can remove that line yourself. Install and
+remove operate on the generated file and Ops bindings on the running server.
+
+## Scrolling back in a terminal
+
+A member's terminal on the board keeps the lines that scroll off its top,
+counted from when the board attached; the earlier screen comes with it, its
+history does not. With the terminal focused, the wheel moves through them when
+the program does not take the wheel itself, and Shift+Page Up, Shift+Page Down,
+Shift+Home and Shift+End move by a page, to the oldest line and back to the
+live screen. A full-screen program keeps those keys and the wheel. While
+scrolled back, the top-right corner shows how many lines back you are; new
+output keeps your place, and typing or a paste returns to the live screen first.
+
+`[terminal] scrollback` in `ops.toml` sets how many lines a terminal keeps:
+10000 by default, 0 for none, at most 100000. It applies to terminals opened
+after the change and shows read-only in Settings.
+
+## tmux wheel
+
+If wheel-up over the board scrolls tmux's own scrollback while wheel-down still
+scrolls the board, a root `WheelUpPane` binding in your tmux.conf sends the wheel to
+copy-mode without asking whether the pane wants it. Inside tmux the board reads that
+binding once at start (`tmux list-keys -T root WheelUpPane`, read only) and shows
+`Wheel-up may scroll tmux, not the board` when it tests neither `#{alternate_on}`
+nor `#{mouse_any_flag}`. Keep your own conditions and add those two, as tmux's
+default binding does, for example:
+
+```
+bind-key -T root WheelUpPane if-shell -F "#{||:#{alternate_on},#{pane_in_mode},#{mouse_any_flag}}" { send-keys -M } { copy-mode -e }
+```
+
+A binding that passes the wheel only to some programs keeps its name matches:
+
+```
+bind-key -T root WheelUpPane if-shell -F "#{||:#{||:#{alternate_on},#{mouse_any_flag}},#{||:#{m:*nvim*,#{pane_current_command}},#{m:*lazygit*,#{pane_current_command}}}}" { send-keys -M } { copy-mode -e }
+```
+
+Then run `tmux source-file ~/.tmux.conf`. This is your edit; Ops never changes
+tmux configuration or options.
