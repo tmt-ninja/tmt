@@ -276,3 +276,23 @@ func capacity(ctx context.Context, tx *sql.Tx, page string, added, identities in
 	}
 	return nil
 }
+
+// Payload reads the opaque receipt bytes in the current epoch. A missing or
+// pruned receipt has no payload.
+func (s *Store) Payload(ctx context.Context, scope Stream, seq uint64) ([]byte, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := current(ctx, tx, scope); err != nil {
+		return nil, err
+	}
+	var payload []byte
+	err = tx.QueryRowContext(ctx, "SELECT payload FROM receipts WHERE page=? AND epoch=? AND stream=? AND seq=?",
+		scope.Page, scope.epochKey(), scope.ID, sequence(seq)).Scan(&payload)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	return payload, tx.Commit()
+}
