@@ -1,0 +1,3 @@
+# Native output recorded byte for byte (see PROVENANCE): an empty last
+# field leaves a trailing tab, so whitespace checks do not apply.
+* -whitespace

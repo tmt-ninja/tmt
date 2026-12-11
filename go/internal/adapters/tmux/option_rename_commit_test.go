@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -19,28 +18,32 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+// Native's side is recorded (nativegolden): the peer links the native option
+// rename. A recording run also proves native's effects on the private server;
+// a replay checks native's commit outcome.
 func TestCommitOptionRenameMatchesNativeOnPrivateSocket(t *testing.T) {
 	for _, scenario := range []string{"exact", "equal current marker", "current conflict", "retired marker drift", "user border", "replaced PID"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
-				exercisePrivateOptionRenameCommit(t, scenario, "")
+				exercisePrivateOptionRenameCommit(t, scenario, false)
 			})
 			t.Run("native", func(t *testing.T) {
-				oracle := os.Getenv("TMT_GO_OPTION_RENAME_ORACLE")
-				if oracle == "" {
-					t.Skip("TMT_GO_OPTION_RENAME_ORACLE is unset")
+				if !flavor.NativeCompatible {
+					t.Skip("native's recorded side is the nativecompat build's")
 				}
-				exercisePrivateOptionRenameCommit(t, scenario, oracle)
+				exercisePrivateOptionRenameCommit(t, scenario, true)
 			})
 		})
 	}
 }
 
-func exercisePrivateOptionRenameCommit(t *testing.T, scenario, oracle string) {
+func exercisePrivateOptionRenameCommit(t *testing.T, scenario string, native bool) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	path, err := exec.LookPath("tmux")
@@ -90,10 +93,32 @@ func exercisePrivateOptionRenameCommit(t *testing.T, scenario, oracle string) {
 	ctx, cancel := context.WithTimeout(t.Context(), optionRenamePaneBudget)
 	defer cancel()
 	var commit func() (bool, error)
-	if oracle != "" {
-		args := []string{server.Socket, testServerID, coords[0], coords[1], pane, coords[2],
-			paneStart.Incarnation.Start, string(identity.ID), string(binding.ID), "--commit"}
-		commit = prepareNativeOptionCommit(t, oracle, server.Socket, args)
+	if native {
+		var run func() (bool, error)
+		if oracle := nativegolden.Peer(t, "TMT_GO_OPTION_RENAME_ORACLE"); oracle != "" {
+			args := []string{server.Socket, testServerID, coords[0], coords[1], pane, coords[2],
+				paneStart.Incarnation.Start, string(identity.ID), string(binding.ID), "--commit"}
+			run = prepareNativeOptionCommit(t, oracle, server.Socket, args)
+		}
+		commit = func() (bool, error) {
+			outcome := nativegolden.Bytes(t, "commit", nil, func() []byte {
+				committed, err := run()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if committed {
+					return []byte("committed\n")
+				}
+				return []byte("refused\n")
+			})
+			switch string(outcome) {
+			case "committed\n":
+				return true, nil
+			case "refused\n":
+				return false, nil
+			}
+			return false, fmt.Errorf("unexpected recorded native commit %q", outcome)
+		}
 	} else {
 		proof, err := client.PrepareOptionRename(ctx, identity, binding)
 		if err != nil || proof == nil {
@@ -127,6 +152,9 @@ func exercisePrivateOptionRenameCommit(t *testing.T, scenario, oracle string) {
 	want := scenario == "exact" || scenario == "equal current marker"
 	if err != nil || committed != want {
 		t.Fatalf("commit result = %t (%v), want %t", committed, err, want)
+	}
+	if native && !nativegolden.Recording() {
+		return // Nothing ran: the recording run proved native's effects.
 	}
 	after := snapshot()
 	if !committed {

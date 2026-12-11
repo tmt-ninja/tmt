@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 func TestOfflineCLIArchiveAdmissionMatchesNative(t *testing.T) {
@@ -125,18 +127,26 @@ func TestOfflineCLIArchiveAdmissionMatchesNative(t *testing.T) {
 				}
 			}
 			t.Run("native", func(t *testing.T) {
-				peer := os.Getenv("TMT_GO_OFFLINE_CLI_ORACLE")
-				if peer == "" {
-					t.Skip("set TMT_GO_OFFLINE_CLI_ORACLE to the offline_cli_native.rs peer")
+				if !flavor.NativeCompatible {
+					t.Skip("native's recorded side is the nativecompat build's")
 				}
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: peer, Dir: world, Timeout: 8 * time.Second, MaxOut: 4096,
-					Args: []string{archive, manifest, filepath.Join(world, "never-created"), target},
-					Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
-						"TMT_GO_HOME=" + filepath.Join(world, "go")},
+				// Native's side is recorded (nativegolden): the peer links
+				// native_install::install with a stop checkpoint.
+				peer := nativegolden.Peer(t, "TMT_GO_OFFLINE_CLI_ORACLE")
+				got := nativegolden.Bytes(t, "admission", []string{world, "<world>"}, func() []byte {
+					result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: peer, Dir: world, Timeout: 8 * time.Second, MaxOut: 4096,
+						Args: []string{archive, manifest, filepath.Join(world, "never-created"), target},
+						Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
+							"TMT_GO_HOME=" + filepath.Join(world, "go")},
+					})
+					if err != nil || result.ExitCode != 0 || result.Truncated {
+						t.Fatalf("native archive admission: exit=%d stdout=%q stderr=%q err=%v", result.ExitCode, result.Stdout, result.Stderr, err)
+					}
+					return result.Stdout
 				})
-				if err != nil || result.ExitCode != 0 || result.Truncated || string(result.Stdout) != wantNative+"\n" {
-					t.Fatalf("native archive admission: exit=%d stdout=%q stderr=%q err=%v", result.ExitCode, result.Stdout, result.Stderr, err)
+				if string(got) != wantNative+"\n" {
+					t.Fatalf("native archive admission = %q, want %q", got, wantNative)
 				}
 			})
 		})

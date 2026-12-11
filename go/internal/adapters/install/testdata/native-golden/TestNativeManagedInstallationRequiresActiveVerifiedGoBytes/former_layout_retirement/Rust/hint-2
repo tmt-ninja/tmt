@@ -1,0 +1,1 @@
+The previous installation at <world>/prefix/lib/tmux-team is kept because the command link <world>/prefix/bin/old-tmt and the hook settings <world>/home/.claude/settings.json still points into it. The next upgrade removes it once nothing does.

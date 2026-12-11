@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 func TestGuidedSetupProviderDetectionMatchesNative(t *testing.T) {
@@ -75,24 +77,31 @@ func TestGuidedSetupProviderDetectionMatchesNative(t *testing.T) {
 				t.Fatalf("ordered detections = %#v, want %#v", rows, tc.want)
 			}
 			t.Run("native", func(t *testing.T) {
-				peer := os.Getenv("TMT_GO_GUIDED_DETECTION_ORACLE")
-				if peer == "" {
-					t.Skip("set TMT_GO_GUIDED_DETECTION_ORACLE to the guided_detection_native.rs peer")
+				if !flavor.NativeCompatible {
+					t.Skip("native's recorded side is the nativecompat build's")
 				}
-				childEnv := []string{"PATH=" + strings.Join(tc.path, string(os.PathListSeparator))}
-				for key, value := range env {
-					childEnv = append(childEnv, key+"="+value)
-				}
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: peer, Dir: world, Env: childEnv, Timeout: 8 * time.Second, MaxOut: 4096,
+				// Native's side is recorded (nativegolden): the peer links the
+				// driver registry's filesystem-only detection.
+				peer := nativegolden.Peer(t, "TMT_GO_GUIDED_DETECTION_ORACLE")
+				got := nativegolden.Bytes(t, "rows", []string{world, "<world>"}, func() []byte {
+					childEnv := []string{"PATH=" + strings.Join(tc.path, string(os.PathListSeparator))}
+					for key, value := range env {
+						childEnv = append(childEnv, key+"="+value)
+					}
+					result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: peer, Dir: world, Env: childEnv, Timeout: 8 * time.Second, MaxOut: 4096,
+					})
+					if err != nil || result.ExitCode != 0 || result.Truncated {
+						t.Fatalf("native rows: exit=%d stdout=%q stderr=%q error=%v", result.ExitCode, result.Stdout, result.Stderr, err)
+					}
+					return result.Stdout
 				})
 				var expected strings.Builder
 				for _, row := range rows {
 					fmt.Fprintf(&expected, "%s\t%s\t%s\n", row.Provider, row.State, row.Reason)
 				}
-				if err != nil || result.ExitCode != 0 || result.Truncated || string(result.Stdout) != expected.String() {
-					t.Fatalf("native rows: exit=%d stdout=%q stderr=%q error=%v, want %q",
-						result.ExitCode, result.Stdout, result.Stderr, err, expected.String())
+				if string(got) != expected.String() {
+					t.Fatalf("native rows = %q, want %q", got, expected.String())
 				}
 			})
 		})

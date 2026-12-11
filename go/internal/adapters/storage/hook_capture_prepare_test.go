@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 type busyHookCatalogPrepare struct {
@@ -411,12 +412,13 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	if failureRows() != wantFailures || receiptRow(drift) != wantReceipt {
 		t.Fatalf("drift disposition: failure=%s receipt=%s", failureRows(), receiptRow(drift))
 	}
+	// Native's disposition is recorded (nativegolden): the peer links the
+	// native hook queue. The recording holds the receipt and failure rows
+	// native left, with the run's identity and batch as marks.
+	peer := nativegolden.Peer(t, "TMT_GO_UNPUBLISHED_CAPTURE_ORACLE")
+	marks := []string{string(prepared.Capture.Identity), "<identity>", batch, "<batch>"}
 	runNativeFailure := func(t *testing.T, event core.HookCaptureEvent) {
 		t.Helper()
-		peer := os.Getenv("TMT_GO_UNPUBLISHED_CAPTURE_ORACLE")
-		if peer == "" {
-			t.Skip("native unpublished capture oracle not configured")
-		}
 		body, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
@@ -433,10 +435,16 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 		}
 	}
 	t.Run("native attribution drift", func(t *testing.T) {
-		event := fresh()
-		runNativeFailure(t, event)
-		if receiptRow(event) != receiptRow(drift) || failureRows() != wantFailures {
-			t.Fatalf("native drift receipt=%s, Go=%s, failures=%s", receiptRow(event), receiptRow(drift), failureRows())
+		if !flavor.NativeCompatible {
+			t.Skip("native's recorded side is the nativecompat build's")
+		}
+		got := nativegolden.Bytes(t, "rows", marks, func() []byte {
+			event := fresh()
+			runNativeFailure(t, event)
+			return []byte(receiptRow(event) + "\n" + failureRows() + "\n")
+		})
+		if want := receiptRow(drift) + "\n" + wantFailures + "\n"; string(got) != want {
+			t.Fatalf("native drift rows = %q, Go %q", got, want)
 		}
 	})
 	editResumeFixture(t, store, "UPDATE capture_batches SET runtime_start=? WHERE id=?", prepared.Capture.Start, batch)
@@ -484,14 +492,24 @@ func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	}
 	requireNoNoticeWrites(t, store, before)
 	t.Run("native committed receipt wins after direct error", func(t *testing.T) {
+		if !flavor.NativeCompatible {
+			t.Skip("native's recorded side is the nativecompat build's")
+		}
 		receipt := func() string {
 			return row(`SELECT json_array(event_id,identity_id,batch_id,outcome,committed_ms)
 				FROM hook_capture_receipts WHERE event_id=?`, committed.ID)
 		}
-		original := receipt()
-		runNativeFailure(t, committed)
-		if after := receipt(); after != original || failureRows() != wantFailures {
-			t.Fatalf("native replaced the direct receipt: before=%s after=%s failures=%s", original, after, failureRows())
+		got := nativegolden.Bytes(t, "rows", marks, func() []byte {
+			original := receipt()
+			runNativeFailure(t, committed)
+			kept := "kept"
+			if after := receipt(); after != original {
+				kept = "replaced " + after
+			}
+			return []byte(kept + "\n" + failureRows() + "\n")
+		})
+		if want := "kept\n" + wantFailures + "\n"; string(got) != want {
+			t.Fatalf("native direct receipt rows = %q, want %q", got, want)
 		}
 	})
 	duplicate := fresh()

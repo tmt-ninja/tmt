@@ -25,10 +25,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -196,22 +198,25 @@ func (f paneCutoverFixture) expectConverted(t *testing.T) {
 	}
 }
 
+// Native's side is recorded (nativegolden): the peer compiles tmt-cli's
+// native_upgrade_command/rename.rs. A recording run also proves native's
+// effects on the private server and database; a replay checks native's hints.
 func TestUpgradePaneCutoverMatchesNative(t *testing.T) {
-	oracle := os.Getenv("TMT_GO_PANE_CUTOVER_ORACLE")
+	oracle := nativegolden.Peer(t, "TMT_GO_PANE_CUTOVER_ORACLE")
 	for _, scenario := range []string{"exact", "absent database", "future schema", "no selected socket", "other socket", "identity reservation", "endpoint reservation", "changed identity"} {
 		t.Run(scenario, func(t *testing.T) {
-			t.Run("Go", func(t *testing.T) { exerciseUpgradePaneCutover(t, scenario, "") })
+			t.Run("Go", func(t *testing.T) { exerciseUpgradePaneCutover(t, scenario, false, "") })
 			t.Run("native", func(t *testing.T) {
-				if oracle == "" {
-					t.Skip("TMT_GO_PANE_CUTOVER_ORACLE is unset")
+				if !flavor.NativeCompatible {
+					t.Skip("native's recorded side is the nativecompat build's")
 				}
-				exerciseUpgradePaneCutover(t, scenario, oracle)
+				exerciseUpgradePaneCutover(t, scenario, true, oracle)
 			})
 		})
 	}
 }
 
-func exerciseUpgradePaneCutover(t *testing.T, scenario, oracle string) {
+func exerciseUpgradePaneCutover(t *testing.T, scenario string, native bool, oracle string) {
 	t.Helper()
 	f := newPaneCutoverFixture(t, scenario != "absent database")
 	selected, want := f.server, ""
@@ -251,19 +256,10 @@ func exerciseUpgradePaneCutover(t *testing.T, scenario, oracle string) {
 		t.Fatal(dbErr)
 	}
 	var got string
-	if oracle != "" {
-		env := append(tmuxtest.GuardEnv(), "HOME="+f.home, "XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME"),
-			"TMT_HOME="+f.root.Dir, "TMT_GO_HOME="+os.Getenv("TMT_GO_HOME"), "PATH="+f.bin, "LC_ALL=C")
-		if selected != nil {
-			env = append(env, "TMUX="+claim, "TMPDIR="+filepath.Dir(selected.Socket))
-		}
-		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: oracle, Dir: f.home, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
-		})
-		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-			t.Fatalf("native cutover = %d %q / %q (%v)", result.ExitCode, result.Stdout, result.Stderr, err)
-		}
-		got = string(result.Stdout)
+	if native {
+		got = string(nativegolden.Bytes(t, "hints", []string{f.binding.PaneID, "<pane>"}, func() []byte {
+			return runNativePaneCutover(t, f, selected, claim, oracle)
+		}))
 	} else {
 		app := application{tmux: newTmuxClient, caller: callerSelector{lookup: invoke.LookupEnv}}
 		for _, hint := range app.upgradePaneRenameHints(t.Context()) {
@@ -272,6 +268,9 @@ func exerciseUpgradePaneCutover(t *testing.T, scenario, oracle string) {
 	}
 	if got != want {
 		t.Fatalf("cutover hints = %q, want %q", got, want)
+	}
+	if native && !nativegolden.Recording() {
+		return // Nothing ran: the recording run proved native's effects.
 	}
 	if scenario == "exact" {
 		f.expectConverted(t)
@@ -282,6 +281,22 @@ func exerciseUpgradePaneCutover(t *testing.T, scenario, oracle string) {
 	if os.IsNotExist(dbErr) && !os.IsNotExist(err) || dbErr == nil && (err != nil || !bytes.Equal(beforeDB, afterDB)) {
 		t.Fatalf("cutover changed or provisioned the database: before %v, after %v", dbErr, err)
 	}
+}
+
+func runNativePaneCutover(t *testing.T, f paneCutoverFixture, selected *tmuxtest.Server, claim, oracle string) []byte {
+	t.Helper()
+	env := append(tmuxtest.GuardEnv(), "HOME="+f.home, "XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME"),
+		"TMT_HOME="+f.root.Dir, "TMT_GO_HOME="+os.Getenv("TMT_GO_HOME"), "PATH="+f.bin, "LC_ALL=C")
+	if selected != nil {
+		env = append(env, "TMUX="+claim, "TMPDIR="+filepath.Dir(selected.Socket))
+	}
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: oracle, Dir: f.home, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+	})
+	if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+		t.Fatalf("native cutover = %d %q / %q (%v)", result.ExitCode, result.Stdout, result.Stderr, err)
+	}
+	return result.Stdout
 }
 
 func cutoverLeftUnchanged(pane string) string {

@@ -8,7 +8,6 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -19,8 +18,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -98,30 +99,21 @@ func TestPrepareOptionRenameOnlyReadsPrivateRetiredPane(t *testing.T) {
 	const border = "#{?@tmux-team.badge, [#{@tmux-team.badge}],} #{pane_title}"
 	server.Run("set-option", "-p", "-t", pane, retiredBadgeOption, badge)
 	server.Run("set-option", "-p", "-t", pane, retiredBorderOption, border)
-	oracle := os.Getenv("TMT_GO_OPTION_RENAME_ORACLE")
+	// Native's side is recorded (nativegolden): the peer links the native
+	// option rename proof, which only reads the private server.
+	oracle := nativegolden.Peer(t, "TMT_GO_OPTION_RENAME_ORACLE")
 	private := t.TempDir()
 	compareNative := func(t *testing.T, expected string, current core.Binding) {
 		t.Helper()
 		t.Run("native", func(t *testing.T) {
-			if oracle == "" {
-				t.Skip("TMT_GO_OPTION_RENAME_ORACLE is unset")
+			if !flavor.NativeCompatible {
+				t.Skip("native's recorded side is the nativecompat build's")
 			}
-			start := ""
-			if current.PaneIncarnation != nil {
-				start = *current.PaneIncarnation
-			}
-			args := []string{server.Socket, current.Server.ID, strconv.Itoa(serverPID), current.Server.StartTime,
-				pane, strconv.Itoa(panePID), start, string(identity.ID), string(current.ID)}
-			env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
-				"XDG_CONFIG_HOME="+filepath.Join(private, "xdg"), "TMT_HOME="+filepath.Join(private, "native"),
-				"TMT_GO_HOME="+filepath.Join(private, "go"), "PATH="+clitest.ToolPath,
-				"TMPDIR="+filepath.Dir(server.Socket), "LC_ALL=C")
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: oracle, Args: args, Env: env, Dir: private, Timeout: 5 * time.Second, MaxOut: 4096,
+			got := nativegolden.Bytes(t, "proof", nil, func() []byte {
+				return runNativeOptionProof(t, oracle, server.Socket, private, current, serverPID, panePID, pane, string(identity.ID))
 			})
-			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 ||
-				string(result.Stdout) != expected+"\n" {
-				t.Fatalf("native proof result = %d %q / %q (%v), want %s", result.ExitCode, result.Stdout, result.Stderr, err, expected)
+			if string(got) != expected+"\n" {
+				t.Fatalf("native proof result = %q, want %s", got, expected)
 			}
 		})
 	}
@@ -173,4 +165,25 @@ func TestPrepareOptionRenameOnlyReadsPrivateRetiredPane(t *testing.T) {
 			}
 		})
 	}
+}
+
+func runNativeOptionProof(t *testing.T, oracle, socket, private string, current core.Binding, serverPID, panePID int, pane, identity string) []byte {
+	t.Helper()
+	start := ""
+	if current.PaneIncarnation != nil {
+		start = *current.PaneIncarnation
+	}
+	args := []string{socket, current.Server.ID, strconv.Itoa(serverPID), current.Server.StartTime,
+		pane, strconv.Itoa(panePID), start, identity, string(current.ID)}
+	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(private, "xdg"), "TMT_HOME="+filepath.Join(private, "native"),
+		"TMT_GO_HOME="+filepath.Join(private, "go"), "PATH="+clitest.ToolPath,
+		"TMPDIR="+filepath.Dir(socket), "LC_ALL=C")
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: oracle, Args: args, Env: env, Dir: private, Timeout: 5 * time.Second, MaxOut: 4096,
+	})
+	if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+		t.Fatalf("native proof result = %d %q / %q (%v)", result.ExitCode, result.Stdout, result.Stderr, err)
+	}
+	return result.Stdout
 }
