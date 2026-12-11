@@ -118,7 +118,6 @@ export async function mountDesign(
       createChat: unused,
       reply: unused,
       edit: unused,
-      deleteComment: unused,
       setStatus: unused,
       notificationFailed: unused,
       updateThread: unused,

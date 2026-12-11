@@ -105,6 +105,14 @@ image's `src` also take `colab-attachment:TOKEN` (8 hex digits or a full attachm
 attach the file to show an image ([Images and files](#images-and-files)). A `javascript:` or
 `data:` URL, a relative one or one with a space refuses the whole batch.
 
+## Topic codes and references
+
+A topic heading shows a page-local code such as `T-5F3A`. Run `tmt colab block ls PAGE --topics`
+to list the codes and full block IDs. Use a code or an exact `colab://block/PAGE/BLOCK`
+reference wherever the block command takes a block ID on that page. Copy the full reference
+from the Topic chip for a durable citation. Type `#T-` in Chat, Comments or the page's
+block editor and choose one of the page's topics.
+
 ## Lists
 
 Use `--type list` for a list item. Set `style` to `bullet` or `number`. Set `indent` to 0 for a

@@ -562,7 +562,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
         const menu = own.getByRole('button', { name: 'Message actions', exact: true });
         await own.hover();
         await menu.click();
-        await expect(own.getByRole('menuitem')).toHaveText(['Edit', 'Delete']);
+        await expect(own.getByRole('menuitem')).toHaveText(['Edit']);
         await first.screenshot({
           path: `${captureDir}/1690-native-${width}-${theme}-comment-menu.png`,
         });
@@ -614,8 +614,9 @@ test('paired writers retain anchored annotation conversations, direct exact send
     );
     await reply2.hover();
     await reply2.getByRole('button', { name: 'Message actions', exact: true }).click();
-    await reply2.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-    await expect(t1).toContainText('Comment deleted');
+    await expect(reply2.getByRole('menuitem', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(reply2.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveCount(0);
+    await second.keyboard.press('Escape');
     await expect(t1.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
     await expect(t2.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
     await expect(t2.getByRole('combobox')).toBeVisible();
@@ -637,7 +638,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await comments(first);
     await selectThread(first, threadId);
     await expect(first.getByTestId('comment-thread')).toHaveAttribute('data-thread-id', threadId);
-    await expect(first.getByTestId('comment-thread')).toContainText('Comment deleted');
+    await expect(first.getByTestId('comment-thread')).toContainText('An edited reply.');
     await restartColab(world, door);
     await second.reload();
     // The reload keeps that tab's thread address (`#t=`): once the restarted Colab lists the
@@ -646,7 +647,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     // restores would show the cards instead.
     await expect(commentsRegion(second).locator('.discussion-position')).toContainText('/ 2');
     await selectThread(second, threadId);
-    await expect(second.getByTestId('comment-thread')).toContainText('Comment deleted');
+    await expect(second.getByTestId('comment-thread')).toContainText('An edited reply.');
     await expect(
       second.getByTestId('comment-thread').getByTestId('ask-reply').first(),
     ).toBeVisible();

@@ -213,7 +213,7 @@ test('cached Chat history follows read-only and connection changes while theme s
   await (await pageAction(page, 'Chat')).click();
   const chat = page.getByTestId('chat-panel');
   const actions = chat.getByRole('button', { name: 'Message actions', exact: true });
-  await expect(actions).toHaveCount(1);
+  await expect(actions).toHaveCount(0);
   const body = chat.locator('.tmt-chat-bubble-body').first();
   const light = await body.evaluate((node) => getComputedStyle(node).color);
   const before = await quiet(page);
@@ -227,12 +227,9 @@ test('cached Chat history follows read-only and connection changes while theme s
   await expect(actions).toHaveCount(0);
   await expect(chat.locator('.tmt-chat-bubble-body')).toHaveCount(3);
   await run(page, 'restore');
-  await expect(actions).toHaveCount(1);
-  await actions.click();
-  await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeEnabled();
-  await page.keyboard.press('Escape');
+  await expect(actions).toHaveCount(0);
   await run(page, 'block');
-  await expect(actions).toBeDisabled();
+  await expect(actions).toHaveCount(0);
   await expect(chat.locator('.tmt-chat-bubble-body')).toHaveCount(3);
 });
 

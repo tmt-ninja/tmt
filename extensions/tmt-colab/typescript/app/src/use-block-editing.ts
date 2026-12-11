@@ -85,6 +85,7 @@ import { isTopic } from './topics.js';
 import {
   type MentionEntry,
   mentionEntries,
+  topicMentionEntries,
   type MentionPagesState,
   mentionQuery,
 } from './block-mention.js';
@@ -585,6 +586,7 @@ export function useBlockEditing(
     id: string;
     from: number;
     query: string;
+    topic?: true;
     active?: string;
   }>();
   const mentionRef = useRef(mentionAt);
@@ -601,7 +603,7 @@ export function useBlockEditing(
   const menuReads = useRef<AbortController | undefined>(undefined);
   const pageRead = useRef<AbortController | undefined>(undefined);
   const pageList = useRef<readonly { id: string; title: string }[]>([]);
-  const mentionOpen = !!mentionAt;
+  const mentionOpen = !!mentionAt && !mentionAt.topic;
   useEffect(() => {
     if (!mentionOpen) {
       menuReads.current?.abort();
@@ -1866,7 +1868,9 @@ export function useBlockEditing(
   /** The @ menu's rows now, for the block it is open in. */
   const mentionRows = useCallback(
     (at: NonNullable<typeof mentionAt>) =>
-      mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
+      at.topic
+        ? topicMentionEntries(treeRef.current, at.query)
+        : mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
     [],
   );
   /** The @ menu's choice (#6203): the @ and what followed it become the chip text and a space, and
@@ -1892,7 +1896,7 @@ export function useBlockEditing(
       }
       setMentionAt(undefined);
       const chars = [...current.text];
-      const end = Math.min(chars.length, at.from + 1 + [...at.query].length);
+      const end = Math.min(chars.length, at.from + (at.topic ? 3 : 1) + [...at.query].length);
       const label = [...entry.label];
       const next = [...chars.slice(0, at.from), ...label, ' ', ...chars.slice(end)].join('');
       current.typed(next);
@@ -1942,7 +1946,7 @@ export function useBlockEditing(
           setMentionAt({ ...mention, active: nextBlockMenuItem(ids, active, event.key) });
           return true;
         }
-        const opened = otherRef.current && 'open' in otherRef.current;
+        const opened = !mention.topic && otherRef.current && 'open' in otherRef.current;
         // → opens the active page; ←, or Backspace with nothing after the @, goes back (#6208).
         if (event.key === 'ArrowRight' && active?.startsWith('page:')) {
           pickMention(active);
@@ -2579,9 +2583,11 @@ export function useBlockEditing(
   }, []);
   const mention = useMemo((): MentionMenu | undefined => {
     if (!mentionAt || editing?.id !== mentionAt.id) return undefined;
-    const entries = mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
+    const entries = mentionAt.topic
+      ? topicMentionEntries(tree, mentionAt.query)
+      : mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
     const active = activeMention(entries, mentionAt.active);
-    const reading = other && 'open' in other && other.state === 'loading';
+    const reading = !mentionAt.topic && other && 'open' in other && other.state === 'loading';
     return { id: mentionAt.id, entries, ...(active && { active }), ...(reading && { reading }) };
   }, [mentionAt, editing?.id, tree, agents, other]);
   const hoverMention = useCallback((entry: string) => {

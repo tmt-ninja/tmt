@@ -121,15 +121,10 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       references={echoedCitations.references}
       data-testid="comment-echo"
       data-echo={echo.failure ? 'failed' : 'pending'}
-      // Reserve the verified menu's inline slot so the bubble keeps its width on admission.
+      // Reserve the single recipient's Check again slot until its admitted action arrives.
       actions={
         chat && !echo.failure ? (
-          <>
-            {echo.recipients.length === 1 && (
-              <span className="chat-echo-recheck" aria-hidden="true" />
-            )}
-            <span className="chat-turn-menu" aria-hidden="true" />
-          </>
+          echo.recipients.length === 1 && <span className="chat-echo-recheck" aria-hidden="true" />
         ) : (
           <span className="comment-echo-actions" aria-hidden="true" />
         )
@@ -241,27 +236,13 @@ export function DiscussionComment({
   binding?: ThreadBinding;
   blocked: boolean;
 }) {
-  const chat = useContext(ConversationPresentation) === 'chat';
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState(comment.body),
     [editRevision, setEditRevision] = useState(comment.revision);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const owned = !readOnly && isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId);
-  const menu = [
-    ...(owned && allowEdit && !comment.attachments?.length
-      ? [{ key: 'edit', label: text.commentEdit, disabled: busy || blocked }]
-      : []),
-    ...(owned
-      ? [
-          {
-            key: 'delete',
-            label: 'Delete',
-            disabled: busy || blocked,
-          },
-        ]
-      : []),
-  ];
+  const canEdit = owned && allowEdit && !comment.attachments?.length;
   const action = (run: () => Promise<void>) => {
     if (readOnly || busy || blocked) return;
     setBusy(true);
@@ -273,23 +254,18 @@ export function DiscussionComment({
       )
       .finally(() => setBusy(false));
   };
-  const messageMenu = menu.length > 0 && !comment.deleted && !editing && (
+  const messageMenu = canEdit && !comment.deleted && !editing && (
     <BrowserMenu
       label="Message actions"
       triggerTooltipPlacement={answerText === undefined ? undefined : answerTooltipPlacement}
-      items={menu}
-      onSelect={(key) => {
-        if (key === 'edit') {
-          setDraft(comment.body);
-          setEditRevision(comment.revision);
-          setEditing(true);
-        } else if (key === 'delete')
-          action(() => binding!.deleteComment(comment.ref, comment.revision));
+      items={[{ key: 'edit', label: text.commentEdit, disabled: busy || blocked }]}
+      onSelect={() => {
+        setDraft(comment.body);
+        setEditRevision(comment.revision);
+        setEditing(true);
       }}
     />
   );
-  const menuAction =
-    chat && messageMenu ? <span className="chat-turn-menu">{messageMenu}</span> : messageMenu;
   const citations = useBlockReferenceText(
     comment.deleted || editing || answerText !== undefined ? '' : comment.body,
   );
@@ -321,10 +297,10 @@ export function DiscussionComment({
         deliveryActions ? (
           <>
             <div className="chat-delivery-actions">{deliveryActions}</div>
-            {menuAction}
+            {messageMenu}
           </>
         ) : (
-          menuAction
+          messageMenu
         )
       }
       status={status}

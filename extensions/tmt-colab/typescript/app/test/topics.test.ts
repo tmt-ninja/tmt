@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { topicMembers } from '../src/topics.js';
+import { topicCodes, topicMembers } from '../src/topics.js';
 import { blockMenuActions } from '../src/use-block-editing.js';
 
 describe('topics (#7243)', () => {
@@ -32,4 +32,22 @@ describe('topics (#7243)', () => {
     expect(h3.filter((action) => action.startsWith('topic-'))).toEqual([]);
     expect(blockMenuActions({ type: 'paragraph', props: {} })).not.toContain('topic-on');
   });
+});
+
+it('keeps an assigned short topic code when a new heading shares its prefix', () => {
+  const first = 'abcd1000-0000-4000-8000-000000000001';
+  const second = 'abcd2000-0000-4000-8000-000000000002';
+  const legacy = { id: first, type: 'heading', props: { topic: true } };
+  expect(topicCodes([legacy]).get(first)).toBe('T-ABCD');
+  expect(
+    topicCodes([
+      { id: second, type: 'heading', props: { topic: true } },
+      { ...legacy, props: { topic: true, code: 'T-ABCD' } },
+    ]),
+  ).toEqual(
+    new Map([
+      [first, 'T-ABCD'],
+      [second, 'T-ABCD2'],
+    ]),
+  );
 });

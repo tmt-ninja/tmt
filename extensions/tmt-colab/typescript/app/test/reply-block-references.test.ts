@@ -152,6 +152,24 @@ it('adopts each same-page deep link or token and refuses foreign, malformed and 
   });
 });
 
+it('draws a verified cross-page topic and leaves an unresolved target literal', () => {
+  const verified = token(1, otherPage);
+  const unresolved = token(2, otherPage);
+  const scope = {
+    pageId,
+    blocks: new Map([[id(1), block(1, 'heading', 'Current heading')]]),
+    otherTopics: new Map([[otherPage, new Map([[id(1), 'T-2000 · Verified topic']])]]),
+  };
+  const result = projectReplyBlockReferences(
+    parseMarkdown(`${verified} ${unresolved}`, 'https://colab.example'),
+    scope,
+  );
+  expect(result.references).toEqual([
+    { pageId: otherPage, blockId: id(1), label: 'T-2000 · Verified topic', state: 'live' },
+  ]);
+  expect(blockReference(unresolved, scope)).toBeUndefined();
+});
+
 const listed = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const pageScope: ReplyPageScope = {
   pages: new Map([

@@ -109,7 +109,6 @@ export interface ThreadBinding {
     fromPage?: FromPage,
   ): Promise<CommentContext>;
   edit(message: DiscussionRef, revision: string, body: string): Promise<void>;
-  deleteComment(message: DiscussionRef, revision: string): Promise<void>;
   setStatus(
     thread: DiscussionRef,
     previous: DiscussionRef | null,
@@ -424,12 +423,6 @@ export class ThreadStore implements ThreadBinding {
     };
   }
   async edit(message: DiscussionRef, revision: string, body: string) {
-    await this.#changeComment(message, revision, body, false);
-  }
-  async deleteComment(message: DiscussionRef, revision: string) {
-    await this.#changeComment(message, revision, '', true);
-  }
-  async #changeComment(message: DiscussionRef, revision: string, body: string, deleted: boolean) {
     const ref = structuredClone(message);
     await this.#exclusive(async (c) => {
       const previous = this.#comment(c, ref);
@@ -439,10 +432,9 @@ export class ThreadStore implements ThreadBinding {
       validateDiscussionRecord('messages', `${ref.id}:${revision}`, stored);
       requireValue(stored.kind === 'comment');
       const { attachments, ...record } = stored;
-      // A descriptor binds its message revision, so an edit never carries one forward;
-      // deletion adds no reference, and the earlier revisions keep their files.
-      requireValue(deleted || !attachments?.length);
-      await this.#write([{ ...record, revision: String(BigInt(revision) + 1n), body, deleted }]);
+      // A descriptor binds its message revision, so an edit never carries one forward.
+      requireValue(!attachments?.length);
+      await this.#write([{ ...record, revision: String(BigInt(revision) + 1n), body }]);
     });
   }
   async updateThread(

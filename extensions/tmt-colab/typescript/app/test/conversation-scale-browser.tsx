@@ -20,7 +20,6 @@ const discussion: ThreadBinding = {
   createChat: unused,
   reply: unused,
   edit: unused,
-  deleteComment: unused,
   setStatus: unused,
   setStatuses: unused,
   notificationFailed: unused,

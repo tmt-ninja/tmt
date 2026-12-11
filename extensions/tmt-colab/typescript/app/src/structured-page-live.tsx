@@ -24,6 +24,7 @@ import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
 import { useAgentDirectory } from './agent-directory.js';
+import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
 
 /** The live page's block write (`PageBinding.blocks`). */
@@ -79,6 +80,7 @@ export function LiveStructuredPage({
   mentionPages,
   blockPageHref,
   onCopyBlockLink,
+  onCopyTopicReference,
   sections,
   onAnnotateBlock,
   annotations,
@@ -120,6 +122,7 @@ export function LiveStructuredPage({
   /** Where a block on another page is, for its chip. */
   blockPageHref?(page: string, block: string): string;
   onCopyBlockLink?(id: string): void;
+  onCopyTopicReference?(id: string): void;
   sections?: StructuredPageProps['sections'];
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   annotations?: import('./structured-page.js').StructuredPageProps['annotations'];
@@ -136,6 +139,7 @@ export function LiveStructuredPage({
   });
   const anchor = hash || (typeof linked === 'string' ? linked : '');
   const records = useMemo(() => blockRecords(blocks).records, [blocks]);
+  const codes = useMemo(() => topicCodes(records), [records]);
   // The agents an @ names (#6203): the ones this page can ask, and its creator.
   const { directory } = useAgentDirectory(questionPage?.ask);
   const creator = questionPage?.creator?.agent.name;
@@ -508,6 +512,8 @@ export function LiveStructuredPage({
       onDiscardDraft={discardDraft}
       todoNumbers={todoNumbers}
       sections={sections}
+      topicCodes={codes}
+      onCopyTopicReference={onCopyTopicReference}
       onAnnotateBlock={onAnnotateBlock}
       annotations={annotations}
       onOpenAnnotation={onOpenAnnotation}

@@ -43,6 +43,30 @@ function put(
   own[writer][record.kind === 'thread' ? 'threads' : 'messages'][discussionKey(record)] =
     structuredClone(record) as unknown as JsonValue;
 }
+// Old clients could publish a terminal message revision. Exercise current reads from the
+// stored record, which no longer has a browser mutation path.
+function legacyCommentTombstone(
+  own: OwnState,
+  message: { writer: string; id: string },
+  revision: string,
+) {
+  const previous = own[message.writer]!.messages[
+    `${message.id}:${revision}`
+  ] as unknown as CommentRecord;
+  const { attachments: _attachments, ...record } = previous;
+  put(
+    own,
+    {
+      ...record,
+      revision: String(BigInt(revision) + 1n),
+      at: String(Date.now()),
+      body: '',
+      deleted: true,
+    },
+    message.writer,
+  );
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 it('block anchor vectors admit only the bounded shared record shape', () => {
@@ -461,7 +485,7 @@ it('publisher timestamps refresh on every mutation without controlling revision 
     await f.store.reply(thread.ref, 'Reply');
     expect(read()[0].comments.find((v) => v.body === 'Reply')?.at).toBe('3000');
     clock.mockReturnValue(4000);
-    await f.store.deleteComment(comment.ref, '2');
+    legacyCommentTombstone(f.own, comment.ref, '2');
     expect(read()[0].comments.find((v) => v.messageId === comment.messageId)).toMatchObject({
       at: '4000',
       deleted: true,
@@ -599,10 +623,10 @@ it('Chat creates one atomic null-anchor thread per writer and page, survives pro
   ).toEqual([]);
 });
 
-it('deleting a Chat message preserves its designated thread and permits a new turn', async () => {
+it('a legacy Chat tombstone preserves its designated thread and permits a new turn', async () => {
   const f = storeFixture();
   const origin = await f.store.createChat('@agent Hello');
-  await f.store.deleteComment(origin.message, '1');
+  legacyCommentTombstone(f.own, origin.message, '1');
   const next = await f.store.reply(origin.thread, '@agent Continue', '1');
   expect(next.thread).toEqual(origin.thread);
   const chats = readThreads(
@@ -857,7 +881,7 @@ it('never carries a reference into an edit, and deletion drops the references', 
     stored: [storedAttachment(messageId)],
   });
   await expect(f.store.edit(context.message, '1', 'Changed')).rejects.toThrow();
-  await f.store.deleteComment(context.message, '1');
+  legacyCommentTombstone(f.own, context.message, '1');
   const deleted = f.own[a].messages[`${messageId}:2`] as unknown as CommentRecord;
   expect(deleted.deleted).toBe(true);
   expect(deleted.attachments).toBeUndefined();
@@ -939,7 +963,7 @@ it('writes 1 + the highest sequence in the thread, tombstones included, and keep
   f.device(b);
   await f.store.reply(origin.thread, 'other device', '1');
   f.device(a);
-  await f.store.deleteComment(second.message, '1');
+  legacyCommentTombstone(f.own, second.message, '1');
   await f.store.reply(origin.thread, 'after the tombstone', '1');
   await f.store.edit(origin.message, '1', 'first, edited');
   expect(nextSequence([{ sequence: '9007199254740991' }, {}])).toBe('9007199254740991');
@@ -1227,7 +1251,7 @@ it('question answers bind the ID before publication and preserve it through edit
   expect(read()[0].comments[0]).toMatchObject({ questionId: question, body: 'Changed answer' });
   await f.store.reply(first.thread, 'New answer', first.threadRevision, undefined, question);
   expect(read()[0].comments.map((comment) => comment.questionId)).toEqual([question, question]);
-  await f.store.deleteComment(first.message, '2');
+  legacyCommentTombstone(f.own, first.message, '2');
   expect(read()[0].comments[0]).toMatchObject({ questionId: question, deleted: true });
   const before = structuredClone(f.own);
   await expect(

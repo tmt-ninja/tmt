@@ -1,9 +1,10 @@
 import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
-import { useContext, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { BrowserChip } from '@tmt/browser-ui/react';
 import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
+  citedTopicPages,
   projectReplyBlockReferences,
   ReplyBlockReferenceContext,
   ReplyPageReferenceContext,
@@ -29,14 +30,16 @@ export function BlockReferenceChip({
   remove?(): void;
   removeDisabled?: boolean;
 }) {
-  const { blockId, label, state } = reference;
+  const { blockId, pageId, label, state } = reference;
   const jump = {
     'data-block-reference': blockId,
     'data-state': state,
     disabled: state === 'deleted',
-    'aria-label': state === 'live' ? `Jump to ${label}` : undefined,
+    'aria-label': state === 'live' ? `${pageId ? 'Open' : 'Jump to'} ${label}` : undefined,
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      if (event.isTrusted && state === 'live') revealReplyBlock(scope, blockId);
+      if (!event.isTrusted || state !== 'live') return;
+      if (pageId) scope.openOtherTopic?.(pageId, blockId);
+      else revealReplyBlock(scope, blockId);
     },
   };
   const content = (
@@ -116,8 +119,19 @@ export function RemoteReferenceChip({
   );
 }
 
+export function useCitedTopicPages(value: string, scope?: ReplyBlockScope) {
+  const read = scope?.readOtherTopics;
+  const pageId = scope?.pageId;
+  useEffect(() => {
+    if (read && pageId && value.length <= MAX_SOURCE && value.includes('colab://block/')) {
+      read(citedTopicPages(value, pageId));
+    }
+  }, [value, read, pageId]);
+}
+
 export function useBlockReferenceText(value: string) {
   const scope = useContext(ReplyBlockReferenceContext);
+  useCitedTopicPages(value, scope);
   const pageScope = useContext(ReplyPageReferenceContext);
   const outside = useContext(OutsideLinkContext);
   const projected = useMemo(
@@ -136,7 +150,11 @@ export function useBlockReferenceText(value: string) {
   const chips = [
     ...(scope && projected
       ? projected.references.map((reference) => (
-          <BlockReferenceChip key={reference.blockId} reference={reference} scope={scope} />
+          <BlockReferenceChip
+            key={`${reference.pageId ?? scope.pageId}/${reference.blockId}`}
+            reference={reference}
+            scope={scope}
+          />
         ))
       : []),
     ...(pageScope && projected

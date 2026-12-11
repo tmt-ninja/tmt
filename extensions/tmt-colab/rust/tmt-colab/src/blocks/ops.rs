@@ -319,6 +319,7 @@ impl Editing {
         self.require_parent(parent, block_type)?;
         let position = self.place(parent, &after_of(op)?, None)?;
         let props = op.get("props").cloned().unwrap_or_else(|| json!({}));
+        require(props.get("code").is_none())?;
         require(
             !object(&props)?
                 .iter()
@@ -460,6 +461,7 @@ impl Editing {
                 .collect::<Result<_>>()?,
         };
         require(!(set.is_empty() && unset.is_empty()))?;
+        require(!set.contains_key("code") && !unset.contains(&"code"))?;
         require(unset.iter().all(|k| !set.contains_key(*k)))?;
         require(
             !set.iter()
@@ -508,6 +510,7 @@ impl Editing {
         let props = match op.get("props") {
             Some(props) => {
                 require(op.get("level").is_none())?;
+                require(props.get("code").is_none())?;
                 object(props)?.clone()
             }
             None => {
@@ -933,6 +936,21 @@ impl Editing {
     }
 }
 
+fn persist_topic_codes(batch: &mut Editing) {
+    for (id, code) in schema::topic_codes(&batch.doc) {
+        let props = &mut batch.doc[&id]["props"];
+        if props.get("code").is_none() {
+            let value = Value::String(code);
+            props["code"] = value.clone();
+            batch.steps.push(Step::Prop {
+                id,
+                key: "code".into(),
+                value: Some(value),
+            });
+        }
+    }
+}
+
 /// Apply `body` (`{"ops":[…]}`, and optionally the typed `attachments` change that
 /// [`super::attachments`] judges) to `base`, the page's current `blocks` value. `attribution`
 /// carries the write owner's `timeMs`; nothing in `body` can set it. A batch with no ops is
@@ -954,6 +972,7 @@ pub fn apply(base: &Value, body: &Value, attribution: &Value) -> Result<Applied>
         dropped: Vec::new(),
         now,
     };
+    persist_topic_codes(&mut batch);
     for op in ops {
         match string(op.get("op").ok_or(Invalid)?)? {
             "insert" => batch.insert(op),
@@ -967,6 +986,7 @@ pub fn apply(base: &Value, body: &Value, attribution: &Value) -> Result<Applied>
             _ => Err(Refusal::Invalid),
         }?;
     }
+    persist_topic_codes(&mut batch);
     let next = Value::Object(batch.doc);
     schema::validate(&next)?;
     Ok(Applied {
