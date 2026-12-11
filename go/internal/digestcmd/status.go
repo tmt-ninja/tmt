@@ -117,6 +117,7 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		return nil, failure
 	}
 	root, _ := c.dataRoot(ctx)
+	fetchAt := time.Now().UnixMilli()
 	observations := make([]tickDocument, len(ids))
 	for i, batch := range slices.Chunk(ids, 256) {
 		keys := make([]string, 0, len(batch))
@@ -140,7 +141,12 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		return nil, &operationError{"DIGEST_CLOCK_INVALID", "Status timestamp is not JS-safe"}
 	}
 	now := uint64(ms)
-	prices := pricing.ReadOnly(root)
+	var prices pricing.Resolved
+	if fetchAt >= 0 {
+		prices = pricing.Refresh(ctx, root, Version, uint64(fetchAt))
+	} else {
+		prices = pricing.ReadOnly(root)
+	}
 	result := statusDocument{Version: 1, Observed: now, Members: make([]statusMember, 0, len(ids)), Pricing: prices.Document()}
 	result.Global = statusGlobal{Enabled: config.Enabled, Default: config.Default, Text: "Digest: off"}
 	if config.Enabled {

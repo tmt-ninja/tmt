@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"bytes"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"io"
@@ -45,48 +46,70 @@ func (r Resolved) Document() Document {
 	return document
 }
 
-// ReadOnly reads a validated cache if it follows the built-in table. It never
-// fetches, creates a directory or advances the cache's attempt watermark.
-func ReadOnly(dataRoot string) Resolved {
-	fallback := Resolved{Table: BuiltIn(), origin: "built-in"}
+type cacheState struct {
+	Version   int             `json:"version"`
+	Attempted *uint64         `json:"attemptedAtMs"`
+	Fetched   *uint64         `json:"fetchedAtMs"`
+	File      json.RawMessage `json:"file"`
+	table     *Table
+}
+
+func (state cacheState) resolve() Resolved {
+	builtin := BuiltIn()
+	if state.table != nil && state.table.follows(builtin) {
+		return Resolved{Table: state.table, origin: "cached", fetchedAtMs: state.Fetched}
+	}
+	return Resolved{Table: builtin, origin: "built-in"}
+}
+
+func (table *Table) follows(known *Table) bool {
+	return table.version > known.version || reflect.DeepEqual(table, known)
+}
+
+// ReadOnly reads a validated cache. It never fetches, creates a directory
+// or advances the cache's attempt watermark.
+func ReadOnly(dataRoot string) Resolved { return readCache(dataRoot).resolve() }
+
+func readCache(dataRoot string) cacheState {
 	if !filepath.IsAbs(dataRoot) {
-		return fallback
+		return cacheState{}
 	}
 	digest := filepath.Join(dataRoot, "digest")
 	directory := filepath.Join(digest, "pricing")
 	for _, path := range []string{digest, directory} {
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-			return fallback
+			return cacheState{}
 		}
 	}
 	file, err := sys.OpenReadOnlyNoFollow(filepath.Join(directory, cachePath))
 	if err != nil {
-		return fallback
+		return cacheState{}
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return fallback
+		return cacheState{}
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxCacheBytes+1))
 	if err != nil || len(data) > maxCacheBytes {
-		return fallback
+		return cacheState{}
 	}
-	var document struct {
-		Version   int             `json:"version"`
-		Attempted *uint64         `json:"attemptedAtMs"`
-		Fetched   *uint64         `json:"fetchedAtMs"`
-		File      json.RawMessage `json:"file"`
+	var state cacheState
+	if jsonv2.Unmarshal(data, &state, jsonv2.RejectUnknownMembers(true)) != nil || state.Version != 2 ||
+		state.Attempted == nil || !core.ValidJSSafeInteger(*state.Attempted) {
+		return cacheState{}
 	}
-	if jsonv2.Unmarshal(data, &document, jsonv2.RejectUnknownMembers(true)) != nil || document.Version != 2 ||
-		document.Attempted == nil || !core.ValidJSSafeInteger(*document.Attempted) ||
-		document.Fetched == nil || !core.ValidJSSafeInteger(*document.Fetched) {
-		return fallback
+	if bytes.Equal(state.File, []byte("null")) {
+		state.File = nil
 	}
-	table := Parse(document.File)
-	if table == nil || !(table.version > fallback.Table.version || reflect.DeepEqual(table, fallback.Table)) {
-		return fallback
+	if state.File != nil {
+		state.table = Parse(state.File)
+		if state.table == nil || state.Fetched == nil || !core.ValidJSSafeInteger(*state.Fetched) {
+			return cacheState{}
+		}
+	} else if state.Fetched != nil {
+		return cacheState{}
 	}
-	return Resolved{Table: table, origin: "cached", fetchedAtMs: document.Fetched}
+	return state
 }
