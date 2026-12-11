@@ -71,7 +71,8 @@ type memberTerminals struct {
 		id   string
 		area tui.Rect
 	}
-	// selection is a drag over the panel's screen.
+	// surface is the panel screen this frame painted; selection a drag over one.
+	surface   *panelSurface
 	selection *panelSelection
 	// queued is what the person asked for, in order; out: a job is with the lane.
 	queued []terminalTask
@@ -362,7 +363,9 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	if screen != nil {
 		live := view.condition.kind == conditionLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
-		a.paintPanelSelection(buffer, row.id, screenArea)
+		surface := snapshotSurface(buffer, row.id, screenArea)
+		a.terminals.surface = &surface
+		a.paintPanelSelection(buffer, surface)
 		if typing && live {
 			caret := programCaret(screenArea, screen)
 			a.terminal.caret = caret
