@@ -1,0 +1,72 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// switchTMT is a tmt whose `ls` shows worker on codex until the host
+// command ran, then on claude in the same place.
+func switchTMT(t *testing.T) (*Core, string) {
+	t.Helper()
+	root := t.TempDir()
+	marker := filepath.Join(root, "launched")
+	before := `{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full","runningDriver":"codex","location":{"host":"tmux","session":"work","window":"old"},"resume":{"driver":"codex","session":"old-session","staleAtMs":null}}]}`
+	after := strings.Replace(strings.Replace(before, `"runningDriver":"codex"`, `"runningDriver":"claude"`, 1),
+		`"staleAtMs":null}`, `"staleAtMs":null,"observedModel":{"model":"opus"}}`, 1)
+	script := `case "$1" in
+host) printf '%s\n' '{"version":1,"hosts":[{"host":"tmux","state":"builtin","launch":{"argv":["/bin/sh","-c","touch ` + marker + `","{session}","{command}"],"placeholders":["session","command"]}}]}' ;;
+config) printf '%s\n' '{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}' ;;
+api) cat >/dev/null; printf '%s\n' '{"drivers":[]}' ;;
+ls) if [ -e '` + marker + `' ]; then printf '%s\n' '` + after + `'; else printf '%s\n' '` + before + `'; fi ;;
+*) exit 9 ;;
+esac`
+	return fakeTMT(t, script), marker
+}
+
+func TestSwitchingAToolLaunchesTheReviewedCommandAndWatchesForIt(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full","runningDriver":"codex",
+		"location":{"host":"tmux","session":"work","window":"old"},"resume":{"driver":"codex","session":"old-session","staleAtMs":null}}]}`))
+	app.references = inventoryFromListed(listed.(*Object))
+	core, marker := switchTMT(t)
+	paint := func() { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36))) }
+	press := func(keys ...tui.KeyCode) {
+		for _, key := range keys {
+			app.key(plainKey(key))
+			paint()
+		}
+	}
+	// Switch tool has no factory key; the agent menu reaches it.
+	app.workspaceAction("SwitchTool")
+	if app.switchTool == nil {
+		t.Fatalf("the switch opens: %+v", app.notice)
+	}
+	if progress := runJobs(t, app, core); len(progress) != 1 || app.switchTool.loaded == nil {
+		t.Fatalf("load = %q %+v", progress, app.notice)
+	}
+	paint()
+	for _, c := range "claude" {
+		press(tui.CharKey(c))
+	}
+	enter, right := tui.KeyCode{Kind: tui.KeyEnter}, tui.KeyCode{Kind: tui.KeyRight}
+	press(enter, enter, right, enter)
+	if app.switchTool.stage != switchReviewing {
+		t.Fatalf("review: stage %v notice %v", app.switchTool.stage, app.switchTool.notice)
+	}
+	press(right, enter)
+	if app.switchTool.stage != switchPending {
+		t.Fatalf("pending: stage %v", app.switchTool.stage)
+	}
+	runJobs(t, app, core)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the host command ran")
+	}
+	if c := app.switchTool; c.stage != switchResult || !strings.HasPrefix(c.result, "✓ Switched · worker is running claude in tmux / work.\nObserved model: opus") {
+		t.Fatalf("result = %v %q", c.stage, c.result)
+	}
+}
