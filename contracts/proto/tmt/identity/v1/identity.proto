@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package tmt.identity.v1;
+
+// IdentityService carries the identity reads of the extension API
+// (the local extension API contract).
+service IdentityService {
+  // Status is identities.status: self-reported status and runtime evidence
+  // for many identities in one call, in input order.
+  rpc Status(StatusRequest) returns (StatusResponse);
+}
+
+message StatusRequest {
+  // Canonical identity UUIDs, at most 256. More, or a non-canonical UUID, is
+  // invalid input.
+  repeated string identity_ids = 1;
+}
+
+message StatusResponse {
+  // One entry per requested ID, in input order.
+  repeated IdentityStatus identities = 1;
+}
+
+message IdentityStatus {
+  string id = 1;
+  // An unknown ID is found=false with no other field, never an error.
+  bool found = 2;
+  // The identity's self-reported status (the identity status contract);
+  // absent when it has none.
+  SelfStatus status = 3;
+  Passthrough can_passthrough = 4;
+  Session session = 5;
+  // The plain program a built-in member runs, when it runs one.
+  optional string plain_program = 6;
+  // A built-in member stopped by job control; absent otherwise.
+  optional bool paused = 7;
+  // As for terminal.stream: how the member's terminal ended, and the
+  // foreground program that holds it.
+  TerminalExit ended = 8;
+  optional string foreground = 9;
+}
+
+message SelfStatus {
+  // 1-160 UTF-8 bytes.
+  string activity = 1;
+  // 1-32 bytes; absent when cleared.
+  optional string mood = 2;
+  // Milliseconds since the Unix epoch. proto3 JSON carries int64 as a string.
+  int64 updated_at_ms = 3;
+  int64 expires_at_ms = 4;
+  // Computed at read time: now >= expires_at_ms, or a clock earlier than the
+  // update. A stale status is still returned.
+  bool stale = 5;
+}
+
+message Passthrough {
+  bool available = 1;
+  // Set when available is false: no_pane, not_running or awaiting_approval.
+  // The set is open; treat an unknown reason as unavailable.
+  optional string reason = 2;
+}
+
+message Session {
+  Activity activity = 1;
+}
+
+// The runtime-evidence activity of the list activity projection. An
+// unverified runtime stays unknown.
+message Activity {
+  // unknown, ended, or a recorded lifecycle phase. The set is open.
+  string state = 1;
+  // Milliseconds since the Unix epoch; absent when unknown.
+  optional int64 since_ms = 2;
+  optional int64 last_activity_ms = 3;
+}
+
+message TerminalExit {
+  optional int32 code = 1;
+  optional int32 signal = 2;
+}

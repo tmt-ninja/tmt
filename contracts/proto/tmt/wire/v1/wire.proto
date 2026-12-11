@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package tmt.wire.v1;
+
+// WireService describes the wire itself. A browser client, the Chrome
+// extension or a paired device calls Info first and refuses, with a named
+// error, a peer whose range excludes its own wire version.
+service WireService {
+  // Info is the only method callable before authentication, and only over
+  // loopback: it returns versions and nothing else.
+  rpc Info(InfoRequest) returns (InfoResponse);
+}
+
+message InfoRequest {}
+
+message InfoResponse {
+  // The wire version this side speaks. A new tmt.<area>.v2 package, and a new
+  // wire version, follow only a buf-breaking change.
+  uint32 wire = 1;
+  // The oldest peer wire version this side still accepts.
+  uint32 min_peer = 2;
+}

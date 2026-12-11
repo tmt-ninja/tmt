@@ -117,6 +117,22 @@ jobs:
       - name: Check PR commit author and committer emails
         if: github.event_name == 'pull_request'
         run: node typescript/scripts/pr-commit-email-check.mjs
+      - name: Set up Go for the wire contracts
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/tools/proto/go.mod
+          cache-dependency-path: go/tools/proto/go.sum
+      - name: Lint, breaking-check and drift-check the wire contracts
+        run: |
+          set -euo pipefail
+          # contracts/proto is the browser<->tmt wire (#6938); buf is pinned in go/tools/proto.
+          sh go/scripts/proto.sh lint
+          if git cat-file -e origin/main:contracts/proto/buf.yaml 2>/dev/null; then
+            sh go/scripts/proto.sh breaking origin/main
+          else
+            echo 'origin/main has no contracts/proto yet: nothing to check breaking changes against.'
+          fi
+          sh go/scripts/proto.sh check
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile
