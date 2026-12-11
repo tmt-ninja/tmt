@@ -287,8 +287,8 @@ func TestLayerRules(t *testing.T) {
 					fail("the entry point imports only internal/cli")
 				}
 			case under(f.pkg, "cmd/tmt-ops"):
-				if internal && target != "internal/ops" {
-					fail("the tmt-ops entry point imports only internal/ops")
+				if internal && target != "internal/ops" && target != "internal/ops/run" {
+					fail("the tmt-ops entry point imports only internal/ops and internal/ops/run")
 				}
 			case under(f.pkg, "internal/ops"):
 				// Ops reaches Core only through public tmt commands and `tmt api`.

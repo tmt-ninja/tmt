@@ -226,7 +226,7 @@ jobs:
           trap 'echo "race-concurrent: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -race -count=1 -timeout 15m \
             ./internal/adapters/pty/... ./internal/adapters/process/... ./internal/adapters/channel/... \
-            ./internal/adapters/tick/... ./internal/adapters/release/...
+            ./internal/adapters/tick/... ./internal/adapters/release/... ./internal/ops/run/...
 
   race-shard:
     if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare && inputs.race }}
