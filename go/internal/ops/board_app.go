@@ -99,6 +99,10 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// newMember is the New member form, shown or kept.
+	newMember *newMemberForm
+	// shell is the board's $SHELL, which a blank plain Command runs.
+	shell string
 	// form is the staged workspace form, shown or kept.
 	form *workspaceDraft
 	// recovery is the Workspace snapshots window.

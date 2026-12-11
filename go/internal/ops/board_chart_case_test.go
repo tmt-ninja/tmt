@@ -897,3 +897,97 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 	app.modal = app.form != nil && app.form.shown
 	return app
 }
+
+// newMemberLoaded is new_member/tests.rs loaded().
+func newMemberLoaded(t *testing.T) *launchLoaded {
+	document, _ := Decode([]byte(`{"version":1,"hosts":[{"host":"herdr","state":"ok","launch":null},
+		{"host":"tmux","state":"builtin","launch":{"argv":["host","{session}","{command}"],"placeholders":["session","command"]}},
+		{"host":"pty","state":"builtin","launch":{"argv":["pty-host","{session}","{command}"],"placeholders":["session","command"]}}]}`))
+	hosts, problem := LaunchHosts(document)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-new-member-missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt",
+		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}}}}
+}
+
+// newMemberCase is new_member/tests/captures.rs case.
+func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	app.openNewMember()
+	c := app.newMember
+	if scene != "new-member-loading" {
+		app.finishedNewMemberLoad(newMemberLoaded(t), nil)
+		for _, field := range []struct {
+			slot memberSlot
+			text string
+		}{{slotName, "new-worker"}, {slotTool, "codex"}, {slotHost, "tmux"}, {slotSession, "common"}} {
+			c.draft.fields[field.slot] = tui.NewEditor(field.text)
+		}
+	}
+	c.draft.fields[slotModel] = tui.NewEditor("gpt-6.1-sol")
+	c.draft.shell = "/bin/zsh"
+	notice := func(text string) { c.notice = &text }
+	switch scene {
+	case "new-member-temporary":
+		c.draft.saved, c.at = false, focusSlot(slotKeep)
+	case "new-member-list":
+		c.at = focusSlot(slotModel)
+		c.openList(slotModel)
+	case "new-member-list-filtered":
+		c.openList(slotModel)
+		c.list.filter = tui.NewEditor("terra")
+	case "new-member-built-in":
+		c.draft.set(slotHost, builtInHost)
+		c.draft.set(slotEffort, "high")
+		c.at = focusCreate
+	case "new-member-copy-only", "new-member-copy-temporary":
+		c.draft.fields[slotHost] = tui.NewEditor("herdr")
+		c.draft.saved, c.at = scene != "new-member-copy-temporary", focusCreate
+	case "new-member-template", "new-member-template-error":
+		c.beginTemplate()
+		if scene == "new-member-template-error" {
+			notice("The file changed since this form opened. Draft kept; no override saved.")
+		}
+	case "new-member-template-reset":
+		notice("Launch template reset to Core default. Member draft kept.")
+	case "new-member-settings":
+		c.destination, c.stage = destinationSettings, memberStageHosts
+	case "new-member-pending":
+		review, problem := c.draft.review(c.loaded)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		c.review, c.stage = review, memberStageLaunching
+	case "new-member-success":
+		c.stage, c.result = memberStageResult, "Created new-worker in product."
+	case "new-member-partial":
+		c.stage, c.result = memberStageResult, "Created new-worker in Common pool; squad add failed: The displayed squad changed.\nRepair after checking: tmt ops sq add --squad product -- 33333333-3333-4333-8333-333333333333"
+	case "new-member-refused":
+		notice("That identity already exists; choose a new name.")
+	case "new-member-tool-list":
+		c.at = focusSlot(slotTool)
+		c.openList(slotTool)
+	case "new-member-plain", "new-member-plain-command":
+		c.draft.set(slotTool, plainTool)
+		if scene == "new-member-plain-command" {
+			c.draft.set(slotCommand, "htop -d 10 'my dir'")
+		}
+		c.at = focusCreate
+	case "new-member-load-failed":
+		c.loaded = nil
+		notice("Public host templates are unavailable. No launch attempted.")
+	}
+	// A kept draft opened again: Cancel · Discard · Create.
+	if scene == "new-member-reopened" {
+		app.newMemberClose()
+		app.openNewMember()
+	}
+	app.modal = app.newMember != nil && app.newMember.shown
+	return app
+}
