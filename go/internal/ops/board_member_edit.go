@@ -1,0 +1,894 @@
+package ops
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// Agent and squad Edit (board/new_member/edit): the New member field owner,
+// frozen changed-only operations and one reviewed runtime relaunch.
+
+// editRow is a painted Edit row.
+type editRow struct {
+	kind string // member, alert, after, hidden, more
+	slot memberSlot
+}
+
+func editMember(slot memberSlot) editRow { return editRow{kind: "member", slot: slot} }
+
+func (f editRow) label() string {
+	switch f.kind {
+	case "member":
+		return f.slot.label()
+	case "alert":
+		return "Idle alert"
+	case "after":
+		return "After"
+	case "more":
+		return "More"
+	}
+	return "Hidden"
+}
+
+func (f editRow) text() bool {
+	return f.kind == "after" || f.kind == "member" && f.slot == slotName
+}
+
+// launchPreset is the recorded public launch settings, never the launch
+// environment or provider files.
+type launchPreset struct {
+	executable, model, effort *string
+	associated                bool
+}
+
+// editTarget is the member or squad Edit opened on.
+type editTarget struct {
+	squad       *roomTarget
+	selection   OpsTarget
+	id, name    string
+	observation *Object
+	source      *roomTarget
+	memberships []string
+}
+
+func (t *editTarget) selected() OpsTarget {
+	if t.squad != nil {
+		return squadTarget(t.squad.id)
+	}
+	return t.selection
+}
+
+func (t *editTarget) targetName() string {
+	if t.squad != nil {
+		return t.squad.name
+	}
+	return t.name
+}
+
+type memberEdit struct {
+	target      editTarget
+	rename      bool
+	actor       *string
+	initial     [memberFieldCount]string
+	preset      *launchPreset
+	presetError string
+	preferences OpsPreferences
+	enabled     bool
+	after       tui.Editor
+	hidden      bool
+	more        bool
+	dialog      tui.DialogState
+}
+
+// editPlan is the frozen changed-only work a Save runs.
+type editPlan struct {
+	target     editTarget
+	rename     *string
+	membership *workspaceOperation
+	runtime    *switchReview
+	alert      *struct {
+		enabled bool
+		after   string
+	}
+	hiddenAfter *bool
+}
+
+func (p *editPlan) empty() bool {
+	return p.rename == nil && p.membership == nil && p.runtime == nil && p.alert == nil && p.hiddenAfter == nil
+}
+
+func (p *editPlan) onlyRename() bool {
+	return p.rename != nil && p.membership == nil && p.runtime == nil && p.alert == nil && p.hiddenAfter == nil
+}
+
+func (p *editPlan) lines(executable string) []string {
+	var lines []string
+	line := func(words ...string) string { return ShellLine(append([]string{executable}, words...)) }
+	name := p.target.targetName()
+	if p.rename != nil {
+		if p.target.squad != nil {
+			lines = append(lines, line("ops", "sq", "rename", name, *p.rename))
+		} else {
+			lines = append(lines, line("mv", name, *p.rename))
+		}
+	}
+	if op := p.membership; op != nil {
+		if op.kind == "assign" {
+			from := "Common pool"
+			if op.source != nil {
+				from = op.source.name
+			}
+			lines = append(lines, name+": "+from+" → "+op.room.name+".")
+			if op.moveMember {
+				lines = append(lines, "Source squad timers pause and stay in that squad.")
+			}
+		} else {
+			lines = append(lines, name+" leaves "+op.room.name+"; it keeps running.", "Its conversation and other squads stay.")
+		}
+	}
+	if p.runtime != nil {
+		lines = append(lines, "Relaunch once through this agent's host:")
+		if p.runtime.outer == nil {
+			lines = append(lines, "Copy only · nothing runs here; other edits remain unsaved")
+		}
+		lines = append(lines, p.runtime.copy())
+	}
+	current := name
+	if p.rename != nil {
+		current = *p.rename
+	}
+	if p.alert != nil {
+		enabled := "false"
+		if p.alert.enabled {
+			enabled = "true"
+		}
+		lines = append(lines, line("ops", "sq", "config", "set", "idle_alert.after", p.alert.after, "--squad", current),
+			line("ops", "sq", "config", "set", "idle_alert.enabled", enabled, "--squad", current))
+	}
+	if p.hiddenAfter != nil {
+		verb := "Show"
+		if *p.hiddenAfter {
+			verb = "Hide"
+		}
+		lines = append(lines, verb+" squad · "+current)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "nothing changed yet")
+	}
+	return lines
+}
+
+func validEditText(value, what string) string {
+	if value == "" || strings.HasPrefix(value, "-") || strings.TrimSpace(value) != value || strings.IndexFunc(value, isControl) >= 0 {
+		return what + " needs a value without outer spaces, controls or a leading '-'."
+	}
+	return ""
+}
+
+func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, string) {
+	name := draft.text(slotName)
+	if problem := validEditText(name, "Name"); problem != "" {
+		return nil, problem
+	}
+	if utf8.RuneCountInString(name) > 64 {
+		return nil, "Name is limited to 64 characters."
+	}
+	plan := &editPlan{target: e.target}
+	if name != e.target.targetName() {
+		plan.rename = &name
+	}
+	if room := e.target.squad; room != nil {
+		if !validSquadName(name) {
+			return nil, "Squad names use 1–24 lowercase letters, digits and '-', starting with a letter."
+		}
+		original, err := loaded.config.IdleAlert(room.name)
+		if err != nil {
+			return nil, err.Message
+		}
+		after := e.after.String()
+		validated, err := loaded.config.PreviewSetting(&room.name, "idle_alert.after", after)
+		if err != nil {
+			return nil, "After must be 5m–24h in whole s/m/h units, such as 30m."
+		}
+		setting, err := validated.IdleAlert(room.name)
+		if err != nil {
+			return nil, err.Message
+		}
+		if e.enabled != original.Enabled || setting.After != original.After {
+			plan.alert = &struct {
+				enabled bool
+				after   string
+			}{e.enabled, after}
+		}
+		if e.hidden != e.preferences.Hidden[room.id] {
+			if e.hidden && len(e.preferences.Hidden) >= 1024 {
+				return nil, "Hidden squad limit reached (1024); show a squad first."
+			}
+			hidden := e.hidden
+			plan.hiddenAfter = &hidden
+		}
+		return plan, ""
+	}
+	t := &e.target
+	destination, initial := draft.text(slotSquad), ""
+	if t.source != nil {
+		initial = t.source.name
+	}
+	if destination != initial {
+		if destination == "" {
+			if len(t.memberships) != 1 {
+				return nil, "Common pool is offered only for a single membership."
+			}
+			if t.source == nil {
+				return nil, "The selected membership is unavailable."
+			}
+			plan.membership = &workspaceOperation{kind: "remove", room: t.source, member: &t.id}
+		} else {
+			var room *roomTarget
+			for index := range draft.rooms {
+				if draft.rooms[index].name == destination {
+					room = &draft.rooms[index]
+				}
+			}
+			if room == nil {
+				return nil, "Choose an observed squad; Edit does not create squads."
+			}
+			if t.source != nil || !contains(t.memberships, room.id) {
+				plan.membership = &workspaceOperation{kind: "assign", source: t.source, room: room, member: &t.id, moveMember: t.source != nil}
+			}
+		}
+	}
+	tool, model, effort := draft.text(slotTool), draft.text(slotModel), draft.text(slotEffort)
+	toolChanged := tool != e.initial[slotTool]
+	modelChanged := model != e.initial[slotModel] && model != ""
+	effortChanged := effort != e.initial[slotEffort] && effort != ""
+	if !toolChanged && !modelChanged && !effortChanged {
+		return plan, ""
+	}
+	if problem := validEditText(tool, "AI tool"); problem != "" {
+		return nil, problem
+	}
+	if _, offered := loaded.choices[tool]; toolChanged && !offered && !contains(draft.tools, tool) {
+		return nil, "Choose an AI tool from the public or observed choices."
+	}
+	if modelChanged {
+		if problem := validEditText(model, "Model"); problem != "" {
+			return nil, problem
+		}
+	}
+	if effortChanged && !contains(draft.efforts(loaded), effort) {
+		return nil, "Choose an effort offered by this AI tool."
+	}
+	if draft.text(slotHost) == "" || draft.text(slotSession) == "" {
+		return nil, "Host and session must be publicly observed before a runtime edit."
+	}
+	if e.preset == nil {
+		return nil, "Recorded launch settings unavailable; reopen before changing runtime fields."
+	}
+	requested := ""
+	if model != "" && (toolChanged || modelChanged) {
+		requested = model
+	}
+	var requestedEffort *string
+	if effort != "" && (toolChanged || effortChanged) {
+		requestedEffort = &effort
+	}
+	review, problem := switchReviewForEdit(frozenSource(t.selected(), t.name, t.observation), tool, requested, requestedEffort, loaded)
+	if problem != "" {
+		return nil, problem
+	}
+	plan.runtime = review
+	return plan, ""
+}
+
+func (e *memberEdit) fields(draft *memberDraft, loaded *launchLoaded) []editRow {
+	if e.target.squad != nil {
+		if loaded == nil {
+			return []editRow{editMember(slotName)}
+		}
+		return []editRow{editMember(slotName), {kind: "alert"}, {kind: "after"}, {kind: "hidden"}}
+	}
+	fields := []editRow{editMember(slotName), editMember(slotTool), editMember(slotModel), editMember(slotSquad)}
+	if loaded != nil && len(draft.efforts(loaded)) > 0 {
+		if e.more {
+			return append(fields, editMember(slotEffort))
+		}
+		return append(fields, editRow{kind: "more"})
+	}
+	return fields
+}
+
+func (e *memberEdit) title() string {
+	if e.target.squad != nil {
+		return "Edit squad · " + e.target.targetName()
+	}
+	return "Edit member · " + e.target.targetName()
+}
+
+// choices: Edit keeps an agent an agent, and offers only the squads a
+// selected membership may move to.
+func (e *memberEdit) choices(c *newMemberForm, slot memberSlot) []memberChoice {
+	if c.loaded == nil {
+		return nil
+	}
+	var choices []memberChoice
+	for _, choice := range c.draft.choices(slot, c.loaded) {
+		if choice.value != nil && *choice.value == plainTool {
+			continue
+		}
+		choices = append(choices, choice)
+	}
+	if slot == slotSquad {
+		common := e.target.squad == nil && len(e.target.memberships) <= 1
+		var kept []memberChoice
+		for _, choice := range choices {
+			if choice.value == nil || *choice.value == "" && !common {
+				continue
+			}
+			if e.target.squad == nil && e.target.source == nil {
+				member := false
+				for _, room := range c.draft.rooms {
+					if room.name == *choice.value && contains(e.target.memberships, room.id) {
+						member = true
+					}
+				}
+				if member {
+					continue
+				}
+			}
+			kept = append(kept, choice)
+		}
+		choices = kept
+	}
+	if slot == slotModel || slot == slotEffort {
+		same := c.draft.text(slotTool) == e.initial[slotTool]
+		for index := range choices {
+			if choices[index].value == nil || *choices[index].value != "" {
+				continue
+			}
+			if same {
+				choices[index] = choiceNamed("keep current", e.initial[slot])
+			} else {
+				choices[index].label = "remembered / default"
+			}
+		}
+		seen := map[string]bool{}
+		var kept []memberChoice
+		for _, choice := range choices {
+			if choice.value != nil {
+				if seen[*choice.value] {
+					continue
+				}
+				seen[*choice.value] = true
+			}
+			kept = append(kept, choice)
+		}
+		choices = kept
+	}
+	return choices
+}
+
+func (e *memberEdit) renameOnEnter(c *newMemberForm, current bool) bool {
+	if !current || c.stage != memberStageForm || !e.rename || e.dialog.Focus != (tui.Focus{Kind: tui.FocusField}) || c.loaded == nil {
+		return false
+	}
+	plan, problem := e.plan(&c.draft, c.loaded)
+	return problem == "" && plan.onlyRename()
+}
+
+func (e *memberEdit) hints(c *newMemberForm, current bool) string {
+	if e.renameOnEnter(c, current) {
+		return "⏎ rename · ↑↓ move · ←→ change · Esc cancel"
+	}
+	return "↑↓ move · ←→ change · Esc cancel"
+}
+
+func (e *memberEdit) buttons(c *newMemberForm, current bool) []tui.Button {
+	if c.stage == memberStageResult {
+		return []tui.Button{tui.PrimaryButton("Close")}
+	}
+	var plan *editPlan
+	if c.loaded != nil {
+		plan, _ = e.plan(&c.draft, c.loaded)
+	}
+	var buttons []tui.Button
+	if current {
+		label := "Save"
+		if plan != nil && plan.runtime != nil && plan.runtime.outer == nil {
+			label = "Copy command"
+		}
+		buttons = append(buttons, tui.PrimaryButton(label).WithEnabled(plan != nil && !plan.empty() && c.stage == memberStageForm))
+	}
+	if (c.reopened || !current) && c.stage == memberStageForm {
+		buttons = append(buttons, tui.SecondaryButton("Discard"))
+	}
+	return append(buttons, tui.SecondaryButton("Cancel"))
+}
+
+// currentError: the target as Edit opened it, or a kept draft's refusal.
+func (e *memberEdit) currentError(a *boardApp) string {
+	const changed = "The target changed. Draft kept; choose Discard to start again."
+	if (a.view.meID == nil) != (e.actor == nil) || a.view.meID != nil && *a.view.meID != *e.actor {
+		return changed
+	}
+	if a.workspace.Selected == nil || *a.workspace.Selected != e.target.selected() {
+		return changed
+	}
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return changed
+	}
+	roomCurrent := func(room *roomTarget) bool {
+		for _, squad := range snapshot.Roster.Squads {
+			if squad.RoomID == room.id && squad.Name == room.name && squad.Observation == ObservationComplete {
+				row, ok := snapshot.Rows[squadTarget(room.id)]
+				revision, has := U64(row.Get("revision"))
+				return ok && has && revision == room.revision
+			}
+		}
+		return false
+	}
+	if room := e.target.squad; room != nil {
+		if !roomCurrent(room) {
+			return changed
+		}
+		return ""
+	}
+	agent, ok := a.references.agents[e.target.id]
+	if !ok || a.references.err != nil {
+		return changed
+	}
+	held := frozenSource(e.target.selected(), e.target.name, e.target.observation)
+	if agent.name != e.target.name || !held.sameRuntimeObservation(agent.parameters) || e.target.source != nil && !roomCurrent(e.target.source) {
+		return changed
+	}
+	return ""
+}
+
+// openMemberEdit opens Edit on the selected member or squad.
+func (a *boardApp) openMemberEdit() {
+	if c := a.newMember; c != nil && c.edit != nil && !c.shown {
+		c.edit.rename = false
+		c.shown, c.reopened = true, c.stage == memberStageForm
+		if a.workspace.Selected == nil || *a.workspace.Selected != c.edit.target.selected() {
+			text := "Kept Edit for the original target. Discard it before editing the newly selected row."
+			c.notice = &text
+		}
+		return
+	}
+	if a.tab != TabAgents || !a.selectionVisible() {
+		a.say("Select a visible agent or squad to edit.")
+		return
+	}
+	if c := a.newMember; c != nil && !c.shown && c.edit == nil {
+		a.say("A New member draft is kept. Reopen it with n and discard it before editing another target.")
+		return
+	}
+	draft := a.newMemberDraft(a.loginShell())
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return
+	}
+	var target editTarget
+	selected := a.workspace.Selected
+	switch {
+	case selected != nil && selected.Kind == TargetMember:
+		agent, ok := a.references.agents[selected.Identity]
+		if !ok || a.references.err != nil {
+			a.say("Agent observation unavailable; refresh before editing.")
+			return
+		}
+		var memberships []string
+		for _, squad := range snapshot.Roster.Squads {
+			if contains(squad.Members, selected.Identity) {
+				memberships = append(memberships, squad.RoomID)
+			}
+		}
+		var sourceID *string
+		switch {
+		case selected.HasRoom:
+			sourceID = &selected.Room
+		case len(memberships) == 1:
+			sourceID = &memberships[0]
+		}
+		var source *roomTarget
+		if sourceID != nil {
+			for index := range draft.rooms {
+				if draft.rooms[index].id == *sourceID {
+					room := draft.rooms[index]
+					source = &room
+				}
+			}
+			if source == nil {
+				a.say("Squad observation unavailable; refresh before editing.")
+				return
+			}
+		}
+		text := func(path ...string) string { value, _ := Str(Path(agent.parameters, path...)); return value }
+		runtime := ""
+		if tool := agentRuntime(agent); tool != nil {
+			runtime = *tool
+		}
+		draft.set(slotName, agent.name)
+		draft.set(slotTool, runtime)
+		draft.set(slotModel, text("resume", "model"))
+		draft.set(slotHost, text("location", "host"))
+		draft.set(slotSession, text("location", "session"))
+		squadName := ""
+		if source != nil {
+			squadName = source.name
+		}
+		draft.set(slotSquad, squadName)
+		target = editTarget{selection: *selected, id: selected.Identity, name: agent.name, observation: agent.parameters, source: source, memberships: memberships}
+	case selected != nil && selected.Kind == TargetSquad:
+		var room *roomTarget
+		for index := range draft.rooms {
+			if draft.rooms[index].id == selected.Room {
+				found := draft.rooms[index]
+				room = &found
+			}
+		}
+		if room == nil {
+			a.say("Squad observation unavailable; refresh before editing.")
+			return
+		}
+		draft.set(slotName, room.name)
+		target = editTarget{squad: room}
+	default:
+		a.say("Common pool is not an editable squad. Select an agent or squad.")
+		return
+	}
+	edit := &memberEdit{target: target, actor: a.view.meID, presetError: "Loading recorded launch settings…",
+		preferences: snapshot.Preferences, after: tui.NewEditor("30m"),
+		dialog: tui.NewDialogState([]tui.FieldKind{tui.FieldText}, []tui.Button{tui.PrimaryButton("Cancel")})}
+	edit.hidden = target.squad != nil && snapshot.Preferences.Hidden[target.squad.id]
+	for index := range edit.initial {
+		edit.initial[index] = draft.fields[index].String()
+	}
+	a.openMemberForm(destinationMember)
+	if c := a.newMember; c != nil && c.shown && c.edit == nil && c.loaded == nil {
+		c.draft, c.edit = draft, edit
+	}
+}
+
+// loadEditPreset takes the recorded launch settings read with the templates.
+func (c *newMemberForm) loadEditPreset(preset *launchPreset, problem string) {
+	e := c.edit
+	if e == nil {
+		return
+	}
+	switch {
+	case preset != nil && preset.associated:
+		recorded := ""
+		if model, ok := Str(Path(e.target.observation, "resume", "model")); ok && e.target.squad == nil {
+			recorded = model
+		} else if preset.model != nil {
+			recorded = *preset.model
+		}
+		c.draft.set(slotModel, recorded)
+		e.initial[slotModel] = c.draft.text(slotModel)
+		effort := ""
+		if preset.effort != nil {
+			effort = *preset.effort
+		}
+		c.draft.set(slotEffort, effort)
+		e.initial[slotEffort] = c.draft.text(slotEffort)
+	case preset == nil:
+		text := "Recorded runtime settings unavailable: " + problem + ". Name and Squad remain editable."
+		c.notice = &text
+	}
+	e.preset, e.presetError = preset, problem
+}
+
+func (c *newMemberForm) loadEditDefaults() {
+	e := c.edit
+	if e == nil || e.target.squad == nil || c.loaded == nil {
+		return
+	}
+	room := e.target.squad
+	alert, err := c.loaded.config.IdleAlert(room.name)
+	if err != nil {
+		return
+	}
+	if preferences, err := c.loaded.config.WorkspacePreferences(); err == nil {
+		e.hidden, e.preferences = preferences.Hidden[room.id], preferences
+	}
+	e.enabled, e.after = alert.Enabled, tui.NewEditor(idleThreshold(alert.After))
+}
+
+// finishedMemberEditLoad is Outcome::EditLoaded, then Loaded.
+func (a *boardApp) finishedMemberEditLoad(loaded *launchLoaded, preset *launchPreset, problem string) {
+	if c := a.newMember; c != nil && c.edit != nil {
+		c.loadEditPreset(preset, problem)
+	}
+	a.finishedNewMemberLoad(loaded, nil)
+}
+
+var afterPresets = []string{"15m", "30m", "1h", "2h"}
+
+func afterChoices() []memberChoice {
+	var choices []memberChoice
+	for _, value := range afterPresets {
+		choices = append(choices, choiceOf(value))
+	}
+	return append(choices, choiceFree("Type a duration…"))
+}
+
+func (c *newMemberForm) openAfterList() {
+	if c.loaded == nil || c.edit == nil {
+		return
+	}
+	row := 0
+	for index, value := range afterPresets {
+		if value == c.edit.after.String() {
+			row = index
+		}
+	}
+	c.list = &memberList{after: true, row: row}
+}
+
+func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
+	c := a.newMember
+	e := c.edit
+	look := a.look
+	minimum := tui.Dialog{Title: e.title(), Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Cancel")}}.Areas(body, [2]uint16{100, 30}, false)
+	if body.Width < 34 || minimum.Content.Height < 3 {
+		dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogReadOnly, Placement: tui.PlacementCenter}
+		areas := dialog.Areas(body, [2]uint16{100, 4}, false)
+		dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+		note := areas.Content
+		if note.IsEmpty() {
+			note = areas.Position
+		}
+		tui.PaintLeft(buffer, note, tui.StyledLine("Enlarge to edit · Esc keep", look.role(clistyle.RoleMuted)))
+		return
+	}
+	if c.list != nil {
+		a.renderEditList(buffer, body)
+		return
+	}
+	fields := e.fields(&c.draft, c.loaded)
+	targetError := ""
+	if c.stage == memberStageForm {
+		targetError = e.currentError(a)
+	}
+	current := targetError == ""
+	hints := ""
+	if c.stage == memberStageForm {
+		hints = e.hints(c, current)
+	}
+	dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogForm, Placement: tui.PlacementCenter, Hints: hints, Buttons: e.buttons(c, current)}
+	var plan *editPlan
+	problem := ""
+	if c.loaded != nil {
+		plan, problem = e.plan(&c.draft, c.loaded)
+	}
+	hasRuns := current && c.stage == memberStageForm && plan != nil && !plan.empty()
+	var preview []string
+	switch {
+	case !current:
+	case c.stage == memberStageResult:
+		preview = strings.Split(c.result, "\n")
+	case c.stage == memberStageLaunching:
+		preview = []string{"⠋ Saving the reviewed changes…", "Closing this form keeps the operation running."}
+	case c.loaded == nil:
+		preview = []string{"⠋ Loading edit settings…"}
+	case problem != "":
+		preview = []string{"✕ " + problem}
+	case !plan.empty():
+		preview = plan.lines(c.loaded.displayExecutable)
+	}
+	notice := targetError
+	if notice == "" && c.notice != nil {
+		notice = *c.notice
+	}
+	values := 0
+	for _, field := range fields {
+		switch field.kind {
+		case "member":
+			values = max(values, 10+max(clistyle.DisplayWidth(c.draft.text(field.slot)), 22)+2)
+		case "more":
+			values = max(values, 50)
+		default:
+			values = max(values, 34)
+		}
+	}
+	notes := max(60, int(dialog.FooterWidth()))
+	for _, line := range preview {
+		notes = max(notes, clistyle.DisplayWidth(line))
+	}
+	if notice != "" {
+		notes = max(notes, clistyle.DisplayWidth(notice))
+	}
+	wide := formDialogWidth(max(values, notes))
+	probe := dialog.Areas(body, [2]uint16{wide, 30}, false)
+	width := int(probe.Content.Width)
+	var lines []string
+	var fieldRows []int
+	if c.stage == memberStageForm {
+		for range fields {
+			fieldRows = append(fieldRows, len(lines))
+			lines = append(lines, "")
+		}
+		if t := &e.target; t.squad == nil {
+			if len(t.memberships) > 1 {
+				var names []string
+				for _, id := range t.memberships {
+					if t.source != nil && t.source.id == id {
+						continue
+					}
+					name := "unavailable squad (" + id + ")"
+					for _, room := range c.draft.rooms {
+						if room.id == id {
+							name = room.name
+						}
+					}
+					names = append(names, name)
+				}
+				lead := "Existing"
+				if t.source != nil {
+					lead = "Other"
+				}
+				lines = append(lines, noteWrap(lead+" squads stay · "+strings.Join(names, ", "), width)...)
+			}
+			last, ok := Str(Path(t.observation, "resume", "observedModel", "model"))
+			if !ok {
+				last = "unknown"
+			}
+			lines = append(lines, noteWrap("Resumes with its recorded settings · last model "+last, width)...)
+		}
+		if hasRuns || len(preview) > 0 || notice != "" || c.reopened {
+			lines = append(lines, "")
+		}
+		if hasRuns {
+			lines = append(lines, "Runs")
+		}
+	}
+	if notice != "" {
+		lines = append(lines, noteWrap(sanitize(notice), width)...)
+	}
+	for _, line := range preview {
+		lines = append(lines, noteWrap(sanitize(line), width)...)
+	}
+	if c.reopened && c.stage == memberStageForm {
+		lines = append(lines, noteWrap("Kept draft · Discard starts a fresh review", width)...)
+	}
+	areas := dialog.Areas(body, [2]uint16{wide, uint16(min(len(lines)+4, 0xffff))}, false)
+	dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	var selected *tui.LineRange
+	if c.stage == memberStageForm {
+		if e.dialog.Focus.Kind == tui.FocusField {
+			if index := e.dialog.Focus.Index; index < len(fieldRows) {
+				selected = &tui.LineRange{Start: fieldRows[index], End: fieldRows[index] + 1}
+			}
+		} else if len(lines) > 0 {
+			selected = &tui.LineRange{Start: len(lines) - 1, End: len(lines)}
+		}
+	}
+	content := areas.Content
+	c.scroll.Update(content, len(lines), selected)
+	offset := c.scroll.Offset()
+	for i := offset; i < len(lines) && i < offset+int(content.Height); i++ {
+		tui.PaintLeft(buffer, tui.NewRect(content.X, content.Y+uint16(i-offset), content.Width, 1), tui.StyledLine(sanitize(lines[i]), look.role(clistyle.RoleMuted)))
+	}
+	labelWidth := uint16(10)
+	for _, field := range fields {
+		labelWidth = max(labelWidth, uint16(utf8.RuneCountInString(field.label())+2))
+	}
+	selection := func(focused bool, role clistyle.Role) tui.Style {
+		if focused {
+			return look.selection()
+		}
+		return look.role(role)
+	}
+	for i, field := range fields {
+		if c.stage != memberStageForm || fieldRows[i] < offset || fieldRows[i] >= offset+int(content.Height) {
+			continue
+		}
+		area := tui.NewRect(content.X, content.Y+uint16(fieldRows[i]-offset), content.Width, 1)
+		value := tui.NewRect(area.X+labelWidth, area.Y, satSub16(area.Width, labelWidth), 1)
+		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, min(labelWidth, area.Width), 1), tui.StyledLine(field.label(), look.role(clistyle.RoleMuted)))
+		focused := e.dialog.Focus == tui.Focus{Kind: tui.FocusField, Index: i}
+		text := ""
+		switch field.kind {
+		case "member":
+			shown, ok := c.draft.shown(field.slot)
+			switch {
+			case field.slot == slotSquad && c.draft.text(slotSquad) == "" && e.target.squad == nil && e.target.source == nil && len(e.target.memberships) > 0:
+				text = "add to a squad"
+			case ok:
+				text = shown
+			case field.slot == slotName:
+				text = "agent name"
+			case (field.slot == slotModel || field.slot == slotEffort) && c.draft.text(slotTool) != e.initial[slotTool]:
+				text = "remembered / default"
+			default:
+				text = "keep current / unknown"
+			}
+		case "alert":
+			text = map[bool]string{true: "On", false: "Off"}[e.enabled]
+		case "after":
+			text = e.after.String()
+		case "hidden":
+			text = map[bool]string{true: "On", false: "Off"}[e.hidden]
+		}
+		if field.kind == "more" {
+			effort := "current effort"
+			if shown, ok := c.draft.shown(slotEffort); ok {
+				effort = shown + " effort"
+			}
+			fixed := " · " + c.draft.text(slotHost) + " · " + c.draft.text(slotSession) + " session"
+			tui.PaintLeft(buffer, value, tui.Line{Spans: []tui.Span{tui.StyledSpan(effort, selection(focused, clistyle.RoleText)),
+				tui.StyledSpan(fixed, selection(focused, clistyle.RoleDim)), tui.StyledSpan(" ▸", selection(focused, clistyle.RoleMuted))}})
+			continue
+		}
+		if field.text() {
+			editor := &e.after
+			if field.kind == "member" {
+				editor = &c.draft.fields[field.slot]
+			}
+			textArea := value
+			if field.kind == "after" {
+				textArea.Width = satSub16(value.Width, 2)
+			}
+			role := clistyle.RoleText
+			if focused {
+				role = clistyle.RoleAccent
+			}
+			layout := editor.Layout(textArea.Width)
+			layout.Paint(buffer, textArea, 0, editor.Selection(), look.role(role), look.selection())
+			if field.kind == "after" && value.Width >= 2 {
+				x := min(value.X+uint16(clistyle.DisplayWidth(text))+1, value.Right()-1)
+				tui.PaintLeft(buffer, tui.NewRect(x, value.Y, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
+			}
+			continue
+		}
+		fitted := strings.TrimRight(clistyle.Fit(text, int(satSub16(value.Width, 2)), clistyle.AlignLeft, clistyle.TruncateEnd), " ")
+		tui.PaintLeft(buffer, value, tui.StyledLine(fitted+" ▾", selection(focused, clistyle.RoleText)))
+	}
+	if position, ok := c.scroll.OverflowPosition(); ok {
+		tui.PaintLeft(buffer, areas.Position, tui.StyledLine("Read · "+position, look.role(clistyle.RoleMuted)))
+	}
+}
+
+func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
+	c := a.newMember
+	list := c.list
+	look := a.look
+	rows := c.rows()
+	label := "After"
+	if !list.after {
+		label = list.slot.label()
+	}
+	buttons := []tui.Button{tui.PrimaryButton("Back")}
+	dialog := tui.Dialog{Title: label + " · choose", Kind: tui.DialogList, Placement: tui.PlacementCenter, Buttons: buttons}
+	state := tui.NewDialogState(nil, buttons)
+	areas := dialog.Areas(body, [2]uint16{100, uint16(min(len(rows)+6, 0xffff))}, false)
+	dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	content := areas.Content
+	c.scroll.Update(content, len(rows)+2, &tui.LineRange{Start: list.row + 2, End: list.row + 3})
+	offset := c.scroll.Offset()
+	if offset == 0 && content.Height > 0 {
+		area := tui.NewRect(content.X, content.Y, content.Width, 1)
+		layout := list.filter.Layout(area.Width)
+		layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+		if list.filter.IsEmpty() {
+			tui.PaintLeft(buffer, area, tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
+		}
+	}
+	for i, choice := range rows {
+		row := i + 2
+		if row < offset || row >= offset+int(content.Height) {
+			continue
+		}
+		area := tui.NewRect(content.X, content.Y+uint16(row-offset), content.Width, 1)
+		cursor, style := " ", look.role(clistyle.RoleText)
+		if i == list.row {
+			cursor, style = "›", look.selection()
+		}
+		tui.PaintLeft(buffer, area, tui.StyledLine(clistyle.Fit(cursor+" "+choice.label, int(area.Width), clistyle.AlignLeft, clistyle.TruncateEnd), style))
+	}
+}

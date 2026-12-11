@@ -57,6 +57,7 @@ const (
 // row takes the filter text.
 type memberList struct {
 	slot   memberSlot
+	after  bool // Edit's After presets
 	filter tui.Editor
 	row    int
 }
@@ -66,6 +67,7 @@ type memberList struct {
 func formDialogWidth(content int) uint16 { return uint16(min(max(content+4, 40), 100)) }
 
 type newMemberForm struct {
+	edit        *memberEdit
 	destination memberDestination
 	draft       memberDraft
 	loaded      *launchLoaded
@@ -115,11 +117,16 @@ func (c *newMemberForm) rowsShown() []memberFocus {
 	return rows
 }
 
-func (c *newMemberForm) listChoices(slot memberSlot) []memberChoice {
-	if c.loaded == nil {
+func (c *newMemberForm) listChoices(list *memberList) []memberChoice {
+	switch {
+	case c.loaded == nil:
 		return nil
+	case list.after:
+		return afterChoices()
+	case c.edit != nil:
+		return c.edit.choices(c, list.slot)
 	}
-	return c.draft.choices(slot, c.loaded)
+	return c.draft.choices(list.slot, c.loaded)
 }
 
 // rows are the open list's choices under its filter.
@@ -129,7 +136,7 @@ func (c *newMemberForm) rows() []memberChoice {
 	}
 	filter := strings.ToLower(c.list.filter.String())
 	var rows []memberChoice
-	for _, choice := range c.listChoices(c.list.slot) {
+	for _, choice := range c.listChoices(c.list) {
 		if choice.value != nil && !strings.Contains(strings.ToLower(choice.label), filter) {
 			continue
 		}
@@ -147,7 +154,7 @@ func (c *newMemberForm) openList(slot memberSlot) {
 	}
 	current := c.draft.text(slot)
 	row := 0
-	for index, choice := range c.listChoices(slot) {
+	for index, choice := range c.listChoices(&memberList{slot: slot}) {
 		if choice.value != nil && *choice.value == current {
 			row = index
 			break
@@ -221,12 +228,13 @@ func (a *boardApp) finishedNewMemberLoad(loaded *launchLoaded, err *SquadError) 
 		c.notice = &err.Message
 		return
 	}
-	if c.draft.text(slotHost) == "" {
+	if c.edit == nil && c.draft.text(slotHost) == "" {
 		if host := defaultHost(loaded); host != nil {
 			c.draft.set(slotHost, host.Name)
 		}
 	}
 	c.loaded = loaded
+	c.loadEditDefaults()
 	c.stage = memberStageForm
 	if c.destination == destinationSettings {
 		c.stage = memberStageHosts
@@ -428,6 +436,10 @@ func (c *newMemberForm) footerWidth() int {
 func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	c := a.newMember
 	if c == nil || !c.shown {
+		return
+	}
+	if c.edit != nil {
+		a.renderMemberEdit(buffer, body)
 		return
 	}
 	look := a.look

@@ -114,13 +114,26 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		}
 	}
 	scope := tui.StyledSpan("  "+scopeText, muted)
+	// The held inventory observation wins over the row's copy.
+	observed, isObserved := a.references.agents[target.Identity]
 	runtime, hasRuntime := Str(row.Get("runningDriver"))
 	modelName, hasModel := Str(Path(row, "fields", "model"))
+	if isObserved {
+		if tool := agentRuntime(observed); tool != nil {
+			runtime, hasRuntime = *tool, true
+		}
+		if observed.model != nil {
+			modelName, hasModel = *observed.model, true
+		}
+	}
 	effort, hasEffort := Str(Path(row, "resume", "launch", "effort"))
 	host, hasHost := Str(Path(row, "pane", "location", "host"))
 	provider, providerRole := "—", clistyle.RoleMuted
 	if hasRuntime {
 		provider, providerRole = providerLabel(runtime), clistyle.RoleWaiting
+	}
+	if isObserved && observed.hue != nil {
+		providerRole = *observed.hue
 	}
 	chipStyle := tui.ScreenFill(look.Theme, providerRole, look.Depth, tui.FillSolid).WithModifier(tui.ModifierBold)
 	if !chipStyle.HasBg {
