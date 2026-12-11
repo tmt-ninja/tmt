@@ -117,3 +117,6 @@ func (s TickSettings) MemberSetting(id string) (mode string, setter *string, at 
 	}
 	return mode, setter, at
 }
+
+// OwnAutoCaps omits caps inherited from the global setting.
+func (s TickSettings) OwnAutoCaps(id string) AutoCaps { return storedCaps(s.members[id]) }
