@@ -1394,35 +1394,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   live and reused owners. Rows that still need unported usage stay queued,
   including mixed rows (`TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage_with_learning`).
 
-  To repeat the GO1-43/44 cross-runtime probe from `go/`, use the native
-  parity target's Rust toolchain and matching dependency and SQLite library
-  paths documented in README's Mixed SQLite check. Set
-  `TMT_NATIVE_{CORE,ADAPTERS,SERDE_JSON}_RLIB` to the corresponding rlibs
-  in that same build's `debug/deps` directory. Run in a private directory:
-
-  ```sh
-  set -eu
-  scratch=$(mktemp -d)
-  mkdir -m 700 "$scratch/native" "$scratch/mixed" "$scratch/home" "$scratch/tmux"
-  rustc --edition 2024 \
-    -L "dependency=$TMT_NATIVE_DEBUG/deps" \
-    -L "native=$TMT_NATIVE_SQLITE_LIB_DIR" \
-    --extern "rusqlite=$TMT_NATIVE_RUSQLITE_RLIB" \
-    --extern "serde_json=$TMT_NATIVE_SERDE_JSON_RLIB" \
-    --extern "tmt_core=$TMT_NATIVE_CORE_RLIB" \
-    --extern "tmt_adapters=$TMT_NATIVE_ADAPTERS_RLIB" \
-    internal/adapters/storage/testdata/native_queued_peer.rs -o "$scratch/peer"
-  GOMAXPROCS=3 GOFLAGS=-p=3 go build -tags nativecompat -o "$scratch/tmt" ./cmd/tmt
-  env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
-    "$scratch/peer" "$TMT_NATIVE_DEBUG/tmt" "$scratch/native" > "$scratch/native.out"
-  env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
-    "$scratch/peer" "$scratch/tmt" "$scratch/mixed" > "$scratch/go.out"
-  cmp "$scratch/native.out" "$scratch/go.out"
-  ```
-
-  Both runs must report
-  `queue=0 receipts=2 diagnostic=refused:turn:Stop relative_locator=fixture/session.jsonl wake_closed=true`.
-  The probe also refuses transcript text or an absolute locator in sampled rows.
+  The GO1-43/44 cross-runtime queue peer that once repeated this probe was
+  retired with #6938 phase 2; the paired storage rows replay its recorded
+  output from `internal/adapters/storage/testdata/native-golden`.
 
 - [x] GO1-45: Read the exact Pi hook target and write first-slice lifecycle events.
   Native `drivers/pi.rs::PiObservation::propose` and
@@ -4956,12 +4930,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   opens without following links below the brain root, and reads no body.
   `TestAgySessionPresenceMatchesNative` checks the same private files
   against `RuntimeRegistry::session_presence` and native `probe_exact`.
-  To repeat the native comparison, link
-  `internal/adapters/runtime/testdata/native_agy_presence_peer.rs` with
-  the native build's matching Rust toolchain, `-L dependency=<target>/debug/deps`
-  and `--extern tmt_adapters=<rlib> --extern tmt_core=<rlib>`. Set
-  `TMT_GO_AGY_PRESENCE_ORACLE` to the peer's absolute path when testing
-  `./internal/adapters/runtime`. The Go assertions run without the peer.
+  Native's side is recorded (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
   Plain tmux resume uses native `AgyRuntime::resume` and
   `AgyLifecycle::resume_settings` to resume exactly the retained UUID in
   default mode with the replayed model. Native direct-child admission,
@@ -4979,9 +4948,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   one zero-wait, current-schema snapshot of the exact active binding,
   launch owner and driver, and optional current remembered batch. The
   read publishes nothing. `TestPrepareHookDiagnosticMatchesNative` pairs
-  event fields and refusals against the GO1-43/44 native queue peer (see
-  its build recipe above). Set `TMT_GO_HOOK_DIAGNOSTIC_ORACLE` to the built
-  peer's absolute path when running that storage test.
+  event fields and refusals against the GO1-43/44 native queue peer's
+  recorded output (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
   The activity-only managed Agy callback records the named Stop or unnamed
   observer note from native `provider_hook_command.rs::observe_turn` without
   changing provider output, activity or responses. Learning application
@@ -5025,8 +4993,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   suppresses it. Typed SQLite contention records `budget_timeout`; other
   eligible errors record `storage_error`. Blocked-queue tmux and PTY pairs
   compare both rows. `TestRecordUnpublishedCaptureMatchesNativeDisposition`
-  also pairs the receipt-only attribution drift with the GO1-43/44 peer
-  compiled above, selected by `TMT_GO_UNPUBLISHED_CAPTURE_ORACLE`.
+  also pairs the receipt-only attribution drift with the GO1-43/44 peer's
+  recorded rows (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
   A missing or incompatible queue that selects the direct writer uses the
   same disposition if the Agy final commit fails. A private Core trigger
   pins the paired rows, and the native peer preserves the original event
@@ -7462,12 +7430,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   The read-only CLI verifier follows `native_install/artifact.rs::acquire_product`
   and shares the bounded local manifest reader and CLI archive inventory.
   `TestOfflineCLIArchiveAdmissionMatchesNative` uses private synthetic files.
-  Build the optional `testdata/offline_cli_native.rs` peer with the Rust
-  compiler that built the native target, using `rustc --edition=2024`,
-  `-L dependency=<native-deps>` and the matching `--extern tmt_adapters`
-  and `--extern tmt_core` rlibs. Set `TMT_GO_OFFLINE_CLI_ORACLE` to the
-  resulting binary. The peer aborts at native's first post-acquisition
-  checkpoint and verifies that no installation prefix was created.
+  Native's admission is recorded (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`); the retired peer
+  aborted at native's first post-acquisition checkpoint and verified that no
+  installation prefix was created.
   The current-layout writer deliberately checks Go executable identity before
   opening the prefix. This is stricter than native: an offline archive whose
   executable is a Rust build cannot be installed by tmt-go's
@@ -7501,11 +7466,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   Filesystem-only provider detection shares the built-in guidance locations
   and first regular PATH entry with native `Registry::detect`. The guarded
   `TestGuidedSetupProviderDetectionMatchesNative` pair pins the four states
-  and order without launching providers. Build the optional
-  `testdata/guided_detection_native.rs` peer with the native target's Rust
-  compiler and matching `tmt_adapters` rlib using `rustc --edition=2024`,
-  `-L dependency=<native-deps>` and `--extern tmt_adapters=<rlib>`. Set
-  `TMT_GO_GUIDED_DETECTION_ORACLE` to the peer binary.
+  and order without launching providers. Native's rows are recorded
+  (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
   The read-only guided hook subplan reuses explicit file and Pi planning
   for detected executable providers. `TestGuidedSetupHookPreviewMatchesNative`
   pairs the native pre-consent preview for remembered and explicit usage,
@@ -7669,12 +7631,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   local badge and border. It uses one three-second pane budget and rejects
   malformed UTF-8 rather than retaining lossy proof bytes.
   `TestPrepareOptionRenameOnlyReadsPrivateRetiredPane` pins the native
-  admission/refusals and unchanged options. Build the optional
-  `testdata/option_rename_native.rs` peer with the Rust compiler that built
-  the native target and its matching `tmt_adapters` and `tmt_core` rlibs
-  (`rustc --edition=2024 -L dependency=<native-deps>` with both `--extern`
-  paths). Set `TMT_GO_OPTION_RENAME_ORACLE` to the peer binary; unset skips
-  the native comparison only.
+  admission/refusals and unchanged options. Native's results are recorded
+  (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
   The merged-only tmux `CommitOptionRename` rechecks both processes and
   publishes through one exact guarded tmux command. It preserves the old
   server ID, refuses a foreign replacement or edited local border, and
@@ -7692,9 +7650,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestUpgradePaneCutoverMatchesNative` pairs eight guarded private cases,
   preserving the database bytes and refused pane options. The Go upgrade
   path and the before/after storage drift fences have separate tests.
-  Build `internal/cli/testdata/pane_cutover_native.rs` with the same
-  `rustc` and matching rlibs above, and set
-  `TMT_GO_PANE_CUTOVER_ORACLE` for the native comparison.
+  Native's hints are recorded (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
 - [x] `CLI-48i`. Managed global-root cutover from `ConfigPaths` (go-2/cli48i f69a201e68, run 47744117572, core-codex OK).
   A dormant read-only classifier follows native `config/rename.rs`
   for explicit/default selection, legacy precedence and competing database
@@ -7758,11 +7714,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   the moved layout. The CLI-48h report places it after the picker hint and
   before the retired Squad hint and compaction.
   `TestNativeManagedInstallationRequiresActiveVerifiedGoBytes/former_layout_retirement`
-  pairs protocol 3 on private fake homes and prefixes. For hint parity,
-  compile a Rust peer linked to the native build’s `tmt_adapters` rlib
-  that prints `native_install::retained_former_hint` for argv[1] when present.
-  Supply its binary as `TMT_GO_FORMER_HINT_ORACLE`; the optional Rust hint
-  check explicitly skips without it.
+  pairs protocol 3 on private fake homes and prefixes. Native's
+  `native_install::retained_former_hint` output is recorded
+  (#6938 phase 2: the Rust peer was retired; native's side is recorded in the package's `testdata/native-golden`, see `test/nativegolden`).
 - [x] `CLI-49` Compose internal allowance, consumption, flush and the
   delivered Digest callback paths. Remaining provider and launch-proof
   extensions are tracked in CLI-49f through CLI-49h.

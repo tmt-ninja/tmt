@@ -11,11 +11,10 @@ import sys
 import tempfile
 
 race = importlib.import_module("race-shards")
-oracles = importlib.import_module("pair-oracles")
 pair_skips = importlib.import_module("pair-skips")
 GO = [*race.GO_TEST, "-tags", "nativecompat"]
 MATRIX = ("cli-0", "cli-1", "remainder")
-EXECUTABLES = {"tmt", *(name for _, name, _ in oracles.PEERS)}
+EXECUTABLES = {"tmt"}
 
 
 def digest(path):
@@ -84,9 +83,6 @@ def setup(path, inputs, cli):
     shutil.copy2(inputs / "tmt", cli)
     with Path(os.environ["GITHUB_ENV"]).open("a") as env:
         print(f"TMT_GO_PARITY_NATIVE={cli}", file=env)
-        for _, name, variables in oracles.PEERS:
-            for variable in variables:
-                print(f"{variable}={inputs / name}", file=env)
 
 
 def run_pairs(args, module, selected):

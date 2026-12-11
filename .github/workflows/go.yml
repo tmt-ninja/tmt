@@ -329,7 +329,7 @@ jobs:
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
-  # Nativecompat pairs compare against the native oracle built once on this ref.
+  # Nativecompat pairs compare against the pinned published native release.
   native-pairs-oracles:
     if: ${{ (github.event_name == 'workflow_dispatch') && !inputs.release_prepare }}
     runs-on: ubuntu-latest
@@ -345,29 +345,17 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: native oracle
-        working-directory: rust
+        # The published Rust release pinned in test/parity/native-release.pins,
+        # checked against its digest; no Rust is built. The pairs that compare
+        # Go with a Rust function no tmt command reaches replay native's
+        # recorded bytes (test/nativegolden) instead of a source-built peer.
         run: |
           start=$(date +%s)
-          # No debuginfo: fixtures install this binary as a release file, and
-          # native receipts bound each file at 128 MiB (artifact EXPANDED_LIMIT).
-          CARGO_PROFILE_DEV_DEBUG=0 cargo build -j 4 --locked -p tmt-cli --bin tmt --message-format=json > "$RUNNER_TEMP/pair-cargo.json"
-          ls -l target/debug/tmt
-          ./target/debug/tmt --version
-          echo "native build: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
-      - name: native pair oracles
-        # Some pairs compare Go with a native function that no tmt command
-        # reaches, through a small Rust peer under the package's testdata
-        # (TMT_GO_*_ORACLE). Without the peer the native arm skips, so each is
-        # built here against the crates the step above compiled. Its Cargo
-        # output names the archives and link directories, and
-        # pair-oracles.py refuses a crate with none or with more than one.
-        working-directory: rust
-        run: |
-          start=$(date +%s)
-          python3 "$GITHUB_WORKSPACE/go/scripts/pair-oracles.py" "$GITHUB_WORKSPACE/go" "$RUNNER_TEMP/pair-oracles" < "$RUNNER_TEMP/pair-cargo.json"
-          rm "$RUNNER_TEMP/pair-oracles/env.sh"
-          cp target/debug/tmt "$RUNNER_TEMP/pair-oracles/tmt"
-          echo "compile (native pair oracles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/pair-oracles"
+          tmt=$(sh scripts/native-release-oracle.sh "$RUNNER_TEMP/native-release")
+          cp "$tmt" "$RUNNER_TEMP/pair-oracles/tmt"
+          "$RUNNER_TEMP/pair-oracles/tmt" --version
+          echo "native release: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - *parity-workspace-version
       - name: Discover the full nativecompat test inventory
         run: |
@@ -434,7 +422,7 @@ jobs:
         id: oracle-inputs
         run: |
           python3 scripts/pairs-shards.py setup "$RUNNER_TEMP/pair-plan/pair-plan.json" \
-            "$RUNNER_TEMP/pair-oracles" "$GITHUB_WORKSPACE/rust/target/debug/tmt"
+            "$RUNNER_TEMP/pair-oracles" "$RUNNER_TEMP/native/tmt"
           # FixtureCompilerEnvironment also passes this flag to nested Go builds.
           echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$PARITY_CLI_VERSION" >> "$GITHUB_ENV"
       - name: nativecompat pairs
