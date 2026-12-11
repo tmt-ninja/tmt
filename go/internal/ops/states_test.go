@@ -17,8 +17,6 @@ func readStatesText(t *testing.T, text string, layout Layout) (*States, *SquadEr
 	return readStates(table, "x", layout)
 }
 
-func ptr(s string) *string { return &s }
-
 // Ports of config/states.rs tests.
 func TestGlobMatchesScalarsWithoutBacktracking(t *testing.T) {
 	for _, c := range []struct {
