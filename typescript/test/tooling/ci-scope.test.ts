@@ -4547,6 +4547,10 @@ describe('required CI gate', () => {
     );
     // Neither a label edit nor a newer head cancels the build a running wave downloads from.
     expect(binaries).not.toContain('concurrency:');
+    // tmt-colab embeds the app it was built beside, the one the shards serve and compare.
+    expect(binaries).toContain(
+      'TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist'
+    );
     expect(binaries).toContain('runs-on: ubuntu-24.04');
     expect(binaries).toContain('permissions:\n      contents: read');
     expect(binaries).toContain('persist-credentials: false');

@@ -304,6 +304,8 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
+      # tmt-colab's build script embeds the app from this directory.
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
         with:
