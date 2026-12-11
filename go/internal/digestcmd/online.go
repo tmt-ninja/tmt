@@ -43,11 +43,16 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 	if failure != nil {
 		return writeFailure(selected, stdout, stderr, *failure)
 	}
-	if selected.route == globalRoute {
+	if selected.route == globalRoute || selected.route == memberRoute {
 		client := coreClient{program: path, runner: process.Runner{}}
-		message, failure := client.globalSettings(context.Background(), selected, time.Now(), func() bool {
-			return process.StartDetached(path, []string{"digest", "tick"}, os.Environ()) == nil
-		})
+		var message string
+		if selected.route == globalRoute {
+			message, failure = client.globalSettings(context.Background(), selected, time.Now, func() bool {
+				return process.StartDetached(path, []string{"digest", "tick"}, os.Environ()) == nil
+			})
+		} else {
+			message, failure = client.memberSettings(context.Background(), selected, time.Now)
+		}
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
