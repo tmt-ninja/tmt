@@ -486,9 +486,11 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 			for key, value := range env {
 				environment = append(environment, key+"="+value)
 			}
-			// Native's exact current link names its own bundle: the pinned
-			// release's guidance, which may differ from this tree's.
-			if nativeSource := filepath.Join(root.Dir, "skill-assets", nativeguidance.NativeGeneration(t, native)); nativeSource != source {
+			// While the fixture holds the exact current link, native's names
+			// its own bundle: the pinned release's guidance, which may differ
+			// from this tree's.
+			current, _ := os.Readlink(coreLink)
+			if nativeSource := filepath.Join(root.Dir, "skill-assets", nativeguidance.NativeGeneration(t, native)); current == filepath.Join(source, "tmt") && nativeSource != source {
 				relink := func(to string) {
 					t.Helper()
 					if err := os.Remove(coreLink); err != nil {
