@@ -47,11 +47,16 @@ function expectExactError<T>(
   result: CliResult<T>,
   code: string,
   message: string,
-  exitCode: number
+  exitCode: number,
+  // whoami's failures also carry callerKind (#7421); other commands' do not.
+  callerKind?: 'human' | 'agent' | 'unknown'
 ) {
   expect(result.code).toBe(exitCode);
   expect(result.stderr).toBe('');
-  expect(result.json).toEqual({ error: { code, message } });
+  const document = callerKind
+    ? checkedCallerKind(result.json as object | undefined, callerKind)
+    : result.json;
+  expect(document).toEqual({ error: { code, message } });
 }
 
 async function seedIdentity(fixture: E2EFixture, name: string, profile: string): Promise<void> {
@@ -298,7 +303,8 @@ describe('strict caller context', { concurrent: false }, () => {
             result,
             'PANE_NOT_FOUND',
             'Not running inside a resolvable tmux pane.',
-            3
+            3,
+            args[0] === 'whoami' ? 'human' : undefined
           );
           expect(durableState(fixture), `${label}: ${args.join(' ')}`).toEqual(before);
           expect(fixture.paneMetadata(), `${label}: metadata`).toBe(metadataBefore);
@@ -343,7 +349,8 @@ describe('strict caller context', { concurrent: false }, () => {
             result,
             'PANE_NOT_FOUND',
             'Not running inside a resolvable tmux pane.',
-            3
+            3,
+            args[0] === 'whoami' ? 'human' : undefined
           );
           expect(fs.existsSync(databaseFile(fixture)), `${label}: database`).toBe(false);
           expect(fixture.paneMetadata(), `${label}: metadata`).toBe('');
