@@ -79,7 +79,7 @@ func (p *tickObserver) observe(ctx context.Context) ([]tickObservation, *operati
 				p.offer(ctx, row)
 			case "direct":
 				if row.heldCount != 0 {
-					p.flush(ctx, row, false)
+					p.flush(ctx, row, "off", false)
 				}
 			}
 			observations = append(observations, row)
@@ -154,10 +154,15 @@ func (p *tickObserver) deliverIfCurrent(ctx context.Context, id string) *operati
 	if failure != nil {
 		return failure
 	}
+	rule := "off"
 	switch mode.kind {
 	case "batch":
-		rule := row.rule(p.clock.now().wall)
-		if rule == "" || rule == "not_due" || !p.alive(ctx) {
+		rule = row.rule(p.clock.now().wall)
+		if rule == "not_due" {
+			p.record(ctx, row, rule, "")
+			return nil
+		}
+		if rule == "" || !p.alive(ctx) {
 			return nil
 		}
 		if _, failure := p.api(ctx, "digest.checklist.dueNow", map[string]string{"identityId": id}); failure != nil {
@@ -169,10 +174,10 @@ func (p *tickObserver) deliverIfCurrent(ctx context.Context, id string) *operati
 	case "hold":
 		return nil
 	}
-	p.flush(ctx, row, false)
+	p.flush(ctx, row, rule, false)
 	return nil
 }
 
-// History observes postponements separately from delivery. This port starts
-// with the scheduling path; the retained decision store is wired in its slice.
-func (p *tickObserver) notDue(tickObservation) {}
+func (p *tickObserver) notDue(ctx context.Context, row tickObservation) {
+	p.record(ctx, row, "not_due", "")
+}

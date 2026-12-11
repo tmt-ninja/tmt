@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -34,6 +35,8 @@ type tickObserver struct {
 	rosterIDs []string
 	offers    map[string]offeredBacklog
 	failed    map[string]bool
+	history   *digesthistory.Store
+	decided   map[string]decisionKey
 	errors    []string
 }
 
@@ -343,7 +346,7 @@ func (p *tickObserver) fail(id string, failure *operationError) {
 	p.errors = append(p.errors, fmt.Sprintf("%s: %s (%s)", id, failure.Message, failure.Code))
 }
 
-func (p *tickObserver) flush(ctx context.Context, row tickObservation, whenBusy bool) {
+func (p *tickObserver) flush(ctx context.Context, row tickObservation, rule string, whenBusy bool) {
 	if p.failed[row.id] || !p.alive(ctx) {
 		return
 	}
@@ -358,6 +361,7 @@ func (p *tickObserver) flush(ctx context.Context, row tickObservation, whenBusy 
 		} else {
 			switch doc.text("state") {
 			case "delivered", "not_idle", "nothing_due", "unavailable":
+				p.record(ctx, row, rule, doc.text("state"))
 			case "uncertain":
 				failure = &operationError{"DIGEST_DELIVERY_UNCERTAIN", "Core retained an uncertain checklist; inspect it before any retry"}
 			default:
@@ -366,8 +370,17 @@ func (p *tickObserver) flush(ctx context.Context, row tickObservation, whenBusy 
 		}
 	}
 	if failure != nil {
-		p.fail(row.id, failure)
+		p.refuse(ctx, row, rule, failure)
 	}
+}
+
+func (p *tickObserver) refuse(ctx context.Context, row tickObservation, rule string, failure *operationError) {
+	outcome := "error"
+	if failure.Code == "DIGEST_DELIVERY_UNCERTAIN" {
+		outcome = "uncertain"
+	}
+	p.record(ctx, row, rule, outcome)
+	p.fail(row.id, failure)
 }
 
 func (p *tickObserver) offer(ctx context.Context, row tickObservation) {
@@ -390,10 +403,10 @@ func (p *tickObserver) offer(ctx context.Context, row tickObservation) {
 	}
 	p.offers[row.id] = offer
 	if _, failure := p.api(ctx, "digest.checklist.dueNow", map[string]string{"identityId": row.id}); failure != nil {
-		p.fail(row.id, failure)
+		p.refuse(ctx, row, rule, failure)
 		return
 	}
-	p.flush(ctx, row, rule == "auto_cap")
+	p.flush(ctx, row, rule, rule == "auto_cap")
 }
 
 func (p *tickObserver) readSettings() (settings.TickSettings, *operationError) {
