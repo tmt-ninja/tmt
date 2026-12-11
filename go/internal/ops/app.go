@@ -112,9 +112,7 @@ func Main(argv []string, streams Streams) int {
 		return a.printLines(complete(root, sub.Values("words")))
 	}
 	if command == "skill" {
-		reference, _ := sub.Sub.Value("reference")
-		_, err := io.WriteString(streams.Stdout, skillText(reference))
-		return exitOf(err, 0)
+		return notPorted(streams, "skill show")
 	}
 	if command == "layout" {
 		return a.runLayout(sub)

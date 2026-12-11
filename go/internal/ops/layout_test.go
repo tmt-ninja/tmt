@@ -31,7 +31,7 @@ func TestOfflineLayoutChecksEveryRepeatAndSourceWithoutData(t *testing.T) {
 }
 
 func TestTheSkillsLayoutExamplesValidateAndMalformedSwitchesDoNot(t *testing.T) {
-	skill, err := os.ReadFile("skill/references/markup.md")
+	skill, err := os.ReadFile("../../../extensions/tmt-ops/skills/tmt-ops/references/markup.md")
 	if err != nil {
 		t.Fatal(err)
 	}

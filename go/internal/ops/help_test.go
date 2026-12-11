@@ -3,6 +3,8 @@ package ops
 import (
 	"encoding/json"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -45,26 +47,20 @@ func TestHelpMatchesNativePages(t *testing.T) {
 	}
 }
 
-// The embedded skill is the authored tmt-ops skill, byte for byte.
-func TestEmbeddedSkillMatchesAuthoredSkill(t *testing.T) {
-	for _, name := range append([]string{""}, skillReferences...) {
-		path := "../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md"
-		if name != "" {
-			path = "../../../extensions/tmt-ops/skills/tmt-ops/references/" + name + ".md"
-		}
-		want, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := skillText(name); got != string(want) {
-			t.Errorf("skill %q differs from %s", name, path)
-		}
-	}
+// skill show admits exactly the authored references.
+func TestSkillReferencesMatchTheAuthoredSkill(t *testing.T) {
 	entries, err := os.ReadDir("../../../extensions/tmt-ops/skills/tmt-ops/references")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != len(skillReferences) {
-		t.Errorf("authored references = %d, indexed = %d", len(entries), len(skillReferences))
+	var authored []string
+	for _, entry := range entries {
+		authored = append(authored, strings.TrimSuffix(entry.Name(), ".md"))
+	}
+	indexed := append([]string(nil), skillReferences...)
+	sort.Strings(authored)
+	sort.Strings(indexed)
+	if !slices.Equal(authored, indexed) {
+		t.Errorf("authored %v, indexed %v", authored, indexed)
 	}
 }
