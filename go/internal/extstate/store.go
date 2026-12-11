@@ -42,8 +42,10 @@ func (e *Error) MayNotBeSaved() bool { return e.Uncertain || e.Timeout && e.Mayb
 
 var sqliteSuffix = regexp.MustCompile(`( \(\d+\))?( \(SQLITE_[A-Z_]+\))?$`)
 
-// sqliteText is the SQLite message without the driver's code suffixes,
-// as rusqlite prints it.
+// SQLiteText is a SQLite error's message without the driver's code
+// suffixes, as rusqlite prints it.
+func SQLiteText(err error) string { return sqliteText(err) }
+
 func sqliteText(err error) string {
 	var failure *sqlite.Error
 	if errors.As(err, &failure) {
