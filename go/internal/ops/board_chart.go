@@ -531,6 +531,10 @@ func chartSparkData(observed *observedSeries, selection chartSelection, display 
 
 // usageChart is the session chart controller (overview/chart/host.rs State).
 type usageChart struct {
+	// dropdown is the open Range or Time-per-bar menu; controlHits are the
+	// header triggers it anchors to.
+	dropdown    *chartDropdown
+	controlHits map[string]tui.Rect
 	// hover is the bar under the pointer; pinned is a clicked bar's start.
 	hover        *int
 	pinned       *int64
@@ -661,9 +665,17 @@ func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) 
 		width += clistyle.DisplayWidth(choice.text) + clistyle.DisplayWidth(choice.gap)
 	}
 	rows := min(area.Height, 1)
+	a.chart.controlHits = map[string]tui.Rect{}
 	if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
-		tui.PaintLeft(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: rows}, tui.StyledLine(fit(title, int(area.Width)), a.role(clistyle.RoleMuted)))
+		whole := tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: rows}
+		tui.PaintLeft(buffer, whole, tui.StyledLine(fit(title, int(area.Width)), a.role(clistyle.RoleMuted)))
+		if !whole.IsEmpty() {
+			a.chart.controlHits["controls"] = whole
+		}
 		return
+	}
+	if a.chart.dropdown != nil {
+		choices[a.chart.dropdown.focus].cursor = a.focused() == PaneRows
 	}
 	controlsWidth := min(uint16(width), area.Width)
 	controls := tui.NewRect(area.Right()-controlsWidth, area.Y, controlsWidth, rows)
@@ -673,7 +685,9 @@ func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) 
 	} else {
 		tui.PaintLeft(buffer, titleArea, tui.StyledLine(fit(title, int(titleArea.Width)), a.role(clistyle.RoleMuted)))
 	}
-	a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, inputFieldStyle(a.look, false))
+	for _, hit := range a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, inputFieldStyle(a.look, false), a.chart.dropdown != nil) {
+		a.chart.controlHits[hit.id] = hit.area
+	}
 }
 
 func inputFieldStyle(look Look, focused bool) tui.Style {

@@ -149,6 +149,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
 	a.renderMemberSession(buffer, body)
+	a.renderChartControls(buffer)
 	if a.modal {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {

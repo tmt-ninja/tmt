@@ -58,7 +58,13 @@ type chipHit struct {
 }
 
 // paintChips paints the groups; idle styles unfocused actionable chips.
-func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGroup, idle tui.Style) []chipHit {
+// paintChips paints controls; owned marks the open overlay's own controls,
+// which stay live while it is up and every other control is inert.
+func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGroup, idle tui.Style, owned ...bool) []chipHit {
+	active := !a.modal && !a.searching
+	if len(owned) > 0 && owned[0] {
+		active = true
+	}
 	var rows []any
 	var choices []chipChoice
 	for _, group := range groups {
@@ -108,7 +114,7 @@ func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGr
 			}
 		}
 		button := tui.SecondaryButton(label).WithSelected(choice.selected).WithFocused(choice.cursor).WithEnabled(!choice.disabled).WithIdle(idle)
-		row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: !a.modal && !a.searching}
+		row := tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Align: clistyle.AlignLeft, Active: active}
 		if painted := row.Paint(buffer, rect, []tui.Button{button}); painted[0] != nil && !choice.disabled {
 			hits = append(hits, chipHit{*painted[0], choice.id})
 		}

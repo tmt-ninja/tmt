@@ -183,6 +183,15 @@ func chartCase(t *testing.T, name string, look Look, width uint16) *boardApp {
 	if name == "usage-middle" {
 		app.chart.scroll(int(app.chart.selection.bars()), -40)
 	}
+	if name == "usage-each-menu" || name == "usage-disabled-each" {
+		// open_dropdown(Each): the usage controls overlay is up.
+		app.chart.hover = nil
+		app.chart.dropdown = newChartDropdown(app.chart, chartFocusEach)
+		app.modal = true
+		if name == "usage-disabled-each" {
+			app.chart.dropdown.hintFor(1)
+		}
+	}
 	if name == "usage-hover" || name == "usage-pinned" {
 		// The pointer over the window's middle bar; a click pins it.
 		from, to := app.chart.window(int(app.chart.selection.bars()))
