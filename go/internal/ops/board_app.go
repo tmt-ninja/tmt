@@ -40,11 +40,12 @@ type boardApp struct {
 	// present until its surface is ported.
 	modal, searching bool
 	// input is the open editor and its prompt (App.input).
-	input            *boardInput
-	err              *string
-	asciiGlyphs      bool
-	look             Look
-	framed           bool
+	input       *boardInput
+	err         *string
+	asciiGlyphs bool
+	look        Look
+	// terminal is the member frame's stream state.
+	terminal         terminalTab
 	chart            *usageChart
 	scrolls          scrollOffsets
 	follow           bool
@@ -476,7 +477,7 @@ func (a *boardApp) bindings() Bindings {
 		case uiIs(action, "RevealHidden"):
 			keep = len(a.workspace.Visibility.Scope) == 0 && snapshot != nil && snapshot.HiddenCount > 0
 		case uiIs(action, "MemberBack"):
-			keep = a.framed || a.rowScope() == ScopeTerminal
+			keep = a.isFramed() || a.rowScope() == ScopeTerminal
 		case uiIs(action, "ClearScope"):
 			keep = len(a.workspace.Visibility.Scope) > 0
 		}
@@ -508,7 +509,7 @@ func (a *boardApp) rowAllows(action *Action) bool {
 		return false
 	}
 	if uiIs(action, "MemberBack") {
-		return a.framed
+		return a.isFramed()
 	}
 	if action.Verb == "view-reply" {
 		return false
