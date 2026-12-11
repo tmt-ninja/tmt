@@ -692,6 +692,33 @@ jobs:
           # The source gate has proved these are the only edits, implied by the CLI version.
           git restore --source=HEAD -- rust/Cargo.toml rust/Cargo.lock go/VERSION
           git diff --exit-code HEAD --
+      - name: Compare Go Digest with the independent Rust executable
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_DIGEST_NATIVE: ${{ github.workspace }}/rust/target/debug/tmt-digest
+          TMT_GO_PARITY_DIGEST_GO: ${{ github.workspace }}/go/bin/tmt-digest
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../extensions/tmt-digest/rust/tmt-digest/Cargo.toml", "rb"))["package"]["version"])')
+          flags="-X github.com/tmt-ninja/tmt/go/internal/digestcmd.Version=$version"
+          mkdir -p bin
+          go build -trimpath -tags nativecompat -ldflags "$flags" -o "$TMT_GO_PARITY_DIGEST_GO" ./cmd/tmt-digest
+          test -x "$TMT_GO_PARITY_DIGEST_NATIVE"
+          test "$("$TMT_GO_PARITY_DIGEST_GO" --version)" = "digest $version"
+          test "$("$TMT_GO_PARITY_DIGEST_NATIVE" --version)" = "digest $version"
+          rows='TestDigestExecutableOfflineMatchesNative TestDigestSettingsMatchNative TestDigestUsageExecutableMatchesNative TestDigestStoredDecisionsExecutableMatchesNative TestManagedDigestTickLockAndStatusMatchNative'
+          selection=${rows// /|}
+          report="$RUNNER_TEMP/digest-executable-pairs.json"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,digestparity -ldflags "$flags" \
+            -p 1 -count=1 -timeout 3m -json -run "^($selection)$" ./internal/digestcmd | tee "$report"
+          for row in $rows; do
+            jq -es --arg row "$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
+          # The unchanged TypeScript artifact fixtures resolve this existing slot.
+          cp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          cmp "$TMT_GO_PARITY_DIGEST_GO" "$TMT_GO_PARITY_DIGEST_NATIVE"
+          echo "Five Go/Rust Digest executable pairs passed. TypeScript fixtures use Go Digest." >> "$GITHUB_STEP_SUMMARY"
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
