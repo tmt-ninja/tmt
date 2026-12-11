@@ -38,6 +38,7 @@ type boardApp struct {
 	scrolls                 scrollOffsets
 	follow                  bool
 	driver                  string // hosted, tmux or herdr
+	rightTab                rightTab
 	// Frame-scoped paint records, cleared by renderFrame.
 	ink    []tui.Rect
 	tinted bool

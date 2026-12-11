@@ -392,6 +392,24 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 	if place.list != nil {
 		a.paintTree(buffer, *place.list, split)
 	}
+	if place.conversation != nil {
+		a.renderFocus(buffer, *place.conversation)
+	}
+	if place.list != nil && place.conversation != nil && place.list.Y < place.conversation.Y && !place.conversation.IsEmpty() {
+		// The stacked split keeps a separator stroke at the strip's right end.
+		detail := *place.conversation
+		start := -1
+		for x, taken := int(detail.Right())-1, 0; x >= int(detail.X) && taken < 8; x, taken = x-1, taken+1 {
+			if buffer.At(uint16(x), detail.Y).Symbol != " " {
+				break
+			}
+			start = x
+		}
+		if start >= 0 {
+			width := detail.Right() - uint16(start)
+			tui.PaintLeft(buffer, tui.NewRect(uint16(start), detail.Y, width, 1), tui.StyledLine(strings.Repeat("─", int(width)), a.role(clistyle.RoleDim)))
+		}
+	}
 	if split {
 		for _, y := range []uint16{detail.Y, list.Y} {
 			joinDivider(buffer, list.Right(), y, a.look)

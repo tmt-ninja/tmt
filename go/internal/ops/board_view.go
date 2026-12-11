@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -123,15 +125,39 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	area := buffer.Area
 	a.ink, a.tinted = nil, false
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
 	a.paintTabs(buffer, tabs)
+	// Read before the body paints: the shell gap's rule meets the column divider.
+	var divider *uint16
+	if gap := body.Y - tabs.Bottom(); gap > 0 && a.tab == TabAgents {
+		if layout, ok := a.agentsBody(body); ok {
+			if list, _, split := layout.placement.columns(); split {
+				x := list.Right()
+				divider = &x
+			}
+		}
+	}
 	a.renderWorkspace(buffer, body)
+	if divider != nil {
+		paintTopRule(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 1), *divider, a.look)
+	}
 	a.paintFooter(buffer, footer)
 	if a.modal {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
 		a.look.selectedWords(buffer, a.ink, a.tinted)
 	}
+}
+
+// paintTopRule is the dim rule under the tab strip with ┬ where the
+// column divider starts.
+func paintTopRule(buffer *tui.Buffer, area tui.Rect, divider uint16, look Look) {
+	rule := []rune(strings.Repeat("─", int(area.Width)))
+	if divider >= area.X && divider < area.Right() {
+		rule[divider-area.X] = '┬'
+	}
+	tui.PaintLeft(buffer, area, tui.StyledLine(string(rule), look.role(clistyle.RoleDim)))
 }

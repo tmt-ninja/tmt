@@ -100,9 +100,10 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 					rows := []int{0, 1, int(height) - 1}
 					if layout, ok := app.agentsBody(body); ok && layout.column == body {
 						end := layout.usage.Bottom()
-						// The overview list shares its column with the composer (S5).
-						if list := layout.placement.list; scene == "empty" && list != nil && list.Width == body.Width {
-							end = list.Bottom()
+						// The overview list shares its column with the composer and its
+						// member pane (S5).
+						if scene == "empty" {
+							end = body.Bottom()
 						}
 						for y := layout.usage.Y; y < end; y++ {
 							rows = append(rows, int(y))
@@ -110,6 +111,19 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 					}
 					assertFrameRows(t, scene, look.name, buffer, rows...)
 				}
+			}
+		}
+	}
+}
+
+func TestEmptySceneFramesMatchTheNativeBoard(t *testing.T) {
+	for _, look := range boardLooks() {
+		for _, width := range []uint16{160, 100, 80, 60} {
+			for _, height := range []uint16{36, 8} {
+				app := sceneCase(t, "empty", look.look)
+				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
+				app.renderFrame(buffer)
+				assertFrame(t, "empty", look.name, buffer)
 			}
 		}
 	}
