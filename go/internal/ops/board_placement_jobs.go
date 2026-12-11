@@ -117,6 +117,23 @@ func samePlacementGroup(a, b MemberOrder, aOK, bOK bool) bool {
 	return true
 }
 
+// readPlacements is Placements::load: the saved document, or none yet.
+func readPlacements(root string) (Placements, string) {
+	document, err := extstate.New(root, filepath.Join(root, placementFile), placementLimit, placementRetry)
+	if err != nil {
+		return nil, err.Error()
+	}
+	data, err := document.Read()
+	if err != nil {
+		return nil, err.Error()
+	}
+	placements, err := decodePlacements(data)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return placements, ""
+}
+
 // writePlacements is Save::write: compare and replace only the changed
 // groups, so two boards editing different squads keep each other's order.
 func writePlacements(root string, expected, next Placements) (Placements, string) {
