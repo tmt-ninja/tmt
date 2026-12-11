@@ -149,7 +149,7 @@ impl State {
         for draft in self
             .drafts
             .values_mut()
-            .chain(self.pending.iter_mut().map(|(_, draft)| draft))
+            .chain(self.pending.values_mut().map(|(_, draft)| draft))
         {
             changed |= paste::relabel(&mut draft.text, &draft.inline_quotes, path, label);
         }
