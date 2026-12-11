@@ -2036,8 +2036,8 @@ jobs:
           fi
           # Buildx uses the same exit status for build and infrastructure errors.
           # Once a build starts, propagate its failure without a cold retry.
-          "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
-          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
+          "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --build-arg TMT_E2E_NATIVE_CLI=1 --file "$dockerfile" .
+          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --build-arg TMT_E2E_NATIVE_CLI=1 --file "$dockerfile" .
           docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the native peer for mixed SQLite
         working-directory: .
