@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -170,12 +171,67 @@ func u64At(value any, keys ...string) (uint64, bool) { return U64(Path(value, ke
 
 // Record observes members and notes, updates the cache and closes the observer.
 func (o *StalenessObserver) Record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64) *StalenessSnapshot {
+	snapshot, _ := o.record(members, providers, fields, notes, room, now, false)
+	return snapshot
+}
+
+// StaleReminder is exactly the generations committed as claimed.
+type StaleReminder struct {
+	Members []string
+	Notes   bool
+}
+
+// RecordForReminder also claims stale generations for the hook reminder,
+// only when lead is the squad's single lead.
+func (o *StalenessObserver) RecordForReminder(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, lead string) (*StalenessSnapshot, *StaleReminder) {
+	var leads []*Member
+	for _, member := range members {
+		if member.IsLead() {
+			leads = append(leads, member)
+		}
+	}
+	if len(leads) != 1 || leads[0].ID != lead {
+		o.Close()
+		return unavailableSnapshot("unknown"), nil
+	}
+	return o.record(members, providers, fields, notes, room, now, true)
+}
+
+// claimGenerations marks stale, active members and stale notes as claimed.
+func claimGenerations(document *Object, snapshot *StalenessSnapshot) *StaleReminder {
+	reminder := &StaleReminder{}
+	ids := make([]string, 0, len(snapshot.members))
+	for id := range snapshot.members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	stored, _ := document.Get("members").(*Object)
+	for _, id := range ids {
+		age := snapshot.members[id]
+		entry, _ := Path(stored, id).(*Object)
+		if Path(age, "state") == "stale" && Path(age, "activityAfterUpdate") == true && entry != nil && entry.Get("claimed") != true {
+			entry.Set("claimed", true)
+			reminder.Members = append(reminder.Members, id)
+		}
+	}
+	// Notes need no activity evidence; stale member rows do.
+	if notes, _ := document.Get("notes").(*Object); Path(snapshot.notes, "state") == "stale" && notes != nil && notes.Get("claimed") != true {
+		notes.Set("claimed", true)
+		reminder.Notes = true
+	}
+	if len(reminder.Members) == 0 && !reminder.Notes {
+		return nil
+	}
+	return reminder
+}
+
+func (o *StalenessObserver) record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, claim bool) (*StalenessSnapshot, *StaleReminder) {
 	defer o.Close()
 	if !o.settings.Enabled {
-		return unavailableSnapshot("disabled")
+		return unavailableSnapshot("disabled"), nil
 	}
 	if o.path == "" || len(members) > stalenessMembers {
-		return unavailableSnapshot("unknown")
+		return unavailableSnapshot("unknown"), nil
 	}
 	previous := o.document.Clone()
 	observedAt, hasObserved := u64At(o.document, "observedAtMs")
@@ -317,17 +373,21 @@ func (o *StalenessObserver) Record(members []*Member, providers []*Provider, fie
 			o.document.Set("notes", nil)
 		}
 	}
+	var reminder *StaleReminder
+	if claim {
+		reminder = claimGenerations(o.document, snapshot)
+	}
 	previousAt, hasPreviousAt := u64At(previous, "observedAtMs")
 	watermarkDue := !hasPreviousAt || now >= previousAt && now-previousAt >= watermarkIntervalMS
 	if Equal(o.document, previous) && !watermarkDue && !rollback {
-		return snapshot
+		return snapshot, nil
 	}
 	o.document.Set("observedAtMs", Num(int64(now)))
 	bytes := Encode(o.document)
 	if len(bytes) > stalenessFileLimit || cacheReplace(o.path, []byte(bytes)) != nil {
-		return unavailableSnapshot("unknown")
+		return unavailableSnapshot("unknown"), nil
 	}
-	return snapshot
+	return snapshot, reminder
 }
 
 // stalenessLabel is "stale 42m" for a stale value.
