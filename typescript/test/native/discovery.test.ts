@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { parseWholeStdout, runCli, withSandbox } from '../support/cli-process.js';
+import { shippedSkill } from '../support/workspace-version.js';
 
 describe('first-time CLI discovery', () => {
   it('selects a saved-identity hint once for a real non-TTY creation, with opt-out and JSON isolation', async () => {
@@ -87,7 +88,7 @@ describe('first-time CLI discovery', () => {
       const skill = await runCli(sandbox, ['learn', '--skill']);
       expect(skill.status).toBe(0);
       expect(skill.stderr).toBe('');
-      expect(skill.stdout).toBe(readFileSync(path.resolve('../skills/tmt/SKILL.md'), 'utf8'));
+      expect(skill.stdout).toBe(shippedSkill('tmt').toString('utf8'));
       const retired = await runCli(sandbox, ['learn', '--skill', 'tmt-office']);
       expect(retired.status).toBe(1);
       expect(existsSync(sandbox.database)).toBe(false);

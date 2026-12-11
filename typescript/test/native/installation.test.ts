@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { calibrateTmuxTripwire } from './tmux-tripwire.js';
+import { shippedSkill } from '../support/workspace-version.js';
 import {
   expectError,
   parseWholeStdout,
@@ -46,16 +47,13 @@ const PROVIDERS = [
   'cursor-agent',
 ] as const;
 
+// The guides the selected tmt ships: the repository's skills/, or the pinned release's own.
 function canonicalSkill(): Buffer {
-  return readFileSync(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../skills/tmt/SKILL.md')
-  );
+  return shippedSkill('tmt');
 }
 
 function inboxSkill(): Buffer {
-  return readFileSync(
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../skills/tmt-inbox/SKILL.md')
-  );
+  return shippedSkill('tmt-inbox');
 }
 
 function inboxTarget(target: string): string {

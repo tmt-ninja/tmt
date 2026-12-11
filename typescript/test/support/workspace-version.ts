@@ -43,3 +43,14 @@ export function cliVersion(): string {
     throw new Error(`native-release.pins must name one tmt release, found ${[...releases]}.`);
   return release.slice(1);
 }
+
+/**
+ * A skill's SKILL.md as the selected tmt ships it: the pinned release's on the native release arm
+ * (test/fixtures/native-release, recorded from its source commit), else the repository's skills/.
+ */
+export function shippedSkill(name: string): Buffer {
+  const file = nativeReleaseArm()
+    ? `typescript/test/fixtures/native-release/skills/${name}/SKILL.md`
+    : `skills/${name}/SKILL.md`;
+  return readFileSync(new URL(file, root));
+}
