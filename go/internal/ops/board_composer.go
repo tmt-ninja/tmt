@@ -191,7 +191,8 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	band := a.inputBand.Intersect(body)
-	if band.IsEmpty() || a.modal && a.tab != TabAgents {
+	// A modal hides the unfocused composer; a focused one is Talk's (S5).
+	if band.IsEmpty() || a.modal {
 		return
 	}
 	start := "click"

@@ -125,7 +125,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app = populatedBoard(t, look, 36, 150)
 	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled":
 		return activityScene(t, scene, look)
-	case "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
+	case "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
 		return sessionScene(t, scene, look)
 	case "measure-agent", "measure-squad":
 		// measure_frames: one squad of 24 with Digest rows, timers and rates.
@@ -271,6 +271,11 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 		}
 	}
 }
+
+// sessionModalScenes match once go/internal/tui paints a modal title over
+// its border style (ratatui Block titles patch; PaintLeft resets the cells,
+// dropping the border's DIM in the terminal look). Reported to tmt-go-lead.
+var sessionModalScenes = []string{"session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"}
 
 // sceneSize is the frame a scene is built for; count scenes draw once first.
 var sceneSize [2]uint16

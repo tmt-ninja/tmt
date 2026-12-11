@@ -63,6 +63,8 @@ type boardApp struct {
 	counters homeCounters
 	// references is the held identity inventory.
 	references boardInventory
+	// memberSession is the open Session modal.
+	memberSession *memberSession
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

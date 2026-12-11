@@ -291,28 +291,70 @@ func activityScene(t *testing.T, state string, look Look) *boardApp {
 	return app
 }
 
-// sessionScene is member_session::tests::capture_case for its tree rows:
-// the remembered inventory row with the side pane hidden.
+// sessionScene is member_session::tests::capture_case: the remembered
+// inventory row, then the scene's evidence and the modal's held state.
 func sessionScene(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
-	host, session := "tmux", ""
+	host, support, location, resume, session := "tmux", "full", true, `{"driver":"codex","session":"remembered-session","staleAtMs":null}`, ""
+	switch scene {
+	case "session-stale":
+		resume, host = `{"driver":"codex","session":"remembered-session","staleAtMs":1}`, "herdr"
+	case "session-basic":
+		support = "basic"
+	case "session-no-memory":
+		resume = ""
+	case "session-unknown-host":
+		location = false
+	}
 	if strings.Contains(scene, "unbound") {
 		session = `,"session":{"unbound":true}`
 		if strings.Contains(scene, "external") {
 			host = "herdr"
 		}
 	}
-	listed, err := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full",
-		"location":{"host":"` + host + `","session":"work","window":"agents"},
-		"resume":{"driver":"codex","session":"remembered-session","staleAtMs":null}` + session + `}]}`))
+	row := `{"id":"` + sceneMember + `","name":"worker","driverSupport":"` + support + `"`
+	if location {
+		row += `,"location":{"host":"` + host + `","session":"work","window":"agents"}`
+	}
+	if resume != "" {
+		row += `,"resume":` + resume
+	}
+	listed, err := Decode([]byte(`{"identities":[` + row + session + `}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	app.references = inventoryFromListed(listed.(*Object))
 	workspace := &app.view.home.workspace
-	workspace.Roster.Members[sceneMember].Activity.LastMS = ptr(app.nowMS - 3_600_000)
-	policy := defaultPanels(overviewPanelKind)
-	policy.sideShown = false
-	workspace.Preferences.OverviewPanels = &PanelSetting{policy: policy}
+	if scene != "session-unknown-host" {
+		workspace.Roster.Members[sceneMember].Activity.LastMS = ptr(app.nowMS - 3_600_000)
+	}
+	if strings.HasPrefix(scene, "session-rows-") {
+		policy := defaultPanels(overviewPanelKind)
+		policy.sideShown = false
+		workspace.Preferences.OverviewPanels = &PanelSetting{policy: policy}
+		return app
+	}
+	modal := &memberSession{identity: sceneMember, evidence: app.memberSessionEvidence(sceneMember)}
+	command := func(move bool) string {
+		line := "'/opt/tmt bin/tmt' resume "
+		if move {
+			line += "--move "
+		}
+		return line + "-- " + sceneMember
+	}
+	switch scene {
+	case "session-loading":
+	case "session-failed":
+		modal.loadFailed = ptr("Public session read failed; no launch attempted.")
+	default:
+		modal.loaded = &sessionObserved{}
+		if modal.evidence.isUnbound() && modal.evidence.remembered() {
+			modal.recovery = ptr(command(false))
+		}
+		if scene == "session-resume" || scene == "session-move" {
+			modal.confirmation = &sessionCommand{line: command(scene == "session-move"), move: scene == "session-move"}
+		}
+	}
+	app.memberSession, app.modal = modal, true
 	return app
 }
