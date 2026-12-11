@@ -112,9 +112,6 @@ func existingDatabase(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return false, errUnsafeFile
-	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
 		return false, errUnsafeFile
 	}
