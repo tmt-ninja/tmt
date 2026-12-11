@@ -77,11 +77,14 @@ Run the private executable pair from `go/` with
 `TMT_GO_HERDR_ORACLE` set to the absolute Rust companion from the pinned
 native release. The Go workflow's native pairs supply that oracle. Its checks
 compare stdout, stderr, exit status, Herdr argv, focus request and final
-private-fixture state. Go-only runs still assert the expected wire and effects.
+private-fixture state. Its `existing_marker_round_trip` row publishes a
+multibyte marker with the Rust companion, reads it with Go and checks that
+the stored bytes remain unchanged. Go-only runs use a Go publisher and
+still assert the expected wire and effects.
 
 The Go CLI archive keeps the executable and notices in their existing slots.
 If the cutover needs to roll back, reinstall the preceding verified CLI
-archive with its original companion through the supported installer. Keep
+archive with its original Rust companion through the supported installer. Keep
 the data root and live Herdr state in place.
 
 ### Mixed SQLite check
