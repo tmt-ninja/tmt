@@ -1,0 +1,493 @@
+package ops
+
+import (
+	"fmt"
+	"math/big"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The Agents Usage band (board/overview/chart, board/rate/series.rs).
+// Member evidence rings join with the rate port; until then every bucket
+// is an unread interval of the roster's scope.
+
+const (
+	slotMS            = 5_000
+	rollupResolution  = 300_000
+	rollupRetention   = 30 * 86_400_000
+	rollupMaxBars     = 720
+	maxRememberedRows = 128
+)
+
+type chartGrid struct {
+	eachMS, rangeMS uint64
+	throughMS       int64
+}
+
+func rollupAdmits(eachMS, rangeMS uint64) bool {
+	return eachMS >= rollupResolution && eachMS%rollupResolution == 0 && rangeMS > 3_600_000 && rangeMS <= rollupRetention &&
+		rangeMS%eachMS == 0 && rangeMS/eachMS >= 1 && rangeMS/eachMS <= rollupMaxBars
+}
+
+func newChartGrid(eachMS, rangeMS, nowMS uint64) (chartGrid, error) {
+	minEach := uint64(300_000)
+	if rangeMS == 300_000 || rangeMS == 600_000 {
+		minEach = 60_000
+	}
+	if eachMS < minEach || eachMS%60_000 != 0 || eachMS > rangeMS || rangeMS%eachMS != 0 || rangeMS > 3_600_000 && !rollupAdmits(eachMS, rangeMS) {
+		return chartGrid{}, fmt.Errorf("The interval grid must use bounded whole source intervals")
+	}
+	resolution := uint64(slotMS)
+	if rangeMS > 3_600_000 {
+		resolution = rollupResolution
+	}
+	return chartGrid{eachMS, rangeMS, int64(nowMS / resolution * resolution)}, nil
+}
+
+func (g chartGrid) start() int64 { return g.throughMS - int64(g.rangeMS) }
+func (g chartGrid) count() int   { return int(g.rangeMS / g.eachMS) }
+
+// chartInterval is one bucket's exact evidence (rate::series::Interval).
+type chartInterval struct {
+	fromMS, toMS                                int64
+	tokens                                      *big.Int
+	providers                                   map[string]*big.Int
+	identities, observedIdentities, completeIDs int
+	sourceIdentityMS                            *big.Int
+	durationIdentities                          int
+	boundaryCut, overflow, scopeComplete        bool
+}
+
+func (i chartInterval) complete() bool {
+	return i.scopeComplete && i.identities > 0 && i.completeIDs == i.identities && !i.overflow
+}
+
+type observedSeries struct {
+	drivers []string
+	grid    chartGrid
+	buckets []chartInterval
+}
+
+// projectSeries is rate::series::project over no acquired rates yet.
+func projectSeries(grid chartGrid, expected int) *observedSeries {
+	buckets := make([]chartInterval, grid.count())
+	for index := range buckets {
+		from := grid.start() + int64(index)*int64(grid.eachMS)
+		buckets[index] = chartInterval{fromMS: from, toMS: from + int64(grid.eachMS), providers: map[string]*big.Int{},
+			identities: expected, sourceIdentityMS: new(big.Int), scopeComplete: true}
+	}
+	return &observedSeries{grid: grid, buckets: buckets}
+}
+
+// chartSelection is the Each and Range of a chart in minutes.
+type chartSelection struct{ eachMinutes, rangeMinutes uint32 }
+
+var (
+	chartEach  = []uint32{5, 15, 30, 60, 120, 360, 720, 1_440}
+	chartRange = []uint32{5, 10, 60, 360, 1_440, 10_080, 43_200}
+)
+
+func defaultChartSelection() chartSelection { return chartSelection{5, 60} }
+
+func eachChoices(rangeMinutes uint32) []uint32 {
+	switch {
+	case !slices.Contains(chartRange, rangeMinutes):
+		return nil
+	case rangeMinutes < 60:
+		return []uint32{1}
+	}
+	var choices []uint32
+	for _, each := range chartEach {
+		if each <= rangeMinutes {
+			choices = append(choices, each)
+		}
+	}
+	return choices
+}
+
+func (s chartSelection) validate() bool {
+	return slices.Contains(chartRange, s.rangeMinutes) && s.eachMinutes <= s.rangeMinutes &&
+		slices.Contains(eachChoices(s.rangeMinutes), s.eachMinutes) && s.rangeMinutes/s.eachMinutes <= 720
+}
+
+func (s chartSelection) bars() int { return int(s.rangeMinutes / s.eachMinutes) }
+
+// chartEachSetting is Auto (0) or a fixed interval in minutes.
+type chartEachSetting uint32
+
+func (e chartEachSetting) resolve(rangeMinutes uint32, width int) chartSelection {
+	var admitted []uint32
+	for _, each := range eachChoices(rangeMinutes) {
+		if (chartSelection{each, rangeMinutes}).validate() {
+			admitted = append(admitted, each)
+		}
+	}
+	if e != 0 {
+		// The closest admitted interval; ties prefer the coarser one.
+		best := admitted[0]
+		distance := func(a uint32) uint32 {
+			if a > uint32(e) {
+				return a - uint32(e)
+			}
+			return uint32(e) - a
+		}
+		for _, each := range admitted[1:] {
+			if distance(each) < distance(best) || distance(each) == distance(best) && each > best {
+				best = each
+			}
+		}
+		return chartSelection{best, rangeMinutes}
+	}
+	for _, each := range admitted {
+		if rangeMinutes/each <= uint32(max(width, 1)) {
+			return chartSelection{each, rangeMinutes}
+		}
+	}
+	return chartSelection{admitted[len(admitted)-1], rangeMinutes}
+}
+
+func chartInterval_(minutes uint32) string {
+	switch {
+	case minutes%1_440 == 0:
+		return fmt.Sprintf("%dd", minutes/1_440)
+	case minutes%60 == 0:
+		return fmt.Sprintf("%dh", minutes/60)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
+func chartRangeLabel(minutes uint32) string {
+	if minutes == 1_440 {
+		return "1d"
+	}
+	return chartInterval_(minutes)
+}
+
+func chartAxis(minutes uint32) [3]string {
+	unit, suffix := uint32(1), "m"
+	switch {
+	case minutes <= 60:
+	case minutes <= 1_440:
+		unit, suffix = 60, "h"
+	default:
+		unit, suffix = 1_440, "d"
+	}
+	label := func(divisor uint32) string {
+		half := ""
+		if minutes%divisor != 0 {
+			half = ".5"
+		}
+		return fmt.Sprintf("−%d%s%s", minutes/divisor, half, suffix)
+	}
+	start := label(unit)
+	if minutes == 1_440 {
+		start = "−1d"
+	}
+	return [3]string{start, label(2 * unit), "now"}
+}
+
+func chartShare(amount, total *big.Int) string {
+	if total.Sign() == 0 {
+		return "0%"
+	}
+	percent := new(big.Int).Div(new(big.Int).Mul(amount, big.NewInt(100)), total)
+	if amount.Sign() > 0 && percent.Sign() == 0 {
+		return "<1%"
+	}
+	return percent.String() + "%"
+}
+
+// chartSummary is the band's title: a lower bound when evidence is partial.
+func chartSummary(observed *observedSeries, minutes uint32) string {
+	reading := "—"
+	var total *big.Int
+	partial := false
+	for _, bucket := range observed.buckets {
+		if bucket.tokens != nil {
+			if total == nil {
+				total = new(big.Int)
+			}
+			total.Add(total, bucket.tokens)
+		}
+		partial = partial || !bucket.complete()
+	}
+	if total != nil {
+		reading = formatTokens(total)
+		if partial {
+			reading = "~" + reading
+		}
+	}
+	return fmt.Sprintf("Usage · last %s · %s tok", chartRangeLabel(minutes), reading)
+}
+
+// chartSparkData is project::spark_rows over the display series.
+func chartSparkData(observed *observedSeries, selection chartSelection) sparkData {
+	drivers := append([]string(nil), observed.drivers...)
+	var total *big.Int
+	parts := map[string]*big.Int{}
+	for _, bucket := range observed.buckets {
+		if bucket.tokens != nil {
+			if total == nil {
+				total = new(big.Int)
+			}
+			total.Add(total, bucket.tokens)
+		}
+		for driver, tokens := range bucket.providers {
+			if parts[driver] == nil {
+				parts[driver] = new(big.Int)
+				if !slices.Contains(drivers, driver) {
+					drivers = append(drivers, driver)
+				}
+			}
+			parts[driver].Add(parts[driver], tokens)
+		}
+	}
+	slices.Sort(drivers)
+	data := sparkData{nameWidth: 8, shareCaption: "% of all", showAxis: true, axis: chartAxis(selection.rangeMinutes),
+		buckets: len(observed.buckets), noData: total == nil}
+	sum := new(big.Int)
+	for _, part := range parts {
+		sum.Add(sum, part)
+	}
+	names := make([]*string, 0, len(drivers)+1)
+	for index := range drivers {
+		names = append(names, &drivers[index])
+	}
+	if total != nil && total.Cmp(sum) > 0 {
+		names = append(names, nil)
+	}
+	for _, driver := range names {
+		var amount *big.Int
+		if total != nil {
+			if driver == nil {
+				amount = new(big.Int).Sub(total, sum)
+			} else if parts[*driver] != nil {
+				amount = parts[*driver]
+			} else {
+				amount = new(big.Int)
+			}
+		}
+		row := sparkRow{name: "unknown", total: "—", share: "—", muted: driver == nil, quota: driver != nil}
+		if driver != nil {
+			row.name = capitalize(*driver)
+		}
+		for _, bucket := range observed.buckets {
+			if bucket.tokens == nil || !bucket.tokens.IsUint64() {
+				row.values = append(row.values, nil)
+				continue
+			}
+			value := uint64(0)
+			if driver == nil {
+				known := uint64(0)
+				for _, part := range bucket.providers {
+					known += part.Uint64()
+				}
+				if bucket.tokens.Uint64() > known {
+					value = bucket.tokens.Uint64() - known
+				}
+			} else if part := bucket.providers[*driver]; part != nil {
+				value = part.Uint64()
+			}
+			row.values = append(row.values, &value)
+		}
+		if amount != nil {
+			row.total, row.share = formatTokens(amount), chartShare(amount, total)
+		}
+		data.rows = append(data.rows, row)
+	}
+	return data
+}
+
+// usageChart is the session chart controller (overview/chart/host.rs State).
+type usageChart struct {
+	selection    chartSelection
+	each         chartEachSetting
+	viewportFrom *int
+	viewport     int
+	observed     *observedSeries
+	remembered   []string
+	reservedRows uint16
+}
+
+func newUsageChart() *usageChart { return &usageChart{selection: defaultChartSelection()} }
+
+func (c *usageChart) window(total int) (int, int) {
+	count := min(max(c.viewport, 1), total)
+	start := total - count
+	if c.viewportFrom != nil {
+		start = min(*c.viewportFrom, total-count)
+	}
+	return start, start + count
+}
+
+func (a *boardApp) refreshChart(now uint64) {
+	chart := a.chart
+	grid, err := newChartGrid(uint64(chart.selection.eachMinutes)*60_000, uint64(chart.selection.rangeMinutes)*60_000, now)
+	if err != nil {
+		panic(err)
+	}
+	if chart.observed == nil || chart.observed.grid != grid {
+		roster := &a.snapshot().Roster
+		observed := projectSeries(grid, len(roster.Members))
+		for index := range observed.buckets {
+			observed.buckets[index].scopeComplete = roster.Observation == ObservationComplete && roster.MembershipComplete
+		}
+		chart.observed = observed
+	}
+}
+
+func (a *boardApp) resolveChart(width uint16, now uint64) {
+	a.refreshChart(now)
+	plot, _ := sparkPlotLayout(width, chartSparkData(a.chart.observed, a.chart.selection), false)
+	a.chart.viewport = plot
+	if next := a.chart.each.resolve(a.chart.selection.rangeMinutes, plot); next != a.chart.selection {
+		a.chart.selection = next
+		a.chart.observed, a.chart.viewportFrom = nil, nil
+	}
+	a.refreshChart(now)
+}
+
+// reserveOverviewRows holds room for the providers once seen.
+func (a *boardApp) reserveOverviewRows() uint16 {
+	chart := a.chart
+	data := chartSparkData(chart.observed, chart.selection)
+	displayed := uint16(min(max(len(data.rows), 1), maxRememberedRows))
+	first := uint16(2)
+	if len(chart.remembered) > 0 {
+		first = uint16(len(chart.remembered))
+	}
+	chart.reservedRows = max(chart.reservedRows, displayed, first)
+	snapshot := a.snapshot()
+	if !data.noData && !a.view.historyPending && snapshot != nil && snapshot.Roster.Observation == ObservationComplete {
+		chart.remembered = nil
+		for _, row := range data.rows[:min(len(data.rows), int(displayed))] {
+			chart.remembered = append(chart.remembered, row.name)
+		}
+	}
+	return chart.reservedRows + 4
+}
+
+// overviewDemand is the Usage band's rows at this size.
+func (a *boardApp) overviewDemand(width, height uint16, now uint64) uint16 {
+	if width == 0 || height <= 7 {
+		return 0
+	}
+	a.resolveChart(width, now)
+	rows := a.reserveOverviewRows()
+	if width >= 40 && height >= rows+7 {
+		return rows
+	}
+	return 1
+}
+
+// chartHeader paints the title and the Range and Each triggers.
+func (a *boardApp) chartHeader(buffer *tui.Buffer, area tui.Rect, title string) {
+	interval := chartInterval_(a.chart.selection.eachMinutes)
+	each := interval + " per bar"
+	if a.chart.each == 0 {
+		each += " (auto)"
+	}
+	choices := []chipChoice{
+		{id: "range", text: " Range " + chartRangeLabel(a.chart.selection.rangeMinutes) + " ▾ ", gap: "  ", actionable: true},
+		{id: "each", text: " " + each + " ▾ ", gap: " ", actionable: true},
+	}
+	width := 0
+	for _, choice := range choices {
+		width += clistyle.DisplayWidth(choice.text) + clistyle.DisplayWidth(choice.gap)
+	}
+	rows := min(area.Height, 1)
+	if clistyle.DisplayWidth(title)+width+1 > int(area.Width) {
+		tui.PaintLeft(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: rows}, tui.StyledLine(fit(title, int(area.Width)), a.role(clistyle.RoleMuted)))
+		return
+	}
+	controlsWidth := min(uint16(width), area.Width)
+	controls := tui.NewRect(area.Right()-controlsWidth, area.Y, controlsWidth, rows)
+	titleArea := tui.NewRect(area.X, area.Y, satSub16(area.Width, uint16(width)+1), rows)
+	if rest, ok := cutPrefix(title, "Usage"); ok {
+		tui.PaintLeft(buffer, titleArea, tui.LineFromSpans(tui.StyledSpan("Usage", a.role(clistyle.RoleText).WithModifier(tui.ModifierBold)), tui.StyledSpan(rest, a.role(clistyle.RoleMuted))))
+	} else {
+		tui.PaintLeft(buffer, titleArea, tui.StyledLine(fit(title, int(titleArea.Width)), a.role(clistyle.RoleMuted)))
+	}
+	a.paintChips(buffer, controls, []chipGroup{{choices: choices}}, inputFieldStyle(a.look, false))
+}
+
+func inputFieldStyle(look Look, focused bool) tui.Style {
+	fill := look.role(clistyle.RoleTrack)
+	if focused {
+		fill = look.role(clistyle.RoleSelection)
+	}
+	if fill.HasBg {
+		return look.role(clistyle.RoleText).WithBg(fill.Bg)
+	}
+	return look.role(clistyle.RoleText).WithModifier(tui.ModifierReversed)
+}
+
+// renderUsagePanel paints the Agents Usage band.
+func (a *boardApp) renderUsagePanel(buffer *tui.Buffer, area tui.Rect, now uint64) {
+	if area.IsEmpty() || a.snapshot() == nil {
+		return
+	}
+	a.refreshChart(now)
+	data := chartSparkData(a.chart.observed, a.chart.selection)
+	painted := uint16(1)
+	if !a.view.historyPending && area.Width >= 40 {
+		if plot, _ := sparkPlotLayout(area.Width, data, false); plot > 0 && area.Height >= 1+sparkRowsFor(data) {
+			painted = a.paintChart(buffer, area, now)
+		} else {
+			a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
+		}
+	} else {
+		// The pending history rows join with the history reader.
+		a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
+	}
+	if a.tab == TabAgents && area.Height > painted+1 {
+		setRegionStyle(buffer, tui.NewRect(area.X, area.Y+painted, area.Width, area.Height-painted-1), a.role(clistyle.RoleDim))
+	}
+}
+
+func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uint16 {
+	a.resolveChart(area.Width, now)
+	a.chartHeader(buffer, area, chartSummary(a.chart.observed, a.chart.selection.rangeMinutes))
+	rows := chartSparkData(a.chart.observed, a.chart.selection)
+	scale := sparkScale(rows.rows)
+	from, to := a.chart.window(rows.buckets)
+	for index := range rows.rows {
+		rows.rows[index].values = rows.rows[index].values[from:to]
+	}
+	rows.buckets = to - from
+	if from > 0 {
+		rows.axis[0] = "  " + rows.axis[0]
+	}
+	if to < len(a.chart.observed.buckets) {
+		rows.axis[2] += "  "
+	}
+	scene, err := newSparkScene(rows, area.Width, 0, scale, false)
+	if err != nil {
+		panic(err)
+	}
+	plot := tui.NewRect(area.X, area.Y+1, area.Width, scene.rows)
+	layer := tui.EmptyBuffer(plot)
+	if _, err := scene.paint(layer, a.look, nil, nil); err != nil {
+		panic(err)
+	}
+	for y := plot.Y; y < plot.Bottom(); y++ {
+		for x := plot.X; x < plot.Right(); x++ {
+			if buffer.Area.Contains(tui.Position{X: x, Y: y}) {
+				*buffer.At(x, y) = *layer.At(x, y)
+			}
+		}
+	}
+	return plot.Bottom() - area.Y
+}
+
+// setRegionStyle is ratatui Buffer::set_style over area.
+func setRegionStyle(buffer *tui.Buffer, area tui.Rect, style tui.Style) {
+	area = area.Intersect(buffer.Area)
+	for y := area.Y; y < area.Bottom(); y++ {
+		for x := area.X; x < area.Right(); x++ {
+			buffer.At(x, y).SetStyle(style)
+		}
+	}
+}

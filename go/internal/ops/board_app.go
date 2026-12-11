@@ -34,6 +34,8 @@ type boardApp struct {
 	asciiGlyphs             bool
 	look                    Look
 	framed                  bool
+	chart                   *usageChart
+	nowMS                   uint64
 }
 
 func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {

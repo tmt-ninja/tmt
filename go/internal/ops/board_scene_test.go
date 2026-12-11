@@ -57,6 +57,8 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		tab:       TabAgents,
 		workspace: OpsWorkspace{Selected: &selected, Expanded: map[string]bool{room: true}},
 		look:      look,
+		chart:     newUsageChart(),
+		nowMS:     1_791_600_000_000,
 	}
 }
 
@@ -90,11 +92,18 @@ func TestWorkspaceShellRowsMatchTheNativeBoard(t *testing.T) {
 				for _, height := range []uint16{36, 8} {
 					app := sceneCase(t, scene, look.look)
 					buffer := tui.EmptyBuffer(tui.NewRect(0, 0, width, height))
-					header, tabs, _, footer := workspaceBands(buffer.Area)
+					header, tabs, body, footer := workspaceBands(buffer.Area)
 					app.paintShell(buffer, header)
 					app.paintTabs(buffer, tabs)
 					app.paintFooter(buffer, footer)
-					assertFrameRows(t, scene, look.name, buffer, 0, 1, int(height)-1)
+					rows := []int{0, 1, int(height) - 1}
+					if layout, ok := app.agentsBody(body); ok && layout.column == body {
+						app.renderUsagePanel(buffer, layout.usage, app.nowMS)
+						for y := layout.usage.Y; y < layout.usage.Bottom(); y++ {
+							rows = append(rows, int(y))
+						}
+					}
+					assertFrameRows(t, scene, look.name, buffer, rows...)
 				}
 			}
 		}
