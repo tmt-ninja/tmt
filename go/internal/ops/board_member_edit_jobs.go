@@ -421,7 +421,7 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 			}
 			owner.stage, owner.result = memberStageResult, message
 			if next != nil {
-				a.view.home.workspace.Preferences = *next
+				a.view.home.workspace.setPreferences(*next)
 				a.say("✓ Applied · Squad visibility")
 			}
 			a.hiddenMemberNotice()
