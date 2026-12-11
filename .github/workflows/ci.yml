@@ -654,6 +654,21 @@ jobs:
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture)
           echo "Built the Go CLI and process fixtures in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify Rust and Go can reopen each other's Remote stores
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/rust/target/debug/examples/remote-store-peer
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path ../rust/Cargo.toml -p tmt-remote --example remote-store-peer
+          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
+          report="$RUNNER_TEMP/remote-store-parity.json"
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
+            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
+          for row in Go_then_Rust Rust_then_Go; do
+            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
+          done
       - name: Prove source runtime contracts before release
         if: needs.changes.outputs.remote_runtime_proof == 'true' || needs.changes.outputs.colab_runtime_proof == 'true'
         env:
