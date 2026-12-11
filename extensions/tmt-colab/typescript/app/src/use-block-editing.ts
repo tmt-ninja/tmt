@@ -47,7 +47,15 @@ import {
   TEXT_MAX_WAIT_MS,
 } from './block-text-sync.js';
 import { marked, typedMarks } from './block-marks.js';
-import { indentBlock, indentOf, pasteBlocks, retypeBlock, type TurnInto } from './block-ops.js';
+import {
+  indentBlock,
+  indentOf,
+  pasteBlocks,
+  retypeBlock,
+  turnIntoQuestion,
+  type QuestionDraft,
+  type TurnInto,
+} from './block-ops.js';
 import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
@@ -85,6 +93,7 @@ import { isTopic } from './topics.js';
 import {
   type MentionEntry,
   mentionEntries,
+  topicMentionEntries,
   type MentionPagesState,
   mentionQuery,
 } from './block-mention.js';
@@ -156,6 +165,7 @@ export const TURN_INTO: readonly TurnInto[] = [
   'quote',
   'callout',
   'code',
+  'question',
 ];
 export type BlockMenuAction =
   | (typeof BLOCK_MENU_ACTIONS)[number]
@@ -183,9 +193,10 @@ export function blockMenuActions(
   if (list === 'turn-into' && block && retype)
     return [
       'turn-back',
-      ...TURN_INTO.filter((into) => into !== turnedAs(block)).map(
-        (into) => `turn-${into}` as const,
-      ),
+      // Code holds no question (#7452).
+      ...TURN_INTO.filter(
+        (into) => into !== turnedAs(block) && (into !== 'question' || block.type !== 'code'),
+      ).map((into) => `turn-${into}` as const),
     ];
   // Edit question and Turn into go before Delete, which stays last of the block's own actions.
   const own: readonly BlockMenuAction[] =
@@ -561,6 +572,8 @@ export function useBlockEditing(
   /** The question block whose editor is open (#6194): a new question from the insert menu, or
    * Enter on a selected one. */
   const [authoring, setAuthoring] = useState<string>();
+  /** The text block whose Turn into question… editor is open (#7452). */
+  const [turning, setTurning] = useState<string>();
   /** The H2 whose topic mark waits on the confirm dialog (#7243). */
   const [topicAsk, setTopicAsk] = useState<string>();
   const menuRef = useRef(menuAt);
@@ -585,6 +598,7 @@ export function useBlockEditing(
     id: string;
     from: number;
     query: string;
+    topic?: true;
     active?: string;
   }>();
   const mentionRef = useRef(mentionAt);
@@ -601,7 +615,7 @@ export function useBlockEditing(
   const menuReads = useRef<AbortController | undefined>(undefined);
   const pageRead = useRef<AbortController | undefined>(undefined);
   const pageList = useRef<readonly { id: string; title: string }[]>([]);
-  const mentionOpen = !!mentionAt;
+  const mentionOpen = !!mentionAt && !mentionAt.topic;
   useEffect(() => {
     if (!mentionOpen) {
       menuReads.current?.abort();
@@ -1866,7 +1880,9 @@ export function useBlockEditing(
   /** The @ menu's rows now, for the block it is open in. */
   const mentionRows = useCallback(
     (at: NonNullable<typeof mentionAt>) =>
-      mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
+      at.topic
+        ? topicMentionEntries(treeRef.current, at.query)
+        : mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
     [],
   );
   /** The @ menu's choice (#6203): the @ and what followed it become the chip text and a space, and
@@ -1892,7 +1908,7 @@ export function useBlockEditing(
       }
       setMentionAt(undefined);
       const chars = [...current.text];
-      const end = Math.min(chars.length, at.from + 1 + [...at.query].length);
+      const end = Math.min(chars.length, at.from + (at.topic ? 3 : 1) + [...at.query].length);
       const label = [...entry.label];
       const next = [...chars.slice(0, at.from), ...label, ' ', ...chars.slice(end)].join('');
       current.typed(next);
@@ -1942,7 +1958,7 @@ export function useBlockEditing(
           setMentionAt({ ...mention, active: nextBlockMenuItem(ids, active, event.key) });
           return true;
         }
-        const opened = otherRef.current && 'open' in otherRef.current;
+        const opened = !mention.topic && otherRef.current && 'open' in otherRef.current;
         // → opens the active page; ←, or Backspace with nothing after the @, goes back (#6208).
         if (event.key === 'ArrowRight' && active?.startsWith('page:')) {
           pickMention(active);
@@ -2214,6 +2230,17 @@ export function useBlockEditing(
     [out],
   );
 
+  /** Turn into question… closes (#7452): on Done the block becomes the question in one gesture;
+   * without a question (Esc, focus left) nothing changes. The block stays selected either way. */
+  const turnedIntoQuestion = useCallback(
+    (id: string, draft?: QuestionDraft) => {
+      setTurning(undefined);
+      if (draft) gesture(turnIntoQuestion(treeRef.current, id, draft));
+      setSelection(selectBlock(id));
+    },
+    [gesture],
+  );
+
   /** The row menu: a new row above or below `row` (its first cell focused), or `row` removed. */
   const rowAction = useCallback(
     (table: string, row: string, action: TableRowAction) => {
@@ -2298,6 +2325,11 @@ export function useBlockEditing(
       if (action === 'comment') return;
       if (action === 'copy-link') {
         if (canCopyBlockLink(id)) copyBlockLink?.(id);
+        return;
+      }
+      // A question needs its description and choices first: its editor opens in the block's place.
+      if (action === 'turn-question') {
+        setTurning(id);
         return;
       }
       if (action.startsWith('turn-')) {
@@ -2579,9 +2611,11 @@ export function useBlockEditing(
   }, []);
   const mention = useMemo((): MentionMenu | undefined => {
     if (!mentionAt || editing?.id !== mentionAt.id) return undefined;
-    const entries = mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
+    const entries = mentionAt.topic
+      ? topicMentionEntries(tree, mentionAt.query)
+      : mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
     const active = activeMention(entries, mentionAt.active);
-    const reading = other && 'open' in other && other.state === 'loading';
+    const reading = !mentionAt.topic && other && 'open' in other && other.state === 'loading';
     return { id: mentionAt.id, entries, ...(active && { active }), ...(reading && { reading }) };
   }, [mentionAt, editing?.id, tree, agents, other]);
   const hoverMention = useCallback((entry: string) => {
@@ -2624,6 +2658,8 @@ export function useBlockEditing(
     check,
     authoring,
     author: setAuthoring,
+    turning,
+    turnedIntoQuestion,
     topicAsk,
     /** The confirm dialog's answer: mark the asked H2 as a topic, or leave it as it is. */
     answerTopic: (mark: boolean) => {

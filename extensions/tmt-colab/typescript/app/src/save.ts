@@ -22,6 +22,7 @@ const LINK_REFUSAL_REASONS = [
   'unavailable',
 ] as const;
 export type LinkRefusalReason = (typeof LINK_REFUSAL_REASONS)[number];
+type SaveRefusalReason = LinkRefusalReason | 'team-taken';
 export interface SaveResult {
   findings?: QuestionWriteFinding[];
   operationId: string;
@@ -36,7 +37,7 @@ export interface SaveResult {
   sourceSha256?: string;
   code?: string;
   message?: string;
-  reason?: LinkRefusalReason;
+  reason?: SaveRefusalReason;
   /** Rejected as `COLAB_PATCH_CONFLICT` only: the hunks, as sent (0-based), that do not fit. */
   conflicts?: number[];
   /** A `subpage.create` only: the page the operation made, whatever became of its attach. */
@@ -158,7 +159,7 @@ export class SaveRefused extends Error {
     /** A create refused after its page was made: the page exists and is not attached. */
     readonly childPage?: string,
     readonly findings?: QuestionWriteFinding[],
-    readonly reason?: LinkRefusalReason,
+    readonly reason?: SaveRefusalReason,
   ) {
     super(findings?.length ? `${message} Fix: ${findings[0].fix}` : message);
   }
@@ -251,6 +252,7 @@ export function saveResult(frame: Record<string, unknown>, operationId: string):
     );
   requireValue(
     frame.reason === undefined ||
+      (frame.code === 'COLAB_TEAM_TAKEN' && frame.reason === 'team-taken') ||
       (frame.code === 'COLAB_LINK_REFUSED' &&
         typeof frame.reason === 'string' &&
         LINK_REFUSAL_REASONS.some((reason) => reason === frame.reason)),
@@ -316,7 +318,7 @@ export function saveResult(frame: Record<string, unknown>, operationId: string):
       : {}),
     ...(typeof frame.code === 'string' ? { code: frame.code } : {}),
     ...(typeof frame.message === 'string' ? { message: frame.message } : {}),
-    ...(typeof frame.reason === 'string' ? { reason: frame.reason as LinkRefusalReason } : {}),
+    ...(typeof frame.reason === 'string' ? { reason: frame.reason as SaveRefusalReason } : {}),
     ...(Array.isArray(conflicts) ? { conflicts: conflicts as number[] } : {}),
     ...(Array.isArray(findings) ? { findings: findings as unknown as QuestionWriteFinding[] } : {}),
     ...(typeof frame.childPage === 'string' ? { childPage: frame.childPage } : {}),

@@ -1589,6 +1589,25 @@ fn serve(
         );
         return;
     }
+    // The renderer shell at a versioned path (#7449), for anyone `/renderer.html` serves: the same
+    // bytes and frame policy, kept by the browser while the path names this build.
+    if request.method == "GET"
+        && let Some((kind, bytes, current)) = browser
+            .app
+            .as_ref()
+            .and_then(|app| app.versioned_renderer(&request.path))
+    {
+        let _ = write_response(
+            &mut socket,
+            200,
+            bytes,
+            kind,
+            assets::RENDERER_POLICY,
+            if current { PRIVATE_IMMUTABLE } else { NO_STORE },
+            limits::RESPONSE,
+        );
+        return;
+    }
     if request.method == "GET"
         && let Some(file) = assets::anonymous_file(&request.path)
     {

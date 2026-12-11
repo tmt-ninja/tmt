@@ -203,10 +203,13 @@ the host supplies commands, persistence, theme and focus fallback. Row mutations
 input, and the dialog keeps dismissal and focus inside its shared UI layer.
 
 `mountShell` owns the one rail renderer; `BrowserShell` and `HostedShell` pass it the
-same `ShellMenu` model. Exactly one deepest current row is selected: a soft accent fill,
-rounded corners and no edge line. Its current module ancestor has bold text and an accent
-icon without a fill. Child rows, labelled group headings and group rows share a 36px
-indent. Every width shows this same tree, without a separate module tab strip.
+same `ShellMenu` model. Exactly one deepest current row has `aria-current`. The
+current module row uses the high-contrast selection fill, and a current submenu
+row uses the softer selection fill. Every width uses the same navigation model.
+A valid module Home claim replaces the standalone Home row with the claiming
+module. Search and the module rows come first, followed by that current module's
+submenu when it has one. Hosts that render the separated submenu load
+`@tmt/browser-ui/shell-current-menu.css` with the shell.
 Rows truncate to one line and retain their full labels on hover.
 An update with the same rows keeps them and patches only the selection, counts and labels; only a
 change of rows or controls rebuilds the rail (`e2e/rail-update.spec.ts`). A row's tip follows
@@ -1083,7 +1086,19 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   percentage (named "Scaled N%"), so a localized page mixes in no English. `labels` names the
   toolbar's Custom, Light, Dark and Viewer segments in the page's language. A stage with no minimum hugs a phone sheet too (the sheet drops its
   60% bound there); with a minimum it is a device, and its sheet keeps the 60% bound.
-  `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers.
+  Full screen lifts the same block into the top layer (a manual popover, #7449), so the content of
+  its stages is never drawn again: only its box grows, the rest of the page is inert, and Escape or
+  the toolbar's toggle ends it. Before its content measures, a stage reserves the height it drew last
+  in this browser (`localStorage`, numbers only under a one-way hash of the host's `heightKey`), else
+  the host's `heightHint`, else a first guess; `MockupLoading` is the busy mark a host centres in that
+  box while its content loads. `screens` gives a block several screens laid out as `carousel`,
+  `grid` or `single`, like `ImageBlock`'s; a screen's content is drawn when it is first shown.
+  `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers. Its
+  `description` is text with its line breaks kept, or the host's rendering of it (Colab draws a
+  Markdown subset). `QuestionBlockEditor`'s `onDone(asked)` is `true` for Done and `false` when Esc
+  or focus leaving closed it, so a host whose question does not exist yet keeps it only on Done.
+  A question asked again names its `round` (from 2) on the status line, and its `earlierRounds`
+  (`QuestionRound`: number, title, answer) fold under the actions, closed until opened.
   `ImageBlock`'s viewer (#6969) fills the window (or its mockup stage) less the layer gutter and
   opens with the image fitted, never enlarged past its own pixels. Its buttons, `+` and `-`,
   Ctrl+wheel and a trackpad or touch pinch zoom about the pointer; its 1:1 button, `1` or a

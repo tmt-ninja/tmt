@@ -21,6 +21,7 @@
     "@tmt/browser-ui": "workspace:*",
     "@tmt/colab-client": "workspace:*",
     "@tmt/remote-client": "workspace:*",
+    "dayjs": "1.11.23",
     "dompurify": "3.4.17",
     "htm": "3.1.1",
     "lexical": "0.52.0",

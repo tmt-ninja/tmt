@@ -212,6 +212,23 @@ describe('relocated native Colab app proof', () => {
     });
   });
 
+  it('versions the app by its renderer shell too: another renderer.html is another build (#7449)', async () => {
+    const other = path.join(root, 'other-renderer-app');
+    fs.cpSync(app, other, { recursive: true });
+    writeFileSync(path.join(other, 'renderer.html'), '<!doctype html>another renderer\n');
+    await proof();
+    // The digest moves with the shell, so the served index is refused before any file's bytes.
+    await expect(
+      verifyColabApp({
+        executable: path.join(root, 'colab-fixture'),
+        args: ['--fixture-variant', 'valid'],
+        expectedApp: other,
+        notices,
+        version: '0.1.0-alpha.1',
+      })
+    ).rejects.toThrow('embedded index differs from the digest-versioned build');
+  });
+
   it('still accepts a legacy unversioned entry in public smoke', async () => {
     await verifyColabApp({
       executable: path.join(root, 'colab-fixture'),
@@ -225,7 +242,7 @@ describe('relocated native Colab app proof', () => {
     ['PLACEHOLDER', 'placeholder or incomplete app'],
     ['CORRUPT_ASSET', 'embedded bytes differ: /assets/app.js'],
     ['WRONG_DIGEST', 'embedded index differs from the digest-versioned build'],
-    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/3fbb2b730'],
+    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/f7de90b74'],
     ['STARTUP_FAILURE', 'COLAB_APP_UNAVAILABLE'],
     ['LEAK_SOCKET', 'did not clean up its socket'],
   ])('fails the %s mutation after the positive control passes', async (variant, message) => {

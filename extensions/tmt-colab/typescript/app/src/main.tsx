@@ -6,6 +6,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { createAppRouter } from './router.js';
 import { previewTransport } from './local-pages.js';
 import '@tmt/browser-ui/static.css';
+import '@tmt/browser-ui/shell-current-menu.css';
 import './style.css';
 
 import { MountedApp } from './mounted-app.js';

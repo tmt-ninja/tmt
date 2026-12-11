@@ -34,7 +34,15 @@ import {
 import { RichInputChipView, RichInputCore, RICH_INPUT_RESET_TAG } from '@tmt/browser-ui/rich-input';
 import { RichInputControl } from '@tmt/browser-ui/rich-input-control';
 import type { ComposerEdit } from './message-composer-edit.js';
-import { blockReference, ReplyBlockReferenceContext } from '../reply-block-references.js';
+import {
+  blockReference,
+  crossTopicPage,
+  ReplyBlockReferenceContext,
+} from '../reply-block-references.js';
+import { BlockTree } from '../block-tree.js';
+import { topicMentionEntries } from '../block-mention.js';
+import { topicQuery } from '../topics.js';
+import { useCitedTopicPages } from './reply-text.js';
 import './message-composer.css';
 
 /** One plaintext editing boundary; the parent owns draft, recipients, admission and effects. */
@@ -67,15 +75,18 @@ const messageDocument = {
   equal: sameComposerContent,
 };
 
+type ComposerQuery = NonNullable<ReturnType<typeof mentionQuery>> & { topic?: true };
+
 function MessageField(props: MessageComposerProps) {
   const [editor] = useLexicalComposerContext();
   const blockScope = useContext(ReplyBlockReferenceContext);
+  useCitedTopicPages(props.edit.value, blockScope);
   const latestBlockScope = useRef(blockScope);
   latestBlockScope.current = blockScope;
   const current = useRef(props);
   current.current = props;
   const [{ query, open }, setSuggestions] = useState<{
-    query?: ReturnType<typeof mentionQuery>;
+    query?: ComposerQuery;
     open: boolean;
   }>({ open: false });
   const setOpen = useCallback((open: boolean) => {
@@ -139,11 +150,17 @@ function MessageField(props: MessageComposerProps) {
       );
   }, [editor, props.candidates]);
   const candidates = fuzzyMessageCandidates(props.candidates ?? [], query?.query ?? '');
-  const options = candidates.map((agent) => ({
-    value: `${agent.machine}:${agent.agent}`,
-    label: `@${agent.agentName} · ${agent.machineName}${agent.presence === 'offline' ? ' · offline' : ''}`,
-    disabled: agent.online !== 'online',
-  }));
+  const topics =
+    query?.topic && blockScope
+      ? topicMentionEntries(new BlockTree(blockScope.blocks.values()), query.query)
+      : [];
+  const options = query?.topic
+    ? topics.map((topic) => ({ value: topic.value, label: topic.label }))
+    : candidates.map((agent) => ({
+        value: `${agent.machine}:${agent.agent}`,
+        label: `@${agent.agentName} · ${agent.machineName}${agent.presence === 'offline' ? ' · offline' : ''}`,
+        disabled: agent.online !== 'online',
+      }));
   useEffect(() => {
     const chipKeys = editor.registerCommand(
       KEY_DOWN_COMMAND,
@@ -159,7 +176,12 @@ function MessageField(props: MessageComposerProps) {
         if (event.clipboardData?.files.length) return false;
         const value = event.clipboardData?.getData('text/plain').trim();
         const selection = $getSelection();
-        if (!value || !$isRangeSelection(selection) || !blockReference(value, scope)) return false;
+        if (!value || !$isRangeSelection(selection)) return false;
+        if (
+          !blockReference(value, scope) &&
+          !(scope.readOtherTopics && crossTopicPage(value, scope.pageId))
+        )
+          return false;
         event.preventDefault();
         selection.insertNodes([$createBlockCitation(value)]);
         return true;
@@ -178,9 +200,12 @@ function MessageField(props: MessageComposerProps) {
           const mentions = $messageMentions();
           const ambiguous = resolveMessageMentions({ value, mentions }, current.current.candidates)
             .ambiguousTokens[0];
-          const nextQuery =
-            (caret === undefined ? undefined : mentionQuery(value, caret)) ??
-            (ambiguous ? { ...ambiguous.range, query: ambiguous.name } : undefined);
+          const topic =
+            caret === undefined || !latestBlockScope.current ? null : topicQuery(value, caret);
+          const nextQuery: ComposerQuery | undefined = topic
+            ? { ...topic, topic: true as const }
+            : ((caret === undefined ? undefined : mentionQuery(value, caret)) ??
+              (ambiguous ? { ...ambiguous.range, query: ambiguous.name } : undefined));
           const previous = current.current.edit;
           // Selection/normalization updates are not parent draft edits.
           const changed =
@@ -191,6 +216,7 @@ function MessageField(props: MessageComposerProps) {
           if (editor.isComposing()) return;
           setSuggestions((previous) => {
             const queryChanged =
+              nextQuery?.topic !== previous.query?.topic ||
               nextQuery?.start !== previous.query?.start ||
               nextQuery?.end !== previous.query?.end ||
               nextQuery?.query !== previous.query?.query;
@@ -214,11 +240,25 @@ function MessageField(props: MessageComposerProps) {
     };
   }, [editor]);
   function choose(key: string) {
+    if (!query || props.disabled) return;
+    if (query.topic) {
+      const topic = topics.find((item) => item.value === key);
+      if (!topic || !blockScope) return;
+      const value = `colab://block/${blockScope.pageId}/${topic.value}`;
+      editor.update(
+        () => {
+          const selection = $selectMessageRange(query.start, query.end);
+          selection.insertNodes([$createBlockCitation(value), $createTextNode(' ')]);
+        },
+        { tag: HISTORY_PUSH_TAG, discrete: true },
+      );
+      setOpen(false);
+      return;
+    }
     const agent = candidates.find((candidate) => `${candidate.machine}:${candidate.agent}` === key);
-    if (!agent || props.disabled) return;
+    if (!agent) return;
     const chosen = { machine: agent.machine, agent: agent.agent };
 
-    if (!query) return;
     editor.update(
       () => {
         const selection = $selectMessageRange(query.start, query.end);

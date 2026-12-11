@@ -1,3 +1,4 @@
+import { topicDigits, validTopicCode } from './topics.js';
 /** The closed shape of a structured page's `blocks` value (#6004): a map from block id to block,
  * each with its type, place in the tree, props under the type's schema, and text with inline marks.
  * Mirrors `blocks::schema` and `blocks::text` in the native crate, and both run
@@ -403,6 +404,26 @@ function columns(value: unknown) {
 function choices(value: unknown) {
   for (const item of list(value, 20)) nonempty(item, 256);
 }
+/** The most rounds a question block asks (#7452), and its props with the earlier ones kept. */
+export const QUESTION_ROUNDS = 10;
+const QUESTION_PROPS_BYTES = 80 * 1024;
+/** A question's earlier rounds (#7452): at most nine, numbered 1, 2, … in order, each the title,
+ * kind, choices, Other and description it was asked with. */
+function rounds(value: unknown) {
+  const entries = list(value, QUESTION_ROUNDS - 1);
+  requireValue(entries.length > 0);
+  entries.forEach((entry, index) => {
+    const map = keys(entry, ['round', 'title', 'kind'], ['choices', 'other', 'description']);
+    requireValue(map.round === index + 1);
+    nonempty(map.title, BLOCK_TEXT_BYTES);
+    const title = map.title as string;
+    requireValue(title.trim() !== '' && [...title].length <= 200);
+    requireValue(map.kind === 'single' || map.kind === 'multiple' || map.kind === 'short');
+    if (Object.hasOwn(map, 'choices')) choices(map.choices);
+    if (Object.hasOwn(map, 'other')) requireValue(typeof map.other === 'boolean');
+    if (Object.hasOwn(map, 'description')) description(map.description);
+  });
+}
 function images(value: unknown) {
   for (const image of list(value, 100)) {
     const map = keys(image, ['src'], ['alt', 'caption', 'tag', 'filename', 'status']);
@@ -493,6 +514,22 @@ function columnNames(value: unknown) {
 function markup(value: unknown) {
   multiline(value, 64 * 1024);
 }
+/** A mockup's screens (#7449): one to eight, each its own markup and how it opens. */
+function screens(value: unknown) {
+  const listed = list(value, 8);
+  requireValue(listed.length >= 1);
+  for (const screen of listed) {
+    const map = keys(screen, ['markup'], ['label', 'preset', 'width', 'theme']);
+    markup(map.markup);
+    for (const [key, prop] of [
+      ['label', line(64)],
+      ['preset', choice('auto', '390', '1440', 'custom')],
+      ['width', int(1, 4000)],
+      ['theme', choice('light', 'dark', 'both')],
+    ] as const)
+      if (Object.hasOwn(map, key)) checkProp(prop, map[key]);
+  }
+}
 /** A question's background: `QUESTION_DESCRIPTION_BYTES` in the serve's `limits.rs`. */
 function description(value: unknown) {
   multiline(value, 2000);
@@ -505,7 +542,13 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
   // serve refuses an op that writes it.
   // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
-  heading: { level: int(2, 3), progress: choice('done', 'off'), topic: bool },
+  heading: {
+    level: int(2, 3),
+    progress: choice('done', 'off'),
+    topic: bool,
+    code: { kind: 'custom', check: (value) => requireValue(validTopicCode(value)) },
+  },
+
   list: { style: choice('bullet', 'number'), indent },
   todo: {
     checked: bool,
@@ -536,6 +579,9 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
     otherMax: int(1, 2000),
     state: choice('waiting', 'answered', 'dismissed'),
     answer: line(2000),
+    // The serve writes these two, only through `reask` (#7452).
+    round: int(2, QUESTION_ROUNDS),
+    rounds: custom(rounds),
   },
   callout: {
     tone: choice('working', 'waiting', 'review', 'blocked'),
@@ -560,6 +606,9 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
     height: int(0, 100_000),
     toolbarLabels: line(512),
     markup: custom(markup),
+    // Several screens (#7449) in place of `markup`, laid out as an image block's images.
+    screens: custom(screens),
+    layout: choice('carousel', 'grid', 'single'),
   },
   'work-bundle': {
     page: { kind: 'id' },
@@ -598,9 +647,11 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
 function propsBytes(type: string): number {
   return type === 'mockup'
     ? 72 * 1024
-    : type === 'image' || type === 'page-view'
-      ? 32 * 1024
-      : BLOCK_PROPS_BYTES;
+    : type === 'question'
+      ? QUESTION_PROPS_BYTES
+      : type === 'image' || type === 'page-view'
+        ? 32 * 1024
+        : BLOCK_PROPS_BYTES;
 }
 
 /** The props of one block: only keys of its type's schema, each valid, within the type's size. */
@@ -614,6 +665,9 @@ export const RETYPE_TYPES = [
   'callout',
   'code',
 ] as const;
+
+/** The text types that turn into a question, and back (#7452): the retype types but code. */
+export const QUESTION_RETYPE_TYPES = RETYPE_TYPES.filter((type) => type !== 'code');
 
 /** Whether a block of `type` may hold the prop `name` with this `value`: a retype keeps a prop the
  * two types share only when its value is one the new type allows (#6742). */
@@ -637,12 +691,19 @@ export function validateProps(type: string, props: unknown) {
     requireValue(prop !== undefined);
     checkProp(prop, value);
   }
-  // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
-  // nothing without its kind, title and data.
-  if (type === 'mockup') requireValue(Object.hasOwn(map, 'markup'));
+  // A mockup draws its markup or its screens, one of the two; a work card nothing without its page,
+  // and a chart nothing without its kind, title and data.
+  if (type === 'mockup')
+    requireValue(Object.hasOwn(map, 'markup') !== Object.hasOwn(map, 'screens'));
   if (type === 'heading' && map.topic === true) requireValue((map.level ?? 2) === 2);
   if (type === 'work-bundle') requireValue(Object.hasOwn(map, 'page'));
   if (type === 'chart') chart(map);
+  // Round N has the N - 1 rounds before it, and the first round has none (#7452).
+  if (type === 'question')
+    requireValue(
+      (typeof map.round === 'number' ? map.round : 1) ===
+        (Array.isArray(map.rounds) ? map.rounds.length : 0) + 1,
+    );
 }
 
 /** One prop's value against its kind. */
@@ -727,9 +788,15 @@ export function validateBlocks(blocks: unknown): asserts blocks is Record<string
   const entries = Object.entries(all);
   requireValue(entries.length <= BLOCKS);
   const rowsOf = new Map<string, number>();
+  const codes = new Set<string>();
   for (const [key, block] of entries) {
     id(key);
     validateBlock(key, block, all);
+    const code = (block as BlockEntry).props.code;
+    if (validTopicCode(code)) {
+      requireValue(topicDigits(key).startsWith(code.slice(2)) && !codes.has(code));
+      codes.add(code);
+    }
     if ((block as Record<string, unknown>).type === ROW) {
       const parent = (block as Record<string, string>).parent!;
       const count = (rowsOf.get(parent) ?? 0) + 1;

@@ -9,7 +9,13 @@ import {
   readQuestions,
   type Question,
 } from './questions.js';
-import { commentApplies, askedForm, blockQuestion, formDigest } from './question-form.js';
+import {
+  answerCounts,
+  askedForm,
+  blockQuestion,
+  commentApplies,
+  formDigest,
+} from './question-form.js';
 import type { BlockEntry } from './blocks.js';
 import { validQuestionId } from './question-id.js';
 import { compareCommentOrder, type ThreadView } from './thread-records.js';
@@ -110,7 +116,8 @@ export function questionStates(
           { sequence: Number(b.sequence ?? '0'), writer: b.ref.writer, id: b.ref.id },
         ),
       );
-    const matches = (record: (typeof comments)[number]) => commentApplies(record, current);
+    const matches = (record: (typeof comments)[number]) =>
+      question ? answerCounts(question, record, current) : commentApplies(record, current);
     comments.reverse();
     const answer = comments.find(matches);
     const earlier = comments.find(

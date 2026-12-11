@@ -790,7 +790,7 @@ test('question starts as a card and folds to a 32px answered strip', async ({ pa
       .screenshot({ path: `${process.env.COLAB_CAPTURE_DIR}/question-answered.png` });
 });
 
-test('an answer appears once with its edit, delete and Ask retry actions', async ({ page }) => {
+test('an answer appears once with its edit and Ask retry actions', async ({ page }) => {
   const card = await mount(page, {}, { prepareFailures: 1 });
   await card.getByLabel('Keep it', { exact: true }).check();
   await send(page);
@@ -804,7 +804,7 @@ test('an answer appears once with its edit, delete and Ask retry actions', async
   await entry.getByRole('button', { name: 'Message actions', exact: true }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'Edit', exact: true })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(card.getByTestId('recipient-failure')).toBeVisible();
   await card

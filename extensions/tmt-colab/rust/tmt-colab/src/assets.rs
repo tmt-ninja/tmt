@@ -207,12 +207,13 @@ impl App {
 
     /// Hash the full asset graph once from the exact admitted bytes. A relative
     /// import keeps the same version as its parent, including fixed-name dependencies.
+    /// The renderer shell counts too: it is served at the versioned path (#7449).
     fn set_asset_version(&mut self) {
         let mut digest = Sha256::new();
         for (route, asset) in self
             .files
             .iter()
-            .filter(|(route, _)| route.starts_with("/assets/"))
+            .filter(|(route, _)| route.starts_with("/assets/") || *route == "/renderer.html")
         {
             digest.update((route.len() as u64).to_be_bytes());
             digest.update(route.as_bytes());
@@ -237,6 +238,24 @@ impl App {
             return None;
         }
         self.find(&format!("/assets/{name}"))
+    }
+
+    /// The renderer shell asked for at a versioned path, `/assets/<version>/renderer.html` (#7449):
+    /// its bytes, and whether the path names this build, whose shell a browser may keep since its
+    /// bytes change only with the version. A path naming another build gets this build's shell
+    /// uncached, as `/renderer.html` serves it, so a page left open across an upgrade still draws.
+    pub(crate) fn versioned_renderer(&self, path: &str) -> Option<(&'static str, &[u8], bool)> {
+        let (version, name) = path.strip_prefix("/assets/")?.split_once('/')?;
+        if name != "renderer.html"
+            || version.len() != 64
+            || !version
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return None;
+        }
+        let (kind, bytes) = self.find("/renderer.html")?;
+        Some((kind, bytes, version == self.asset_version))
     }
 
     pub(crate) fn version_index(&self, html: &str) -> String {

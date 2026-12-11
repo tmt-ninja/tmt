@@ -28,6 +28,10 @@ fn spec(name: &'static str, summary: &'static str, details: &'static str) -> Com
             command: "tmt colab question handle 10000000-0000-4000-8000-000000000001 10000000-0000-4000-8000-000000000001 --json",
             note: "Mark a registered question handled",
         }],
+        "reask" => &[Example {
+            command: "tmt colab question reask 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000002 --file round.json --json",
+            note: "Ask an answered question again in the same block with the next round's choices",
+        }],
         "reopen" => &[Example {
             command: "tmt colab question reopen 10000000-0000-4000-8000-000000000001 10000000-0000-4000-8000-000000000001 --json",
             note: "Reopen a handled question",
@@ -292,7 +296,74 @@ pub fn question_command() -> Command {
         }
         command = command.subcommand(action);
     }
-    command
+    command.subcommand(
+        spec(
+            "reask",
+            "Ask an answered or handled question again in the same block",
+            "The round asked now stays readable under the next one (question ls lists each earlier round with its answer). FILE is JSON with any of title, description, kind, choices and other: what the next round asks; the rest stays. A question that is still open is changed in place instead, with tmt colab block text or props. Its answers go to the same recipient. At most 10 rounds.",
+        )
+        .arg(crate::cli_grammar::page())
+        .arg(Arg::new("block").index(2).required(true).value_name("BLOCK"))
+        .arg(
+            Arg::new("file")
+                .long("file")
+                .required(true)
+                .value_name("FILE")
+                .help("JSON with the next round's title, description, kind, choices or other"),
+        ),
+    )
+}
+
+/// `question reask` (#7452): the next round's changes as one `reask` block op, written as a block
+/// batch is. Only the keys a round asks are read; anything else refuses before a write.
+fn reask(root: &Path, args: &ArgMatches) -> Result<()> {
+    let path = args.get_one::<String>("file").expect("file");
+    let round: Value =
+        serde_json::from_str(&std::fs::read_to_string(path)?).map_err(|_| Fault::Invalid)?;
+    let fields = round.as_object().ok_or(Fault::Invalid)?;
+    if fields.is_empty()
+        || !fields.keys().all(|name| {
+            matches!(
+                name.as_str(),
+                "title" | "description" | "kind" | "choices" | "other"
+            )
+        })
+    {
+        return Err(fail(
+            "COLAB_INPUT_INVALID",
+            "A round file is JSON with any of title, description, kind, choices and other. Nothing was written.",
+        ));
+    }
+    let block = args.get_one::<String>("block").expect("block");
+    let mut op = serde_json::json!({"op": "reask", "id": block});
+    if let Some(title) = fields.get("title") {
+        op["text"] = title.clone();
+    }
+    let props: serde_json::Map<String, Value> = fields
+        .iter()
+        .filter(|(name, _)| name.as_str() != "title")
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    if !props.is_empty() {
+        op["props"] = Value::Object(props);
+    }
+    let page = args.get_one::<String>("page").expect("page");
+    let (receipt, blocks) =
+        crate::cli_block::write_blocks(root, page, &serde_json::json!([op]), None)?;
+    let json_output = args.get_flag("json");
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        let mut value = serde_json::to_value(&receipt)?;
+        value["ops"] = blocks["ops"].clone();
+        if let Some(message) = crate::reopened_question_hint(&receipt) {
+            value["questionHint"] = serde_json::json!(message);
+        }
+        writeln!(output, "{value}")?;
+    } else {
+        let terminal = output.terminal();
+        tmt_cli_style::message::success(&mut output, terminal, "Asked again in the same block")?;
+    }
+    Ok(())
 }
 pub fn creator_command() -> Command {
     spec("creator", "Change the page creator used by new question drafts",
@@ -520,6 +591,9 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     } else {
         (group, args)
     };
+    if group == "question" && name == "reask" {
+        return reask(root, args);
+    }
     let resource_base = if resource && matches!(name, "ls" | "update") {
         match crate::door::Door::lookup() {
             crate::door::Lookup::Running(door) => Some(door.url("x/colab/")),

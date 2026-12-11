@@ -3,7 +3,8 @@ import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { useAgentDirectory } from './agent-directory.js';
 import { Listbox } from './components/listbox.js';
 import { QuestionRegistryView } from './question-registry-view.js';
-import type { MetadataAction } from './save.js';
+import { SaveRefused, type MetadataAction } from './save.js';
+import { validTeam } from './team.js';
 import type { PageBinding, PageView } from './transport.js';
 import { useNotificationModalPresence } from './reply-notification-context.js';
 import { creatorName } from './page-attribution.js';
@@ -227,6 +228,119 @@ function MetadataEditor({ kind, view, binding, onDismiss }: Props & { kind: Kind
           />
         )}
       </div>
+    </BrowserDialog>
+  );
+}
+
+export function TeamWorkDialog({
+  view,
+  binding,
+  onDismiss,
+  onConfirm,
+}: Props & { onConfirm(chooseParent: boolean): void }) {
+  const labels = text.teamWorkPage;
+  const fieldId = useId();
+  const shown = useRef(view).current;
+  const lock = useRef(false);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const [draft, setDraft] = useState(shown.team ?? '');
+  const [chooseParent, setChooseParent] = useState(false);
+  const [pending, setPending] = useState<'save' | 'clear'>();
+  const [error, setError] = useState<string>();
+  const owner = binding?.canMetadata?.() === true && !view.archived;
+  const valid = validTeam(draft);
+  async function submit(team: string | null) {
+    if (lock.current || !owner || !binding?.metadataRevision || !binding.metadata) return;
+    lock.current = true;
+    setPending(team === null ? 'clear' : 'save');
+    setError(undefined);
+    try {
+      const revision = await binding.metadataRevision(shown, 'team');
+      if (team !== (shown.team ?? null)) await binding.metadata('page.set', { team }, revision);
+      if (alive.current) onConfirm(team !== null && chooseParent);
+    } catch (failure) {
+      if (alive.current)
+        setError(
+          failure instanceof SaveRefused
+            ? failure.code === 'COLAB_TEAM_TAKEN'
+              ? labels.taken
+              : failure.message
+            : labels.failed,
+        );
+    } finally {
+      lock.current = false;
+      if (alive.current) setPending(undefined);
+    }
+  }
+  return (
+    <BrowserDialog
+      open
+      title={labels.title}
+      onDismiss={() => {
+        if (!lock.current) onDismiss();
+      }}
+      actions={
+        <>
+          <BrowserAction
+            type="button"
+            variant="secondary"
+            label={t.cancel}
+            disabled={!!pending}
+            onActivate={onDismiss}
+          />
+          {shown.team && (
+            <BrowserAction
+              type="button"
+              variant="secondary"
+              label={labels.clear}
+              disabled={!owner || !!pending}
+              busy={pending === 'clear'}
+              onActivate={() => void submit(null)}
+            />
+          )}
+          <BrowserAction
+            type="button"
+            variant="primary"
+            label={labels.save}
+            disabled={!owner || !valid || !!pending || (draft === shown.team && !chooseParent)}
+            busy={pending === 'save'}
+            onActivate={() => void submit(draft)}
+          />
+        </>
+      }
+    >
+      <BrowserField
+        controlId={fieldId}
+        label={labels.name}
+        description={labels.invalid}
+        descriptionId={`${fieldId}-description`}
+        renderControl={(field) => (
+          <input
+            {...field}
+            className="tmt-ui-field-control"
+            value={draft}
+            maxLength={64}
+            disabled={!owner || !!pending}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+          />
+        )}
+      />
+      <label>
+        <input
+          type="checkbox"
+          checked={chooseParent}
+          disabled={!owner || !!pending}
+          onChange={(event) => setChooseParent(event.currentTarget.checked)}
+        />
+        {labels.parentAfterSave}
+      </label>
+      {error && <p role="alert">{error}</p>}
     </BrowserDialog>
   );
 }

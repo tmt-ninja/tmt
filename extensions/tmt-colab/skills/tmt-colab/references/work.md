@@ -55,8 +55,13 @@ Each squad has one Work page, kept by its lead. Mark it with the team name:
 holds is `COLAB_TEAM_TAKEN` (`reason` `team-taken`), and the message names that page; clear it
 there first. A lead whose member leads a squad attaches that member's Work page under their own
 with `tmt colab subpage attach`. Members without a squad appear on the lead's page through the
-to-dos assigned to them (the to-do's `assignee`). The Team view in the Work menu shows the tree, and each row's progress
+to-dos assigned to them (the to-do's `assignee`). The Team tab in Work shows the tree, and each row's progress
 and waiting count include everyone below.
+
+An owner can also choose **More → Set as team Work page…** in the browser. Enter the team
+name, then save. Select **Choose a parent Work page after saving** to use the existing parent
+picker after the team has been confirmed. The parent is a separate change and must be confirmed
+in that picker. Use **Clear team** to remove the assignment without moving the page.
 
 ## Link rules
 

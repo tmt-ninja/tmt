@@ -873,6 +873,37 @@ export function mount(
         messageRevision: '1',
       };
     },
+    // A later answer to the same question goes into its thread, as the serve's reply does.
+    async reply(
+      ref: { writer: string; id: string },
+      body: string,
+      _revision?: string,
+      _attach?: unknown,
+      questionId?: string,
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, SERVE_MS));
+      const thread = threads.find(
+        (item) => item.ref.writer === ref.writer && item.ref.id === ref.id,
+      )!;
+      const messageId = crypto.randomUUID();
+      const sequence = String(
+        Math.max(0, ...threads.flatMap((item) => item.comments.map((c) => Number(c.sequence)))) + 1,
+      );
+      const comment = {
+        ...thread.comments[0]!,
+        at: String(Date.now()),
+        sequence,
+        body,
+        messageId,
+        ...(questionId && { questionId }),
+        ref: { writer: 'device-1', id: messageId },
+      };
+      threads = threads.map((item) =>
+        item === thread ? { ...item, comments: [...item.comments, comment] } : item,
+      );
+      for (const listener of threadListeners) listener(threads);
+      return { thread: ref, threadRevision: '1', message: comment.ref, messageRevision: '1' };
+    },
   } as unknown as ThreadBinding;
   // The real sandboxed renderer, as the router's mount uses it; one function for the page's life.
   // The built-in tmt GUI system ships with the app, so it needs no page behind it.
@@ -1040,6 +1071,7 @@ export function mount(
     onReady?: () => void,
     fit?: boolean,
     onFitWidth?: (width: number) => void,
+    onEscape?: () => void,
   ) =>
     mountRenderer(frameHost, source, {
       signal,
@@ -1049,6 +1081,14 @@ export function mount(
       inlinePreview: true,
       mockupFit: fit === true,
       ...(onFitWidth ? { onFitWidth } : {}),
+      // As the router does: Escape in a full-screen mockup's frame leaves full screen (#7449).
+      ...(onEscape
+        ? {
+            onKey: (key) => {
+              if (key === 'Escape') onEscape();
+            },
+          }
+        : {}),
       theme,
     });
   const pageViewSource: ParentPageViewSource = (publish, failed) => {
@@ -1249,6 +1289,8 @@ export function mount(
       authoring,
       author,
       questionEdit,
+      turning,
+      turnedIntoQuestion,
       menu,
       pick,
       hover,
@@ -1316,6 +1358,8 @@ export function mount(
           onChecked={check}
           authoring={authoring}
           onAuthor={author}
+          turning={turning}
+          onTurnIntoQuestion={turnedIntoQuestion}
           topicAsk={topicAsk}
           onAnswerTopic={answerTopic}
           onQuestionEdit={questionEdit}

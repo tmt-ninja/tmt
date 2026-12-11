@@ -137,6 +137,7 @@ ok("image sources and file links in every allowed scheme", {
 ok("image, mockup and page-view props", {
     bid(1): block("image", props={"images": [{"src": "colab-attachment:abcdef01", "alt": "a", "caption": "c", "tag": "t", "filename": "f.png", "status": "loading"}], "files": [{"name": "n.pdf", "size": "1 KB", "type": "pdf", "href": "colab-attachment:abcdef01"}], "layout": "grid", "size": "l", "variant": "file"}),
     bid(2): block("mockup", pos="W", props={"system": "tmt-gui", "lock": "follow", "preset": "custom", "width": 4000, "height": 0, "toolbarLabels": "a,b", "markup": "<p>x</p>\n"}),
+    bid(4): block("mockup", pos="Y", props={"system": "tmt-gui", "layout": "grid", "screens": [{"markup": "<p>x</p>", "label": "Desktop", "preset": "1440", "theme": "dark"}, {"markup": "<p>y</p>", "preset": "custom", "width": 390, "theme": "both"}, *[{"markup": "<p>z</p>"}] * 6]}),
     bid(3): block("page-view", pos="X", props={"label": "Pages", "rows": [{"id": "p1", "name": "One", "stage": "done", "subpages": {"done": 1, "total": 2}}], "filters": [{"field": "project", "value": "p"}], "columns": ["name"], "sort": "title", "limit": 200, "groupBy": "none", "state": "empty", "density": "comfortable", "selected": "p1", "selectable": True}),
 })
 
@@ -174,6 +175,33 @@ bad("a to-do thread that is not an ID", {bid(1): block("todo", props={"thread": 
 bad("a text prop over its limit", {bid(1): block("card", props={"title": "t" * 257})})
 bad("a text prop with a control character", {bid(1): block("card", props={"title": "a\nb"})})
 bad("a mockup without markup", {bid(1): block("mockup")})
+bad("a mockup with both markup and screens", {bid(1): block("mockup", props={"markup": "<p>x</p>", "screens": [{"markup": "<p>y</p>"}]})})
+bad("a mockup with no screens", {bid(1): block("mockup", props={"screens": []})})
+bad("a mockup with nine screens", {bid(1): block("mockup", props={"screens": [{"markup": "<p>x</p>"}] * 9})})
+bad("a mockup screen without markup", {bid(1): block("mockup", props={"screens": [{"label": "Phone"}]})})
+bad("a mockup screen with a key outside its set", {bid(1): block("mockup", props={"screens": [{"markup": "<p>x</p>", "height": 844}]})})
+bad("a mockup screen that is not an object", {bid(1): block("mockup", props={"screens": ["<p>x</p>"]})})
+bad("a mockup screen label over its limit", {bid(1): block("mockup", props={"screens": [{"markup": "<p>x</p>", "label": "l" * 65}]})})
+bad("a mockup screen theme outside its values", {bid(1): block("mockup", props={"screens": [{"markup": "<p>x</p>", "theme": "viewer"}]})})
+bad("a mockup screen width out of range", {bid(1): block("mockup", props={"screens": [{"markup": "<p>x</p>", "width": 4001}]})})
+bad("a mockup screen markup over its size", {bid(1): block("mockup", props={"screens": [{"markup": "x" * (64 * 1024 + 1)}]})})
+bad("a mockup layout outside its values", {bid(1): block("mockup", props={"markup": "<p>x</p>", "layout": "stack"})})
+
+# A question asked again in place (#7452): the round now and each earlier round as it was asked.
+def asked(n, **extra):
+    return {"round": n, "title": "Which layout?", "kind": "single", **extra}
+QUESTION = {"kind": "single", "choices": ["List", "Grid"], "description": "Both pass review."}
+ok("a question asked again keeps its earlier rounds", {
+    bid(1): block("question", props={**QUESTION, "round": 2, "rounds": [asked(1, choices=["List"], other=True, description="Only one.")]}, text=rich("Which layout?")),
+    bid(2): block("question", pos="W", props={**QUESTION, "round": 10, "rounds": [asked(n) for n in range(1, 10)]}, text=rich("Which layout?")),
+})
+bad("a question's round without its earlier rounds", {bid(1): block("question", props={**QUESTION, "round": 2}, text=rich("Q"))})
+bad("a question's earlier rounds without its round", {bid(1): block("question", props={**QUESTION, "rounds": [asked(1)]}, text=rich("Q"))})
+bad("a question's earlier rounds out of order", {bid(1): block("question", props={**QUESTION, "round": 3, "rounds": [asked(2), asked(1)]}, text=rich("Q"))})
+bad("a question asked more than ten rounds", {bid(1): block("question", props={**QUESTION, "round": 11, "rounds": [asked(n) for n in range(1, 11)]}, text=rich("Q"))})
+bad("a question's first round numbered as a later one", {bid(1): block("question", props={**QUESTION, "round": 1}, text=rich("Q"))})
+bad("an earlier round with a blank title", {bid(1): block("question", props={**QUESTION, "round": 2, "rounds": [{"round": 1, "title": " ", "kind": "single"}]}, text=rich("Q"))})
+bad("an earlier round with an unknown key", {bid(1): block("question", props={**QUESTION, "round": 2, "rounds": [asked(1, agent="x")]}, text=rich("Q"))})
 bad("a work card without a page", {bid(1): block("work-bundle")})
 bad("a work card page that is not an id", {bid(1): block("work-bundle", props={"page": "nope"})})
 bad("a ticket outside github", {bid(1): block("work-bundle", props={"page": bid(5), "tickets": [{"label": "x", "href": "https://example.com/1"}]})})

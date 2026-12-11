@@ -687,3 +687,222 @@ fn registry_repairs_preserve_leading_hyphen_names_and_titles_as_cli_values() {
             .contains(" -- -New")
     );
 }
+
+#[test]
+fn an_answered_question_is_asked_again_in_its_block_and_keeps_each_round_with_its_answer() {
+    // #7452: question reask writes the next round; question ls reads every round with its answer.
+    use tmt_colab::{
+        decoder::OwnRecord,
+        keyring::{Keyring, Layout},
+        store::Store,
+    };
+    fn args(owned: &[String]) -> Vec<&str> {
+        owned.iter().map(String::as_str).collect()
+    }
+    let pilot = Pilot::new(None);
+    let page: String = pilot.call(&["page", "create", "--title", "Rounds", "--json"])["pageId"]
+        .as_str()
+        .unwrap()
+        .into();
+    let block = "74520000-0000-4000-8000-000000000001";
+    let file = pilot.root.join("ops.json");
+    fs::write(
+        &file,
+        json!([{"op": "insert", "id": block, "type": "question", "text": "Which layout?",
+            "props": {"kind": "single", "choices": ["List", "Grid"], "other": true,
+                "description": "Both pass review."}}])
+        .to_string(),
+    )
+    .unwrap();
+    pilot.call(&[
+        "block",
+        "batch",
+        &page,
+        "--file",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let round = pilot.root.join("round.json");
+    let reask = |body: Value| {
+        fs::write(&round, body.to_string()).unwrap();
+        vec![
+            "question".to_owned(),
+            "reask".into(),
+            page.clone(),
+            block.into(),
+            "--file".into(),
+            round.to_str().unwrap().into(),
+            "--json".into(),
+        ]
+    };
+    // An open question is changed in place, not asked again.
+    let open = reask(json!({"choices": ["List", "Grid", "Both"]}));
+    let refusal = refused(&pilot, &args(&open), "COLAB_INPUT_INVALID");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("still open")
+    );
+    let bad = reask(json!({"agent": "someone"}));
+    refused(&pilot, &args(&bad), "COLAB_INPUT_INVALID");
+
+    // A verified answer to round 1, bound to round 1's form as the owner's first projection binds it.
+    let db = pilot.root.join("selected/colab/space.db");
+    // What the owner serve records on its first projection of an answer: the form it answered.
+    let bind = |message: &str, form: Value| {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute(
+                "INSERT INTO answer_forms(page,writer,message,form) VALUES (?1,?2,?3,?4)",
+                rusqlite::params![
+                    page,
+                    support::BrowserDiscussion::ID,
+                    message,
+                    form.to_string()
+                ],
+            )
+            .unwrap();
+    };
+    let mut browser = None;
+    let mut answer = |message: &str, body: &str, form: Option<Value>| {
+        let layout = Layout::existing(&pilot.root.join("selected"))
+            .unwrap()
+            .unwrap();
+        let _lock = layout.serve_lock().unwrap();
+        let key = Keyring::read(&layout).unwrap();
+        let writer = support::BrowserDiscussion::ID;
+        let mut store = Store::write_existing(&layout).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let thread = "74520000-0000-4000-8000-0000000000aa";
+        let scope = json!({"version":1,"spaceId":key.space_id,"pageId":page,"epoch":"1","senderDevice":writer,"revision":"1","deleted":false,"deviceName":"Fixture person","at":now.to_string()});
+        let mut records = vec![];
+        if browser.is_none() {
+            let mut thread_record = scope.clone();
+            thread_record["kind"] = json!("thread");
+            thread_record["threadId"] = json!(thread);
+            thread_record["anchor"] = Value::Null;
+            thread_record["resolved"] = json!(false);
+            records.push(OwnRecord {
+                root: "threads".into(),
+                key: format!("{thread}:1"),
+                value: thread_record,
+            });
+        }
+        let mut comment = scope;
+        comment["kind"] = json!("comment");
+        comment["messageId"] = json!(message);
+        comment["thread"] = json!({"writer":writer,"id":thread});
+        comment["questionId"] = json!(block);
+        comment["body"] = json!(body);
+        comment["sequence"] = json!(if records.is_empty() { "2" } else { "1" });
+        records.push(OwnRecord {
+            root: "messages".into(),
+            key: format!("{message}:1"),
+            value: comment,
+        });
+        browser
+            .get_or_insert_with(|| support::BrowserDiscussion::new(&layout, &store, &key, now))
+            .append(&mut store, &key, &page, &records);
+        store.close().unwrap();
+        if let Some(form) = form {
+            bind(message, form);
+        }
+    };
+    let first = "74520000-0000-4000-8000-0000000000b1";
+    answer(first, "Answer to “Which layout?”: Grid\nPage: Rounds", None);
+    // Not recorded yet: it would count for round 2, so asking again waits for the serve.
+    let early = reask(json!({"choices": ["List", "Grid", "Both"]}));
+    let refusal = refused(&pilot, &args(&early), "COLAB_INPUT_INVALID");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not recorded")
+    );
+    bind(
+        first,
+        json!([
+            1,
+            "Which layout?",
+            "single",
+            [["List", null], ["Grid", null]]
+        ]),
+    );
+    let listed = pilot.call(&["question", "ls", &page, "--json"]);
+    assert_eq!(listed["questions"][0]["state"], "answered", "{listed}");
+    assert!(listed["questions"][0].get("rounds").is_none());
+
+    // Asked again with the same title and one more choice: round 2, open, round 1 kept with its
+    // answer.
+    let next = reask(json!({"choices": ["List", "Grid", "Both"]}));
+    pilot.call(&args(&next));
+    let listed = pilot.call(&["question", "ls", &page, "--json"]);
+    let entry = &listed["questions"][0];
+    assert_eq!(entry["state"], "open", "{listed}");
+    assert_eq!(entry["round"], 2);
+    assert_eq!(entry["rounds"][0]["round"], 1);
+    assert_eq!(entry["rounds"][0]["title"], "Which layout?");
+    assert_eq!(entry["rounds"][0]["choices"], json!(["List", "Grid"]));
+    assert_eq!(entry["rounds"][0]["answer"], "Grid");
+    assert_eq!(entry["rounds"][0]["answerRef"]["id"], first);
+    let got = pilot.call(&["block", "get", &page, block, "--json"]);
+    assert_eq!(got["block"]["props"]["round"], 2);
+    assert_eq!(
+        got["block"]["props"]["choices"],
+        json!(["List", "Grid", "Both"])
+    );
+    assert_eq!(got["block"]["props"]["rounds"].as_array().unwrap().len(), 1);
+
+    // The round-2 answer carries its marker, read as display text: the form says which round.
+    let second = "74520000-0000-4000-8000-0000000000b2";
+    answer(
+        second,
+        "Answer to “Which layout?” (round 2): Both\nPage: Rounds",
+        Some(json!([
+            2,
+            2,
+            "Which layout?",
+            "single",
+            [["List", null], ["Grid", null], ["Both", null]]
+        ])),
+    );
+    let listed = pilot.call(&["question", "ls", &page, "--json"]);
+    assert_eq!(listed["questions"][0]["state"], "answered", "{listed}");
+    assert_eq!(listed["questions"][0]["answer"], "Both");
+    assert_eq!(listed["questions"][0]["rounds"][0]["answer"], "Grid");
+
+    // A handled question is asked again too, and opens; ten rounds at most.
+    for expected in 3..=10 {
+        pilot.call(&["question", "handle", &page, block, "--json"]);
+        let next = reask(json!({"description": format!("Round {expected}.")}));
+        pilot.call(&args(&next));
+        let listed = pilot.call(&["question", "ls", &page, "--json"]);
+        assert_eq!(listed["questions"][0]["state"], "open");
+        assert_eq!(listed["questions"][0]["round"], expected);
+    }
+    pilot.call(&["question", "handle", &page, block, "--json"]);
+    let past = reask(json!({"description": "Round 11."}));
+    refused(&pilot, &args(&past), "COLAB_INPUT_INVALID");
+    // The serve writes the rounds: no batch sets or clears them.
+    fs::write(
+        &file,
+        json!([{"op": "props", "id": block, "set": {"round": 3}}]).to_string(),
+    )
+    .unwrap();
+    refused(
+        &pilot,
+        &[
+            "block",
+            "batch",
+            &page,
+            "--file",
+            file.to_str().unwrap(),
+            "--json",
+        ],
+        "COLAB_INPUT_INVALID",
+    );
+}

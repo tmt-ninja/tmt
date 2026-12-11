@@ -22,7 +22,6 @@ import {
   type ShellMenuItem,
   type ShellView,
 } from '@tmt/browser-ui/shell';
-import { scopeRows } from './project-scope.js';
 import { ShortcutMenuRequestSlot, type ShortcutMenuRequest } from './shortcut-menu-request.js';
 import { shortcutCounts, type Shortcut } from './shortcuts.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
@@ -31,7 +30,6 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { onRememberedPages, rememberedPages } from './quick-switcher-source.js';
 import { text } from './strings.js';
 import { WORK_HOME_PATH, WORK_LIST_PATH, isListPath } from './list-history.js';
-import { WORK_VIEWS, type WorkView } from './work-home-model.js';
 import type { PageSummary, PageTransport } from './transport.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
@@ -40,13 +38,6 @@ import { ShellNotices } from './shell-notices.js';
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
 export const ShellHostSlot = createContext<ShellSlot | null>(null);
 const NO_PAGES: readonly PageSummary[] = [];
-const workViewLabels: Record<WorkView, string> = {
-  team: text.teamWork.view,
-  todos: text.workHome.todosOnly,
-  pages: text.workHome.pagesOnly,
-};
-const NO_PROJECTS: readonly string[] = [];
-
 /** The Shortcuts group's rows: each saved shortcut, opening the list with its filters. */
 export function shortcutRows(
   items: readonly Shortcut[],
@@ -68,13 +59,7 @@ export function shortcutRows(
   });
 }
 
-/**
- * Colab inside the one TMT web shell. The rail comes from Remote's composed descriptions; the
- * module menu is Colab's own fixed list: Work, All pages and Templates, the Shortcuts group, Dashboards
- * (the shell pages, when there are any), then Colab settings. Exactly one row is selected: settings,
- * Templates or a dashboard on its route, else the shortcut the list shows (or the list a page was opened from),
- * else All pages.
- */
+/** The Work menu contributes shortcuts, templates, dashboards and settings to the shared shell. */
 export function ColabShell({
   transport,
   space,
@@ -87,8 +72,6 @@ export function ColabShell({
   const router = useRouter();
   const hostSlot = useContext(ShellHostSlot);
   const location = useRouterState({ select: (state) => state.location });
-  const [workExpanded, setWorkExpanded] = useState(true);
-  const workView = (location.search as { view?: WorkView }).view;
   // The rail this browser read last paints first, so it matches every other TMT page.
   const [answer, setAnswer] = useState<ShellAnswer | undefined>(rememberedShellAnswer);
   const shortcuts = useShortcuts(space);
@@ -134,7 +117,6 @@ export function ColabShell({
     const settings = location.pathname === '/settings';
     const templatesRoute = location.pathname === '/templates';
     const workRoute = location.pathname === WORK_HOME_PATH;
-    const workMenu = workRoute || isListPath(location.pathname);
     // A dashboard selects its own row, ahead of the shortcut its list showed.
     const shells = shown
       .filter((page) => page.pageType === 'shell')
@@ -147,62 +129,15 @@ export function ColabShell({
         current: location.pathname === `/pages/${page.id}`,
       }));
     const dashboard = shells.some((row) => row.current);
-    const activeList = !settings && !templatesRoute && !workRoute && !dashboard;
     const rows = shortcutRows(
       shortcuts.items,
       settings || dashboard || templatesRoute || workRoute ? undefined : shortcutId,
       (item) => href(WORK_LIST_PATH, { ...item.search, shortcut: item.id }),
       listed,
     );
-    const [all] = scopeRows(shown, NO_PROJECTS);
     const menu: ShellMenu = {
       title: text.product,
       groups: [
-        {
-          leading: workMenu,
-          label: workMenu ? text.product : undefined,
-          items: [
-            {
-              id: 'work-home',
-              icon: 'house',
-              label: text.workHome.title,
-              href: href(WORK_HOME_PATH),
-              current: workRoute && workView === undefined,
-              expanded: workExpanded,
-              toggle: () => setWorkExpanded((expanded) => !expanded),
-              children: WORK_VIEWS.map((view) => ({
-                id: `work:${view}`,
-                label: workViewLabels[view],
-                href: href(WORK_HOME_PATH, { view }),
-                current: workRoute && workView === view,
-              })),
-            },
-            {
-              id: 'all',
-              icon: 'list',
-              label: text.pageList.allPages,
-              href: href(WORK_LIST_PATH),
-              total: all!.count,
-              count: all!.waiting ? shellCount(all!.waiting) : undefined,
-              current: activeList && !rows.some((row) => row.current),
-            },
-          ],
-        },
-        {
-          // Templates stays a fixed Colab row above Shortcuts.
-          items: transport.management
-            ? [
-                {
-                  id: 'templates',
-                  icon: 'file-text',
-                  label: text.templates.title,
-                  href: href('/templates'),
-                  total: templates,
-                  current: templatesRoute,
-                },
-              ]
-            : [],
-        },
         {
           label: text.shortcuts.group,
           action: {
@@ -225,6 +160,20 @@ export function ColabShell({
                 },
               }
             : {}),
+        },
+        {
+          items: transport.management
+            ? [
+                {
+                  id: 'templates',
+                  icon: 'file-text',
+                  label: text.templates.title,
+                  href: href('/templates'),
+                  total: templates,
+                  current: templatesRoute,
+                },
+              ]
+            : [],
         },
         ...(shells.length
           ? [
@@ -267,17 +216,11 @@ export function ColabShell({
     manageable,
     transport.management,
     location.pathname,
-    workExpanded,
-    workView,
     shortcutId,
     templates,
   ]);
   const select = (id: string) => {
-    if (id === 'work-home' || id === 'colab')
-      return (void router.navigate({ to: WORK_HOME_PATH }), true);
-    const workView = WORK_VIEWS.find((view) => id === `work:${view}`);
-    if (workView)
-      return (void router.navigate({ to: WORK_HOME_PATH, search: { view: workView } }), true);
+    if (id === 'colab') return (void router.navigate({ to: WORK_HOME_PATH }), true);
     if (id === 'colab-settings') return (void router.navigate({ to: '/settings' }), true);
     if (id === 'templates') return (void router.navigate({ to: '/templates' }), true);
     if (id.startsWith('shell:')) {
@@ -288,10 +231,10 @@ export function ColabShell({
     const shortcut = id.startsWith('shortcut:')
       ? shortcuts.items.find((item) => `shortcut:${item.id}` === id)
       : undefined;
-    if (id === 'all' || shortcut) {
+    if (shortcut) {
       void router.navigate({
         to: WORK_LIST_PATH,
-        search: shortcut ? { ...shortcut.search, shortcut: shortcut.id } : {},
+        search: { ...shortcut.search, shortcut: shortcut.id },
       });
       return true;
     }

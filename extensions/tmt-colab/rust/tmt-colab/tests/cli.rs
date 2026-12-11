@@ -11172,6 +11172,131 @@ fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
 }
 
 #[test]
+fn a_paragraph_turned_into_a_question_is_registered_and_kept_when_turned_back() {
+    // #7452: the browser's Turn into question… is one retype with the question's props.
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Turned", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text=Which layout should ship?",
+        "--json",
+    ]);
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        pilot.call(&["question", "ls", page, "--json"])["questions"],
+        json!([])
+    );
+    let file = pilot.root.join("turn.json");
+    let path = file.to_str().unwrap();
+    let batch = |ops: Value| {
+        fs::write(&file, ops.to_string()).unwrap();
+        pilot.call(&["block", "batch", page, "--file", path, "--json"])
+    };
+    batch(
+        json!([{"op": "retype", "id": block, "type": "question", "props": {
+        "kind": "single", "choices": ["List", "Grid"], "other": true,
+        "description": "Both pass **review**."}}]),
+    );
+    let listed = pilot.call(&["question", "ls", page, "--json"]);
+    let questions = listed["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1, "{listed}");
+    assert_eq!(questions[0]["id"], block);
+    assert_eq!(questions[0]["title"], "Which layout should ship?");
+    assert_eq!(questions[0]["state"], "open");
+    // Turned back (the browser's undo), it is a paragraph again; the registration stays, as a
+    // deleted question's does.
+    batch(json!([{"op": "retype", "id": block, "type": "paragraph", "props": {}}]));
+    let got = pilot.call(&["block", "get", page, block, "--json"]);
+    assert_eq!(got["block"]["type"], "paragraph");
+    assert_eq!(
+        pilot.call(&["question", "ls", page, "--json"])["questions"][0]["id"],
+        block
+    );
+}
+
+#[test]
+fn a_question_asked_in_prose_is_hinted_toward_a_question_block_and_kept() {
+    // #7452: a paragraph or list item that ends in a question mark gets advice, never a refusal.
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Prose", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let file = pilot.root.join("ops.json");
+    let path = file.to_str().unwrap();
+    for (index, (kind, text, hinted)) in [
+        ("paragraph", "Which layout should ship?", true),
+        ("list", "Grid or list？ ", true),
+        ("paragraph", "Why? Because it passed.", false),
+        ("heading", "What changed?", false),
+        ("todo", "Decide the layout?", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("74520000-0000-4000-8000-{:012}", index + 1);
+        let ops = json!([{"op": "insert", "type": kind, "id": id, "text": text}]);
+        fs::write(&file, ops.to_string()).unwrap();
+        let codes = |value: &Value| -> Vec<String> {
+            value["hints"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|hint| hint["code"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let report = pilot.call(&["page", "check", path, "--json"]);
+        assert_eq!(report["ok"], true, "{report}");
+        let result = pilot.call(&["block", "batch", page, "--file", path, "--json"]);
+        let expected: Vec<String> = if hinted {
+            vec!["block-prose-question".into()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(codes(&result), expected, "{text}");
+        assert_eq!(
+            codes(&report).into_iter().skip(1).collect::<Vec<_>>(),
+            expected,
+            "{text}"
+        );
+        if hinted {
+            assert!(
+                result["hints"][0]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("question block")
+            );
+        }
+        let written = pilot.call(&["block", "get", page, &id, "--json"]);
+        assert_eq!(written["block"]["base"], text, "the write keeps the text");
+    }
+
+    // A page of HTML: the paragraph that asks, never the question that does.
+    fs::write(
+        pilot.root.join("asks.html"),
+        "<p>Which layout should ship?</p>",
+    )
+    .unwrap();
+    let report = pilot.call(&[
+        "page",
+        "check",
+        pilot.root.join("asks.html").to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["hints"][0]["code"], "prose-question");
+    assert!(
+        report["hints"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tmt-question")
+    );
+}
+
+#[test]
 fn page_check_hints_at_a_self_styled_page_without_failing_it_and_stays_quiet_otherwise() {
     let pilot = Pilot::new(None);
     let file = pilot.root.join("styled.html");

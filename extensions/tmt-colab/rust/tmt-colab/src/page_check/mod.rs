@@ -265,7 +265,7 @@ pub(crate) fn visible_text(source: &str) -> Option<Vec<String>> {
 }
 mod ui;
 
-pub use hints::{Hint, uses_design};
+pub use hints::{Hint, asks_in_prose, uses_design};
 pub(crate) use image::repair_references;
 
 /// The existing markup UUID grammar, also used by editor-owned registration.

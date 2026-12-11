@@ -38,15 +38,6 @@ export function pageRuntimeFiles() {
   );
   return built;
 }
-/** The built chunk's text by its vector name. */
-export function pageRuntimeChunk(name: string) {
-  const file = [...pageRuntimeFiles()].find(([file]) =>
-    new RegExp(`^colab-runtime-${name}-[0-9a-f]{16}\\.js$`).test(file),
-  );
-  if (!file) throw new Error(`No built ${name} chunk`);
-  return file[1];
-}
-
 /**
  * What a standalone copy inlines: every built chunk in vector (load) order, then the seal, as the
  * export assembles it (#6085). `files` maps a file name under assets/ to its text.

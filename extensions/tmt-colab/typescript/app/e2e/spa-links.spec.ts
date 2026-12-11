@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { commentsRegion, discussionThread } from '../test/comments-region.js';
-import { backToPageList, showAllPages } from '../test/home-list.js';
+import { backToPageList, showAllPages, workTabs } from '../test/home-list.js';
 import { menuSearch, openShellMenu, shellPill } from '../test/shell-menu.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
 import { servePageRuntime } from './page-runtime.js';
@@ -542,14 +542,27 @@ test.describe('the door serving the TMT app', () => {
       await card.click();
       await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
       await expect(page.locator('.colab-route')).toBeVisible();
+      // The address moves before the page replaces Work: wait for the page itself (#7457).
+      await expect(
+        page
+          .frameLocator('.colab-route iframe')
+          .getByRole('heading', { name: 'Work fixture content' }),
+      ).toBeVisible();
       expect(await page.evaluate(() => (window as unknown as { __same?: boolean }).__same)).toBe(
         true,
       );
       expect(items.length).toBeGreaterThan(0);
       expect(await moduleLinks.allTextContents()).toEqual(items);
+      const menu = await openShellMenu(page);
+      await expect(menu.locator('a[data-id="all"]')).toHaveCount(0);
+      await expect(menu.locator('a[data-id="colab"]')).toHaveAttribute('aria-current', 'page');
+      await page.keyboard.press('Escape');
+      await backToPageList(page);
       await expect(
-        (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }),
-      ).toBeVisible();
+        page
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .getByRole('link', { name: /^All pages / }),
+      ).toHaveAttribute('aria-current', 'page');
     });
 
     test('moving between routes never runs out of this device’s sessions', async ({ page }) => {
@@ -884,7 +897,8 @@ test.describe('the door serving the TMT app', () => {
       await door!.pair(page);
       await page.goto(`${door!.origin}/digest/`);
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-      // The rail opens Work; its menu's All pages row opens the list.
+      // The rail opens Work once Colab has mounted (#7457); its All pages tab opens the list.
+      await expect(workTabs(page)).toBeVisible();
       await backToPageList(page);
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();
@@ -966,7 +980,8 @@ test.describe('the door serving the TMT app', () => {
       const url = `${door!.origin}/colab/pages/${id}`;
       await page.goto(`${door!.origin}/`);
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-      // The rail opens Work; its menu's All pages row opens the list.
+      // The rail opens Work once Colab has mounted (#7457); its All pages tab opens the list.
+      await expect(workTabs(page)).toBeVisible();
       await backToPageList(page);
       await showAllPages(page);
       await page.locator(`[data-page-id="${id}"] a`).click();

@@ -1,5 +1,5 @@
 import { markOps, marksThrough, typedMarks } from './block-marks.js';
-import { isFlag, RETYPE_TYPES } from './blocks.js';
+import { isFlag, QUESTION_RETYPE_TYPES, RETYPE_TYPES } from './blocks.js';
 import {
   type BlockOp,
   type BlockRecord,
@@ -99,6 +99,12 @@ export function nudgeBlock(tree: BlockTree, id: string, direction: 'up' | 'down'
   return moveBlock(tree, id, outer, direction === 'up' ? at : at + 1);
 }
 
+/** A block's props for its copy: a question's copy is a new question, asked from its first round
+ * (#7452). */
+function copiedProps({ round: _round, rounds: _rounds, ...props }: Record<string, unknown>) {
+  return props;
+}
+
 /** ⌘D: a copy of the block right after it; a card's copy holds copies of its blocks, and a table's
  * copy holds copies of its rows (new row IDs, the same columns). */
 export function duplicateBlock(tree: BlockTree, id: string, newId: () => string): BlockOp[] {
@@ -110,7 +116,7 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
       id: copy,
       type: block.type,
       after: id,
-      props: { ...block.props },
+      props: copiedProps(block.props),
       ...(block.text !== undefined && { text: block.text }),
     }),
     ...rowCopies(tree, id, copy, newId),
@@ -126,7 +132,7 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
         type: child.type,
         parent: copy,
         after,
-        props: { ...child.props },
+        props: copiedProps(child.props),
         ...(child.text !== undefined && { text: child.text }),
       },
       ...rowCopies(tree, child.id, childCopy, newId),
@@ -292,14 +298,15 @@ export type TurnInto =
   | 'todo'
   | 'quote'
   | 'callout'
-  | 'code';
+  | 'code'
+  | 'question';
 
 /** Turn `id` into another text type in place: one `retype` op, or none when it already is that.
  * Props both types have (a list's and a to-do's indent) stay; a heading takes its level. */
 export function retypeBlock(tree: BlockTree, id: string, into: TurnInto): BlockOp[] {
   const block = tree.get(id);
   const from: readonly string[] = RETYPE_TYPES;
-  if (!block || !tree.visible(id) || !from.includes(block.type))
+  if (!block || !tree.visible(id) || !from.includes(block.type) || into === 'question')
     throw new Error('Only a text block turns into another.');
   const type = (into.startsWith('heading') ? 'heading' : into) as BlockType;
   const level = into === 'heading-3' ? 3 : into === 'heading-2' ? 2 : undefined;
@@ -482,7 +489,7 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
           if (!block) throw new Error('That block is not on the page.');
           return [
             { op: 'retype', id: op.id, type: block.type as BlockType, props: { ...block.props } },
-            ...(op.type === 'code'
+            ...(op.type === 'code' || op.type === 'question'
               ? markOps(op.id, block.marks, 0, [...(block.text ?? '')].length, 0)
               : []),
           ];
@@ -568,6 +575,43 @@ export const newQuestionProps = (): Record<string, unknown> => ({
   choices: [],
   other: true,
 });
+
+/** Turn into question…'s question as its editor leaves it on Done (#7452). */
+export interface QuestionDraft {
+  readonly title: string;
+  readonly description: string;
+  readonly kind: QuestionKind;
+  readonly choices: readonly string[];
+}
+
+/** A text block turned into a question in place (#7452): its title when the editor changed it,
+ * then one retype with the question's complete props, as one gesture, so one undo takes both back.
+ * The ID stays, so threads and mentions keep pointing at it. Nothing for what the validator refuses
+ * (a blank or long title, a blank or long description) or a block that is not a text block. */
+export function turnIntoQuestion(tree: BlockTree, id: string, draft: QuestionDraft): BlockOp[] {
+  const block = tree.get(id);
+  const from: readonly string[] = QUESTION_RETYPE_TYPES;
+  if (!block || !tree.visible(id) || !from.includes(block.type)) return [];
+  const title = draft.title.replace(/\s*\n\s*/g, ' ').trim();
+  const description = questionDescription(draft.description);
+  if (
+    !title ||
+    Array.from(title).length > QUESTION_TITLE_POINTS ||
+    !description ||
+    new TextEncoder().encode(description).length > QUESTION_DESCRIPTION_BYTES
+  )
+    return [];
+  const choices = draft.choices.map(questionChoice).filter(Boolean).slice(0, QUESTION_CHOICES);
+  const props =
+    draft.kind === 'short'
+      ? { kind: draft.kind, description }
+      : { kind: draft.kind, choices, other: true, description };
+  const base = block.text ?? '';
+  return [
+    ...(title === base ? [] : [{ op: 'text', id, set: title, base, overlap: 'both' } as const]),
+    { op: 'retype', id, type: 'question', props },
+  ];
+}
 
 /** What the question editor changes: its title, its description, its kind or its choices. */
 export type QuestionEdit =

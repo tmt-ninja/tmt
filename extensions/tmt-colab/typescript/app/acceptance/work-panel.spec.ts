@@ -1,3 +1,4 @@
+import { pageAction } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page, type Locator, type Route } from '@playwright/test';
@@ -447,6 +448,57 @@ test('new empty parent and sub-page show discussing with page activity', async (
     await expect(
       page.getByRole('button', { name: 'Discussing, show status details' }),
     ).toBeVisible();
+  });
+});
+
+test('the owner can confirm, move, and clear a team Work page', async () => {
+  await withWorld(async (world) => {
+    world.linkExtensions();
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const create = (title: string) => cli(['page', 'create', '--title', title, '--no-open']);
+    const child = create('Team page draft');
+    const parent = create('Parent Work page');
+    const descendant = create('Cycle candidate');
+    cli(['page', 'set', parent.pageId, '--team', 'parent-team']);
+    cli(['page', 'set', descendant.pageId, '--team', 'descendant-team']);
+    cli(['subpage', 'attach', child.pageId, descendant.pageId]);
+    const door = await startDoor(world);
+    const owner = await pairBrowser(world, 'team-settings-owner');
+    const page = await openPage(door, owner, child);
+    const openSettings = async () => {
+      await (await pageAction(page, 'Set as team Work page…')).click();
+      const dialog = page.getByRole('dialog', { name: 'Team Work page', exact: true });
+      await expect(dialog).toBeVisible();
+      return dialog;
+    };
+    let settings = await openSettings();
+    const team = settings.getByRole('textbox', { name: 'Team name', exact: true });
+    const submit = settings.getByRole('button', { name: 'Save team', exact: true });
+    await team.fill('Not valid');
+    await expect(submit).toBeDisabled();
+    await team.fill('parent-team');
+    await submit.click();
+    await expect(settings.getByRole('alert')).toHaveText('This team already has a Work page.');
+    await team.fill('child-team');
+    await settings
+      .getByRole('checkbox', { name: 'Choose a parent Work page after saving' })
+      .check();
+    await submit.click();
+    await expect(settings).toBeHidden();
+    const picker = page.getByRole('dialog', { name: 'Put “Team page draft” under a page' });
+    await expect(picker.getByText('Parent Work page', { exact: true })).toBeVisible();
+    await expect(picker.getByText('Cycle candidate', { exact: true })).toHaveCount(0);
+    await picker.getByText('Parent Work page', { exact: true }).click();
+    await expect(picker).toBeHidden();
+    await page.reload();
+    settings = await openSettings();
+    await expect(settings.getByRole('textbox', { name: 'Team name' })).toHaveValue('child-team');
+    await settings.getByRole('button', { name: 'Clear team', exact: true }).click();
+    await expect(settings).toBeHidden();
+    settings = await openSettings();
+    await expect(settings.getByRole('textbox', { name: 'Team name' })).toHaveValue('');
+    await expect(settings.getByRole('button', { name: 'Clear team', exact: true })).toHaveCount(0);
   });
 });
 

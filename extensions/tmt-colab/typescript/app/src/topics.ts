@@ -26,3 +26,46 @@ export function topicMembers(items: readonly TopicItem[]): Map<string, string> {
 export function isTopic(block: { type: string; props: Record<string, unknown> }): boolean {
   return block.type === 'heading' && block.props.level !== 3 && block.props.topic === true;
 }
+
+export const topicDigits = (id: string) => id.replaceAll('-', '').toUpperCase();
+export const validTopicCode = (code: unknown): code is string =>
+  typeof code === 'string' && /^T-[A-F0-9]{4,32}$/.test(code);
+
+/** Match the owner writer's legacy projection without requesting a write from the viewer. */
+export function topicCodes(
+  blocks: Iterable<{ id: string; type: string; props: Record<string, unknown>; deleted?: boolean }>,
+): Map<string, string> {
+  const codes = new Map<string, string>();
+  const pending: string[] = [];
+  for (const block of blocks) {
+    if (block.type !== 'heading') continue;
+    if (validTopicCode(block.props.code)) codes.set(block.id, block.props.code);
+    else if (!block.deleted && isTopic(block)) pending.push(block.id);
+  }
+  const used = new Set(codes.values());
+  for (const id of pending.sort()) {
+    const digits = topicDigits(id);
+    if (!/^[A-F0-9]{32}$/.test(digits)) continue;
+    for (let length = 4; length <= digits.length; length++) {
+      const candidate = `T-${digits.slice(0, length)}`;
+      if (used.has(candidate)) continue;
+      codes.set(id, candidate);
+      used.add(candidate);
+      break;
+    }
+  }
+  return codes;
+}
+
+/** Topic trigger and query, in the editor's UTF-16 offsets. */
+export function topicQuery(value: string, caret: number) {
+  const match = /(?:^|[^A-Za-z0-9_#])#T-([A-F0-9]{0,32})$/i.exec(value.slice(0, caret));
+  return (
+    match && { start: caret - match[1]!.length - 3, end: caret, query: match[1]!.toUpperCase() }
+  );
+}
+
+export function topicLabel(code: string, title?: string): string {
+  const heading = title?.trim().replace(/\s+/gu, ' ');
+  return heading ? `${code} · ${heading}` : code;
+}

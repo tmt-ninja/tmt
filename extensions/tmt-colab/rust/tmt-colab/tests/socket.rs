@@ -470,6 +470,62 @@ fn owner_script_cache_keys_change_when_a_release_replaces_same_named_bytes() {
     assert!(stale.contains("Cache-Control: no-store\r\n"), "{stale}");
 }
 
+#[test]
+fn the_renderer_shell_is_kept_at_its_build_version() {
+    let mount = "tmt-mount: /r/abcdefghijklmnop/x/colab/\r\n";
+    let admitted = format!("{}\r\n{mount}", owner(DEVICE));
+    let version_root = |server: &Running| {
+        let alias = server.request(&Running::get("/assets/colab-module.js", &admitted));
+        let location = alias
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: ./"))
+            .expect("relative redirect under /assets/");
+        format!(
+            "/assets/{}",
+            location.strip_suffix("colab-module.js").unwrap()
+        )
+    };
+    let first = Running::start_with_app(
+        Tunnels::PRODUCT,
+        Some(fixture_app_with_renderer(
+            b"<!doctype html><title>One</title>",
+        )),
+    );
+    let root = version_root(&first);
+    let plain = first.request(&Running::get("/renderer.html", &admitted));
+    let policy = plain
+        .lines()
+        .find(|line| line.starts_with("Content-Security-Policy:"))
+        .unwrap()
+        .to_owned();
+    // The owner's frames and a reader's alike, as `/renderer.html` serves both (#7449).
+    for headers in [admitted.as_str(), mount] {
+        let shell = first.request(&Running::get(&format!("{root}renderer.html"), headers));
+        assert!(shell.starts_with("HTTP/1.1 200"), "{shell}");
+        assert!(shell.contains("Cache-Control: private, max-age=31536000, immutable\r\n"));
+        assert_eq!(shell.matches("Cache-Control").count(), 1, "{shell}");
+        assert!(shell.lines().any(|line| line == policy), "{shell}");
+        assert!(shell.ends_with("<title>One</title>"), "{shell}");
+        // Another build's path draws this build's shell, uncached, as `/renderer.html` does.
+        let stale = first.request(&Running::get(
+            &format!("/assets/{}/renderer.html", "0".repeat(64)),
+            headers,
+        ));
+        assert!(stale.starts_with("HTTP/1.1 200"), "{stale}");
+        assert!(stale.contains("Cache-Control: no-store\r\n"), "{stale}");
+        assert!(stale.lines().any(|line| line == policy), "{stale}");
+        assert!(stale.ends_with("<title>One</title>"), "{stale}");
+    }
+    // A build that changes only the renderer moves it to a new path.
+    let second = Running::start_with_app(
+        Tunnels::PRODUCT,
+        Some(fixture_app_with_renderer(
+            b"<!doctype html><title>Two</title>",
+        )),
+    );
+    assert_ne!(version_root(&second), root);
+}
+
 const RUNTIME_BASE: &str = "/assets/colab-runtime-base-0123456789abcdef.js";
 
 /// The smallest valid app inventory; public-entry proofs need no SPA build.
@@ -554,7 +610,16 @@ fn fixture_app_with_module(bytes: &[u8]) -> tmt_colab::assets::App {
     load_fixture_app(Some(bytes))
 }
 
+/// The same module in every build, so only the renderer tells two builds apart.
+fn fixture_app_with_renderer(bytes: &[u8]) -> tmt_colab::assets::App {
+    load_fixture_app_with(Some(b"export const release = 1;"), Some(bytes))
+}
+
 fn load_fixture_app(module: Option<&[u8]>) -> tmt_colab::assets::App {
+    load_fixture_app_with(module, None)
+}
+
+fn load_fixture_app_with(module: Option<&[u8]>, renderer: Option<&[u8]>) -> tmt_colab::assets::App {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let directory = PathBuf::from(format!(
@@ -568,6 +633,9 @@ fn load_fixture_app(module: Option<&[u8]>) -> tmt_colab::assets::App {
     }
     if let Some(module) = module {
         fs::write(directory.join("assets/colab-module.js"), module).unwrap();
+    }
+    if let Some(renderer) = renderer {
+        fs::write(directory.join("renderer.html"), renderer).unwrap();
     }
     let app = tmt_colab::assets::App::load(&directory).unwrap();
     fs::remove_dir_all(&directory).unwrap();

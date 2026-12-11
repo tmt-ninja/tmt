@@ -553,9 +553,6 @@ for (const width of [1440, 390])
         }, url);
       await openWork('/colab/all?stage=all&q=Mockup');
       const branch = page.locator('#list-fixture');
-      const views = branch.locator('.tmt-ui-rail-leading .tmt-ui-rail-sub-items');
-      const home = views.getByRole('link', { name: 'Work', exact: true });
-      const list = views.getByRole('link', { name: /^All pages · [1-9]\d* total(?:, .+)?$/ });
       await expect(page).toHaveURL(/\/colab\/work\/list\?/);
       await expect(
         branch
@@ -567,25 +564,30 @@ for (const width of [1440, 390])
       // The drawer, or a wide screen's menu floated from the pill (#6997).
       await openModuleNavigation(page, branch);
       await expect(rail.locator('.tmt-ui-shell-brand-machine')).toBeVisible();
-      await expect(views).toHaveAttribute('aria-label', 'Work');
-      await expect(views.locator('.tmt-ui-module-menu-label')).toHaveText([
+      const modules = rail.locator(':scope > ul a.tmt-ui-rail-item');
+      const submenu = rail.locator(':scope > .tmt-ui-rail-current-menu');
+      await expect(modules.locator('.tmt-ui-rail-label')).toHaveText([
         'Work',
-        'Team',
-        'To-dos only',
-        'Pages only',
-        'All pages',
+        'Design',
+        'Remote',
+        'Digest',
       ]);
-      await expect(rail.getByRole('link', { name: 'Home', exact: true })).toHaveCount(1);
-      await expect(list.locator('.tmt-ui-shell-count')).toHaveText(/^[1-9]\d*$/);
-      await expect(list).toHaveAttribute('aria-current', 'page');
-      expect((await views.boundingBox())!.y).toBeLessThan(
-        (await rail.locator('.tmt-ui-rail-item').first().boundingBox())!.y,
+      await expect(modules.and(rail.locator('[aria-current="page"]'))).toHaveAttribute(
+        'data-id',
+        'colab',
+      );
+      await expect(submenu).toHaveAttribute('aria-label', 'Work');
+      await expect(submenu.locator('a[data-id]')).toHaveCount(2);
+      await expect(submenu.locator('a[data-id="templates"]')).toBeVisible();
+      await expect(submenu.locator('a[data-id="colab-settings"]')).toBeVisible();
+      expect((await submenu.boundingBox())!.y).toBeGreaterThan(
+        (await modules.last().boundingBox())!.y,
       );
       await expect(rail.locator('.tmt-ui-shell-brand-machine')).toHaveText('· studio-mac');
-      await expect(rail.locator('[data-id="all"]')).toBeVisible();
-      await expect(rail.locator('[data-id="all"]')).toHaveAttribute('aria-current', 'page');
+      await expect(
+        rail.locator('[data-id="all"], [data-id="home"], [data-id^="work:"]'),
+      ).toHaveCount(0);
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(rail.locator('[data-id="home"][aria-current="page"]')).toHaveCount(0);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({
           path: await capturePath(`work-list-rail-${width}-${theme}.png`),
@@ -638,23 +640,24 @@ for (const width of [1440, 390])
       const bookmark = page.url();
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: await capturePath(`work-list-${width}-${theme}.png`) });
+      // The Work module and its tabs keep the bookmarked trail during keyboard navigation.
+      const module = rail.locator('a.tmt-ui-rail-item[data-id="colab"]');
+      const tabs = branch.getByRole('navigation', { name: 'Work views', exact: true });
+      const overview = tabs.getByRole('link', { name: 'Overview', exact: true });
+      const list = tabs.getByRole('link', { name: /^All pages / });
       await opener.focus();
       await opener.press('Enter');
-      await expect(list).toBeFocused();
-      await page.keyboard.press('Home');
-      await expect(home).toBeFocused();
-      await home.press('Enter');
+      await expect(module).toBeFocused();
+      await module.press('Enter');
       await expect(page).toHaveURL(/\/colab\/$/);
-      const heading = branch.locator('[data-work-home] .work-home-title');
-      await expect(heading).toBeVisible();
-      // Work is the module's top page and shows no crumb in the bar (#7113).
+      await expect(branch.locator('[data-work-home] .work-home-title')).toBeVisible();
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      await expect(list).not.toHaveAttribute('aria-current', 'page');
       await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
       await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
       await openModuleNavigation(page, branch);
-      await expect(home).toHaveAttribute('aria-current', 'page');
+      await expect(module).toHaveAttribute('aria-current', 'page');
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(list).toBeVisible();
-      await expect(list).not.toHaveAttribute('aria-current');
       await page.keyboard.press('Escape');
       if (process.env.COLAB_CAPTURE_DIR) {
         await page.screenshot({
@@ -665,23 +668,16 @@ for (const width of [1440, 390])
       }
       await page.goBack();
       await expect(page).toHaveURL(bookmark);
-      await openModuleNavigation(page, branch);
       await expect(list).toHaveAttribute('aria-current', 'page');
-      await page.keyboard.press('Escape');
       await expect(title).toBeVisible();
       await page.goForward();
-      await openModuleNavigation(page, branch);
-      await expect(home).toHaveAttribute('aria-current', 'page');
-      await list.click();
-      await openModuleNavigation(page, branch);
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      await list.press('Enter');
       await expect(list).toHaveAttribute('aria-current', 'page');
-      await page.keyboard.press('Escape');
       await expect(branch.locator('[data-page-list]')).toBeVisible();
       await page.goto(bookmark);
       await openWork();
-      await openModuleNavigation(page, branch);
       await expect(list).toHaveAttribute('aria-current', 'page');
-      await page.keyboard.press('Escape');
       await expect(title).toBeVisible();
       await expect(page).toHaveURL(bookmark);
     });
@@ -702,8 +698,7 @@ test('the same pinned pages appear in List and Work To-dos even with no open to-
     'A deliberately long page title that must truncate cleanly without pushing other columns outside the list',
   ];
   await expect(pins.getByRole('link')).toHaveText(names);
-  const menu = await openModuleNavigation(page, fixture);
-  await menu.locator('.tmt-ui-rail-leading a[data-id="work-home"]').click();
+  await showWorkView(page, 'overview');
   const home = fixture.locator('[data-work-home]');
   await expect(home).toBeVisible();
   await expect(
@@ -774,7 +769,12 @@ for (const width of [1440, 390])
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`list-pins-${width}-${theme}.png`) });
 
-      await showWorkView(page, 'pages');
+      // Pages only remains a legacy deep link; the capsule no longer exposes it.
+      await page.evaluate(async () => {
+        const fixture = '/test/page-list-browser.tsx';
+        await (await import(fixture)).mountPageList('work-pinned', '/?view=pages');
+      });
+      await expect(page).toHaveURL(/view=pages/);
       await expect(fixture.locator('[data-work-home]')).toBeVisible();
       expect(await measure()).toEqual(list);
       const lastPin = await pins.locator('.tmt-page-list-pin').last().boundingBox();

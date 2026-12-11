@@ -51,6 +51,7 @@ import {
   blockLabel,
   ReplyBlockReferenceContext,
   ReplyPageReferenceContext,
+  useCrossPageTopics,
 } from './reply-block-references.js';
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
@@ -241,7 +242,7 @@ import { ChatPanel } from './chat-panel.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
-import { MetadataDialogs } from './metadata-dialogs.js';
+import { MetadataDialogs, TeamWorkDialog } from './metadata-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
@@ -1659,6 +1660,7 @@ function OpenPage({
   const [projects, setProjects] = useState<{ request: number; from?: DOMRect }>({ request: 0 });
   const openProjects = (from?: DOMRect) =>
     setProjects((previous) => ({ request: previous.request + 1, from }));
+  const [teamDialog, setTeamDialog] = useState<string>();
   const [metadataDialog, setMetadataDialog] = useState<'creator' | 'questions' | null>(null);
   // Save as template, Template settings and Remove template, and Use template (#5077).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
@@ -2710,6 +2712,7 @@ function OpenPage({
       onReady?: () => void,
       fit?: boolean,
       onFitWidth?: (width: number) => void,
+      onEscape?: () => void,
     ) =>
       mountRenderer(frameHost, source, {
         signal,
@@ -2723,6 +2726,14 @@ function OpenPage({
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
+        // Escape in a full-screen mockup's frame leaves full screen (#7449).
+        ...(onEscape
+          ? {
+              onKey: (key) => {
+                if (key === 'Escape') onEscape();
+              },
+            }
+          : {}),
         designSystem: {
           release: async (system, lock) => designSystems?.release(system, lock),
           draft: async (system) => {
@@ -3092,20 +3103,47 @@ function OpenPage({
     },
     [blockDeepLink, showTemplateToast],
   );
-  const replyBlockScope = useMemo(
-    () =>
-      view.pageType === 'blocks' && view.blocks
+  const copyTopicReference = useCallback(
+    async (block: string) => {
+      try {
+        await navigator.clipboard.writeText(`colab://block/${snapshot.id}/${block}`);
+        showTemplateToast(text.topic.referenceCopied);
+      } catch {
+        showTemplateToast(text.blockActions.linkCopyFailed);
+      }
+    },
+    [snapshot.id, showTemplateToast],
+  );
+  const { otherTopics, readOtherTopics } = useCrossPageTopics(atPages, snapshot.id);
+  const replyBlockScope = useMemo(() => {
+    const localBlocks = view.pageType === 'blocks' && view.blocks;
+    if (!localBlocks && !readOtherTopics) return undefined;
+    return {
+      pageId: snapshot.id,
+      blocks: new Map(structuredBlocks.map((block) => [block.id, block])),
+      ...(localBlocks
         ? {
-            pageId: snapshot.id,
-            blocks: new Map(structuredBlocks.map((block) => [block.id, block])),
             rowIds: new Set(
-              Object.keys(view.blocks).filter((id) => view.blocks?.[id].type === 'row'),
+              Object.keys(localBlocks).filter((id) => localBlocks[id].type === 'row'),
             ),
             hrefForBlock: blockDeepLink,
           }
-        : undefined,
-    [snapshot.id, structuredBlocks, view.pageType, view.blocks, blockDeepLink],
-  );
+        : { localBlocks: false as const }),
+      otherTopics,
+      readOtherTopics,
+      openOtherTopic: (page: string, block: string) =>
+        routing.open(`/pages/${page}`, `block-${block}`),
+    };
+  }, [
+    snapshot.id,
+    structuredBlocks,
+    view.pageType,
+    view.blocks,
+    blockDeepLink,
+    otherTopics,
+    readOtherTopics,
+    routing,
+  ]);
   // #7354: the pages a Chat or comment citation may name, on every page kind: the list the space
   // home last loaded, and this page by its current title and icon. Any other ID stays text.
   const listedPages = useSyncExternalStore(onRememberedPages, () =>
@@ -3865,6 +3903,21 @@ function OpenPage({
         binding={snapshot.binding}
         onDismiss={() => setMetadataDialog(null)}
       />
+      {teamDialog === snapshot.id && (
+        <TeamWorkDialog
+          view={view}
+          binding={snapshot.binding}
+          onDismiss={() => setTeamDialog(undefined)}
+          onConfirm={(chooseParent) => {
+            setTeamDialog(undefined);
+            if (chooseParent) setChoosingParent('team');
+            void transport.spaceHome().then(
+              (home) => rememberPages(transport, space, home.pages),
+              () => {},
+            );
+          }}
+        />
+      )}
       {conversion &&
         (conversion.kind === 'convert' ? (
           <StructuredConversionDialog
@@ -3896,7 +3949,11 @@ function OpenPage({
         <AddSubpageDialog
           mode="parent"
           title={view.title || snapshot.title}
-          pages={parentPages}
+          pages={
+            choosingParent === 'team'
+              ? parentPages?.filter((page) => page.summary?.fields?.team)
+              : parentPages
+          }
           nowUnder={
             parentPages
               ? pageLocation(
@@ -3911,7 +3968,7 @@ function OpenPage({
           onClose={() => setChoosingParent(false)}
           onChoose={(choice) =>
             choice.kind === 'attach'
-              ? movePage(choice.pageId, choice.title)
+              ? movePage(choice.pageId, choice.title, choosingParent === 'team')
               : Promise.resolve(text.workBand.moveUnknown)
           }
         />
@@ -4337,6 +4394,7 @@ function OpenPage({
                       `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
                     }
                     onCopyBlockLink={embedded ? undefined : copyBlockLink}
+                    onCopyTopicReference={embedded ? undefined : copyTopicReference}
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
                     imageSource={imageSource}
@@ -4453,6 +4511,7 @@ function OpenPage({
                 !archived &&
                 !liveError
               }
+              canSetTeam={canRename && view.pageType !== 'shell'}
               canSetPageState={
                 !design &&
                 !!snapshot.binding?.canWork?.() &&
@@ -4497,6 +4556,9 @@ function OpenPage({
                   routing.open(`/pages/${hierarchy.parentPage.id}`);
                 } else if (action === 'add-subpage') {
                   setAddingSubpage(true);
+                } else if (action === 'team-work-page') {
+                  close();
+                  setTeamDialog(snapshot.id);
                 } else if (action === 'page-state') {
                   setManualStateOpen(true);
                 } else if (action === 'rename') {

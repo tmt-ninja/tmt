@@ -3,6 +3,7 @@ export { BUILT_IN_SYSTEM } from './design-system.js';
 import type { attachment } from '@tmt/colab-client';
 import {
   buildBundle,
+  BUILTIN_LIBRARIES,
   type Bundle,
   type ComponentDoc,
   type DesignSystemConfig,
@@ -487,7 +488,11 @@ export async function draftSource(
     entry.page ?? null,
     entry.page ? (contents.get(entry.page) ?? null) : null,
   ]);
-  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages }))}`;
+  const libraries =
+    config.runtime === '5'
+      ? Object.entries(BUILTIN_LIBRARIES).map(([name, { version }]) => ({ name, version }))
+      : undefined;
+  return `sha256-${await sha256Hex(JSON.stringify({ draft, pages, libraries }))}`;
 }
 
 export interface PublishResult {

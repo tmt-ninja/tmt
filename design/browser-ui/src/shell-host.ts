@@ -1,5 +1,4 @@
 import {
-  claimedHome,
   loadShellAnswer,
   mountShell,
   rememberedShellAnswer,
@@ -267,16 +266,13 @@ export function appRail(
         }
       : undefined;
   const rail = shellRail(answer, place, host);
-  const home = claimedHome(answer);
   for (const item of [...rail.main, ...rail.bottom]) {
-    if (item.id !== 'home') item.href = appHref(routes, item.href, item.id);
-    else if (home) item.href = appHref(routes, home);
-  }
-  // In the app a claimed Home is current on its in-app route (#6474).
-  if (home) {
-    const here = place.href.split(/[?#]/)[0];
-    const atHome = rail.main.find((item) => item.id === 'home')!.href === here;
-    if (atHome) for (const item of rail.main) item.current = item.id === 'home';
+    if (item.id === 'home') continue;
+    const ownsHome = item.id === rail.homeOwner;
+    item.href = appHref(routes, item.href, ownsHome ? undefined : item.id);
+    if (ownsHome && item.href === place.href.split(/[?#]/)[0]) {
+      for (const module of rail.main) module.current = module === item;
+    }
   }
   return rail;
 }

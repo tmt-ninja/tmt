@@ -122,7 +122,6 @@ const discussion: ThreadBinding = {
   createChat: unexpectedDiscussion,
   reply: unexpectedDiscussion,
   edit: unexpectedDiscussion,
-  deleteComment: unexpectedDiscussion,
   updateThread: unexpectedDiscussion,
   setStatus: unexpectedDiscussion,
   setStatuses: unexpectedDiscussion,

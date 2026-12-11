@@ -1,4 +1,4 @@
-import { openModuleNavigation } from '../test/home-list.js';
+import { workTabs } from '../test/home-list.js';
 import { expect, test, type Page } from '@playwright/test';
 
 const SPACE = 'a'.repeat(32);
@@ -33,12 +33,10 @@ test('opening a page on this device records it, newest last opened, and nothing 
   const storedPreferences = () =>
     page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
   // The fixture starts on Work List, which keeps no preference of its own.
-  const menu = await openModuleNavigation(page);
-  await expect(menu.locator('.tmt-ui-rail-leading a[data-id="all"]')).toHaveAttribute(
+  await expect(workTabs(page).getByRole('link', { name: /^All pages \d+$/ })).toHaveAttribute(
     'aria-current',
     'page',
   );
-  await page.keyboard.press('Escape');
   expect(await storedPreferences()).toEqual({});
   const beforeOpening = await storedPreferences();
   expect(await recorded(page)).toEqual({});

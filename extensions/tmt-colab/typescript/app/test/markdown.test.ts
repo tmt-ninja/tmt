@@ -382,3 +382,44 @@ it('draws a body as one line of phrasing for a preview, and as plain text', () =
   );
   expect(markdownPlainText('', origin)).toBe('');
 });
+
+it("reads a question's description as paragraphs and lists only, all else as written (#7452)", () => {
+  const source = [
+    'Both pass **review**; see [the spec](/p/abcdefgh) and `ship.md`.',
+    'List: ships *this week*.',
+    '',
+    '- Fast',
+    '- Small',
+    '',
+    '# Not a heading',
+    '> not a quote',
+    '---',
+    '| a | b |',
+    '| - | - |',
+    '```',
+    '![image](https://example.com/a.png) <b>bold</b>',
+  ].join('\n');
+  const tree = parseMarkdown(source, origin, { description: true });
+  expect(tree.map((block) => block.kind)).toEqual(['paragraph', 'list', 'paragraph']);
+  const html = renderToStaticMarkup(
+    createElement(MarkdownText, { value: source, origin, description: true }),
+  );
+  expect(html).toContain('<strong>review</strong>');
+  expect(html).toContain('<em>this week</em>');
+  expect(html).toContain('<code class="tmt-block-inline-code">ship.md</code>');
+  expect(html).toContain('<ul>');
+  expect(html).not.toMatch(/<(h[1-6]|blockquote|hr|table|pre|img|b)[ >]/);
+  // The heading, quote, rule, table, fence and HTML keep the characters written; an image is its
+  // `!` and a link, as in a comment.
+  for (const literal of [
+    '# Not a heading',
+    '&gt; not a quote',
+    '---',
+    '| a | b |',
+    '```',
+    '&lt;b&gt;bold&lt;/b&gt;',
+  ])
+    expect(html).toContain(literal);
+  // The same text in a comment keeps the whole subset.
+  expect(parse(source).map((block) => block.kind)).toContain('heading');
+});

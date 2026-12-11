@@ -231,9 +231,6 @@ export function mount(
     async edit() {
       throw new Error('Not used');
     },
-    async deleteComment() {
-      throw new Error('Not used');
-    },
     async updateThread() {
       throw new Error('Not used');
     },
@@ -644,7 +641,6 @@ export function mountWindow(mode = 'ready') {
     createChat: unused,
     reply: unused,
     edit: async (_ref, _revision, body) => write(body),
-    deleteComment: unused,
     setStatus: unused,
     setStatuses: unused,
     notificationFailed: unused,

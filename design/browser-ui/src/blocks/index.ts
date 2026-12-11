@@ -60,7 +60,11 @@ export type { TextMarkRun } from './marked-text.js';
 export type { BlockMentionProps, BlockToastProps } from './mention.js';
 // Structured page blocks have their own entry and stylesheet.
 export { QuestionBlock, QuestionBlockEditor } from './question-block.js';
-export type { QuestionBlockEditorProps, QuestionBlockProps } from './question-block.js';
+export type {
+  QuestionBlockEditorProps,
+  QuestionBlockProps,
+  QuestionRound,
+} from './question-block.js';
 export { ImageBlock } from './image-block.js';
 export { ImageViewer } from './image-viewer.js';
 export type { BlockFile, BlockImage, ImageBlockProps } from './image-block.js';
@@ -73,10 +77,12 @@ export type {
 } from './work-bundle.js';
 export { ChartBlock, chartBlockValue } from './chart-block.js';
 export type { ChartBlockKind, ChartBlockProps, ChartBlockSeries } from './chart-block.js';
-export { MockupBlock } from './mockup-block.js';
+export { MockupBlock, MockupLoading } from './mockup-block.js';
 export type {
   MockupBlockProps,
   MockupLabels,
+  MockupLayout,
+  MockupScreen,
   MockupSize,
   MockupStageInfo,
   MockupTheme,

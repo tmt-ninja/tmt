@@ -1627,22 +1627,23 @@ function shellRail(answer, place, host) {
 	const counts = primaries.map((module) => module.needsYou);
 	const total = answer && counts.every((count) => count !== void 0) ? counts.reduce((sum, count) => sum + count, 0) : void 0;
 	const home = claimedHome(answer);
+	const homeOwner = home === void 0 ? void 0 : primaries.find((module) => module.homePage === home)?.extension;
 	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
 	return {
-		main: [{
+		main: [...!homeOwner ? [{
 			id: "home",
 			label: "Home",
 			icon: "house",
-			href: home ?? `${place.origin}/`,
+			href: `${place.origin}/`,
 			count: total ? shellCount(total) : void 0,
-			current: path === "/" && !active || atHome
-		}, ...modules.map((module) => ({
+			current: path === "/" && !active
+		}] : [], ...modules.map((module) => ({
 			id: module.id,
 			label: module.label,
 			icon: module.icon,
-			href: module.href,
+			href: module.id === homeOwner ? home : module.href,
 			count: module.needsYou ? shellCount(module.needsYou) : void 0,
-			current: !settings && !atHome && module.id === matched,
+			current: !settings && module.id === (atHome ? homeOwner : matched),
 			...module.available ? {} : {
 				disabled: true,
 				note: unavailable
@@ -1656,6 +1657,7 @@ function shellRail(answer, place, host) {
 			current: settings
 		}],
 		paired: answer !== void 0,
+		...homeOwner ? { homeOwner } : {},
 		...answer?.machineName ? { machineName: answer.machineName } : {}
 	};
 }
@@ -2143,14 +2145,14 @@ function mountShell(root, view, select, layerHost) {
 		}
 		next?.focus();
 	});
-	const nested = (menuView, selected, leading = false) => {
+	const nested = (menuView, selected, band = "nested") => {
 		if (menuView.placeholder) return blankMenu(menuView.placeholder);
 		const list = document.createElement("ul");
 		list.className = "tmt-ui-rail-sub";
 		list.setAttribute("aria-label", menuView.title);
 		walk(list);
 		menuView.groups.forEach((group, index) => {
-			if (Boolean(group.leading) !== leading) return;
+			if (band !== "all" && Boolean(group.leading) !== (band === "leading")) return;
 			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
 			let entries = list;
 			if (group.label || group.action) {
@@ -2196,7 +2198,7 @@ function mountShell(root, view, select, layerHost) {
 				entries.append(row);
 			}
 		});
-		if (!leading && menuView.settings) {
+		if (band !== "leading" && menuView.settings) {
 			const row = document.createElement("li");
 			row.className = "tmt-ui-rail-settings";
 			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
@@ -2255,12 +2257,19 @@ function mountShell(root, view, select, layerHost) {
 		menuInteractions = [];
 		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
 		const selected = current ? visibleCurrent(next.menu) : void 0;
-		const leading = next.menu?.groups.some((group) => group.leading) ? nested(next.menu, selected, true) : void 0;
+		const separateMenu = next.rail.homeOwner !== void 0;
+		const leading = !separateMenu && next.menu?.groups.some((group) => group.leading) ? nested(next.menu, selected, "leading") : void 0;
 		leading?.classList.add("tmt-ui-rail-items", "tmt-ui-rail-leading");
+		const currentMenu = separateMenu && current && next.menu ? nested(next.menu, selected, "all") : void 0;
+		currentMenu?.classList.add("tmt-ui-rail-items", "tmt-ui-rail-current-menu");
+		const pages = separateMenu ? void 0 : next.menu;
+		const mainList = railList(next.rail.main, current, selected, void 0, pages);
+		const bottomList = railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", pages);
+		const rootLists = [mainList, ...currentMenu ? [currentMenu] : []];
 		const lists = [
 			...leading ? [leading] : [],
-			railList(next.rail.main, current, selected, void 0, next.menu),
-			railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)
+			...rootLists,
+			bottomList
 		];
 		const live = [...rail.querySelectorAll(":scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items")];
 		const pairs = lists.flatMap((list, index) => {
@@ -2278,8 +2287,8 @@ function mountShell(root, view, select, layerHost) {
 		for (const controls of previous) controls.dispose();
 		hideTip();
 		const railTop = rail.scrollTop;
-		foot.replaceChildren(lists.at(-1), themes, pairing);
-		rail.replaceChildren(brand, ...leading ? [leading] : [], railSearch, lists.at(-2), foot);
+		foot.replaceChildren(bottomList, themes, pairing);
+		rail.replaceChildren(brand, ...leading ? [leading] : [], railSearch, ...rootLists, foot);
 		rail.scrollTop = railTop;
 		syncRailScroll();
 		root.dataset.menu = next.menu ? "shown" : "none";
@@ -4476,12 +4485,11 @@ function appRail(answer, routes, place, route) {
 		menu: [],
 		settings: []
 	} : void 0);
-	const home = claimedHome(answer);
-	for (const item of [...rail.main, ...rail.bottom]) if (item.id !== "home") item.href = appHref(routes, item.href, item.id);
-	else if (home) item.href = appHref(routes, home);
-	if (home) {
-		const here = place.href.split(/[?#]/)[0];
-		if (rail.main.find((item) => item.id === "home").href === here) for (const item of rail.main) item.current = item.id === "home";
+	for (const item of [...rail.main, ...rail.bottom]) {
+		if (item.id === "home") continue;
+		const ownsHome = item.id === rail.homeOwner;
+		item.href = appHref(routes, item.href, ownsHome ? void 0 : item.id);
+		if (ownsHome && item.href === place.href.split(/[?#]/)[0]) for (const module of rail.main) module.current = module === item;
 	}
 	return rail;
 }
@@ -10750,7 +10758,7 @@ function card(title, answer, load) {
 	} : void 0;
 	if (load?.entry) return {
 		retry: true,
-		text: title === "Colab" ? "Colab could not start here. It may have stopped on your machine." : `${title} could not start here. Its extension may have stopped on your machine.`,
+		text: title === "Work" ? "Work could not start here. It may have stopped on your machine." : `${title} could not start here. Its extension may have stopped on your machine.`,
 		status: `${title} is not answering yet. Trying again…`,
 		link
 	};
@@ -10762,7 +10770,7 @@ function card(title, answer, load) {
 	};
 	if (answer) return {
 		retry: true,
-		text: title === "Colab" ? "Colab is not running on your machine. Run tmt colab serve there." : `${title} is not available from its extension. Start or update it on your machine.`,
+		text: title === "Work" ? "Work is not running on your machine. Run tmt colab serve there." : `${title} is not available from its extension. Start or update it on your machine.`,
 		status: `Waiting for ${title} to start. Trying again…`,
 		link: void 0
 	};
@@ -10945,7 +10953,7 @@ var routes = [
 		paths: ["/colab", "/colab/"],
 		rail: "colab",
 		keep: true,
-		load: colabRouteLoad("Colab", colabLoad)
+		load: colabRouteLoad("Work", colabLoad)
 	}
 ];
 /** Extra routes come from declarations; the visual rail retains its existing policy. */

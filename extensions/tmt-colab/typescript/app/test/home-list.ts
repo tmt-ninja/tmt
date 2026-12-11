@@ -4,8 +4,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const homeList = (page: Page) => page.locator('section.home');
 
 /** The Work landing, which a bare address opens. */
-export const workLanding = (page: Page) =>
-  page.locator('[data-work-home] :is(.work-landing, .work-landing-empty)');
+export const workLanding = (scope: Page | Locator) =>
+  scope.locator('[data-work-home] :is(.work-landing, .work-landing-empty)');
 
 /** The page list's own address in the preview (#7113): a bare address opens Work. */
 export const listUrl = (base: string) => `${base}#/work/list`;
@@ -55,16 +55,29 @@ export async function openModuleNavigation(page: Page, scope: Locator = page.loc
   return menu;
 }
 
-/** Back through the same All pages row in the menu. */
+export const workTabs = (page: Page) =>
+  page.getByRole('navigation', { name: 'Work views', exact: true }).locator('visible=true');
+
+/**
+ * Open the page list through its Work tab, entering Work from another route when necessary. Call it
+ * from a settled view: the address changes before Colab draws the route, so right after a navigation
+ * the Work tabs may not be drawn yet, or may still be the Work that is leaving (#7457).
+ */
 export async function backToPageList(page: Page) {
-  const menu = await openModuleNavigation(page);
-  await menu.locator('a[data-id="all"]').click();
+  if (!(await workTabs(page).isVisible())) {
+    const menu = await openModuleNavigation(page);
+    await menu.locator('a.tmt-ui-rail-item[data-id="colab"]').click();
+  }
+  const list = workTabs(page).getByRole('link', { name: /^All pages (?:\d+\+?)$/ });
+  await expect(list).toBeVisible();
+  await list.click();
+  await expect(list).toHaveAttribute('aria-current', 'page');
 }
 
-/** Switch among Work's secondary views through the same menu as a reader. */
-export async function showWorkView(page: Page, view: 'team' | 'todos' | 'pages') {
-  const menu = await openModuleNavigation(page);
-  const reveal = menu.getByRole('button', { name: 'Show Work', exact: true });
-  if (await reveal.isVisible()) await reveal.click();
-  await menu.locator(`a[data-id="work:${view}"]`).click();
+/** Select a visible Work view from the on-page tabs. */
+export async function showWorkView(page: Page, view: 'overview' | 'team' | 'todos') {
+  const label = { overview: 'Overview', team: 'Team', todos: 'To-dos' }[view];
+  const tab = workTabs(page).getByRole('link', { name: label, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-current', 'page');
 }

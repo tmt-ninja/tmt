@@ -232,7 +232,7 @@ export const browserDocs: BrowserDoc[] = [
     description:
       'The product frame: the top bar, the module rail with its menus, counts and attention dot, and the content slot. Hover and drag reveal row actions with the swap crossfade.',
     Demo: ShellSection,
-    css: ['shell', 'swap'],
+    css: ['shell', 'shell-current-menu', 'swap'],
   },
   {
     slug: 'header',

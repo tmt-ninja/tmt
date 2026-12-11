@@ -1,6 +1,7 @@
 import type { BlockRecord } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
 import { validMarkValue } from './blocks.js';
+import { isTopic, topicCodes, topicLabel, topicQuery } from './topics.js';
 
 /**
  * The @ picker of a page of blocks (#6203, spec "@ 一個區塊"): typing @ in a text block offers
@@ -65,8 +66,15 @@ export function mentionLabel(block: BlockRecord): string {
 
 /** The @ the caret is in: an @ at the text's start or after a space, then up to the caret no space
  * and no second @. Offsets are scalar, as the page's. */
-export function mentionQuery(text: string, caret: number): { from: number; query: string } | null {
+export function mentionQuery(
+  text: string,
+  caret: number,
+): { from: number; query: string; topic?: true } | null {
   const before = [...text].slice(0, caret);
+  const prefix = before.join('');
+  const topic = topicQuery(prefix, prefix.length);
+  if (topic) return { from: caret - topic.query.length - 3, query: topic.query, topic: true };
+
   for (let at = before.length - 1; at >= 0 && before.length - at <= QUERY_CHARS + 1; at--) {
     const char = before[at]!;
     if (char === '@') {
@@ -151,6 +159,26 @@ export function mentionEntries(
       label: page.title,
     }));
   return [...thisPage(tree, agents, query, self), ...pages];
+}
+
+/** The topic picker shows only visible headings and publishes the existing block mark. */
+export function topicMentionEntries(tree: BlockTree, query: string): MentionEntry[] {
+  const codes = topicCodes(tree.records());
+  const rows: MentionEntry[] = [];
+  for (const block of tree.flat()) {
+    if (!isTopic(block)) continue;
+    const code = codes.get(block.id);
+    if (!code || !code.startsWith(`T-${query}`)) continue;
+    rows.push({
+      id: `block:${block.id}`,
+      mark: 'block',
+      value: block.id,
+      label: topicLabel(code, block.text),
+      type: block.type,
+    });
+    if (rows.length === MENTION_ROWS) break;
+  }
+  return rows;
 }
 
 function thisPage(

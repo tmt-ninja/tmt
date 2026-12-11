@@ -953,6 +953,33 @@ a.tmt-block-mention:focus-visible {
 .tmt-block-question-note[data-invalid] {
   color: var(--tmt-ui-color-blocked);
 }
+/* The rounds asked before this one (#7452): a quiet fold under the actions, each round on its own
+   lines (its number, what it asked, the answer it got). */
+.tmt-block-question-rounds {
+  margin-top: var(--tmt-ui-space-m);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-block-question-rounds .tmt-ui-disclosure {
+  color: inherit;
+}
+.tmt-block-question-rounds ol {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tmt-block-question-rounds li {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.tmt-block-question-rounds li > span:nth-child(2) {
+  color: var(--tmt-ui-color-text);
+}
+.tmt-block-question-round-answer {
+  white-space: pre-line;
+}
 .tmt-block-question fieldset {
   border: 0;
   margin: 0;
@@ -1390,7 +1417,6 @@ a.tmt-block-mention:focus-visible {
 }
 /* The mockup viewport's inset around its stage, which an image's frame keeps around its image. */
 .tmt-block-mockup,
-.tmt-block-mockup-full-viewport,
 .tmt-block-images {
   --tmt-block-frame-inset: 16px;
 }
@@ -1457,11 +1483,12 @@ a.tmt-block-mention:focus-visible {
 .tmt-block-segments > button + button {
   margin-inline-start: calc(-1 * var(--tmt-ui-rule-width));
 }
-.tmt-block-segments > button:first-child {
+.tmt-block-segments > button:first-of-type {
   border-start-start-radius: var(--tmt-ui-radius-card);
   border-end-start-radius: var(--tmt-ui-radius-card);
 }
-.tmt-block-segments > button:last-child {
+/* Of type: a group may also hold the hidden reason its buttons are off. */
+.tmt-block-segments > button:last-of-type {
   border-start-end-radius: var(--tmt-ui-radius-card);
   border-end-end-radius: var(--tmt-ui-radius-card);
 }
@@ -1484,8 +1511,7 @@ a.tmt-block-mention:focus-visible {
 }
 /* The well holds the stages on the hover surface; Auto's stage is the paper the content sits on.
    Both puts Light beside Dark when each stays readable, or Light above Dark. */
-.tmt-block-mockup-well,
-.tmt-block-mockup-full-viewport {
+.tmt-block-mockup-well {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1494,15 +1520,91 @@ a.tmt-block-mention:focus-visible {
 /* The viewport's well: its surface, inset around the stage. An image's frame holds its image the
    same way, so the image keeps the mockup's edge against the frame (#7310). */
 .tmt-block-mockup-well,
-.tmt-block-mockup-full-viewport,
 .tmt-block-images figure > button,
 .tmt-block-images figure > .tmt-block-image-failed {
   padding: var(--tmt-block-frame-inset);
   background: var(--tmt-ui-surface-hover);
 }
-:is(.tmt-block-mockup-well, .tmt-block-mockup-full-viewport)[data-arrangement='side'] {
+.tmt-block-mockup-well[data-arrangement='side'],
+.tmt-block-mockup-screen[data-arrangement='side'] {
   flex-direction: row;
   align-items: flex-start;
+}
+/* One screen's stages (#7449). A block of one screen draws its stages straight in the well. */
+.tmt-block-mockup-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.tmt-block-mockup-well:not([data-layout]) > .tmt-block-mockup-screen {
+  display: contents;
+}
+.tmt-block-mockup-screen[hidden] {
+  display: none;
+}
+/* A carousel: the screens in a sideways strip, each most of its width so the next shows at the
+   edge; a screen draws once it is most in view. */
+.tmt-block-mockup-well[data-layout='carousel'] {
+  position: relative;
+  flex-direction: row;
+  align-items: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: var(--tmt-block-frame-inset);
+}
+.tmt-block-mockup-well[data-layout='carousel'] > .tmt-block-mockup-screen {
+  flex: none;
+  scroll-snap-align: start;
+}
+/* Tiles: two to a row while each keeps a readable width, else one. */
+.tmt-block-mockup-well[data-layout='grid'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.tmt-block-mockup-well[data-layout='grid'][data-columns='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tmt-block-mockup-tile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  align-self: stretch;
+  min-width: 0;
+}
+/* The screen controls under the well: previous, the place, next and the screen's name. */
+.tmt-block-mockup-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-block-mockup-controls > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tmt-ui-color-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* While a stage's content loads (#7449): the busy mark centred in the box the stage reserved, with
+   no word on screen; the content fades in over it when drawn. */
+.tmt-block-mockup-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--tmt-ui-color-secondary);
+  pointer-events: none;
+}
+.tmt-block-mockup-loading > .tmt-ui-busy-mark {
+  font-size: 24px;
 }
 .tmt-block-mockup-figure {
   display: grid;
@@ -1559,8 +1661,7 @@ a.tmt-block-mention:focus-visible {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-caption-size);
 }
-.tmt-block-mockup-open,
-.tmt-block-mockup-full-close {
+.tmt-block-mockup-open {
   min-height: 24px;
   margin: 0;
   padding: 0 var(--tmt-ui-space-xs);
@@ -1574,44 +1675,71 @@ a.tmt-block-mention:focus-visible {
 .tmt-block-mockup-open {
   color: var(--tmt-ui-color-text-action);
 }
-:is(.tmt-block-mockup-open, .tmt-block-mockup-full-close):hover {
+.tmt-block-mockup-open:hover {
   background: var(--tmt-ui-surface-hover);
 }
-:is(.tmt-block-mockup-open, .tmt-block-mockup-full-close):focus-visible {
+.tmt-block-mockup-open:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
 }
-/* The full-screen view: the stages at their own width and height, up to the window, scrolling where
-   they are larger. */
-.tmt-block-mockup-full[data-slot='dialog-content'] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--tmt-ui-space-s);
-  width: var(--tmt-layer-available-width, calc(100vw - 32px));
-  max-width: none;
+/* The block is a manual popover (#7449). In the page it is an ordinary box, the browser's popover
+   box undone; Full screen lifts this same element into the top layer to fill the window, so a frame
+   in it keeps its page and only gets a larger box. Its stages are drawn at their own width and
+   height there, and the well scrolls where they are larger. */
+.tmt-block-mockup[popover] {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 100%;
   height: auto;
-  max-height: var(--tmt-layer-available-height, calc(100dvh - 32px));
-  padding: var(--tmt-ui-space-s);
-  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  color: inherit;
 }
-.tmt-block-mockup-full-bar {
-  display: flex;
-  align-items: center;
+.tmt-block-mockup[data-full] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
 }
-.tmt-block-mockup-full-close {
+.tmt-block-mockup:popover-open {
+  transition: opacity var(--tmt-ui-motion-fast) var(--tmt-ui-motion-ease-out);
+}
+@starting-style {
+  .tmt-block-mockup:popover-open {
+    opacity: 0;
+  }
+}
+.tmt-block-mockup::backdrop {
+  background: var(--tmt-ui-surface-sheet);
+}
+/* In full screen the toggle is the view's Close: a bordered control, as the old full view's was. */
+.tmt-block-mockup[data-full] .tmt-block-mockup-open {
   min-height: var(--tmt-ui-control-size);
   padding: 0 var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
-  font-size: inherit;
 }
-/* A stage wider than the window starts at its left edge and scrolls, rather than centring off the
-   start. */
-.tmt-block-mockup-full-viewport {
+.tmt-block-mockup[data-full] .tmt-block-mockup-well {
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   align-items: safe center;
+}
+/* Tab's edges in the full-screen view: focusable only there, never seen. */
+.tmt-block-mockup-guard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .tmt-block-images[data-layout='grid'] figure img {
   aspect-ratio: 4/3;

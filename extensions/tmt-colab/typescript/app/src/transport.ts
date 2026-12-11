@@ -139,6 +139,7 @@ export type MetadataRevisionScope =
   | 'conversion'
   | 'title'
   | 'icon'
+  | 'team'
   | { readonly resourceKey: string };
 
 export interface PageBinding {
@@ -191,7 +192,7 @@ export interface PageBinding {
       Partial<
         Pick<
           PageView,
-          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources'
+          'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon' | 'resources' | 'team'
         >
       >,
     scope?: MetadataRevisionScope,

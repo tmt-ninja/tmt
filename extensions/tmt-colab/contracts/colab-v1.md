@@ -863,7 +863,13 @@ each runtime chunk `/assets/colab-runtime-<name>-<hash>.js` for a non-reserved v
 digits, `/assets/colab-runtime.css` and `/assets/recovery.js`, plus the native `/assets/chrome.css` stylesheet,
 which is also available without an app build. They are public static bytes with no secret and no API. Every
 other asset request without owner context, including `/index.html`, `/reader.html`,
-`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. `/read` has no trailing
+`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. The renderer shell is also
+served at `/assets/<version>/renderer.html` (#7449), with or without owner context, as the same bytes
+under the renderer policy: when `<version>` (64 lowercase hex digits) is the build's asset version,
+whose digest covers `renderer.html` and every `/assets/` file, the response is
+`Cache-Control: private, max-age=31536000, immutable`, so a page of many frames reads the shell once;
+any other version gets the current shell with `no-store`, so a page left open across an upgrade still
+draws. An app loaded from a versioned module path asks for that build's shell. `/read` has no trailing
 slash so the entry's relative `./assets/` and `./renderer.html` references resolve under the mount. Unknown paths and owner
 non-GET static requests return 404. Invalid context is rejected by the existing
 HTTP admission. Dot path segments, backslashes, doubled leading slashes, percent
@@ -895,7 +901,7 @@ URLs and revokes them when the descriptor or access changes or the page closes. 
 that blocks blob images uses validated data URL copies and drops them from the page cache at the
 same lifecycle boundaries.
 
-The exact owner-only `/renderer.html` route uses its own response policy instead
+The exact owner-only `/renderer.html` route, and its versioned path, use their own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:
 
 ```text
@@ -1211,7 +1217,9 @@ to 9999999 without a leading zero), no action sets it, and the entry's next stat
 explicitly updates that entry. Omitted agent leaves a new entry unassigned and preserves an
 existing assignment. Repeating an unchanged registration publishes nothing;
 changed routing, group or title is attributed and never reopens it. `question handle PAGE
-ID` and `question reopen PAGE ID` change the editor-owned lifecycle. These closed actions use the ordinary conditional content publisher,
+ID` and `question reopen PAGE ID` change the editor-owned lifecycle. `question reask PAGE BLOCK
+--file FILE` asks an answered or handled question block again in place
+([rounds](#asking-a-question-again-7452)). These closed actions use the ordinary conditional content publisher,
 never a new publication kind or commenter content write.
 
 A bounded public lookup may confirm that a referenced identity is missing; unavailable,
@@ -1276,7 +1284,10 @@ binding, not a new comment kind or authority. Effective question state consumes 
 nondeleted question-bound comments from verified owner-member devices in nondeleted
 threads. The comment keeps its existing shape. The owner records the form locally. Its digest is
 the lowercase SHA-256 of compact UTF-8 JSON encoding
-`[1,prompt,mode,[[choice,description-or-null],...]]` in display order.
+`[1,prompt,mode,[[choice,description-or-null],...]]` in display order. A question block asked
+again (#7452) encodes its second and later rounds as `[2,round,prompt,mode,[...]]`, so the same
+words asked in a later round are a new form; a first round keeps the `[1,...]` encoding, and every
+form recorded before rounds reads unchanged.
 Each group member has its own form. Rust and the browser share the
 [form vectors](vectors/question-form-v1.json). Among answers matching the current form,
 stable comment order (sequence, writer, message ID) chooses the latest;
@@ -1618,8 +1629,9 @@ part of every reference, so foreign replies never grant edits to the target stre
 Missing verified targets remain inert until admitted. Duplicate immutable keys with
 different values refuse publication. The existing thread-entry cap counts all
 revisions and tombstones across writers; older text remains retained history.
-Deletion is not secure erasure. Deleted threads retain attributed replies and
-disable new replies.
+Chat and comment message menus offer editing when admitted and have no delete action.
+A sent turn has already reached the recipient. A historical message tombstone remains
+terminal and displays as deleted. Deleted threads retain attributed replies and disable new replies.
 
 Status and notification records are immutable single actions: `revision` is `"1"`
 and `deleted` is false. An admitted owner device may resolve or reopen any live
@@ -3192,7 +3204,7 @@ back with it on `restore`.
 | `callout`     | rich  | `tone` `working\|waiting\|review\|blocked`, `label`, `heading`                                                                                                                                                                         |
 | `code`        | plain | `language`, `filename`                                                                                                                                                                                                                 |
 | `image`       | none  | `images` (at most 100 of `{src, alt?, caption?, tag?, filename?, status?}`), `files`, `layout` `carousel\|grid\|single`, `size` `s\|m\|l`, `variant`                                                                                   |
-| `mockup`      | none  | `markup` (required, 64 KiB), `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`                                                                           |
+| `mockup`      | none  | `markup` (64 KiB) or `screens` (one of the two), `layout` `carousel\|grid\|single`, `system`, `lock`, `preset` `auto\|390\|1440\|custom`, `width`, `theme` `light\|dark\|both`, `height` (reserve), `toolbarLabels`                    |
 | `work-bundle` | none  | `page` (required page ID), `number`, `work`, `editable`, `tickets` (at most 20, `https://github.com/` links only)                                                                                                                      |
 | `page-view`   | none  | `label`, `rows` (at most 200, 24 KiB), `filters`, `columns`, `sort` `updated\|title`, `limit` 1-200, `groupBy`, `state`, `density`, `selected`, `selectable`                                                                           |
 | `chart`       | none  | `kind` (required) `bar\|stacked-bar\|meter`, `title` (required, 128 bytes), `categories` (required), `series` (required), `max`, `decimals` 0-3                                                                                        |
@@ -3228,6 +3240,25 @@ page's language, one comma list in the order Auto, Light, Dark, Both, Full scree
 Mockup settings (the toolbar's name), This mockup sets its own colours: all eight or none, so any
 other count keeps English. The toolbar changes only the viewer's view and
 never writes the page.
+
+Before a stage first draws (#7449) it reserves the height it drew last in this browser, kept in local
+storage as a number only, under a one-way hash of the block, its screen, stage, size and theme (the 500
+most recent; a value outside 16 to 8192 px is ignored), else the height the markup declares on its first
+`data-tmt-ds-scope` element's `style`, else a stored `height`, else a first guess of 240 px. The leaf's busy mark sits centred in that box
+until the frame draws, then the frame fades in. Full screen lifts the same block into the top layer: the
+frames it holds keep their pages and are not bound again, the rest of the page takes no input, and Escape,
+in the toolbar or in a frame, or Close full screen ends it. A size or theme change also goes into the open
+frames.
+
+A mockup holds several screens (#7449) in `screens` instead of `markup`: one to eight
+`{markup, label?, preset?, width?, theme?}`, each with the rules of a one-markup block's same-named
+props. The props cap of 72 KiB covers them all. `layout` sets them out as an image block sets its images:
+`carousel` (the default) is a sideways strip, each screen most of its width; `grid` is tiles, two to a row
+while each keeps 280 px; `single` shows one at a time. A strip or one-at-a-time draws a screen's frame
+when it is first shown (most in view, or chosen with Previous or Next) and keeps it; tiles draw as they
+come near the viewport. The toolbar's size and theme change the screen shown; tiles keep their own
+settings and each tile opens full screen on itself. Full screen shows one screen at a time and moves
+between them with Previous, Next and the arrow keys.
 
 A `diagram` (#6746) holds its Mermaid source as plain text. The block stores any text, so typing through
 a half-written source is never refused; the page draws a source only when its first line that is neither
@@ -3393,6 +3424,7 @@ so in the page's status line until it does.
 | `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                        |
 | `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                                  |
 | `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                                         |
+| `reask`             | `{id, text?, props?}`: an answered or handled question is [asked again](#asking-a-question-again-7452) in its block; `props` may hold `kind`, `choices`, `other`, `otherMax`, `description`                                                  |
 | `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` and `markdown?` |
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
@@ -3406,8 +3438,12 @@ findings), `COLAB_BLOCK_ATTACHMENT` ([attachments](#attachments-on-a-page-of-blo
 #### Question description (#7436)
 
 A question block has a title and a description. The title is the block's text: the decision in one
-line. `props.description` is the background drawn under it, above the choices: plain text, line
-feeds allowed and kept, no other control character, at most 2000 UTF-8 bytes. The shape admits a
+line. `props.description` is the background drawn under it, above the choices: text, line
+feeds allowed and kept, no other control character, at most 2000 UTF-8 bytes. The card draws it as
+a Markdown subset (#7452), the comment parser's with blocks limited to paragraphs and bullet or
+numbered lists: inline `code`, **strong**, _emphasis_ and `[text](link)` links, where a link opens as
+a comment's does. A heading, fence, quote, rule, table, image or HTML stays the literal text written,
+so plain text reads as before. The stored value, HTML export, `question ls` and the Ask are unchanged. The shape admits a
 question without one, so questions made before the prop keep decoding, rendering and taking answers;
 nothing migrates them. The batch validator requires it where a question is asked:
 
@@ -3447,6 +3483,39 @@ of a question's first description (the step stays taken, so the next undo goes o
 before it), an undo or redo that would make a title longer past the limit, and a copy of a question
 that has no description or whose title is over the limit.
 
+#### Asking a question again (#7452)
+
+A question block that was answered or handled may be asked again in the same block: the next round.
+The block keeps its ID, its thread and everything that points at it; the round asked now is the
+block's title and props, and the rounds before it stay under it.
+
+- `props.round` is the round asked now, 2 to 10 (absent: the first). `props.rounds` lists the
+  rounds before it, oldest first, each `{round, title, kind, choices?, other?, description?}` as it
+  was asked, numbered 1, 2, … in order; round N has N − 1 of them. A question's props hold at most
+  80 KiB. Only the `reask` op writes them: an `insert`, `props` or `retype` that sets or unsets
+  either is refused, and a copy (⌘D) of a question is a new question at its first round.
+- `reask` (`tmt colab question reask PAGE BLOCK --file FILE`, FILE a JSON object with any of
+  `title`, `description`, `kind`, `choices` and `other`) appends the round asked now to `rounds`,
+  sets `round` to the next one and applies the changes; the rest stays. A new title is checked as
+  a question's title is, and the round needs a description. A short answer asks no choices: the
+  earlier round keeps its own. The serve refuses it with `COLAB_INPUT_INVALID` and writes nothing
+  when the question is still open (it is edited in place instead), when one of its verified
+  answers is not yet recorded against its form (the owner serve records each on its first
+  projection, a moment after it arrives), or past the tenth round.
+- A handled question opens again in the same publication; an answered one is open as soon as the
+  round changes its form. Its answers keep going to the same recipient.
+- An answer to round 2 or later reads `Answer to “<question>” (round N): <answer>`; a first round's
+  answer is byte for byte what it was before rounds. The marker is display text: the recorded form,
+  never the words, says which round an answer counts for, and it routes nothing. Until a browser has
+  the serve's recorded forms, its card shows an answer for a round from 2 on only when it was written
+  to that round, so an earlier round's answer never shows as the current one.
+- `question ls` adds `round` and `rounds` to the entry of a question asked again: each earlier
+  round's `round`, `title`, `kind` and `choices`, with the `answer`, `answeredAt` and `answerRef` of
+  the answer recorded against it, when there is one.
+- The card names the round on its status line from round 2 (`Round 2`) and folds the earlier rounds
+  under its actions, closed until opened: `Earlier rounds (N)`, each with its number, title and
+  answer (or `No answer`). It replaces the earlier-answer line such a question would otherwise show.
+
 Two blocks have a side effect that the batch carries in the same publication:
 
 - A `question` block is registered as a `<tmt-question>` is: the batch that adds it also adds its
@@ -3458,7 +3527,7 @@ Two blocks have a side effect that the batch carries in the same publication:
   card or section, or is absent, as with a legacy HTML entry. Eviction removes registration
   metadata only. It preserves live entries, answer records and threads.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
-- A `mockup` block's `markup` passes the page check (`tmt colab page check`) when the batch adds or
+- A `mockup` block's `markup`, and each of its `screens`' markup, passes the page check (`tmt colab page check`) when the batch adds or
   changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
   markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
   `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage with no
@@ -3560,6 +3629,18 @@ the props, as one gesture:
 | any → `code`    | none; the text is the same characters without marks, since code is plain    |
 | any other pair  | the props both types have stay, each only with a value the new type allows  |
 
+A text block of these types but code also turns into a `question`, and a question back into one of
+them (#7452). Into a question the op needs `props`, the question's complete props, and is asked as an
+`insert` of a question is: a titled question needs a description that is not blank
+(`COLAB_INPUT_INVALID` otherwise), its title (the block's text, after the batch's earlier ops) is at
+most 200 code points, and it takes no `group`. The title is plain, so the marks go, as into code. The
+batch registers the question as it registers an inserted one; a question turned back keeps its
+registration and answers, as a deleted question block does. Turn into in the browser offers
+Question… for these text blocks: it opens the question editor in the block's place with the text as
+its title (one line, cut at 200), writes nothing while it is open, and on Done sends the title's
+`text` op when it changed and the `retype` as one gesture, so one undo turns it back with its text,
+props and marks; Esc or focus leaving the editor leaves the block as it was.
+
 A shared name is not enough: `tone` is `default` or `muted` on a paragraph and `working`, `waiting`,
 `review` or `blocked` on a callout, so a toned callout turns into a paragraph without its tone, and
 a muted paragraph into a callout without its tone. An explicit `props` replaces this table: it must be the complete props of the new type. A retype to the
@@ -3608,6 +3689,20 @@ sit on the same tint with the chip and the progress. The export writes a topic a
 up to the next H2, as one `<section data-topic>` that opens with `<h2 data-topic>`. Its starter layer
 draws the section tinted, rounded and edged with a rule, with a Topic chip before the heading, so the reader and an
 exported copy show the same surface as the page.
+
+A marked topic heading carries one optional `props.code` of the form `T-` plus 4 to 32
+uppercase hexadecimal digits from the heading UUID without separators. An owner block write
+assigns the shortest unused prefix within the page. Existing assignments remain fixed. A legacy
+topic derives its code in ID order, and the next owner block write persists those assignments
+before assigning new ones. A code stays on its heading when the topic mark is cleared. Only live
+topics resolve by code. `block ls PAGE --topics` lists live topics and their codes. A canonical
+`colab://block/PAGE/BLOCK` reference identifies the actual block ID. The CLI checks the
+reference's page against the selected page before reading or writing.
+
+Typing `#T-` in a block editor, Chat or Comments offers the current page's visible topics.
+The block editor writes the existing block mark, and a conversation composer inserts a canonical
+block reference. A cross-page topic chip uses the owner's admitted page and visible topic.
+Unknown or inaccessible targets stay literal.
 
 #### Block text merge
 
@@ -4268,8 +4363,9 @@ or ` · to thread only`.
 Only trusted explicit Send publishes complete unsent drafts in its own block, in authored order, through
 `sendAnswers`; one-question short-answer Enter uses the same one-answer path.
 Choosing answers, opening/closing rows, render, reload and sync publish nothing. Each
-answer is one plain-text comment, `Answer to “<question>”: <answer>`, followed by page
-title and the visible recipient text. Multiple choices retain authored order;
+answer is one plain-text comment, `Answer to “<question>”: <answer>` (from a question block's
+second round, `Answer to “<question>” (round N): <answer>`; [rounds](#asking-a-question-again-7452)),
+followed by page title and the visible recipient text. Multiple choices retain authored order;
 Other uses `Other: <text>`. Block-page single- and multiple-choice questions always offer one
 built-in Other with a text field, including questions with absent or false legacy `other` props.
 An authored literal Other label counts as that built-in choice on the answer card only. The
@@ -6090,7 +6186,8 @@ A lock is verified against its release's hash and never changes. Publish records
 keeps the system's own tree following its draft; the Design header can show a release in place of
 the draft for viewing. A release entry's optional `source` is what it compiled from: SHA-256 over
 the root's design-system config without `releases` and `version`, and each component page's
-content revision in the live page list. The comparison is unknown if any component revision is
+content revision in the live page list. Runtime 5 also includes the build library versions and
+chunk pins, so a runtime update can offer a new release without a source edit. The comparison is unknown if any component revision is
 missing; such a publish records no `source`. The header offers the next publish when the live
 revisions give another `source`, or when the latest release has none, a revision is missing, or no
 live list exists. The initial release created with a new system has no `source` and remains unknown.
@@ -6122,6 +6219,26 @@ browser-ui parts running on the page runtime's React. A component declares its n
 or pre-runtime-4 names are refused. The component source admission rule is unchanged, and `ui`
 does not grant host data or transport capabilities. A reader without runtime 4 refuses the bundle
 as needing a newer TMT.
+
+Runtime 5 retains runtime 4 and adds the frozen `libs` object. A component declares its
+groups in `libraries`. Unknown, duplicate and pre-runtime-5 declarations are refused; an
+undeclared group is absent from that component's `libs`. The groups are:
+
+- `icons` is the existing `lucide-react@1.52.0` (ISC) projection: `ArrowRight`, `Calendar`,
+  `Check`, `ChevronDown`, `CircleHelp`, `Plus`, `Search` and `X`.
+- `layers` is the existing browser-ui wrappers over `radix-ui@1.8.1` (MIT):
+  `Dialog`, `DialogTrigger`, `DialogContent`, `DialogTitle`, `DialogDescription`, `Popover`,
+  `PopoverTrigger` and `PopoverContent`. The two roots supply their own scoped portal theme.
+- `dates` is `dayjs@1.11.23` (MIT), core plus UTC, exposed only as `parse(iso)`,
+  `format(iso, pattern)` and `addDays(iso, days)`. Dates must be explicit ISO dates or UTC
+  instants. These helpers return text or `null` for invalid input. Formatting patterns are
+  at most 64 characters; day deltas are integers within ±36,600. Parsing and arithmetic
+  return ISO UTC text and never imply the current time or the system time zone.
+
+Only the trusted runtime imports these libraries. Declaring them adds no module resolution,
+network access, parent transport or outside capability. Source admission and the frame
+policy remain the same.
+
 The tmt GUI Work display tags render authored work rows, counts, ratios, completions, field chips
 and the Next line using the Work home stylesheet. They accept display values only. Counts, cells
 and ordered titles are JSON arrays in attributes. Their catalog entries give examples and list the
@@ -6183,7 +6300,14 @@ attachment, read through the running serve under current access; the built-in re
 from the executable. The bundle must match
 its release record (version and hash) and hash to it as the renderer checks a pin (SHA-256 over
 the bundle's JSON without `hash`, keys in written order, as `JSON.stringify` writes it) or the
-command returns `COLAB_DESIGN_RELEASE_INVALID`.
+command returns `COLAB_DESIGN_RELEASE_INVALID`. Runtime 5 records the declared groups and exact
+package versions in `libraries` as `{name, version}` entries. The manifest order is icons, layers,
+dates, omitting unused groups. The manifest and each component's declarations participate in the
+bundle hash. The renderer and standalone binder match every recorded version against the versions
+their pinned runtime carries. A lock with an unavailable version shows a notice and defines no
+components. A built-in version bump must keep the previous version available or be called out as
+breaking locks. The standalone export carries the runtime's chunks, with their own integrity
+checks. The release carries no copies of those chunks.
 [`design-release-bundle-v1.json`](vectors/design-release-bundle-v1.json) holds the bytes the
 browser's publish uploads for a one-component system; both implementations test that it hashes to
 its own `hash`. It
@@ -7974,9 +8098,13 @@ starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor
 marker (`tmt-ui-`, `<tmt-icon`). Its message points at `tmt colab template ls`, the starter
 (`tmt colab skill page-style`) and `tmt-question` (`tmt colab skill questions`); it names the
 commands, not the templates they list, which `template ls` may grow. A bare page and a template page
-get none. There is no check that a page asks a decision in prose instead of a `tmt-question`:
-decision wording matched 28 of 67 local pages without a question and 25 of the 30 that already
-had one, so no phrase separates the two.
+get none. Decision wording alone does not show a question asked in prose (it matched 28 of 67
+local pages without a question and 25 of the 30 that already had one), so the check reads only
+the question mark (#7452): `prose-question`, once per page, when a `p` or `li` of the page's own
+prose ends in `?` or `？` (past trailing whitespace), outside a `tmt-question`, a quote, `pre`,
+`code` and anything hidden; and `block-prose-question` from `page check` on a JSON block batch and
+a successful block write when an inserted `paragraph` or `list` block's text does. Both point at
+asking with a question (`tmt colab skill questions`) and leave the text as written.
 
 Reason codes (a block fails every rule listed; title rules wait for exactly one heading and
 the choice-shape rules for a valid kind, so one defect is not reported twice):
@@ -8086,7 +8214,7 @@ also carries `pageType:"shell"`; ordinary HTML exports omit it. A [page of
 blocks](#structured-pages-6004) exports `blocks.json`, its canonical `blocks` value, first and then
 `page.html`, a deterministic rendering of its live blocks (deleted blocks left out, siblings in
 `(pos, id)` order, adjacent list items nested, every authored string escaped, a mockup's markup as
-stored, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
+stored, one `<div data-mockup>` per screen with its label as `data-label`, a [topic](#topics-7243) and the blocks under it as one `<section data-topic>` that opens with `<h2 data-topic>`); the manifest row of `page.html` carries `derivedFrom:"blocks.json"` and the manifest
 `pageType:"blocks"`. The native `blocks::html` and the browser's `renderBlocks` produce the same
 bytes and run [`blocks-html-v1.json`](vectors/blocks-html-v1.json); the rendering passes the page
 check. A rendering starts with a `tmt-starter` layer `<style>` (the same marker a page's starter
@@ -8234,7 +8362,8 @@ A React page that uses nothing else gets exactly the bytes it got before the des
   of each chunk of its build. When the file opens, while its head parses, the binder checks each
   chunk's SHA-256 and leaves out one that differs (a component that needs it draws "Part
   unavailable"; without the base no component is defined), checks the bundle's own hash against
-  `{lock}` and a locked page's pin against `{lock}`, checks `{terminal}`'s length and SHA-256
+  `{lock}` and a locked page's pin against `{lock}`, matches each runtime 5 library artifact's
+  bytes and digest to the copy's verified build chunks, checks `{terminal}`'s length and SHA-256
   against the build's renderer and hands verified bytes once to the terminal chunk (otherwise a page
   that writes a TerminalFrame says `TerminalFrame is unavailable in standalone export.`), and then
   writes the chunks, the seal and the

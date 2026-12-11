@@ -1755,6 +1755,46 @@ for (const width of [1440, 390])
     await expect(page.locator('.page-outline-bar')).toHaveCount(14);
   });
 
+test('the outline dims only off-screen tick ink and restores it on hover and keyboard focus', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.mouse.move(720, 450);
+  await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+  const strip = page
+    .getByRole('navigation', { name: 'Page outline' })
+    .getByRole('button', { name: 'Outline', exact: true });
+  const ticks = strip.locator('.page-outline-bar');
+  await expect(ticks).toHaveCount(3);
+  const ink = (index: number) =>
+    ticks
+      .nth(index)
+      .evaluate((node) => getComputedStyle(node).getPropertyValue('--page-outline-ink').trim());
+  const later = page
+    .locator('.structured-page-stage')
+    .getByRole('heading', { name: 'Decisions', exact: true });
+  await later.evaluate((node: HTMLElement) => {
+    node.style.marginBlockStart = '150vh';
+  });
+  await expect.poll(() => ink(0)).toBe('100%');
+  await expect.poll(() => ink(2)).toBe('35%');
+  const ask = ticks.nth(2).locator('.page-outline-ask');
+  await expect(ask).toHaveText('?');
+  await expect(ask).toHaveCSS('opacity', '1');
+  await strip.hover();
+  await expect.poll(() => ink(2)).toBe('100%');
+  await page.mouse.move(720, 450);
+  await expect.poll(() => ink(2)).toBe('35%');
+  await page.keyboard.press('Tab');
+  await strip.focus();
+  await expect.poll(() => ink(2)).toBe('100%');
+  await strip.blur();
+  await later.scrollIntoViewIfNeeded();
+  await expect.poll(() => ink(2)).toBe('100%');
+  await expect.poll(() => ink(0)).toBe('35%');
+});
+
 // Topics (#7243): in the strip a topic and its sub-headings are one tinted group with a longer,
 // thicker topic tick; in the outline's list a topic row sits on the same tint with the Topic chip;
 // and the page draws the topic, up to the next H2, as one surface with the chip before its heading.
@@ -1776,7 +1816,12 @@ for (const width of [1440, 390])
     // The page: the group says topic, the chip stands before the heading, and one surface runs from
     // Overview's heading past the Details section and ends above Decisions.
     await expect(stage.getByRole('group', { name: /^topic: Overview/ })).toHaveCount(1);
-    await expect(block('Overview').locator('.structured-topic-chip')).toHaveText('Topic');
+    const topicChip = block('Overview').locator('.structured-topic-chip');
+    await expect(topicChip.locator('.tmt-ui-chip-label')).toHaveText(/^T-[A-F0-9]{4,32}$/);
+    const code = await topicChip.locator('.tmt-ui-chip-label').innerText();
+    await expect(
+      topicChip.getByRole('button', { name: `Copy reference for ${code}`, exact: true }),
+    ).toBeVisible();
     await expect(block('Decisions').locator('.structured-topic-chip')).toHaveCount(0);
     const surface = stage.locator('.structured-topic-surface');
     await expect(surface).toHaveCount(1);

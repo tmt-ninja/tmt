@@ -39,6 +39,7 @@ COPY design/systems/tmt-gui/generated/bundle.json design/systems/tmt-gui/generat
 COPY design/systems/shared-attributes.json design/systems/shared-attributes.json
 COPY design/systems/finding-texts.json design/systems/finding-texts.json
 COPY design/browser-ui/generated/static.css design/browser-ui/generated/static.css
+COPY design/browser-ui/src/shell-current-menu.css design/browser-ui/src/shell-current-menu.css
 COPY design/browser-ui/generated/brand-mark-static.svg design/browser-ui/generated/brand-mark-static.svg
 COPY extensions/tmt-colab/typescript/app/src/colab-header.css extensions/tmt-colab/typescript/app/src/colab-header.css
 COPY extensions/tmt-colab/typescript/app/src/reader-style.css extensions/tmt-colab/typescript/app/src/reader-style.css

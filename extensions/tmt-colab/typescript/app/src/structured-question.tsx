@@ -1,5 +1,5 @@
 import { QuestionBlock, QuestionBlockEditor } from '@tmt/browser-ui/blocks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { QuestionRecipientPicker } from './question-recipient-picker.js';
 import { useQuestionRecipient } from './use-question-recipient.js';
@@ -9,6 +9,7 @@ import {
   QUESTION_CHOICES,
   QUESTION_DESCRIPTION_BYTES,
   QUESTION_TITLE_POINTS,
+  type QuestionDraft,
   type QuestionEdit,
 } from './block-ops.js';
 import {
@@ -16,7 +17,8 @@ import {
   type RegisteredQuestion,
   verifiedQuestionStates,
 } from './question-registry.js';
-import { answerOf, draftOf, type QuestionGroup } from './questions.js';
+import { answerOf, draftOf, earlierRoundAnswers, type QuestionGroup } from './questions.js';
+import { MarkdownText } from './components/markdown-text.js';
 import { blockAnswerChoices, blockQuestion } from './question-form.js';
 export { blockQuestion } from './question-form.js';
 import { text } from './strings.js';
@@ -24,6 +26,11 @@ import type { ThreadBinding } from './thread-store.js';
 import type { ThreadView } from './thread-records.js';
 import { emptyDraft, useQuestionAnswers } from './use-question-answers.js';
 import type { PageCreator } from './question-registry.js';
+
+/** A question's description in its Markdown subset (#7452): paragraphs and lists, with code, bold,
+ * italic and links. Plain text, line breaks included, reads as it always did. */
+export const renderedDescription = (value: string | undefined) =>
+  value ? <MarkdownText description value={value} /> : undefined;
 
 /** What a page of blocks gives its question blocks to answer through: the page's registry and
  * discussion, as the HTML page's question layer has them. */
@@ -131,17 +138,28 @@ export function StructuredQuestion({
   // The answer goes to the registry's agent, else the page's creator (the serve registered the
   // block with no agent of its own). With neither, nothing can be asked: an error, never a blank.
   const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? creator?.name;
+  // A question asked again shows its earlier rounds in its own fold, in place of the history line.
+  const earlierRounds = useMemo(
+    () =>
+      earlierRoundAnswers(
+        question,
+        (threads ?? []).filter((thread) => !thread.deleted).flatMap((thread) => thread.comments),
+      ),
+    [question, threads],
+  );
   return (
     <>
-      {state === 'open' && effective?.earlierAnswer && (
+      {state === 'open' && effective?.earlierAnswer && earlierRounds.length === 0 && (
         <p className="question-history" title={effective.earlierAnswer.prompt}>
           {text.questionEarlierVersion(effective.earlierAnswer.selection)}
         </p>
       )}
       <QuestionBlock
         title={question.title}
-        description={question.description}
+        description={renderedDescription(question.description)}
         onDescribe={question.description ? undefined : onDescribe}
+        round={question.round}
+        earlierRounds={earlierRounds}
         agent={recipient ?? text.questionNoAgent}
         kind={question.kind === 'long' ? 'short' : question.kind}
         choices={choices}
@@ -193,6 +211,56 @@ export function StructuredQuestion({
         }
       />
     </>
+  );
+}
+
+/**
+ * Turn into question… (#7452): the question editor over a text block that is not a question yet,
+ * with the block's text as its title (one line, cut at the limit). Nothing is written while it is
+ * open: Done hands back the whole question, Esc and focus leaving hand back nothing. The answers
+ * will go to the page's creator, as a new question's do.
+ */
+export function TurnIntoQuestion({
+  title,
+  page,
+  onDone,
+}: {
+  title: string;
+  page?: QuestionPage;
+  onDone(draft?: QuestionDraft): void;
+}) {
+  const [draft, setDraft] = useState<QuestionDraft>(() => ({
+    title: Array.from(title.replace(/\s*\n\s*/g, ' ').trim())
+      .slice(0, QUESTION_TITLE_POINTS)
+      .join(''),
+    description: '',
+    kind: 'single',
+    choices: [],
+  }));
+  // The editor commits its fields and then closes in one turn: Done reads them from here.
+  const latest = useRef(draft);
+  const change = (next: Partial<QuestionDraft>) => {
+    latest.current = { ...latest.current, ...next };
+    setDraft(latest.current);
+  };
+  const recipient = page && questionCreator(page, text.unknownAuthor)?.name;
+  return (
+    <QuestionBlockEditor
+      title={draft.title}
+      description={draft.description}
+      kind={draft.kind}
+      choices={draft.choices}
+      recipient={recipient}
+      error={recipient === undefined ? text.questionNoRecipient : undefined}
+      maxChoices={QUESTION_CHOICES}
+      maxTitle={QUESTION_TITLE_POINTS}
+      maxDescriptionBytes={QUESTION_DESCRIPTION_BYTES}
+      onTitle={(title) => change({ title })}
+      onDescription={(description) => change({ description })}
+      onKind={(kind) => change({ kind })}
+      onChoices={(choices) => change({ choices })}
+      onDone={(asked) => onDone(asked ? latest.current : undefined)}
+    />
   );
 }
 

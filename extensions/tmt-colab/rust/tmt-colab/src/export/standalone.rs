@@ -53,7 +53,7 @@ pub const DESIGN_DRAFT_UNAVAILABLE: &str = "design-draft-unavailable";
 /// The built-in system's id, which every install can pin (`BUILT_IN_SYSTEM` in the app).
 const BUILT_IN_SYSTEM: &str = "tmt-gui";
 /// The bundle runtimes the frame's skeleton supports (`design-system.ts`).
-const RUNTIMES: [&str; 3] = ["2", "3", "4"];
+const RUNTIMES: [&str; 4] = ["2", "3", "4", "5"];
 
 /// The two texts the page runtime adds: every runtime chunk of one build in load order, then the
 /// renderer's seal (`App::runtime_script`, #6085), and that build's `assets/colab-runtime.css`.

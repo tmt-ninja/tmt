@@ -34,6 +34,7 @@ import {
 } from './design-system.js';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import { sha256Hex } from './sha256.js';
+import { runtimeHasLibraries } from './runtime-chunks.js';
 
 /** This build's runtime chunks, in load order, with their SHA-256 (the runtime build writes them). */
 declare const __COLAB_RUNTIME_CHUNKS__: readonly {
@@ -99,6 +100,7 @@ const bind = (): FrameDesignSystem | undefined => {
     (body) => `sha256-${sha256Hex(encoder.encode(bundleBody(body)))}`,
   );
   if (typeof checked === 'string') return noticeFrame(checked);
+  if (!runtimeHasLibraries(checked.libraries)) return noticeFrame('library-unavailable');
   try {
     const frame = frameDesignSystem(checked, pin);
     // The page check reads the body as it parsed, before any component draws into it. A page that

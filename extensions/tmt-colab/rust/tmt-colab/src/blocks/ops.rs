@@ -174,6 +174,9 @@ fn markdowning(op: &Value) -> Result<bool> {
         Some(_) => Err(Refusal::Invalid),
     }
 }
+/// A question's round props, which only `reask` writes (#7452).
+const ROUND_PROPS: [&str; 2] = ["round", "rounds"];
+
 fn plain_text(value: &Value, bytes: usize) -> Result<&str> {
     let value = string(value)?;
     require(super::text::valid_text(value, bytes))?;
@@ -319,6 +322,7 @@ impl Editing {
         self.require_parent(parent, block_type)?;
         let position = self.place(parent, &after_of(op)?, None)?;
         let props = op.get("props").cloned().unwrap_or_else(|| json!({}));
+        require(props.get("code").is_none())?;
         require(
             !object(&props)?
                 .iter()
@@ -333,6 +337,10 @@ impl Editing {
         }
         if block_type == "question" && props.get("group").is_some() {
             return Err(Refusal::QuestionGroup);
+        }
+        // A question's rounds are the serve's, written only by `reask` (#7452).
+        if block_type == "question" && ROUND_PROPS.iter().any(|name| props.get(*name).is_some()) {
+            return Err(Refusal::Invalid);
         }
         if block_type == "question" {
             // A question is asked with its background and a one-line title (#7436).
@@ -436,6 +444,17 @@ impl Editing {
         if block_type == "question" && set.contains_key("group") {
             return Err(Refusal::QuestionGroup);
         }
+        if block_type == "question"
+            && ROUND_PROPS.iter().any(|name| {
+                set.contains_key(*name)
+                    || op
+                        .get("unset")
+                        .and_then(Value::as_array)
+                        .is_some_and(|names| names.iter().any(|unset| unset == name))
+            })
+        {
+            return Err(Refusal::Invalid);
+        }
         if block_type == "question" {
             let taken = match set.get("description") {
                 Some(next) => !questions::described(Some(next)),
@@ -460,20 +479,34 @@ impl Editing {
                 .collect::<Result<_>>()?,
         };
         require(!(set.is_empty() && unset.is_empty()))?;
+        require(!set.contains_key("code") && !unset.contains(&"code"))?;
         require(unset.iter().all(|k| !set.contains_key(*k)))?;
         require(
             !set.iter()
                 .any(|(name, value)| schema::retired_prop(&block_type, name, value)),
         )?;
+        self.write_props(key, &block_type, &set, &unset)?;
+        self.note("props", key);
+        Ok(())
+    }
+
+    /// Set and unset keys of a block's props, checked against its type's schema, one step a key.
+    fn write_props(
+        &mut self,
+        key: &str,
+        block_type: &str,
+        set: &Map<String, Value>,
+        unset: &[&str],
+    ) -> Result<()> {
         let mut props = self.block(key)?["props"]
             .as_object()
             .cloned()
             .unwrap_or_default();
-        for name in &unset {
+        for name in unset {
             props.remove(*name);
         }
         props.extend(set.clone());
-        schema::validate_props(&block_type, &Value::Object(props.clone()))?;
+        schema::validate_props(block_type, &Value::Object(props.clone()))?;
         self.doc.get_mut(key).ok_or(Refusal::NotFound)?["props"] = Value::Object(props);
         let mut names: Vec<(&str, Option<&Value>)> =
             set.iter().map(|(k, v)| (k.as_str(), Some(v))).collect();
@@ -486,21 +519,122 @@ impl Editing {
                 value: value.cloned(),
             });
         }
-        self.note("props", key);
+        Ok(())
+    }
+
+    /// Ask a question again in the same block (#7452). The round asked now goes into `rounds` as it
+    /// was asked (title, kind, choices, Other and description); `text` and `props` (`kind`,
+    /// `choices`, `other`, `otherMax`, `description`) change what the next round asks, the rest
+    /// stays, and `round` counts it. Its form then differs from every earlier round's, so an answer
+    /// to an earlier round no longer answers it. At most [`limits::QUESTION_ROUNDS`] rounds; the
+    /// publication admits it only for a question already answered or handled.
+    fn reask(&mut self, op: &Value) -> Result<()> {
+        keys(op, &["op", "id"], &["text", "props"])?;
+        let key = id(&op["id"])?;
+        require(self.block_type(key)? == "question")?;
+        let block = self.block(key)?;
+        require(block.get("deleted").is_none())?;
+        let props = block["props"].as_object().cloned().unwrap_or_default();
+        let title = string(&block["text"]["s"])?.to_owned();
+        let round = props.get("round").and_then(Value::as_u64).unwrap_or(1);
+        require(round < limits::QUESTION_ROUNDS && !title.trim().is_empty())?;
+        let kind = props
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("single");
+        let mut asked = json!({"round": round, "title": title, "kind": kind});
+        if kind != "short" {
+            if let Some(choices) = props.get("choices") {
+                asked["choices"] = choices.clone();
+            }
+            if props.get("other") == Some(&Value::Bool(true)) {
+                asked["other"] = Value::Bool(true);
+            }
+        }
+        if let Some(description) = props.get("description") {
+            asked["description"] = description.clone();
+        }
+        let mut rounds = props
+            .get("rounds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        rounds.push(asked);
+        let mut set = op
+            .get("props")
+            .map_or(Ok(Map::new()), |value| object(value).cloned())?;
+        require(set.keys().all(|name| {
+            matches!(
+                name.as_str(),
+                "kind" | "choices" | "other" | "otherMax" | "description"
+            )
+        }))?;
+        let description = set.get("description").or(props.get("description"));
+        if !questions::described(description) {
+            return Err(Refusal::QuestionDescription);
+        }
+        set.insert("round".into(), json!(round + 1));
+        set.insert("rounds".into(), Value::Array(rounds));
+        if let Some(next) = op.get("text") {
+            let next = plain_text(next, limits::BLOCK_TEXT_BYTES)?.to_owned();
+            require(!next.trim().is_empty())?;
+            if next.chars().count() > limits::QUESTION_TITLE_POINTS {
+                return Err(Refusal::QuestionTitle);
+            }
+            if next != title {
+                let mut current = self.text_of(key, None)?;
+                let to = title.chars().count();
+                current.splice(0, to, &next);
+                self.steps.push(Step::Splice {
+                    id: key.into(),
+                    column: None,
+                    from: 0,
+                    to,
+                    text: next,
+                });
+                self.store_text(key, None, &current)?;
+            }
+        }
+        // A short answer asks no choices: the earlier round keeps them.
+        let unset: Vec<&str> = if set.get("kind").and_then(Value::as_str) == Some("short") {
+            ["choices", "other"]
+                .into_iter()
+                .filter(|name| props.contains_key(*name) && !set.contains_key(*name))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.write_props(key, "question", &set, &unset)?;
+        self.note("reask", key);
         Ok(())
     }
 
     /// Turn a live text block into another of the six retype types (#6742), in place. `props` is the
     /// complete props of the new type; without it the props both types have stay, and `level` sets
-    /// a heading's. Turning into code takes the marks off, since code is plain.
+    /// a heading's. Turning into code takes the marks off, since code is plain. A text block turns
+    /// into a question, and back, the same way (#7452): into one only with its complete props, asked
+    /// as an insert asks it (a titled question has a description, the title fits), its text plain.
     fn retype(&mut self, op: &Value) -> Result<()> {
         keys(op, &["op", "id", "type"], &["props", "level"])?;
         let key = id(&op["id"])?;
         let from = self.block_type(key)?.to_owned();
         let to = string(&op["type"])?.to_owned();
-        require(from != to && schema::RETYPE.contains(&from.as_str()))?;
-        require(schema::RETYPE.contains(&to.as_str()))?;
+        require(schema::retypes(&from, &to))?;
         require(self.block(key)?.get("deleted").is_none())?;
+        if to == "question" {
+            let props = object(op.get("props").ok_or(Refusal::Invalid)?)?;
+            if props.get("group").is_some() {
+                return Err(Refusal::QuestionGroup);
+            }
+            require(!ROUND_PROPS.iter().any(|name| props.contains_key(*name)))?;
+            let title = string(&self.block(key)?["text"]["s"])?;
+            if title.chars().count() > limits::QUESTION_TITLE_POINTS {
+                return Err(Refusal::QuestionTitle);
+            }
+            if !title.trim().is_empty() && !questions::described(props.get("description")) {
+                return Err(Refusal::QuestionDescription);
+            }
+        }
         let old = self.block(key)?["props"]
             .as_object()
             .cloned()
@@ -508,6 +642,7 @@ impl Editing {
         let props = match op.get("props") {
             Some(props) => {
                 require(op.get("level").is_none())?;
+                require(props.get("code").is_none())?;
                 object(props)?.clone()
             }
             None => {
@@ -933,6 +1068,21 @@ impl Editing {
     }
 }
 
+fn persist_topic_codes(batch: &mut Editing) {
+    for (id, code) in schema::topic_codes(&batch.doc) {
+        let props = &mut batch.doc[&id]["props"];
+        if props.get("code").is_none() {
+            let value = Value::String(code);
+            props["code"] = value.clone();
+            batch.steps.push(Step::Prop {
+                id,
+                key: "code".into(),
+                value: Some(value),
+            });
+        }
+    }
+}
+
 /// Apply `body` (`{"ops":[…]}`, and optionally the typed `attachments` change that
 /// [`super::attachments`] judges) to `base`, the page's current `blocks` value. `attribution`
 /// carries the write owner's `timeMs`; nothing in `body` can set it. A batch with no ops is
@@ -954,12 +1104,14 @@ pub fn apply(base: &Value, body: &Value, attribution: &Value) -> Result<Applied>
         dropped: Vec::new(),
         now,
     };
+    persist_topic_codes(&mut batch);
     for op in ops {
         match string(op.get("op").ok_or(Invalid)?)? {
             "insert" => batch.insert(op),
             "move" => batch.move_block(op),
             "props" => batch.props(op),
             "retype" => batch.retype(op),
+            "reask" => batch.reask(op),
             "text" => batch.text(op),
             "delete" => batch.set_deleted(op, true),
             "restore" => batch.set_deleted(op, false),
@@ -967,6 +1119,7 @@ pub fn apply(base: &Value, body: &Value, attribution: &Value) -> Result<Applied>
             _ => Err(Refusal::Invalid),
         }?;
     }
+    persist_topic_codes(&mut batch);
     let next = Value::Object(batch.doc);
     schema::validate(&next)?;
     Ok(Applied {

@@ -945,10 +945,12 @@ for (const width of [1440, 390])
       await railMenu(page);
       // Colab's bare address is Work: no list row is current there.
       await expect(page.locator('[data-work-home] .work-landing')).toBeVisible();
-      await expect(page.locator('.tmt-ui-rail-leading a[data-id="all"]')).not.toHaveAttribute(
-        'aria-current',
-        'page',
-      );
+      await expect(page.locator('nav.tmt-ui-rail a[data-id="all"]')).toHaveCount(0);
+      await expect(
+        page
+          .getByRole('navigation', { name: 'Work views', exact: true })
+          .getByRole('link', { name: 'Overview', exact: true }),
+      ).toHaveAttribute('aria-current', 'page');
       await page.keyboard.press('Escape');
       expect(
         await chromePaint(page),

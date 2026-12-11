@@ -105,6 +105,14 @@ image's `src` also take `colab-attachment:TOKEN` (8 hex digits or a full attachm
 attach the file to show an image ([Images and files](#images-and-files)). A `javascript:` or
 `data:` URL, a relative one or one with a space refuses the whole batch.
 
+## Topic codes and references
+
+A topic heading shows a page-local code such as `T-5F3A`. Run `tmt colab block ls PAGE --topics`
+to list the codes and full block IDs. Use a code or an exact `colab://block/PAGE/BLOCK`
+reference wherever the block command takes a block ID on that page. Copy the full reference
+from the Topic chip for a durable citation. Type `#T-` in Chat, Comments or the page's
+block editor and choose one of the page's topics.
+
 ## Lists
 
 Use `--type list` for a list item. Set `style` to `bullet` or `number`. Set `indent` to 0 for a
@@ -224,6 +232,12 @@ it scales to the column and opens at full size. Set `theme` to `light`, `dark` o
 each, from one markup) rather than writing two blocks. Only markup that reads `--tmt-ui-*` tokens
 or uses design-system tags follows a theme. A stored `height` only reserves space until the stage
 first draws; it never sizes the stage.
+
+To show one design as several screens (desktop light, desktop dark, phone), write one block with
+`screens` instead of `markup`: one to eight `{markup, label, preset, width, theme}`, each checked as a
+block's markup is, all within the block's 72 KiB. `layout` is `carousel` (the default, a sideways
+strip), `grid` (tiles) or `single` (one at a time). Label every screen; a carousel draws a screen only
+when the reader reaches it, so put the screen that matters first.
 
 ## Limits and deleting
 

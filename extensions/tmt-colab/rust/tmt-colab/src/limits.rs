@@ -243,6 +243,10 @@ pub const SUMMARY_PROJECTION_TIMEOUT: Duration = Duration::from_millis(200);
 /// Maximum admitted question, review and reading items in one page summary.
 pub const NEEDS_YOU_ITEMS: usize = QUESTION_PAGE + REVIEW_PAGE + READING_PAGE;
 pub const QUESTION_TITLE_POINTS: usize = 200;
+/// The most rounds a question block asks (#7452): the current one and at most nine before it.
+pub const QUESTION_ROUNDS: u64 = 10;
+/// A question block's props with its earlier rounds kept (#7452): ten rounds of a full form.
+pub const QUESTION_PROPS_BYTES: usize = 80 * 1024;
 /// A question's description, the background drawn under its title: a block's `description` prop in
 /// UTF-8 bytes, and the `data-question-description` child of a `tmt-question` in code points (every
 /// block description fits it, so a block page rendered as HTML keeps its descriptions).

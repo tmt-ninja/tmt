@@ -16,7 +16,7 @@ use tmt_cli_style::Example;
 use tmt_colab::{
     Result,
     blocks::{
-        schema::{BLOCK_TYPES, TYPES},
+        schema::{self, BLOCK_TYPES, TYPES},
         text::{MARKS, is_flag},
     },
     decoder::Decoder,
@@ -57,7 +57,7 @@ fn id_arg() -> Arg {
         .index(2)
         .required(true)
         .value_name("BLOCK")
-        .help("A block's UUID (see ls)")
+        .help("A block UUID, page-local topic code, or colab:// block reference")
 }
 fn flag(name: &'static str, help: &'static str) -> Arg {
     Arg::new(name)
@@ -129,7 +129,8 @@ pub fn command() -> Command {
         )
         .alias("list")
         .arg(page())
-        .arg(flag("all", "Include deleted blocks")),
+        .arg(flag("all", "Include deleted blocks"))
+        .arg(flag("topics", "List live topics with their codes")),
     )
     .subcommand(
         spec(
@@ -645,13 +646,26 @@ fn show_block(id: &str, block: &Value, depth: usize) -> Value {
 fn list(root: &Path, args: &ArgMatches) -> Result<()> {
     let opened = read(root, text_of(args, "page").unwrap_or_default())?;
     let all = args.get_flag("all");
-    let rows = tree(&opened.read.blocks, all);
+    let mut rows = tree(&opened.read.blocks, all);
+    let topics = args.get_flag("topics");
+    let codes = if topics {
+        rows.retain(|(_, id)| schema::is_topic(&opened.read.blocks[id]));
+        schema::topic_codes(opened.read.blocks.as_object().ok_or(Fault::Invalid)?)
+    } else {
+        Default::default()
+    };
     let json_output = args.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json_output);
     if json_output {
         let blocks: Vec<Value> = rows
             .iter()
-            .map(|(depth, id)| show_block(id, &opened.read.blocks[id], *depth))
+            .map(|(depth, id)| {
+                let mut shown = show_block(id, &opened.read.blocks[id], *depth);
+                if let Some(code) = codes.get(id) {
+                    shown["topicCode"] = json!(code);
+                }
+                shown
+            })
             .collect();
         let value = json!({"pageId": opened.page_id, "title": opened.read.title,
             "revision": opened.read.revision, "blocks": blocks});
@@ -669,7 +683,9 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
             output,
             "{}{}  {}{}  {}",
             "  ".repeat(depth),
-            id,
+            codes
+                .get(&id)
+                .map_or(id.clone(), |code| format!("{code}  {id}")),
             block["type"].as_str().unwrap_or_default(),
             if block.get("deleted").is_some() {
                 " (deleted)"
@@ -689,10 +705,69 @@ pub(crate) fn linkable_block(blocks: &Value, id: &str) -> bool {
     })
 }
 
+fn is_block_reference(value: &str) -> bool {
+    value.starts_with("T-") || value.starts_with("colab://block/")
+}
+
+fn resolve_block_reference<'a>(
+    opened: &Opened,
+    value: &'a str,
+) -> Result<std::borrow::Cow<'a, str>> {
+    if let Some(reference) = value.strip_prefix("colab://block/") {
+        let (page, block) = reference.split_once('/').ok_or(Fault::Invalid)?;
+        tmt_colab_model::values::generated_id(block).map_err(|_| Fault::Invalid)?;
+        if page != opened.page_id {
+            return Err(Fault::BlockNotFound.into());
+        }
+        return Ok(block.into());
+    }
+    if value.starts_with("T-") {
+        let blocks = opened.read.blocks.as_object().ok_or(Fault::Invalid)?;
+        return schema::topic_codes(blocks)
+            .into_iter()
+            .find(|(id, code)| code == value && schema::is_topic(&blocks[id]))
+            .map(|(id, _)| id.into())
+            .ok_or_else(|| Fault::BlockNotFound.into());
+    }
+    Ok(value.into())
+}
+
+fn block_reference_fields(op: &Value) -> [Option<&'static str>; 4] {
+    [
+        (op["op"] != "insert").then_some("id"),
+        Some("parent"),
+        Some("after"),
+        (!matches!(op["action"].as_str(), Some("add-row"))).then_some("row"),
+    ]
+}
+
+fn resolve_op_references(root: &Path, page: &str, ops: &mut Value) -> Result<()> {
+    let Some(ops) = ops.as_array_mut() else {
+        return Ok(());
+    };
+    if !ops.iter().any(|op| {
+        block_reference_fields(op)
+            .into_iter()
+            .flatten()
+            .any(|name| op[name].as_str().is_some_and(is_block_reference))
+    }) {
+        return Ok(());
+    }
+    let opened = read(root, page)?;
+    for op in ops {
+        for name in block_reference_fields(op).into_iter().flatten() {
+            if let Some(value) = op[name].as_str().filter(|value| is_block_reference(value)) {
+                op[name] = json!(resolve_block_reference(&opened, value)?);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn link(root: &Path, args: &ArgMatches) -> Result<()> {
     let opened = read(root, text_of(args, "page").unwrap_or_default())?;
-    let id = text_of(args, "id").unwrap_or_default();
-    if !linkable_block(&opened.read.blocks, id) {
+    let id = resolve_block_reference(&opened, text_of(args, "id").unwrap_or_default())?;
+    if !linkable_block(&opened.read.blocks, &id) {
         return Err(Fault::BlockNotFound.into());
     }
     let reference = format!("colab://block/{}/{id}", opened.page_id);
@@ -712,9 +787,9 @@ fn link(root: &Path, args: &ArgMatches) -> Result<()> {
 
 fn get(root: &Path, args: &ArgMatches) -> Result<()> {
     let opened = read(root, text_of(args, "page").unwrap_or_default())?;
-    let id = text_of(args, "id").unwrap_or_default();
+    let id = resolve_block_reference(&opened, text_of(args, "id").unwrap_or_default())?;
     let block =
-        opened.read.blocks.get(id).ok_or_else(|| {
+        opened.read.blocks.get(id.as_ref()).ok_or_else(|| {
             Box::<dyn std::error::Error + Send + Sync>::from(Fault::BlockNotFound)
         })?;
     let cell = text_of(args, "cell");
@@ -727,7 +802,7 @@ fn get(root: &Path, args: &ArgMatches) -> Result<()> {
     }
     let json_output = args.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json_output);
-    let mut shown = show_block(id, block, 0);
+    let mut shown = show_block(&id, block, 0);
     shown["base"] = json!(text);
     if json_output {
         let value =
@@ -742,7 +817,7 @@ fn get(root: &Path, args: &ArgMatches) -> Result<()> {
         "BLOCK",
         &[
             ("page", opened.page_id.clone()),
-            ("block", id.to_owned()),
+            ("block", id.into_owned()),
             (
                 "type",
                 block["type"].as_str().unwrap_or_default().to_owned(),
@@ -958,13 +1033,10 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     };
     // Only the verbs that write text offer --no-markdown.
     let markdown = !matches!(args.try_get_one::<bool>("no-markdown"), Ok(Some(true)));
-    let ops = inline_writes(ops, markdown);
-    let (receipt, blocks) = write_blocks(
-        root,
-        text_of(args, "page").unwrap_or_default(),
-        &ops,
-        detach.as_ref(),
-    )?;
+    let mut ops = inline_writes(ops, markdown);
+    let page = text_of(args, "page").unwrap_or_default();
+    resolve_op_references(root, page, &mut ops)?;
+    let (receipt, blocks) = write_blocks(root, page, &ops, detach.as_ref())?;
     let inserted: Vec<&str> = blocks["ops"]
         .as_array()
         .into_iter()
@@ -1079,6 +1151,33 @@ mod tests {
         Result,
         page::{Fault, OutcomeUnknown},
     };
+
+    #[test]
+    fn block_references_resolve_only_against_the_selected_page() {
+        let page_id = "10000000-0000-4000-8000-000000000001";
+        let block = "abcd1000-0000-4000-8000-000000000002";
+        let opened = super::Opened {
+            page_id: page_id.into(),
+            read: tmt_colab::page::BlocksPage {
+                page_id: page_id.into(),
+                title: "Topics".into(),
+                revision: "1".into(),
+                blocks: serde_json::json!({
+                    block: {"type": "heading", "props": {"topic": true}}
+                }),
+            },
+        };
+        use super::resolve_block_reference;
+        assert_eq!(resolve_block_reference(&opened, "T-ABCD").unwrap(), block);
+        assert_eq!(
+            resolve_block_reference(&opened, &format!("colab://block/{page_id}/{block}")).unwrap(),
+            block,
+        );
+        assert!(resolve_block_reference(&opened, "T-ABCE").is_err());
+        assert!(
+            resolve_block_reference(&opened, &format!("colab://block/{block}/{block}")).is_err()
+        );
+    }
 
     /// An attempt that refuses as `fault` for its first `refusals` calls and then succeeds.
     fn attempts(fault: impl Fn() -> Fault, refusals: usize) -> (usize, Result<usize>) {

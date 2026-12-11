@@ -7,6 +7,7 @@ export interface ChunkParts {
   ui?: Record<string, unknown>;
   /** `tmt.sharedParts` names: the runtime 3 shared parts this chunk provides. */
   parts?: Record<string, unknown>;
+  libraries?: Record<string, unknown>;
 }
 export type RegisterChunk = (name: string, parts: ChunkParts) => void;
 declare global {

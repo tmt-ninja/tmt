@@ -31,6 +31,7 @@ import {
   questionRefusal,
   pasteBlocks,
   retypeBlock,
+  turnIntoQuestion,
   splitBlock,
   joinTarget,
 } from '../src/block-ops.js';
@@ -508,6 +509,53 @@ describe('Turn into (#6742)', () => {
     expect(retypeBlock(level2, 'p', 'heading-2')).toEqual([]);
     expect(() => retypeBlock(tree, 't', 'paragraph')).toThrow('Only a text block');
   });
+  it('turns a text block into a question in one undoable step, its text the title (#7452)', () => {
+    const tree = new BlockTree(page());
+    const draft = {
+      title: 'Ship it?',
+      description: ' Both pass review. ',
+      kind: 'single' as const,
+      choices: ['Yes', ' ', 'No'],
+    };
+    const ops = turnIntoQuestion(tree, 'p', draft);
+    expect(ops).toEqual([
+      { op: 'text', id: 'p', set: 'Ship it?', base: 'Ship it', overlap: 'both' },
+      {
+        op: 'retype',
+        id: 'p',
+        type: 'question',
+        props: {
+          kind: 'single',
+          choices: ['Yes', 'No'],
+          other: true,
+          description: 'Both pass review.',
+        },
+      },
+    ]);
+    const turned = new BlockTree(apply(page(), ops)).get('p')!;
+    expect([turned.type, turned.text, turned.marks]).toEqual(['question', 'Ship it?', []]);
+    expect(() => validateProps('question', turned.props)).not.toThrow();
+    // One undo brings back the paragraph, its props, its text and its marks.
+    roundTrip(page(), ops);
+    // A short answer has no choices; the title unchanged needs no text op.
+    expect(turnIntoQuestion(tree, 'p', { ...draft, title: 'Ship it', kind: 'short' })).toEqual([
+      {
+        op: 'retype',
+        id: 'p',
+        type: 'question',
+        props: { kind: 'short', description: 'Both pass review.' },
+      },
+    ]);
+    // Nothing for what the serve refuses, nor for a block that is not text.
+    for (const refused of [
+      { ...draft, title: ' ' },
+      { ...draft, title: 'x'.repeat(201) },
+      { ...draft, description: '  ' },
+      { ...draft, description: 'x'.repeat(2001) },
+    ])
+      expect(turnIntoQuestion(tree, 'p', refused)).toEqual([]);
+    expect(turnIntoQuestion(tree, 't', draft)).toEqual([]);
+  });
   it('turning a topic into an H3 clears its mark in the same step (#7243)', () => {
     const topic = apply(page(), [
       ...retypeBlock(new BlockTree(page()), 'p', 'heading-2'),
@@ -869,6 +917,17 @@ describe('question authoring (#6194)', () => {
       );
     expect(copy(old)).toBe('undescribed');
     expect(copy(described)).toBeUndefined();
+    // A copy of a question asked again starts over at its first round (#7452).
+    const asked = question({
+      kind: 'single',
+      description: 'Why.',
+      round: 2,
+      rounds: [{ round: 1, title: 'Ship it?', kind: 'single' }],
+    });
+    const [insert] = duplicateBlock(new BlockTree([asked]), 'q', () => 'copy');
+    expect(insert).toMatchObject({ op: 'insert', props: { kind: 'single', description: 'Why.' } });
+    expect(insert && 'props' in insert && insert.props).not.toHaveProperty('round');
+    expect(insert && 'props' in insert && insert.props).not.toHaveProperty('rounds');
     expect(copy(question({ kind: 'single' }, ''))).toBeUndefined();
     // A title may not be made longer past its limit, in a copy or by a step taken back.
     const limit = '題'.repeat(QUESTION_TITLE_POINTS);

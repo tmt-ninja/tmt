@@ -10,7 +10,7 @@ use crate::{
     limits,
 };
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tmt_colab_model::values;
 
 /// Validator and schema metadata for one block prop.
@@ -230,6 +230,13 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             PropSpec::opt_default("progress", Prop::Enum(&["done", "off"]), "auto"),
             // `topic` marks an H2 as a topic, the page's big ticket (#7243): an H2 only.
             PropSpec::opt_default("topic", Prop::Bool, "false"),
+            PropSpec::opt(
+                "code",
+                Prop::Custom(
+                    check_topic_code,
+                    "T- plus 4 to 32 uppercase hexadecimal digits",
+                ),
+            ),
         ],
         example: BlockExample {
             props: Some(r#"{"level":2}"#),
@@ -333,6 +340,16 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
                 "waiting",
             ),
             PropSpec::opt("answer", Prop::Text(2000)),
+            // The serve writes these two, only through `reask` (#7452): the round asked now and
+            // the rounds asked before it, oldest first, each as it was asked.
+            PropSpec::opt("round", Prop::Int(2, limits::QUESTION_ROUNDS)),
+            PropSpec::opt(
+                "rounds",
+                Prop::Custom(
+                    rounds,
+                    "array[{round,title,kind,choices?,other?,description?}] (<=9)",
+                ),
+            ),
         ],
         example: BlockExample {
             props: Some(
@@ -424,7 +441,23 @@ pub const BLOCK_TYPES: [BlockTypeSpec; 17] = [
             // tall as its content (#7244).
             PropSpec::opt("height", Prop::Int(0, 100_000)),
             PropSpec::opt("toolbarLabels", Prop::Text(512)),
-            PropSpec::req("markup", Prop::Custom(markup, "string (<=64KiB markup)")),
+            // One of `markup` or `screens` (#7449).
+            PropSpec::opt(
+                "markup",
+                Prop::Custom(markup, "string (<=64KiB markup); this or screens"),
+            ),
+            PropSpec::opt(
+                "screens",
+                Prop::Custom(
+                    screens,
+                    "1-8 {markup, label?, preset?, width?, theme?}; this or markup",
+                ),
+            ),
+            PropSpec::opt_default(
+                "layout",
+                Prop::Enum(&["carousel", "grid", "single"]),
+                "carousel",
+            ),
         ],
         example: BlockExample {
             props: Some(
@@ -572,6 +605,20 @@ pub const RETYPE: [&str; 7] = [
     "code",
 ];
 
+/// The text types a block turns into a question from, and back to (#7452): the retype types but
+/// code, which holds no question.
+pub const QUESTION_RETYPE: [&str; 6] = ["paragraph", "heading", "list", "todo", "quote", "callout"];
+
+/// Whether a `retype` may turn a `from` block into a `to` block: between the retype types (#6742),
+/// or between a question and a text type (#7452).
+#[must_use]
+pub fn retypes(from: &str, to: &str) -> bool {
+    from != to
+        && ((RETYPE.contains(&from) && RETYPE.contains(&to))
+            || (to == "question" && QUESTION_RETYPE.contains(&from))
+            || (from == "question" && QUESTION_RETYPE.contains(&to)))
+}
+
 /// Whether a block of `block_type` may hold the prop `name` with this `value`: a retype keeps a
 /// prop the two types share only when its value is one the new type allows (#6742).
 pub fn keeps_prop(block_type: &str, name: &str, value: &Value) -> bool {
@@ -599,6 +646,7 @@ fn schema(block_type: &str) -> &'static [PropSpec] {
 fn props_bytes(block_type: &str) -> usize {
     match block_type {
         "mockup" => 72 * 1024,
+        "question" => limits::QUESTION_PROPS_BYTES,
         "image" | "page-view" => 32 * 1024,
         _ => limits::BLOCK_PROPS_BYTES,
     }
@@ -653,6 +701,34 @@ fn columns(value: &Value) -> Result<()> {
 }
 fn description(value: &Value) -> Result<()> {
     multiline(value, limits::QUESTION_DESCRIPTION_BYTES).map(drop)
+}
+/// A question's earlier rounds (#7452): at most nine, numbered 1, 2, … in order, each the title,
+/// kind, choices, Other and description it was asked with.
+fn rounds(value: &Value) -> Result<()> {
+    let rounds = list(value, (limits::QUESTION_ROUNDS - 1) as usize)?;
+    require(!rounds.is_empty())?;
+    for (index, round) in rounds.iter().enumerate() {
+        keys(
+            round,
+            &["round", "title", "kind"],
+            &["choices", "other", "description"],
+        )?;
+        require(round["round"].as_u64() == Some(index as u64 + 1))?;
+        let title = nonempty(&round["title"], limits::BLOCK_TEXT_BYTES)?;
+        require(
+            !title.trim().is_empty() && title.chars().count() <= limits::QUESTION_TITLE_POINTS,
+        )?;
+        require(matches!(
+            round["kind"].as_str(),
+            Some("single" | "multiple" | "short")
+        ))?;
+        round.get("choices").map(choices).transpose()?;
+        if let Some(other) = round.get("other") {
+            require(other.is_boolean())?;
+        }
+        round.get("description").map(description).transpose()?;
+    }
+    Ok(())
 }
 fn choices(value: &Value) -> Result<()> {
     list(value, 20)?
@@ -775,6 +851,24 @@ fn chart(map: &Map<String, Value>) -> Result<()> {
 fn markup(value: &Value) -> Result<()> {
     multiline(value, 64 * 1024).map(drop)
 }
+/// A mockup's screens (#7449): one to eight, each its own markup and how it opens.
+fn screens(value: &Value) -> Result<()> {
+    let screens = list(value, 8)?;
+    require(!screens.is_empty())?;
+    for screen in screens {
+        keys(screen, &["markup"], &["label", "preset", "width", "theme"])?;
+        markup(&screen["markup"])?;
+        for (key, kind) in [
+            ("label", Prop::Text(64)),
+            ("preset", Prop::Enum(&["auto", "390", "1440", "custom"])),
+            ("width", Prop::Int(1, 4000)),
+            ("theme", Prop::Enum(&["light", "dark", "both"])),
+        ] {
+            screen.get(key).map(|v| check_prop(&kind, v)).transpose()?;
+        }
+    }
+    Ok(())
+}
 
 /// One prop's value against its kind.
 fn check_prop(kind: &Prop, value: &Value) -> Result<()> {
@@ -800,16 +894,25 @@ pub fn validate_props(block_type: &str, props: &Value) -> Result<()> {
             .ok_or(Invalid)?;
         check_prop(&prop.kind, value)?;
     }
-    // A mockup draws nothing without its markup, a work card nothing without its page, and a chart
-    // nothing without its kind, title and data.
+    // A mockup draws its markup or its screens, one of the two; a work card nothing without its
+    // page, and a chart nothing without its kind, title and data.
     match block_type {
-        "mockup" => require(map.contains_key("markup")),
+        "mockup" => require(map.contains_key("markup") != map.contains_key("screens")),
         // A topic is an H2 (#7243).
         "heading" if map.get("topic") == Some(&Value::Bool(true)) => {
             require(map.get("level").is_none_or(|level| level == 2))
         }
         "work-bundle" => require(map.contains_key("page")),
         "chart" => chart(map),
+        // Round N has the N - 1 rounds before it, and the first round has none (#7452).
+        "question" => require(
+            map.get("round").and_then(Value::as_u64).unwrap_or(1)
+                == map
+                    .get("rounds")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len) as u64
+                    + 1,
+        ),
         _ => Ok(()),
     }
 }
@@ -877,15 +980,66 @@ fn validate_block(key: &str, block: &Value, all: &Map<String, Value>) -> Result<
     Ok(())
 }
 
+fn check_topic_code(value: &Value) -> Result<()> {
+    let digits = text(value)?.strip_prefix("T-").ok_or(Invalid)?;
+    require(
+        (4..=32).contains(&digits.len())
+            && digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+    )
+}
+
+fn topic_digits(id: &str) -> String {
+    id.replace('-', "").to_ascii_uppercase()
+}
+
+pub fn is_topic(block: &Value) -> bool {
+    block["type"] == "heading"
+        && block["props"]["topic"] == true
+        && block["props"]["level"] != 3
+        && block.get("deleted").is_none()
+}
+
+/// Assigned codes stay on their headings, including when the topic mark is cleared. Legacy
+/// topics take their shortest free prefix in ID order before a new owner edit assigns codes.
+pub fn topic_codes(blocks: &Map<String, Value>) -> BTreeMap<String, String> {
+    let mut codes: BTreeMap<String, String> = blocks
+        .iter()
+        .filter_map(|(id, block)| Some((id.clone(), block["props"]["code"].as_str()?.to_owned())))
+        .collect();
+    let mut used: BTreeSet<String> = codes.values().cloned().collect();
+    let missing: BTreeSet<&String> = blocks
+        .iter()
+        .filter(|(id, block)| is_topic(block) && !codes.contains_key(*id))
+        .map(|(id, _)| id)
+        .collect();
+    for id in missing {
+        let digits = topic_digits(id);
+        for len in 4..=digits.len() {
+            let code = format!("T-{}", &digits[..len]);
+            if used.insert(code.clone()) {
+                codes.insert(id.clone(), code);
+                break;
+            }
+        }
+    }
+    codes
+}
+
 /// The whole `blocks` value: at most [`limits::BLOCKS`] entries (tombstones included), every one
 /// valid, no table holding too many rows, and the whole within the document size.
 pub fn validate(blocks: &Value) -> Result<()> {
     let all = object(blocks)?;
     require(all.len() <= limits::BLOCKS)?;
     let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut codes = BTreeSet::new();
     for (key, block) in all {
         values::generated_id(key).map_err(|_| Invalid)?;
         validate_block(key, block, all)?;
+        if let Some(code) = block["props"]["code"].as_str() {
+            require(topic_digits(key).starts_with(&code[2..]) && codes.insert(code))?;
+        }
         if block["type"] == ROW {
             let count = rows
                 .entry(block["parent"].as_str().unwrap_or_default())

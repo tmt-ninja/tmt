@@ -40,6 +40,9 @@ interface MarkdownOptions {
   shell?: boolean;
   /** Structured paste keeps standalone rule text as it did before message dividers. */
   thematicBreaks?: boolean;
+  /** A question's description (#7452): paragraphs and lists only, with the inline subset. Headings,
+   * fences, quotes, rules and tables stay the literal text the author wrote. */
+  description?: boolean;
 }
 interface Budget extends MarkdownOptions {
   nodes: number;
@@ -150,8 +153,9 @@ function tableAt(lines: readonly string[], at: number): number {
 
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
-const startsBlock = (lines: readonly string[], at: number) => {
+const startsBlock = (lines: readonly string[], at: number, full: boolean) => {
   const line = lines[at]!;
+  if (!full) return ITEM.test(line);
   return (
     FENCE.test(line) ||
     QUOTE.test(line) ||
@@ -163,6 +167,7 @@ const startsBlock = (lines: readonly string[], at: number) => {
 
 function blocks(lines: string[], depth: number, budget: Budget, origin: string): Block[] {
   const out: Block[] = [];
+  const full = !budget.description;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
@@ -170,7 +175,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       i++;
       continue;
     }
-    const fence = FENCE.exec(line);
+    const fence = full && FENCE.exec(line);
     if (fence) {
       const marker = fence[1]!;
       const close = new RegExp(
@@ -184,7 +189,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       out.push({ kind: 'code', value: body.join('\n') });
       continue;
     }
-    if (QUOTE.test(line)) {
+    if (full && QUOTE.test(line)) {
       const inner: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i]!)) inner.push(QUOTE.exec(lines[i++]!)![1]!);
       spend(budget);
@@ -197,7 +202,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       continue;
     }
     // A thematic break takes precedence over a list marker at the start of a block.
-    if (budget.thematicBreaks !== false && THEMATIC_BREAK.test(line)) {
+    if (full && budget.thematicBreaks !== false && THEMATIC_BREAK.test(line)) {
       i++;
       spend(budget);
       out.push({ kind: 'divider' });
@@ -208,7 +213,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       i = list(lines, i, depth, budget, origin, out);
       continue;
     }
-    const heading = HEADING.exec(line);
+    const heading = full && HEADING.exec(line);
     if (heading) {
       i++;
       spend(budget);
@@ -219,7 +224,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       });
       continue;
     }
-    const columns = tableAt(lines, i);
+    const columns = full ? tableAt(lines, i) : 0;
     if (columns) {
       const row = (source: string) => {
         const values = cells(source);
@@ -233,7 +238,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
       const rows: Inline[][][] = [];
       i += 2;
       // Body rows run to a blank line or the start of another block.
-      while (i < lines.length && !blank(lines[i]!) && !startsBlock(lines, i))
+      while (i < lines.length && !blank(lines[i]!) && !startsBlock(lines, i, full))
         rows.push(row(lines[i++]!));
       out.push({ kind: 'table', head, rows });
       continue;
@@ -242,7 +247,7 @@ function blocks(lines: string[], depth: number, budget: Budget, origin: string):
     while (
       i < lines.length &&
       !blank(lines[i]!) &&
-      (paragraph.length === 0 || !startsBlock(lines, i))
+      (paragraph.length === 0 || !startsBlock(lines, i, full))
     )
       paragraph.push(lines[i++]!);
     spend(budget);
