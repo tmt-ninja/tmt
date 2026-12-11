@@ -2,7 +2,6 @@ package digestcmd
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
@@ -78,24 +77,12 @@ func (c coreClient) listDecisions(ctx context.Context, since string) ([]byte, *o
 }
 
 func (c coreClient) decisionNames(ctx context.Context) map[string]*string {
-	data, failure := c.capture(ctx, []string{"identity", "ls", "--json"}, nil)
+	identities, failure := c.inventory(ctx)
 	if failure != nil {
 		return nil
 	}
-	var roster struct {
-		Identities []struct {
-			ID   string  `json:"id"`
-			Name *string `json:"name"`
-		} `json:"identities"`
-	}
-	if json.Unmarshal(data, &roster) != nil {
-		return nil
-	}
-	names := make(map[string]*string, len(roster.Identities))
-	for _, row := range roster.Identities {
-		if !core.ValidUUID(row.ID) || row.Name == nil {
-			return nil
-		}
+	names := make(map[string]*string, len(identities))
+	for _, row := range identities {
 		names[row.ID] = row.Name
 	}
 	return names

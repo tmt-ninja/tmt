@@ -76,6 +76,14 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		return 0
 	}
+	if selected.route == statusRoute {
+		buckets, _ := strconv.ParseUint(selected.values["max-buckets"], 10, 64)
+		result, failure := newCoreClient(path).status(context.Background(), selected.values["window"], buckets)
+		if failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		return writeExit(stdout, string(result), 0)
+	}
 	if selected.route == decisionsRoute && !selected.has("report") {
 		result, failure := newCoreClient(path).listDecisions(context.Background(), selected.values["since"])
 		if failure != nil {
