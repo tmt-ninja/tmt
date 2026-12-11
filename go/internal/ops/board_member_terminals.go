@@ -71,6 +71,8 @@ type memberTerminals struct {
 		id   string
 		area tui.Rect
 	}
+	// selection is a drag over the panel's screen.
+	selection *panelSelection
 }
 
 func (m *memberTerminals) rows(identity string) []terminalRow {
@@ -347,6 +349,7 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	if screen != nil {
 		live := view.condition.kind == conditionLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
+		a.paintPanelSelection(buffer, row.id, screenArea)
 		if typing && live {
 			caret := programCaret(screenArea, screen)
 			a.terminal.caret = caret
