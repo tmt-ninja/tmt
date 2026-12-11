@@ -188,9 +188,15 @@ func (c *newMemberForm) beginTemplate() {
 }
 
 // openNewMember opens the form, or shows the kept one again.
-func (a *boardApp) openNewMember() { a.openMemberForm(destinationMember) }
+func (a *boardApp) openNewMember() {
+	if a.openMemberForm(destinationMember) {
+		a.loadMemberForm()
+	}
+}
 
-func (a *boardApp) openMemberForm(destination memberDestination) {
+// openMemberForm reopens the kept form, or opens a new one and reports it:
+// the caller then loads it.
+func (a *boardApp) openMemberForm(destination memberDestination) bool {
 	if c := a.newMember; c != nil && !c.shown {
 		c.shown = true
 		var control *memberControl
@@ -205,17 +211,43 @@ func (a *boardApp) openMemberForm(destination memberDestination) {
 				}
 			}
 		}
-		return
+		return false
 	}
 	if destination == destinationMember && a.tab != TabAgents || a.input != nil || a.searching {
 		a.say("Close the current input or overlay before opening this form.")
-		return
+		return false
 	}
 	stage := memberStageForm
 	if destination == destinationSettings {
 		stage = memberStageHosts
 	}
 	a.newMember = &newMemberForm{destination: destination, draft: a.newMemberDraft(a.loginShell()), stage: stage, shown: true, at: focusSlot(slotName)}
+	return true
+}
+
+// loadMemberForm reads the host templates for the open form, with Edit's
+// recorded launch when it edits a member; an answer for a closed or
+// replaced form is dropped.
+func (a *boardApp) loadMemberForm() {
+	owner := a.newMember
+	id := owner.editID()
+	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
+		loaded, err := readLaunch(core)
+		var preset *launchPreset
+		problem := ""
+		if id != "" {
+			preset, problem = readLaunchPreset(core, id)
+		}
+		return func(a *boardApp) {
+			if a.newMember != owner {
+				return
+			}
+			if id != "" {
+				owner.loadEditPreset(preset, problem)
+			}
+			a.finishedNewMemberLoad(loaded, err)
+		}
+	})
 }
 
 // finishedNewMemberLoad takes the host templates read for the open form.
