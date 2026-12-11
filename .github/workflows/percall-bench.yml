@@ -1,0 +1,136 @@
+name: Per-call CLI bench (throwaway, never merged)
+
+# One-off measurement for #6938 on go-2/percall-bench only: per-call wall time
+# of the Go tmt against the published Rust alpha.771 on the same runner. No
+# secrets, no tmux, private HOME/TMT_HOME per binary; nothing is published.
+on:
+  push:
+    branches: [go-2/percall-bench]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - name: Install strace
+        run: sudo apt-get install -y strace >/dev/null
+      - name: Build Go tmt and fetch Rust alpha.771
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin/go" "$RUNNER_TEMP/bin/rust" "$RUNNER_TEMP/dl"
+          sh go/scripts/build-cli.sh "$RUNNER_TEMP/bin/go/tmt" linux/amd64 5.0.0-alpha.999998
+          gh release download v5.0.0-alpha.771 --repo "$GITHUB_REPOSITORY" \
+            --pattern tmt-cli-x86_64-unknown-linux-musl.tar.gz --dir "$RUNNER_TEMP/dl"
+          tar -xzf "$RUNNER_TEMP/dl/tmt-cli-x86_64-unknown-linux-musl.tar.gz" -C "$RUNNER_TEMP/dl"
+          cp "$RUNNER_TEMP/dl/tmt-cli-x86_64-unknown-linux-musl/tmt" "$RUNNER_TEMP/bin/rust/tmt"
+          "$RUNNER_TEMP/bin/go/tmt" --version
+          "$RUNNER_TEMP/bin/rust/tmt" --version
+          ls -l "$RUNNER_TEMP/bin/go/tmt" "$RUNNER_TEMP/bin/rust/tmt"
+      - name: Measure 50 calls per command, interleaved
+        run: |
+          python3 -I - "$RUNNER_TEMP" <<'PY'
+          import json, os, statistics, subprocess, sys, time
+          from pathlib import Path
+
+          temp = Path(sys.argv[1])
+          arms = {"rust": temp / "bin/rust/tmt", "go": temp / "bin/go/tmt"}
+          envs = {}
+          for arm in arms:
+              root = temp / f"world-{arm}"
+              for d in ("home", "state", "xdg", "tmp"):
+                  (root / d).mkdir(parents=True, exist_ok=True)
+              envs[arm] = {
+                  "HOME": str(root / "home"), "TMT_HOME": str(root / "state"),
+                  "XDG_CONFIG_HOME": str(root / "xdg"), "TMPDIR": str(root / "tmp"),
+                  "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
+              }
+
+          def run(arm, args, env=None):
+              start = time.perf_counter()
+              result = subprocess.run([str(arms[arm]), *args], env=env or envs[arm],
+                                      capture_output=True, text=True, timeout=30)
+              return time.perf_counter() - start, result
+
+          for arm in arms:
+              for name in ("Ada", "Bob"):
+                  _, r = run(arm, ["identity", "create", name, "--json"])
+                  print(arm, "identity create", name, r.returncode, r.stdout.strip()[:120], r.stderr.strip()[:120])
+
+          commands = {
+              "version": ["--version"],
+              "whoami": ["whoami", "--json"],
+              "ls": ["ls", "--json"],
+              "inbox": ["inbox", "--identity", "Ada", "--json"],
+              "x": ["x", "--identity", "Ada", "--json"],
+              "talk-detach": ["talk", "Bob", "bench", "--detach", "--identity", "Ada", "--json"],
+              "result": ["result", "req_00000000-0000-4000-8000-000000000000", "--json"],
+          }
+          report = {}
+          for label, args in commands.items():
+              samples = {arm: [] for arm in arms}
+              codes = {arm: set() for arm in arms}
+              for _ in range(3):
+                  for arm in arms:
+                      run(arm, args)
+              for _ in range(50):
+                  for arm in arms:
+                      seconds, r = run(arm, args)
+                      samples[arm].append(seconds * 1000)
+                      codes[arm].add(r.returncode)
+              row = {}
+              for arm in arms:
+                  values = sorted(samples[arm])
+                  row[arm] = {"median_ms": round(statistics.median(values), 2),
+                              "p90_ms": round(values[int(len(values) * 0.9) - 1], 2),
+                              "exit": sorted(codes[arm])}
+              row["go/rust median"] = round(row["go"]["median_ms"] / row["rust"]["median_ms"], 2)
+              report[label] = row
+              print(f"{label:12} rust {row['rust']['median_ms']:7.2f}/{row['rust']['p90_ms']:7.2f} ms "
+                    f"go {row['go']['median_ms']:7.2f}/{row['go']['p90_ms']:7.2f} ms "
+                    f"ratio {row['go/rust median']} exits r{row['rust']['exit']} g{row['go']['exit']}")
+          (temp / "bench.json").write_text(json.dumps(report, indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("```\n" + json.dumps(report, indent=2) + "\n```\n")
+          PY
+      - name: Where the time goes (one call each)
+        run: |
+          set -u
+          for arm in rust go; do
+            export HOME="$RUNNER_TEMP/world-$arm/home" TMT_HOME="$RUNNER_TEMP/world-$arm/state" \
+              XDG_CONFIG_HOME="$RUNNER_TEMP/world-$arm/xdg" TMPDIR="$RUNNER_TEMP/world-$arm/tmp"
+            bin="$RUNNER_TEMP/bin/$arm/tmt"
+            for cmd in "--version" "ls --json" "inbox --identity Ada --json"; do
+              echo "===== $arm: $cmd"
+              # shellcheck disable=SC2086
+              strace -f -c -o "$RUNNER_TEMP/strace-c-$arm.txt" "$bin" $cmd > /dev/null 2>&1 || true
+              head -25 "$RUNNER_TEMP/strace-c-$arm.txt"
+              # shellcheck disable=SC2086
+              strace -f -tt -T -e trace=openat,fsync,fdatasync,flock,fcntl,pread64,pwrite64,execve,clone,clone3 \
+                -o "$RUNNER_TEMP/strace-$arm-${cmd%% *}.txt" "$bin" $cmd > /dev/null 2>&1 || true
+              wc -l "$RUNNER_TEMP/strace-$arm-${cmd%% *}.txt"
+            done
+            if [ "$arm" = go ]; then
+              echo "===== go inittrace (ls)"
+              GODEBUG=inittrace=1 "$bin" ls --json 2>&1 >/dev/null | sort -t@ -k2 | awk '{print}' | sort -k5 -rn | head -15
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: percall-bench
+          path: |
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/strace-*.txt
+          retention-days: 3
