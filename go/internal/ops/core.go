@@ -207,6 +207,15 @@ func (c *Core) JSON(args ...string) (any, *SquadError) {
 	return coreDocument(f)
 }
 
+// ResumeShow is `tmt resume --show -- <identity>`: the recorded launch.
+func (c *Core) ResumeShow(identity string) (any, *SquadError) {
+	f, err := c.finish([]string{"resume", "--show", "--", identity}, nil, 5*time.Second, invoke.Environment{})
+	if err != nil {
+		return nil, err
+	}
+	return coreDocument(f)
+}
+
 // JSONWithin is JSON bounded by within.
 func (c *Core) JSONWithin(args []string, within time.Duration) (any, *SquadError) {
 	f, err := c.finish(append(append([]string{}, args...), "--json"), nil, within, invoke.Environment{})

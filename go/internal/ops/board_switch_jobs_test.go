@@ -70,3 +70,18 @@ func TestSwitchingAToolLaunchesTheReviewedCommandAndWatchesForIt(t *testing.T) {
 		t.Fatalf("result = %v %q", c.stage, c.result)
 	}
 }
+
+func TestNewMemberReadsTheHostTemplatesOnTheLane(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core, _ := switchTMT(t)
+	app.workspaceAction("NewMember")
+	if app.newMember == nil || app.newMember.loaded != nil {
+		t.Fatal("the form opens loading")
+	}
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Preparing or creating member…" {
+		t.Fatalf("jobs = %q", progress)
+	}
+	if c := app.newMember; c.loaded == nil || c.stage != memberStageForm || len(c.loaded.hosts) != 1 {
+		t.Fatalf("loaded = %+v notice %v", c.loaded, c.notice)
+	}
+}
