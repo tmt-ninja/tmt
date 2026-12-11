@@ -726,6 +726,19 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 	if err != nil {
 		panic(err)
 	}
+	for _, hit := range hits {
+		if len(hit.ID) == 0 || hit.ID[len(hit.ID)-1] != "time-ticks" || hit.Rect.Width == 0 {
+			continue
+		}
+		// Older or newer bars past the window: arrows at the axis edges.
+		y, x := uint16(hit.Rect.Y), uint16(hit.Rect.X)
+		if from > 0 {
+			layer.At(x, y).SetSymbol("◂")
+		}
+		if to < len(a.chart.observed.buckets) {
+			layer.At(x+uint16(hit.Rect.Width)-1, y).SetSymbol("▸")
+		}
+	}
 	if quotaWidth > 0 {
 		for _, hit := range hits {
 			if len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == "heading-quota" {
