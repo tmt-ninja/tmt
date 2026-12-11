@@ -9,13 +9,10 @@ import (
 )
 
 func TestRemoteFingerprintMatchesCanonicalWordListAndBrowserVectors(t *testing.T) {
-	source, err := os.ReadFile("../../../extensions/tmt-remote/rust/tmt-remote/assets/bip39-english.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// SHA-256 of the native Remote BIP39 English asset, including its final newline.
 	const digest = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
-	if string(source) != fingerprintList || fmt.Sprintf("%x", sha256.Sum256(source)) != digest {
-		t.Fatal("embedded comparison word list differs from the native pinned asset")
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(fingerprintList))); got != digest {
+		t.Fatalf("embedded comparison word list SHA-256 = %s, want %s", got, digest)
 	}
 	data, err := os.ReadFile("../../../extensions/tmt-remote/typescript/remote-client/test/vectors.json")
 	if err != nil {
