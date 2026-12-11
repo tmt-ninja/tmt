@@ -548,9 +548,9 @@ func (a *boardApp) openMemberEdit() {
 	for index := range edit.initial {
 		edit.initial[index] = draft.fields[index].String()
 	}
-	a.openMemberForm(destinationMember)
-	if c := a.newMember; c != nil && c.shown && c.edit == nil && c.loaded == nil {
-		c.draft, c.edit = draft, edit
+	if a.openMemberForm(destinationMember) {
+		a.newMember.draft, a.newMember.edit = draft, edit
+		a.loadMemberForm()
 	}
 }
 
@@ -891,4 +891,33 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 		}
 		tui.PaintLeft(buffer, area, tui.StyledLine(clistyle.Fit(cursor+" "+choice.label, int(area.Width), clistyle.AlignLeft, clistyle.TruncateEnd), style))
 	}
+}
+
+// editID is the member Edit reads the recorded launch of, if any.
+func (c *newMemberForm) editID() string {
+	if c.edit != nil && c.edit.target.squad == nil {
+		return c.edit.target.id
+	}
+	return ""
+}
+
+// readLaunchPreset is edit/model.rs Preset::read: the recorded launch.
+func readLaunchPreset(core *Core, id string) (*launchPreset, string) {
+	value, err := core.ResumeShow(id)
+	if err != nil {
+		return nil, err.Message
+	}
+	launch := Path(value, "launch")
+	executable, hasExecutable := Str(Path(launch, "executable"))
+	if _, ok := Str(Path(value, "identity")); !ok || launch != nil && (!hasExecutable || executable == "") {
+		return nil, "Recorded launch settings unavailable."
+	}
+	text := func(key string) *string {
+		if value, ok := Str(Path(launch, key)); ok {
+			return &value
+		}
+		return nil
+	}
+	associated, _ := Path(launch, "associated").(bool)
+	return &launchPreset{executable: text("executable"), model: text("model"), effort: text("effort"), associated: associated}, ""
 }
