@@ -76,6 +76,13 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		return 0
 	}
+	if selected.route == decisionsRoute && !selected.has("report") {
+		result, failure := newCoreClient(path).listDecisions(context.Background(), selected.values["since"])
+		if failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		return writeExit(stdout, string(result), 0)
+	}
 	// Online commands are wired to their real owners in the following slices.
 	return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", "Digest operation is not yet implemented in this build"})
 }

@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, started INTEGER NOT NULL, through INTEGER NOT NULL, cursor INTEGER NOT NULL, counter INTEGER NOT NULL, pending INTEGER NOT NULL DEFAULT 0, tokens INTEGER, avoided INTEGER, gap TEXT, raw_from INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events(identity_id TEXT NOT NULL, checklist_id TEXT NOT NULL, sequence INTEGER NOT NULL, settled INTEGER, collected INTEGER NOT NULL, delivered INTEGER NOT NULL, tokens INTEGER, avoided INTEGER, gap TEXT, method TEXT NOT NULL, decision TEXT, inputs TEXT NOT NULL, PRIMARY KEY(identity_id,checklist_id));
+CREATE INDEX IF NOT EXISTS event_window ON events(identity_id,settled);
+CREATE TABLE IF NOT EXISTS gaps(identity_id TEXT NOT NULL, from_ms INTEGER NOT NULL, through_ms INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(identity_id,reason));
+CREATE TABLE IF NOT EXISTS usage_state(id TEXT PRIMARY KEY, through INTEGER NOT NULL, model_id TEXT, observed INTEGER);
+CREATE TABLE IF NOT EXISTS usage_minutes(identity_id TEXT NOT NULL, minute INTEGER NOT NULL, collected INTEGER NOT NULL, input_tokens INTEGER, PRIMARY KEY(identity_id,minute));
+CREATE INDEX IF NOT EXISTS usage_expiry ON usage_minutes(minute);
+CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, identity_id TEXT NOT NULL, interval_ms INTEGER, flush_count INTEGER NOT NULL, rule TEXT NOT NULL, held INTEGER NOT NULL, oldest_age_ms INTEGER, outcome TEXT);
+CREATE INDEX IF NOT EXISTS decision_time ON decisions(at_ms);
+CREATE INDEX IF NOT EXISTS decision_member ON decisions(identity_id,at_ms);

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 )
 
 func (c coreClient) dataRoot(ctx context.Context) (string, *operationError) {
@@ -86,6 +87,19 @@ func runManagedDigestTick(ctx context.Context, client coreClient, token string, 
 	port := &tickObserver{
 		core: client, token: token, path: path, clock: clock, minute: minute,
 		syncModes: map[string]receivingMode{}, offers: map[string]offeredBacklog{}, failed: map[string]bool{},
+	}
+	history, err := digesthistory.Open(ctx, dataRoot, true)
+	if err == nil && history != nil {
+		defer history.Close()
+		err = history.Maintain(ctx, clock.now().wall)
+		if err == nil {
+			port.history = history
+			port.decided = make(map[string]decisionKey)
+		}
+	}
+	if err != nil {
+		failure := historyFailure(err)
+		port.errors = append(port.errors, fmt.Sprintf("%s (%s)", failure.Message, failure.Code))
 	}
 	outcome := runTickMinute(ctx, clock, minute, port)
 	if port.receiving != nil && !*port.receiving {

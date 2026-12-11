@@ -20,7 +20,7 @@ func (p *testTickObserver) deliverIfCurrent(_ context.Context, id string) *opera
 	p.deliver(id)
 	return nil
 }
-func (p *testTickObserver) notDue(tickObservation) { p.postponed++ }
+func (p *testTickObserver) notDue(context.Context, tickObservation) { p.postponed++ }
 
 func TestDigestMinutePostsWhenDueAndStopsAtParentBoundary(t *testing.T) {
 	at := tickMoment{wall: 60_000}
