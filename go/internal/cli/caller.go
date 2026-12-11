@@ -87,28 +87,53 @@ func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	}
 }
 
-// mayPromptUpgrade mirrors native preview::can_prompt_upgrade and
-// Registry::caller_is_human. It reads no pane, binding, or provider settings.
-func (s callerSelector) mayPromptUpgrade(ctx context.Context, interaction clistyle.Interaction, pid int) bool {
-	if interaction.Prompt() != clistyle.Interactive || !interaction.Stdout || s.lookup == nil || s.ancestry == nil {
-		return false
+// Caller kinds (whoami --json callerKind, contracts/identity-status-v1.md).
+const (
+	callerHuman   = "human"
+	callerAgent   = "agent"
+	callerUnknown = "unknown"
+)
+
+// callerKind is native Registry::caller_is_human as a three-way verdict:
+// agent when TMT_AGENT is present (even empty: doubt is not human), a
+// provider session variable is set, or a provider executable is in the
+// bounded ancestry of pid; unknown when that ancestry cannot be read within
+// budget; human otherwise. It reads no pane, binding or provider settings.
+func (s callerSelector) callerKind(ctx context.Context, pid int, budget time.Duration) string {
+	if s.lookup == nil {
+		return callerUnknown
 	}
 	if _, marked := s.lookup("TMT_AGENT"); marked || drivers.HasSessionEnvironment(s.lookup) {
-		return false
+		return callerAgent
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	if s.ancestry == nil {
+		return callerUnknown
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	observer := runtime.Observer{Process: s.ancestry}
 	table, err := observer.ReadCallerProcessTable(ctx)
 	if err != nil {
-		return false
+		return callerUnknown
 	}
 	chain, err := table.Commands(pid)
 	if err != nil || ctx.Err() != nil {
-		return false
+		return callerUnknown
 	}
 	providers := drivers.NativeExecutables()
-	return !slices.ContainsFunc(chain, func(command string) bool { return slices.Contains(providers[:], command) })
+	if slices.ContainsFunc(chain, func(command string) bool { return slices.Contains(providers[:], command) }) {
+		return callerAgent
+	}
+	return callerHuman
+}
+
+// mayPromptUpgrade mirrors native preview::can_prompt_upgrade: only an
+// interactive human caller is offered a prompt.
+func (s callerSelector) mayPromptUpgrade(ctx context.Context, interaction clistyle.Interaction, pid int) bool {
+	if interaction.Prompt() != clistyle.Interactive || !interaction.Stdout {
+		return false
+	}
+	return s.callerKind(ctx, pid, 3*time.Second) == callerHuman
 }
 
 type identitySelection struct {

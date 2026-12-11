@@ -63,6 +63,9 @@ type Failure struct {
 	// Refusal is native Failure's runtime_refusal (command-output lib.rs
 	// :106-112): set only through WithRuntimeRefusal.
 	Refusal *RuntimeRefusal
+	// CallerKind is whoami's caller verdict (human, agent or unknown), a
+	// top-level member beside error on whoami's failures only.
+	CallerKind string
 }
 
 // RuntimeRefusal is native runtime/lifecycle.rs RuntimeRefusal: a
@@ -106,6 +109,7 @@ type failureDocument struct {
 	Error errorFields `json:"error"`
 	*RequestFailure
 	*TargetFailure
+	CallerKind string `json:"callerKind,omitempty"`
 }
 
 func (f *Failure) JSON() any {
@@ -116,6 +120,7 @@ func (f *Failure) JSON() any {
 				Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent},
 			RequestFailure: f.Request,
 			TargetFailure:  f.Target,
+			CallerKind:     f.CallerKind,
 		}
 	}
 	return failureDocument{
@@ -125,6 +130,7 @@ func (f *Failure) JSON() any {
 		},
 		RequestFailure: f.Request,
 		TargetFailure:  f.Target,
+		CallerKind:     f.CallerKind,
 	}
 }
 

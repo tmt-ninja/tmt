@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
-import { expectJsonResult, unknownActivity, withoutAddress } from './cli-assertions.js';
+import {
+  expectJsonResult,
+  unknownActivity,
+  withoutAddress,
+  checkedCallerKind,
+} from './cli-assertions.js';
 import { withE2EFixture, type E2EFixture } from './harness.js';
 import {
   durableIdentity,
@@ -302,7 +307,9 @@ describe('global identities across isolated tmux servers', { concurrent: false }
           else process.kill(b.serverPid, 'SIGCONT');
         }
         expect(b.paneMetadata()).toBe(metadata);
-        expect(expectJsonResult(await b.runJsonCli(['whoami']))).toEqual({
+        expect(
+          checkedCallerKind(expectJsonResult(await b.runJsonCli(['whoami'])), 'human')
+        ).toEqual({
           interfaceKind: 'container',
           sessionState: 'unknown',
           bound: true,
@@ -414,7 +421,7 @@ describe('global identities across isolated tmux servers', { concurrent: false }
         lifetime: 'saved',
       });
       expect(durableState(a).identities).toEqual(before.identities);
-      expect(expectJsonResult(await b.runJsonCli(['whoami']))).toEqual({
+      expect(checkedCallerKind(expectJsonResult(await b.runJsonCli(['whoami'])), 'human')).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,
@@ -513,7 +520,12 @@ describe('global identities across isolated tmux servers', { concurrent: false }
       );
       expectVerificationTimestampsNondecreasing(survivor, afterSurvivor);
       expect(expectJsonResult(await a.runJsonCli(['role', 'show']))).toEqual(profile);
-      expect(expectJsonResult(await b.runJsonCli(['whoami'], { pane: peer.pane }))).toEqual({
+      expect(
+        checkedCallerKind(
+          expectJsonResult(await b.runJsonCli(['whoami'], { pane: peer.pane })),
+          'human'
+        )
+      ).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,

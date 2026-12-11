@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vite-plus/test';
-import { expectJsonResult } from './cli-assertions.js';
+import { expectJsonResult, checkedCallerKind } from './cli-assertions.js';
 import { withE2EFixture, type E2EFixture } from './harness.js';
 import { durableIdentity, durableState } from './identity-state-oracle.js';
 import { waitForFileContent } from './wait-for-file.js';
@@ -460,7 +460,9 @@ describe('non-invasive pane badge presentation', { concurrent: false }, () => {
       expect(
         fixture.tmux(['-u', 'display-message', '-p', '-t', fixture.pane, BADGE_FRAGMENT]).trim()
       ).toBe(`[${label}]`);
-      expect(expectJsonResult(await fixture.runJsonCli(['whoami']))).toEqual({
+      expect(
+        checkedCallerKind(expectJsonResult(await fixture.runJsonCli(['whoami'])), 'human')
+      ).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,
@@ -516,7 +518,9 @@ describe('non-invasive pane badge presentation', { concurrent: false }, () => {
       expectJsonResult(await fixture.runJsonCli(['name', 'alice']));
       const identity = durableIdentity(fixture, 'alice');
       expect(identity.lifetime).toBe('temporary');
-      expect(expectJsonResult(await fixture.runJsonCli(['whoami']))).toEqual({
+      expect(
+        checkedCallerKind(expectJsonResult(await fixture.runJsonCli(['whoami'])), 'human')
+      ).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,

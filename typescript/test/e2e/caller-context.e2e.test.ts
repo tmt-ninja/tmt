@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { withE2EFixture, type CliResult, type E2EFixture } from './harness.js';
 import { readRealTmuxCli, releaseRealTmuxCli, spawnRealTmuxCli } from './real-tmux-caller.js';
+import { checkedCallerKind } from './cli-assertions.js';
 
 interface CommandError {
   error: { code: string; message: string };
@@ -190,7 +191,7 @@ describe('strict caller context', { concurrent: false }, () => {
         lifetime: 'temporary' | 'saved';
       }>(['whoami']);
       expect(whoami.code).toBe(0);
-      expect(json(whoami)).toEqual({
+      expect(checkedCallerKind(json(whoami), 'human')).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,
@@ -236,7 +237,7 @@ describe('strict caller context', { concurrent: false }, () => {
         lifetime: 'temporary' | 'saved';
       }>(['whoami'], { pane: peer.pane });
       expect(peerWhoami.code).toBe(0);
-      expect(json(peerWhoami)).toEqual({
+      expect(checkedCallerKind(json(peerWhoami), 'human')).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,
@@ -256,7 +257,7 @@ describe('strict caller context', { concurrent: false }, () => {
       expect(unbound.code).toBe(0);
       const finalWhoami = await fixture.runJsonCli<{ bound: boolean }>(['whoami']);
       expect(finalWhoami.code).toBe(0);
-      expect(json(finalWhoami)).toEqual({
+      expect(checkedCallerKind(json(finalWhoami), 'human')).toEqual({
         bound: false,
         pane: fixture.pane,
         interfaceKind: 'container',

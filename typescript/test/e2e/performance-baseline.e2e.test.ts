@@ -13,6 +13,7 @@ import {
   type MockEvent,
 } from './harness.js';
 import { installTmuxTrace, type TmuxTrace } from './tmux-trace.js';
+import { checkedCallerKind } from './cli-assertions.js';
 
 const ENABLED = process.env.TMT_PERFORMANCE_BASELINE === '1';
 const MOCK_REPLY_DELAY_MS = process.env.TMT_PERFORMANCE_SLOW_REPLY === '1' ? 1_500 : 0;
@@ -333,7 +334,7 @@ baselineSuite('TMT performance baseline', { concurrent: false }, () => {
             expect(durableState(fixture).identities).toHaveLength(1);
 
             const whoamiWarmup = await fixture.runJsonCli<WhoamiResult>(['whoami']);
-            expect(json(whoamiWarmup)).toEqual({
+            expect(checkedCallerKind(json(whoamiWarmup), 'human')).toEqual({
               bound: false,
               pane: fixture.pane,
               interfaceKind: 'container',
@@ -344,7 +345,7 @@ baselineSuite('TMT performance baseline', { concurrent: false }, () => {
               trace,
               () => fixture.runJsonCli<WhoamiResult>(['whoami']),
               (result) => {
-                expect(json(result)).toEqual({
+                expect(checkedCallerKind(json(result), 'human')).toEqual({
                   bound: false,
                   pane: fixture.pane,
                   interfaceKind: 'container',
@@ -390,7 +391,7 @@ baselineSuite('TMT performance baseline', { concurrent: false }, () => {
               trace,
               () => fixture.runJsonCli<WhoamiResult>(['whoami']),
               (result) => {
-                expect(json(result)).toEqual({
+                expect(checkedCallerKind(json(result), 'human')).toEqual({
                   bound: false,
                   pane: fixture.pane,
                   interfaceKind: 'container',

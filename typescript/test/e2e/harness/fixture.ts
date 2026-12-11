@@ -363,6 +363,8 @@ exit ${'$'}status
         'HERDR_PANE_ID',
         'HERDR_SOCKET_PATH',
         'TMT_LAUNCH_OBSERVATION',
+        // tmt run's agent marker: whoami's callerKind reads it (#7421).
+        'TMT_AGENT',
         'ANTIGRAVITY_AGENT',
         'ANTIGRAVITY_CONVERSATION_ID',
         'CLAUDECODE',

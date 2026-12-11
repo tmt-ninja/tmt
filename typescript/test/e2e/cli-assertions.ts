@@ -138,3 +138,19 @@ export async function pointerWake(fixture: E2EFixture, requestId: string): Promi
   );
   return wake.line ?? '';
 }
+
+/**
+ * whoami's callerKind (#7421), checked when present and removed before an exact
+ * shape comparison: the native oracle the parity legs also run predates it.
+ * The Go unit tests pin that Go always reports it.
+ */
+export function checkedCallerKind<T extends object>(
+  document: T | undefined,
+  kind: 'human' | 'agent' | 'unknown'
+): Omit<T, 'callerKind'> | undefined {
+  // A missing document is left for the caller's exact comparison to reject.
+  if (document === undefined) return undefined;
+  const { callerKind, ...rest } = document as T & { callerKind?: unknown };
+  if (callerKind !== undefined) expect(callerKind).toBe(kind);
+  return rest;
+}

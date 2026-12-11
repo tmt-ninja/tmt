@@ -1,4 +1,4 @@
-import { unknownActivity, withoutAddress } from './cli-assertions.js';
+import { unknownActivity, withoutAddress, checkedCallerKind } from './cli-assertions.js';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vite-plus/test';
 import path from 'node:path';
@@ -307,7 +307,7 @@ describe('crash-safe identity publication', { concurrent: false }, () => {
 
       const whoami = await fixture.runJsonCli<{ bound: boolean }>(['whoami']);
       expect(whoami.code).toBe(0);
-      expect(json(whoami)).toEqual({
+      expect(checkedCallerKind(json(whoami), 'human')).toEqual({
         bound: false,
         pane: fixture.pane,
         interfaceKind: 'container',

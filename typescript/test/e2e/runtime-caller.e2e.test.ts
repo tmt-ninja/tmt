@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import { resolveCliExecutables } from '../support/cli-executable.mjs';
-import { expectJsonResult } from './cli-assertions.js';
+import { expectJsonResult, checkedCallerKind } from './cli-assertions.js';
 import { withE2EFixture } from './harness.js';
 import { durableState } from './identity-state-oracle.js';
 import { requestAttempts } from './request-state-oracle.js';
@@ -237,7 +237,13 @@ describe(
             const alice = expectJsonResult(
               await fixture.runJsonCli<Bound>(['name', 'Alice', '-s'])
             );
-            expect(expectJsonResult(await fixture.runJsonCli<Bound>(['whoami']))).toEqual({
+            // tmt runs under the fake codex runtime: a provider in its ancestry.
+            expect(
+              checkedCallerKind(
+                expectJsonResult(await fixture.runJsonCli<Bound>(['whoami'])),
+                'agent'
+              )
+            ).toEqual({
               ...alice,
               interfaceKind: 'container',
               sessionState: 'unknown',

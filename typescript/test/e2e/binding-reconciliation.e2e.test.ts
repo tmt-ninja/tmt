@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { expectJsonResult, unknownActivity, withoutAddress } from './cli-assertions.js';
+import {
+  expectJsonResult,
+  unknownActivity,
+  withoutAddress,
+  checkedCallerKind,
+} from './cli-assertions.js';
 import { withE2EFixture } from './harness.js';
 import { durableState } from './identity-state-oracle.js';
 import { readRealTmuxCli, releaseRealTmuxCli, spawnRealTmuxCli } from './real-tmux-caller.js';
@@ -240,7 +245,9 @@ describe('binding publication, reconciliation and presentation', { concurrent: f
         await fixture.runJsonCli<Bound>(['add', peer.pane, 'Second'])
       );
       trace.clear();
-      expect(expectJsonResult(await fixture.runJsonCli<Bound>(['whoami']))).toEqual({
+      expect(
+        checkedCallerKind(expectJsonResult(await fixture.runJsonCli<Bound>(['whoami'])), 'human')
+      ).toEqual({
         ...owner,
         interfaceKind: 'container',
         sessionState: 'unknown',
@@ -284,7 +291,9 @@ describe('binding publication, reconciliation and presentation', { concurrent: f
       );
       expect(saved).toEqual({ ...initial, lifetime: 'saved' });
       expect(expectJsonResult(await fixture.runJsonCli<Bound>(['name', 'alice']))).toEqual(saved);
-      expect(expectJsonResult(await fixture.runJsonCli<Bound>(['whoami']))).toEqual({
+      expect(
+        checkedCallerKind(expectJsonResult(await fixture.runJsonCli<Bound>(['whoami'])), 'human')
+      ).toEqual({
         ...saved,
         interfaceKind: 'container',
         sessionState: 'unknown',
@@ -393,7 +402,9 @@ describe('binding publication, reconciliation and presentation', { concurrent: f
       expect(removed.removed).toBe(true);
       expect(fixture.mockProcessIsRunning()).toBe(true);
       expect(fixture.paneMetadata()).toBe('');
-      expect(expectJsonResult(await fixture.runJsonCli(['whoami']))).toEqual({
+      expect(
+        checkedCallerKind(expectJsonResult(await fixture.runJsonCli(['whoami'])), 'human')
+      ).toEqual({
         bound: false,
         pane: fixture.pane,
         interfaceKind: 'container',

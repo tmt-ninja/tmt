@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vite-plus/test';
 import { withE2EFixture, type E2EFixture, type CliResult } from './harness.js';
+import { checkedCallerKind } from './cli-assertions.js';
 
 interface RoleResult {
   identity: {
@@ -100,7 +101,7 @@ describe('durable role profiles', { concurrent: false }, () => {
           updated_at: bob.role!.updatedAt,
         },
       ]);
-      expect((await fixture.runJsonCli(['whoami'])).json).toEqual({
+      expect(checkedCallerKind((await fixture.runJsonCli(['whoami'])).json, 'human')).toEqual({
         interfaceKind: 'container',
         sessionState: 'unknown',
         bound: true,
