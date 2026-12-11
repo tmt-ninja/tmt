@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { buildBundle, validateLibraryManifest } from '../../../../../design/systems/compiler.mjs';
+import {
+  BUILTIN_LIBRARIES,
+  buildBundle,
+  validateLibraryManifest,
+} from '../../../../../design/systems/compiler.mjs';
 import { runtimeChunkNames, runtimeHasLibraries } from '../src/runtime-chunks.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
@@ -24,7 +29,16 @@ const bundle = (runtime: string, code: string, parts?: string[]): DesignSystemBu
   ],
 });
 
-function load(value: DesignSystemBundle, host: { ui?: object; sharedParts?: object } = {}) {
+function load(
+  value: DesignSystemBundle,
+  host: {
+    ui?: object;
+    sharedParts?: object;
+    icons?: object;
+    libraries?: object;
+    captureLibraries?: (libs: Record<string, object>) => void;
+  } = {},
+) {
   const { script } = frameDesignSystem(value);
   const table = () => null;
   const defined: string[] = [];
@@ -39,10 +53,13 @@ function load(value: DesignSystemBundle, host: { ui?: object; sharedParts?: obje
         sharedParts: host.sharedParts ?? { PageListTable: table },
         sharedData: { page: () => undefined },
         ui: host.ui ?? { Button: table },
+        icons: host.icons,
+        libraries: host.libraries,
       },
     },
     customElements: { get: () => undefined, define: (name: string) => defined.push(name) },
     HTMLElement: class {},
+    captureLibraries: host.captureLibraries,
   });
   return defined;
 }
@@ -108,6 +125,72 @@ it('locks the library version independently of runtime chunks and loads only dec
     'base',
     'react',
   ]);
+});
+
+it('ships the contract library names and signatures exposed to a runtime 5 component', async () => {
+  const skill = readFileSync(
+    new URL('../../../skills/tmt-design-system/SKILL.md', import.meta.url),
+    'utf8',
+  );
+  const contract = readFileSync(new URL('../../../contracts/colab-v1.md', import.meta.url), 'utf8');
+  const codeSpans = (text: string) => Array.from(text.matchAll(/`([^`]+)`/g), ([, code]) => code);
+  const libraryRows = Array.from(
+    skill.matchAll(/^\| +`(\w+)` +\| (.+?) +\|$/gm),
+    ([, group, entries]) => [group, codeSpans(entries)] as const,
+  );
+  const contractList = contract.split('The groups are:\n\n')[1].split('\n\nThe trusted runtime')[0];
+  const contractRows = contractList
+    .split(/^-[ ]/m)
+    .filter(Boolean)
+    .map((entry) => {
+      const end = entry.indexOf('`.');
+      expect(end).toBeGreaterThan(0);
+      const [group, , ...exports] = codeSpans(entry.slice(0, end + 1));
+      return [group, exports];
+    });
+  expect(libraryRows).toEqual(contractRows);
+  expect(skill).not.toMatch(/\]\(|^\s*\[[^\]]+\]:|<https?:/m);
+
+  vi.stubGlobal('window', {});
+  try {
+    const { ui, libraries } = await import('../src/runtime/entry.js');
+    const { icons } = await import('../src/runtime/icons.js');
+    await import('../src/runtime/chunks/ui.js');
+    await import('../src/runtime/chunks/dates.js');
+    const fixture = bundle(
+      '5',
+      'return ({libs}) => { captureLibraries(libs); return () => null; };',
+    );
+    const value: DesignSystemBundle = {
+      ...fixture,
+      libraries: Object.entries(BUILTIN_LIBRARIES).map(([name, { version }]) => ({
+        name,
+        version,
+      })),
+      components: [{ ...fixture.components[0], libraries: Object.keys(BUILTIN_LIBRARIES) }],
+    };
+    let actual: Record<string, string[]> | undefined;
+    expect(
+      load(value, {
+        icons,
+        ui,
+        libraries,
+        captureLibraries: (libs) => {
+          actual = Object.fromEntries(
+            Object.entries(libs).map(([name, namespace]) => [name, Object.keys(namespace)]),
+          );
+        },
+      }),
+    ).toEqual(['test-page']);
+    expect(actual).toEqual(
+      Object.fromEntries(
+        libraryRows.map(([group, entries]) => [group, entries.map((entry) => entry.split('(')[0])]),
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
 });
 
 it('preserves four-digit ISO years and rejects invalid UTC date inputs', async () => {
