@@ -73,15 +73,21 @@ type app struct {
 	json    bool
 	// clock is internal/ops/run's clock owner; nil leaves run and tick unported.
 	clock Clock
+	// ui is internal/ops/run's board session; nil leaves ui unported.
+	ui UI
 }
 
+// UI runs the interactive board on the process terminal and returns the
+// exit status.
+type UI func(core *Core, board *BoardSession, streams Streams) int
+
 // Main runs tmt ops with argv (program name first) and returns the exit
-// status; clock owns the concurrent clock commands.
-func Main(argv []string, streams Streams, clock Clock) int {
+// status; clock and ui own the concurrent clock commands and the board.
+func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 	if len(argv) > 1 && argv[1] == hookPrefix {
 		return notPorted(streams, "hook protocol")
 	}
-	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock}
+	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock, ui: ui}
 	routed := bareIsList(argv)
 	bare := len(routed) != len(argv)
 	root := Grammar(Version)
@@ -149,6 +155,9 @@ func Main(argv []string, streams Streams, clock Clock) int {
 	}
 	if command == "ls" {
 		return a.runLs(sub, bare)
+	}
+	if command == "ui" {
+		return a.runUI(sub)
 	}
 	if command == "limits" {
 		// One local cache file: no Core, config or storage discovery.
