@@ -372,6 +372,7 @@ func (p *tickObserver) flush(ctx context.Context, row tickObservation, rule stri
 	if failure != nil {
 		p.refuse(ctx, row, rule, failure)
 	}
+	p.collectHistory(ctx, row.id)
 }
 
 func (p *tickObserver) refuse(ctx context.Context, row tickObservation, rule string, failure *operationError) {
