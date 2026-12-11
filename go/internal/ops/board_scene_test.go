@@ -262,6 +262,32 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 		app.help, app.modal = newBoardHelp(false), true
 	case "settings-menu":
 		app.help, app.modal = newBoardHelp(true), true
+	case "squad-settings", "squad-settings-keys", "squad-settings-key-edit":
+		// Squad settings: product, chosen from the Workspace menu.
+		app.help, app.modal = newBoardHelp(true), true
+		path := filepath.Join(t.TempDir(), "ops-idle-oracle.toml")
+		if err := os.WriteFile(path, []byte("[squad.product.idle_alert]\nenabled = true\nafter = \"30m\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config, err := ReadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlay, err := openSettingsOverlay(config, ptr("product"), nil, nil, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlay.fromMenu, overlay.revealIdle = true, true
+		overlay.ui.list.Select("idle_alert.enabled")
+		app.settings = overlay
+		if scene != "squad-settings" {
+			overlay.ui.list.Select("keys.member-checklist")
+		}
+		if scene == "squad-settings-key-edit" {
+			// Enter on the key: its editor starts with the bound key.
+			text := settingDisplay(overlay.entry("keys.member-checklist").Value)
+			overlay.editing = &settingsEdit{name: "keys.member-checklist", text: text, cursor: len(text)}
+		}
 	case "settings-menu-pool":
 		pool := poolTarget()
 		app.workspace.Selected = &pool
@@ -299,7 +325,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "settings-menu", "settings-menu-pool", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "settings-menu", "settings-menu-pool", "squad-settings", "squad-settings-keys", "squad-settings-key-edit", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				sceneSize = size

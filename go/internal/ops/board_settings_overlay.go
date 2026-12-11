@@ -1,0 +1,524 @@
+package ops
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
+)
+
+// The board Settings overlay's drawing (board/settings.rs): the setting
+// rows of one context grouped by their key's prefix, the config picks and
+// the overrides of a squad. Editing, previews, saving and the providers
+// read join with the input port; this keeps the overlay's held state.
+
+const settingsFile = "squad.settings.xml"
+
+type settingsPick struct {
+	id, name, value, hint string
+}
+
+// settingsEdit is a value being edited: its key and text with the caret.
+type settingsEdit struct {
+	name, text string
+	cursor     int // byte offset
+}
+
+type settingsOverlay struct {
+	editing     *settingsEdit
+	prompt      *pickerState
+	settings    *BoardSettings
+	config      *Config
+	displayPath string
+	picks       []settingsPick
+	overrides   map[string]bool
+	rebound     map[string]bool
+	fromMenu    bool
+	revealIdle  bool
+	ui          *pickerState
+	template    *tui.SurfaceTemplate[struct{}]
+	templateKey string
+}
+
+// settingName is a key's group and its name within it.
+func settingName(key string) (string, string) {
+	if key == "board.startup_tab" {
+		return "board", "startup tab"
+	}
+	if group, name, ok := strings.Cut(key, "."); ok {
+		return group, name
+	}
+	switch key {
+	case "layout":
+		return "layout", "preset"
+	case "rows":
+		return "rows", "grid"
+	case "state_patterns":
+		return "states", "patterns"
+	}
+	return "programs", key
+}
+
+// groupEntries orders the rows as their groups first appear.
+func groupEntries(settings *BoardSettings) {
+	var groups []string
+	position := map[string]int{}
+	for _, entry := range settings.Entries {
+		group, _ := settingName(entry.Key)
+		if _, ok := position[group]; !ok {
+			position[group] = len(groups)
+			groups = append(groups, group)
+		}
+	}
+	sort.SliceStable(settings.Entries, func(i, j int) bool {
+		a, _ := settingName(settings.Entries[i].Key)
+		b, _ := settingName(settings.Entries[j].Key)
+		return position[a] < position[b]
+	})
+}
+
+// noteWrap is notes::wrap: breaks at spaces, splits a longer word between
+// characters, never inside one.
+func noteWrap(text string, width int) []string {
+	width = max(width, 1)
+	var lines []string
+	for _, paragraph := range strings.Split(text, "\n") {
+		var line strings.Builder
+		used := 0
+		for _, word := range splitInclusive(paragraph, ' ') {
+			body := strings.TrimRight(word, " ")
+			spaces := len(word) - len(body)
+			cells := clistyle.DisplayWidth(body)
+			if used > 0 && used+cells > width {
+				lines = append(lines, strings.TrimRight(line.String(), " "))
+				line.Reset()
+				used = 0
+			}
+			for _, r := range body {
+				c := clistyle.DisplayWidth(string(r))
+				if used+c > width {
+					lines = append(lines, line.String())
+					line.Reset()
+					used = 0
+				}
+				line.WriteRune(r)
+				used += c
+			}
+			for range spaces {
+				if used < width {
+					line.WriteByte(' ')
+					used++
+				}
+			}
+		}
+		lines = append(lines, strings.TrimRight(line.String(), " "))
+	}
+	return lines
+}
+
+func splitInclusive(text string, separator rune) []string {
+	var parts []string
+	start := 0
+	for index, r := range text {
+		if r == separator {
+			parts = append(parts, text[start:index+utf8.RuneLen(r)])
+			start = index + utf8.RuneLen(r)
+		}
+	}
+	if start < len(text) {
+		parts = append(parts, text[start:])
+	}
+	return parts
+}
+
+// valueLines wraps a value; serialized JSON punctuation is a break only
+// outside quoted strings, and more than four lines end in a "+N more".
+func valueLines(text string, width int, structured bool) []string {
+	var tokens []string
+	quoted, escaped, start := false, false, 0
+	for index, r := range text {
+		if r == '"' && !escaped {
+			quoted = !quoted
+		}
+		boundary := structured && !quoted && (r == ',' || r == ':')
+		escaped = quoted && r == '\\' && !escaped
+		if boundary {
+			tokens = append(tokens, text[start:index+1])
+			start = index + 1
+		}
+	}
+	if start < len(text) {
+		tokens = append(tokens, text[start:])
+	}
+	var lines []string
+	line := ""
+	for _, token := range tokens {
+		if line != "" && clistyle.DisplayWidth(line)+clistyle.DisplayWidth(token) > width {
+			lines = append(lines, line)
+			line = ""
+		}
+		if clistyle.DisplayWidth(token) <= width {
+			line += token
+		} else {
+			parts := noteWrap(token, width)
+			line = parts[len(parts)-1]
+			lines = append(lines, parts[:len(parts)-1]...)
+		}
+	}
+	if line != "" || len(lines) == 0 {
+		lines = append(lines, line)
+	}
+	if len(lines) > 4 {
+		more := len(lines) - 3
+		lines = append(lines[:3], tuicomponents.MoreHint{}.Label(uint64(more), tuicomponents.MoreDirectionTruncated, false))
+	}
+	return lines
+}
+
+func configPicks(settings *BoardSettings) []settingsPick {
+	theme := "auto"
+	for _, entry := range settings.Entries {
+		if entry.Key == "theme.base" {
+			theme = settingDisplay(entry.Value)
+		}
+	}
+	return []settingsPick{
+		{"actions", "Actions…", "", "Enter open"},
+		{"launch-templates", "Launch templates…", "", "Enter edit"},
+		{"theme", "Theme", theme, "Enter pick"},
+	}
+}
+
+func pickKey(id string) string {
+	return map[string]string{"theme": "theme.base", "view": "board.view", "window": "board.token_rate.window"}[id]
+}
+
+func settingsListRows(settings *BoardSettings, picks []settingsPick) []tui.ListRow {
+	var rows []tui.ListRow
+	grouped := false
+	for _, pick := range picks {
+		if pick.id != "actions" && !grouped {
+			rows = append(rows, tui.ListRow{ID: "group:choose", Disabled: true})
+			grouped = true
+		}
+		rows = append(rows, tui.ListRow{ID: "pick:" + pick.id})
+	}
+	previous := ""
+	for index, entry := range settings.Entries {
+		group, _ := settingName(entry.Key)
+		if index == 0 || group != previous {
+			rows = append(rows, tui.ListRow{ID: "group:" + group, Disabled: true})
+			previous = group
+		}
+		rows = append(rows, tui.ListRow{ID: entry.Key})
+	}
+	return rows
+}
+
+// openSettings opens the overlay on a context, as Overlay::open.
+// home abbreviates the displayed path; the caller supplies it.
+func openSettingsOverlay(config *Config, context *string, section *int, window *string, tmux bool, home string) (*settingsOverlay, *SquadError) {
+	settings, err := config.Settings(context, tmux, section)
+	if err != nil {
+		return nil, err
+	}
+	groupEntries(settings)
+	overlay := &settingsOverlay{settings: settings, config: config, displayPath: settings.Path, overrides: map[string]bool{}, rebound: map[string]bool{}}
+	if home != "" {
+		if rest, ok := strings.CutPrefix(settings.Path, home+"/"); ok {
+			overlay.displayPath = "~/" + rest
+		}
+	}
+	overlay.picks = configPicks(settings)
+	if window != nil {
+		overlay.picks = append(overlay.picks, settingsPick{"window", "Token window", *window, "Enter next"})
+	}
+	overlay.ui = newPickerState(settingsListRows(settings, overlay.picks))
+	if scope := overlay.scope(); scope != nil {
+		for _, entry := range settings.Entries {
+			path := append([]string{"squad", *scope}, strings.Split(entry.Key, ".")...)
+			if config.configItem(path...) != nil {
+				overlay.overrides[entry.Key] = true
+			}
+		}
+	}
+	for _, entry := range settings.Entries {
+		if strings.HasPrefix(entry.Key, "keys.") && entry.Source != "workspace default" {
+			overlay.rebound[entry.Key] = true
+		}
+	}
+	return overlay, nil
+}
+
+func (o *settingsOverlay) scope() *string {
+	if o.settings.Context == nil || aggregateTab(*o.settings.Context) {
+		return nil
+	}
+	return o.settings.Context
+}
+
+func (o *settingsOverlay) entry(key string) *BoardSetting {
+	for index := range o.settings.Entries {
+		if o.settings.Entries[index].Key == key {
+			return &o.settings.Entries[index]
+		}
+	}
+	return nil
+}
+
+func settingsTemplate(keyWidth, sourceWidth int, role string, squadTitle *string) *tui.SurfaceTemplate[struct{}] {
+	title := "settings · Enter edit · * read-only"
+	if squadTitle != nil {
+		title = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(*squadTitle)
+	}
+	grid := fmt.Sprintf("grid grid-cols-[1_1_%d_1fr_%d] gap-x-1 shrink-0", keyWidth, sourceWidth)
+	list := `<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="` + grid + `"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[11_1fr_8] gap-x-1 shrink-0"><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="` + grid + `"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>`
+	markup := `<tmt-view version="1"><tmt-modal id="settings" title="` + title + `" placement="body"><tmt-scroll id="body"><tmt-text bind="$.query" token="dim" class="truncate-middle"/><tmt-repeat each="$.overrides" as="override"><tmt-text bind="override.text" token="muted" class="truncate"/></tmt-repeat><tmt-text token="dim" class="truncate">Full values: tmt ops sq config show --json (--squad/--tab)</tmt-text><tmt-repeat each="$.notes" as="note"><tmt-text bind="note.text" token="waiting" wrap="true"/></tmt-repeat><tmt-list id="choices" bind="$.rows" empty="(no settings)">` + list + `</tmt-list></tmt-scroll><tmt-text slot="status" bind="$.status" token="` + role + `" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`
+	scalarRows := func(fields ...string) tui.Schema {
+		row := map[string]tui.Schema{}
+		for _, field := range fields {
+			row[field] = tui.ScalarSchema()
+			if field == "id" {
+				row[field] = tui.StableIDSchema()
+			}
+		}
+		return tui.CollectionSchema(tui.ObjectSchema(row))
+	}
+	schema := pickerSchema(nil, nil)
+	schema.Fields["overrides"] = scalarRows("text")
+	schema.Fields["saved_path"] = tui.ScalarSchema()
+	schema.Fields["rows"] = tui.CollectionSchema(tui.ObjectSchema(map[string]tui.Schema{
+		"id": tui.StableIDSchema(), "disabled": tui.BooleanSchema(),
+		"lines":          scalarRows("id", "cursor", "mark", "name", "value", "source"),
+		"provider_lines": scalarRows("id", "name", "value", "source"),
+		"description":    scalarRows("text"),
+		"heading":        scalarRows("text"),
+	}))
+	return compilePicker(settingsFile, markup, schema)
+}
+
+func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
+	o := a.settings
+	if o == nil {
+		return
+	}
+	if o.editing != nil {
+		a.renderSettingsPrompt(buffer, body)
+		return
+	}
+	width := int(satSub16(body.Width, 4))
+	rowWidth := max(width-2, 0)
+	const minValue, minSource = 12, 12
+	keyWidth := 0
+	for _, entry := range o.settings.Entries {
+		_, name := settingName(entry.Key)
+		extra := 0
+		if !entry.Editable {
+			extra = 1
+		}
+		keyWidth = max(keyWidth, clistyle.DisplayWidth(name)+extra)
+	}
+	for _, pick := range o.picks {
+		keyWidth = max(keyWidth, clistyle.DisplayWidth(pick.name))
+	}
+	keyWidth = min(keyWidth, max(max(rowWidth-(6+minValue+minSource), 0), rowWidth/4))
+	sourceWidth := max(min(rowWidth/3, 42, max(rowWidth-(keyWidth+6+minValue), 0)), min(minSource, rowWidth/3))
+	valueWidth := max(rowWidth-(keyWidth+sourceWidth+6), 1)
+	selected, _ := o.ui.list.Selected()
+	var rows []any
+	grouped := false
+	empty := []any{}
+	for _, pick := range o.picks {
+		if pick.id != "actions" && !grouped {
+			rows = append(rows, map[string]any{"id": "group:choose", "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": "choose"}}})
+			grouped = true
+		}
+		id := "pick:" + pick.id
+		overridden := pickKey(pick.id) != "" && o.overrides[pickKey(pick.id)]
+		mark, cursor, source := "", "", pick.hint
+		if overridden {
+			mark, source = "≠", "this squad · r reset"
+		}
+		if selected == id {
+			cursor = "›"
+		}
+		rows = append(rows, map[string]any{"id": id, "disabled": false, "lines": []any{map[string]any{"id": "line:0", "cursor": cursor, "mark": mark, "name": pick.name, "value": clistyle.Escape(pick.value), "source": source}}, "provider_lines": empty, "description": empty, "heading": empty})
+	}
+	previous := ""
+	for index, entry := range o.settings.Entries {
+		group, short := settingName(entry.Key)
+		if index == 0 || group != previous {
+			rows = append(rows, map[string]any{"id": "group:" + group, "disabled": true, "lines": empty, "provider_lines": empty, "description": empty, "heading": []any{map[string]any{"text": group}}})
+			previous = group
+		}
+		value := settingDisplay(entry.Value)
+		structured := false
+		switch typed := entry.Value.(type) {
+		case nil:
+			value = "unset"
+		case []any:
+			structured = true
+			if len(typed) == 0 {
+				value = "none"
+			}
+		case *Object:
+			structured = true
+		case string:
+			if strings.HasPrefix(entry.Key, "keys.") {
+				value = shortKeys(typed)
+			}
+		}
+		name := short
+		if !entry.Editable {
+			name += "*"
+		}
+		rebound := o.rebound[entry.Key]
+		overridden := rebound || o.overrides[entry.Key]
+		source := entry.Source
+		switch {
+		case rebound:
+			source = entry.Source + " · r reset"
+		case overridden:
+			source = "this squad · r reset"
+		}
+		var lines []any
+		for lineIndex, text := range valueLines(clistyle.Escape(value), valueWidth, structured) {
+			line := map[string]any{"id": "line:" + strconv.Itoa(lineIndex), "cursor": "", "mark": "", "name": "", "value": text, "source": ""}
+			if selected == entry.Key {
+				line["cursor"] = "›"
+			}
+			if lineIndex == 0 {
+				line["name"], line["source"] = name, source
+				if overridden {
+					line["mark"] = "≠"
+				}
+			}
+			lines = append(lines, line)
+		}
+		description := empty
+		if entry.Description != "" {
+			description = []any{map[string]any{"text": entry.Description}}
+		}
+		rows = append(rows, map[string]any{"id": entry.Key, "disabled": false, "lines": lines, "provider_lines": empty, "description": description, "heading": empty})
+	}
+	var squadTitle *string
+	if o.fromMenu {
+		context := ""
+		if o.settings.Context != nil {
+			context = *o.settings.Context
+		}
+		squadTitle = ptr("Squad settings: " + safe(context))
+	}
+	key := fmt.Sprintf("%d|%d|%v", keyWidth, sourceWidth, squadTitle != nil)
+	if squadTitle != nil {
+		key += *squadTitle
+	}
+	if o.template == nil || o.templateKey != key {
+		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, "dim", squadTitle), key
+	}
+	context := "board defaults"
+	if o.settings.Context != nil {
+		context = *o.settings.Context
+	}
+	query := context + " " + o.settings.Host + " · " + o.displayPath
+	selectedKey := pickKey(strings.TrimPrefix(selected, "pick:"))
+	if selectedKey == "" {
+		selectedKey = selected
+	}
+	space, reset := "", ""
+	if entry := o.entry(selected); entry != nil {
+		if _, ok := entry.Value.(bool); ok && entry.Editable {
+			space = "Space on/off · "
+		}
+	}
+	if o.overrides[selectedKey] || o.rebound[selectedKey] {
+		reset = "r reset · "
+	}
+	footer := "↑↓ select · " + space + "Enter edit · " + reset + "PgUp/PgDn page · Esc close"
+	overrides := empty
+	if count := len(o.overrides); count > 0 {
+		differ := "settings differ"
+		if count == 1 {
+			differ = "setting differs"
+		}
+		overrides = []any{map[string]any{"text": strconv.Itoa(count) + " " + differ + " from all boards"}}
+	}
+	notes := empty
+	for index, text := range o.settings.Notices {
+		notes = append(notes, map[string]any{"id": "notice:" + strconv.Itoa(index), "text": text})
+	}
+	if rows == nil {
+		rows = empty
+	}
+	value := map[string]any{"rows": rows, "overrides": overrides, "query": query, "notes": notes, "status": "",
+		"saved_path": "Saved to " + o.displayPath, "footer": footer}
+	o.ui.render(settingsFile, o.template, value, buffer, a.look, body)
+	// Opened from the Workspace menu: show the idle alert rows and their hint whole.
+	if o.revealIdle {
+		if moved, ok := o.ui.revealGroup("group:idle_alert", "idle_alert.enabled", 1); ok {
+			o.revealIdle = false
+			if moved {
+				o.ui.render(settingsFile, o.template, value, buffer, a.look, body)
+			}
+		}
+	}
+	if o.ui.frame == nil {
+		return
+	}
+	for _, hit := range o.ui.frame.Hits {
+		if hit.RowID == nil || len(hit.ID) == 0 {
+			continue
+		}
+		id := *hit.RowID
+		entry := o.entry(id)
+		key := id
+		if pick, ok := strings.CutPrefix(id, "pick:"); ok && pickKey(pick) != "" {
+			key = pickKey(pick)
+		}
+		overridden := o.overrides[key] || o.rebound[key]
+		var role clistyle.Role
+		switch last := hit.ID[len(hit.ID)-1]; {
+		case last == "mark" && overridden:
+			role = clistyle.RoleWaiting
+		case last == "name" && entry != nil && !entry.Editable:
+			role = clistyle.RoleMuted
+		case last == "value" && overridden:
+			role = clistyle.RoleText
+		case last == "value" && entry != nil && (entry.Value == nil || isEmptyArray(entry.Value)):
+			role = clistyle.RoleDim
+		default:
+			continue
+		}
+		buffer.SetStyle(hit.Rect, a.look.rowSpan(selected == id, a.look.role(role), role == clistyle.RoleWaiting))
+	}
+}
+
+func isEmptyArray(value any) bool {
+	array, ok := value.([]any)
+	return ok && len(array) == 0
+}
+
+// renderSettingsPrompt is the docked preview under an edited value. Raw
+// text stays with the editor; the markup owns fitting and key hints.
+func (a *boardApp) renderSettingsPrompt(buffer *tui.Buffer, body tui.Rect) {
+	o := a.settings
+	width := tui.Modal{Placement: tui.PlacementDocked}.Areas(body, [2]uint16{body.Width, body.Height}, true, true).Content.Width
+	status := clistyle.MarkDone.Symbol() + " valid"
+	height := min(len(tui.TextLines(status, width, tui.WrapFlow()))+5, 65535)
+	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="settings-edit" title="settings · preview" placement="docked" class="w-%d h-%d"><tmt-scroll id="body"/><tmt-text slot="query" bind="$.query" token="text" class="truncate-middle"/><tmt-text slot="status" bind="$.status" token="dim" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`, body.Width, height)
+	key := "prompt|" + strconv.Itoa(int(body.Width)) + "|" + strconv.Itoa(height)
+	if o.prompt == nil {
+		o.prompt = newPickerState(nil)
+	}
+	if o.templateKey != key {
+		o.template, o.templateKey = compilePicker(settingsFile, markup, pickerSchema([]string{"name"}, nil)), key
+	}
+	edit := o.editing
+	o.prompt.renderModal(settingsFile, o.template, map[string]any{"rows": []any{}, "query": edit.name + ": " + edit.text[:edit.cursor] + "▏" + edit.text[edit.cursor:],
+		"status": status, "footer": "Enter save · Esc keep · Ctrl-U clear", "notes": []any{}}, buffer, a.look, body)
+}

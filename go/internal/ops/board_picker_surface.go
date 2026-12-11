@@ -136,3 +136,19 @@ func (s *pickerState) revealGroup(group, row string, after int) (bool, bool) {
 	}
 	return moved, true
 }
+
+// renderModal paints a modal whose body scrolls without a list.
+func (s *pickerState) renderModal(file string, template *tui.SurfaceTemplate[struct{}], value any, buffer *tui.Buffer, look Look, body tui.Rect) {
+	if s.scene == nil || !reflect.DeepEqual(s.value, value) {
+		scene, err := template.Materialize(file, value, pickerData{})
+		if err != nil {
+			panic("typed modal projection: " + err.Error())
+		}
+		s.frame, s.value, s.scene = nil, value, scene
+	}
+	frame, err := tui.RenderSurface(s.scene, &s.list.Scroll, body, buffer, tui.RenderStyle{Theme: look.Theme, Depth: look.Depth}, look.role)
+	if err != nil {
+		panic("admitted modal surface: " + err.Error())
+	}
+	s.frame = &frame
+}

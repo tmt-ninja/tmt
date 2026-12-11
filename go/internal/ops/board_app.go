@@ -74,6 +74,8 @@ type boardApp struct {
 	versions *boardVersions
 	// help is the open `?` panel.
 	help *boardHelp
+	// settings is the open Settings overlay.
+	settings *settingsOverlay
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
