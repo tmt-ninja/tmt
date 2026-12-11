@@ -22,11 +22,11 @@ type ChildSignals struct {
 	stopped chan struct{}
 }
 
-// HoldChildSignals registers TERM and HUP; call it just before the spawn and
-// always Release it.
-func HoldChildSignals() *ChildSignals {
-	held := &ChildSignals{signals: make(chan os.Signal, 2), done: make(chan struct{})}
-	signal.Notify(held.signals, sys.TerminationSignal, sys.HangupSignal)
+// HoldChildSignals registers TERM and HUP, and any extra signals (a test
+// fixture's INT); call it just before the spawn and always Release it.
+func HoldChildSignals(extra ...os.Signal) *ChildSignals {
+	held := &ChildSignals{signals: make(chan os.Signal, 2+len(extra)), done: make(chan struct{})}
+	signal.Notify(held.signals, append([]os.Signal{sys.TerminationSignal, sys.HangupSignal}, extra...)...)
 	return held
 }
 

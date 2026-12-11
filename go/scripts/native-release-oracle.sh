@@ -1,28 +1,30 @@
 #!/bin/sh
-# Install the pinned published Rust CLI (go/test/parity/native-release.pins)
-# for this runner's target into <out-dir>: download the release archive,
-# check its pinned sha256, extract it, and print the path of its tmt. The
-# archive's other files (tmt-driver-herdr, notices) stay beside it. No Rust
-# toolchain, no source build; writes only under <out-dir>.
+# Install a pinned published release (go/test/parity/native-release.pins) of
+# <product> (default tmt) for this runner's target into <out-dir>: download
+# the archive, check its pinned sha256, extract it, and print the path of its
+# <product> executable. The archive's other files (for tmt, tmt-driver-herdr)
+# stay beside it. No Rust toolchain, no source build; writes only under
+# <out-dir>.
 #
-# Usage: go/scripts/native-release-oracle.sh <out-dir>
+# Usage: go/scripts/native-release-oracle.sh <out-dir> [tmt|tmt-colab|tmt-remote]
 set -eu
 
-if [ "$#" -ne 1 ]; then
-  echo 'Usage: go/scripts/native-release-oracle.sh <out-dir>' >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo 'Usage: go/scripts/native-release-oracle.sh <out-dir> [tmt|tmt-colab|tmt-remote]' >&2
   exit 2
 fi
+product=${2:-tmt}
 pins=$(CDPATH='' cd -- "$(dirname -- "$0")/../test/parity" && pwd -P)/native-release.pins
-release=$(sed -n 's/^# release \(v[0-9][0-9A-Za-z.-]*\)$/\1/p' "$pins")
 case $(uname -s)/$(uname -m) in
   Darwin/arm64) key=darwin/arm64 ;;
   Linux/aarch64 | Linux/arm64) key=linux/arm64 ;;
   Linux/x86_64) key=linux/amd64 ;;
   *) echo "No pinned native release for $(uname -s)/$(uname -m)" >&2; exit 2 ;;
 esac
-line=$(grep "^$key " "$pins") || { echo "No pin for $key" >&2; exit 2; }
-archive=$(printf '%s\n' "$line" | cut -d' ' -f2)
-digest=$(printf '%s\n' "$line" | cut -d' ' -f3)
+line=$(grep "^$product [^ ]* $key " "$pins") || { echo "No $product pin for $key" >&2; exit 2; }
+release=$(printf '%s\n' "$line" | cut -d' ' -f2)
+archive=$(printf '%s\n' "$line" | cut -d' ' -f4)
+digest=$(printf '%s\n' "$line" | cut -d' ' -f5)
 [ -n "$release" ] && [ -n "$archive" ] && [ "${#digest}" -eq 64 ] || { echo "Malformed pins: $pins" >&2; exit 2; }
 
 mkdir -p "$1"
@@ -44,7 +46,7 @@ fi
 [ "${sum%% *}" = "$digest" ] || { echo "$archive does not match its pinned sha256" >&2; exit 1; }
 root=${archive%.tar.gz}
 tar -xzf "$work/$archive" -C "$work"
-[ -f "$work/$root/tmt" ] && [ ! -L "$work/$root/tmt" ] || { echo "$archive holds no tmt" >&2; exit 1; }
+[ -f "$work/$root/$product" ] && [ ! -L "$work/$root/$product" ] || { echo "$archive holds no $product" >&2; exit 1; }
 rm -rf "${out:?}/$root"
 mv "$work/$root" "$out/$root"
-printf '%s\n' "$out/$root/tmt"
+printf '%s\n' "$out/$root/$product"

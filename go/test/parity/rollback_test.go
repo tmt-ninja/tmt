@@ -32,23 +32,44 @@ import (
 // archive and the sha256 its dist-manifest.json lists.
 func nativeReleasePins(t *testing.T) (release string, archives map[string][2]string) {
 	t.Helper()
+	pins := readNativeReleasePins(t)
+	archives = map[string][2]string{}
+	for _, pin := range pins {
+		if pin.product != "tmt" {
+			continue
+		}
+		if release != "" && pin.release != release {
+			t.Fatalf("native-release.pins names tmt releases %s and %s", release, pin.release)
+		}
+		release = pin.release
+		archives[pin.target] = [2]string{pin.archive, pin.sha256}
+	}
+	if release == "" || len(archives) == 0 {
+		t.Fatal("native-release.pins names no tmt release or archive")
+	}
+	return release, archives
+}
+
+type nativeReleasePin struct{ product, release, target, archive, sha256 string }
+
+func readNativeReleasePins(t *testing.T) []nativeReleasePin {
+	t.Helper()
 	body, err := os.ReadFile("native-release.pins")
 	if err != nil {
 		t.Fatal(err)
 	}
-	archives = map[string][2]string{}
+	var pins []nativeReleasePin
 	for _, line := range strings.Split(string(body), "\n") {
-		if version, ok := strings.CutPrefix(line, "# release "); ok {
-			release = version
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
 		}
-		if fields := strings.Fields(line); len(fields) == 3 && !strings.HasPrefix(line, "#") {
-			archives[fields[0]] = [2]string{fields[1], fields[2]}
+		fields := strings.Fields(line)
+		if len(fields) != 5 || strings.Join(fields, " ") != line {
+			t.Fatalf("malformed pin line %q", line)
 		}
+		pins = append(pins, nativeReleasePin{fields[0], fields[1], fields[2], fields[3], fields[4]})
 	}
-	if release == "" || len(archives) == 0 {
-		t.Fatal("native-release.pins names no release or archive")
-	}
-	return release, archives
+	return pins
 }
 
 // A store the shipped Go tmt wrote stays readable by the Rust release it
@@ -296,12 +317,27 @@ func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
 		t.Fatalf("release %q", release)
 	}
 	for _, key := range []string{"darwin/arm64", "linux/arm64", "linux/amd64"} {
-		pin, ok := archives[key]
-		if _, err := hex.DecodeString(pin[1]); !ok || len(pin[1]) != 64 || err != nil || !strings.HasSuffix(pin[0], ".tar.gz") {
-			t.Errorf("%s pin = %q", key, pin)
+		if _, ok := archives[key]; !ok {
+			t.Errorf("no tmt pin for %s", key)
 		}
 	}
 	if len(archives) != 3 {
-		t.Errorf("pins name %d targets", len(archives))
+		t.Errorf("pins name %d tmt targets", len(archives))
+	}
+	// The Colab parity legs run the extensions on Linux runners only.
+	seen := map[string]bool{}
+	for _, pin := range readNativeReleasePins(t) {
+		prefix := map[string]string{"tmt": "tmt-cli-", "tmt-colab": "tmt-colab-", "tmt-remote": "tmt-remote-"}[pin.product]
+		if _, err := hex.DecodeString(pin.sha256); prefix == "" || err != nil || len(pin.sha256) != 64 ||
+			!strings.HasPrefix(pin.archive, prefix) || !strings.HasSuffix(pin.archive, ".tar.gz") ||
+			pin.product != "tmt" && !strings.HasPrefix(pin.release, pin.product+"-v") || seen[pin.product+" "+pin.target] {
+			t.Errorf("pin %+v", pin)
+		}
+		seen[pin.product+" "+pin.target] = true
+	}
+	for _, key := range []string{"tmt-colab linux/arm64", "tmt-colab linux/amd64", "tmt-remote linux/arm64", "tmt-remote linux/amd64"} {
+		if !seen[key] {
+			t.Errorf("no pin for %s", key)
+		}
 	}
 }
