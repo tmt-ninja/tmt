@@ -16,6 +16,7 @@ import {
   findBuiltInDiscussion,
 } from '../src/design-built-in.js';
 import {
+  addDesignLibrary,
   adoptDesignSystem,
   createDesignSystem,
   DESIGN_PROJECT,
@@ -111,6 +112,7 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
   const binding = (id: string): PageBinding => {
     const page = () => pages.get(id)!;
     return {
+      canMetadata: () => true,
       close: () => {
         open.count--;
       },
@@ -161,12 +163,17 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
       }),
       files: {
         target: () => ({ kind: 'document', source: page().source }),
-        add: async (stored: { original: { descriptor: { attachmentId: string } } }[]) => {
+        add: async (
+          stored: { original: { descriptor: { attachmentId: string } } }[],
+          update?: { base: string; source: string },
+        ) => {
+          if (update) expect(page().source).toBe(update.base);
           for (const entry of stored)
             page().attachments.push({
               id: entry.original.descriptor.attachmentId,
               bytes: (entry as unknown as { bytes: Uint8Array }).bytes,
             });
+          if (update) write(id, update.source);
         },
         attachments: {
           settle: async () => {},
@@ -211,7 +218,10 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
         source: page.source,
         work: { version: 2, order: [...page.order] },
         binding: binding(id),
-        attachments: page.attachments.map((entry) => ({ attachmentId: entry.id })),
+        attachments: page.attachments.map((entry) => ({
+          attachmentId: entry.id,
+          plaintextBytes: String(entry.bytes.length),
+        })),
       };
     },
     spaceHome: async () => ({
@@ -245,6 +255,78 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
   } as unknown as PageTransport;
   return { pages, make, binding, transport, open, write, listWatchers, membership };
 }
+
+it('publishes the exact attached library and leaves the release immutable on later intake', async () => {
+  const { pages, make, binding, transport, write } = space();
+  const root = make('System');
+  const child = make('Component');
+  const config: DesignSystemConfig = {
+    schema: 1,
+    kind: 'design-system',
+    name: 'System',
+    prefix: 'library',
+    runtime: '5',
+    version: '1.0.0',
+    tokens: { css: '' },
+    components: [{ tag: 'widget', page: child }],
+    releases: [],
+  };
+  write(root, writeBlock('', 'design-system', config));
+  write(
+    child,
+    writeBlock('', 'component', {
+      schema: 1,
+      kind: 'component',
+      tag: 'widget',
+      props: {},
+      slots: ['default'],
+      libraries: ['first'],
+      css: '',
+      source: 'export default ({libs}) => () => libs.first.label;',
+    }),
+  );
+  const fetchOnce = vi.fn(async (pkg: string, version: string) => ({
+    package: pkg,
+    version,
+    source: version,
+    sourceUrl: `https://esm.sh/${pkg}@${version}?bundle&external=react,react-dom&target=es2022`,
+  }));
+  const owner: PageTransport = { ...transport, intakeDesignLibrary: fetchOnce };
+  const reject = () => {
+    throw new Error('Unsupported bundle');
+  };
+  const lowered = (source: string) => `(function(){return {label:${JSON.stringify(source)}};})`;
+  const library = { alias: 'first', package: 'clsx', version: '2.1.1' };
+  await expect(addDesignLibrary(owner, root, library, reject)).rejects.toThrow(
+    'Unsupported bundle',
+  );
+  expect(pages.get(root)!.attachments).toHaveLength(0);
+  await addDesignLibrary(owner, root, library, lowered);
+  const draft = readBlock<DesignSystemConfig>(pages.get(root)!.source, 'design-system')!;
+  expect(draft.userLibraries).toHaveLength(1);
+  expect(draft.userLibraries?.[0]?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  const release = await publishDesignSystem(
+    owner,
+    root,
+    binding(root),
+    pages.get(root)!.source,
+    '1.0.0',
+    { pinTree: false },
+  );
+  expect(release.bundle.userLibraries?.[0]?.script).toBe(lowered(library.version));
+  expect(await bundleHash(release.bundle)).toBe(release.bundle.hash);
+  await expect(
+    addDesignLibrary(owner, root, { ...library, alias: 'duplicate' }, lowered),
+  ).rejects.toThrow('already stored');
+  expect(fetchOnce).toHaveBeenCalledTimes(2);
+  await addDesignLibrary(owner, root, { ...library, alias: 'second', version: '2.1.2' }, lowered);
+  const locked = await pageDesignSystems(owner).release(root, {
+    version: release.bundle.version,
+    hash: release.bundle.hash,
+  });
+  expect(locked).toEqual(release.bundle);
+  expect(fetchOnce).toHaveBeenCalledTimes(3);
+});
 
 describe('data blocks', () => {
   it('reads, writes and replaces a block and a pin without breaking out of the element', () => {

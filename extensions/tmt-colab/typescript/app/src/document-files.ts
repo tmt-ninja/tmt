@@ -19,7 +19,10 @@ export interface DocumentFiles {
   /** The upload target now: the exact source a new file is bound to. */
   target(): AttachmentTarget;
   /** Prove, then write, uploaded files into the page; a changed page is a stale error. */
-  add(stored: readonly StoredAttachment[]): Promise<void>;
+  add(
+    stored: readonly StoredAttachment[],
+    update?: { base: string; source: string },
+  ): Promise<void>;
   /** Remove references; the stored bytes go 30 days after no page refers to them. */
   remove(attachmentIds: readonly string[]): Promise<void>;
   /** A page of blocks (#6202): prove the uploaded files, then add them to the page's list in the
@@ -53,11 +56,13 @@ export class LiveDocumentFiles implements DocumentFiles {
   target(): AttachmentTarget {
     return { kind: 'document', source: this.options.source() };
   }
-  async add(stored: readonly StoredAttachment[]) {
+  async add(stored: readonly StoredAttachment[], update?: { base: string; source: string }) {
     if (!stored.length) return;
     const source = this.options.source();
+    if (update && source !== update.base)
+      throw new Error('The page changed while adding its file.');
     await this.options.publish(await this.options.service.publication(stored, source));
-    await this.options.edit(source, source, {
+    await this.options.edit(update?.source ?? source, source, {
       set: stored.map(({ original }) => original.descriptor),
     });
   }

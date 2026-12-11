@@ -68,6 +68,14 @@ chunks.push({
 });
 // The standalone copy's binder (#6157), which carries the hashes of these chunks.
 const binderBytes = readFileSync(join(directory, 'assets/colab-standalone-binder.js'));
+for (const bytes of [
+  readFileSync(join(directory, 'renderer.html')),
+  binderBytes,
+  ...chunks.filter((chunk) => chunk.kind !== 'wasm').map(({ bytes }) => bytes),
+]) {
+  if (/es-module-lexer|Acorn\.Parser|The package must end with one local export list/.test(bytes.toString()))
+    throw new Error('Design intake parser escaped into the renderer, runtime or standalone binder');
+}
 const built = {
   version: 2,
   packages,

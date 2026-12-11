@@ -31,7 +31,7 @@ interface PageRecord {
 export async function mountDesign(
   url = '/colab/design/',
   owner = true,
-  options: { terminal?: boolean; holdHome?: boolean } = {},
+  options: { terminal?: boolean; holdHome?: boolean; libraryIntake?: boolean } = {},
 ) {
   const controls = {
     releaseHome: undefined as (() => void) | undefined,
@@ -228,6 +228,10 @@ export async function mountDesign(
     } as unknown as PageBinding;
   };
   const transport = {
+    ...(owner &&
+      options.libraryIntake && {
+        intakeDesignLibrary: () => Promise.reject(new Error('Fixture download is disabled.')),
+      }),
     page: async (id: string) => ({ ...snapshot(id), binding: binding(id) }),
     watchPages: (changed: (revisions: ReadonlyMap<string, string>) => void) => {
       listWatchers.add(changed);

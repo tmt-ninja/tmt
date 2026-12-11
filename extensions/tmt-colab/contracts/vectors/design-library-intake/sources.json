@@ -1,0 +1,50 @@
+[
+  {
+    "alias": "clsx",
+    "package": "clsx",
+    "version": "2.1.1",
+    "license": "MIT",
+    "entry": {
+      "url": "https://esm.sh/clsx@2.1.1?bundle&external=react,react-dom&target=es2022",
+      "file": "clsx.entry.mjs",
+      "sha256": "29eb54563f5843424447f2f7215ff54149eb62a5932ba98b6443017139107778"
+    },
+    "payload": {
+      "url": "https://esm.sh/clsx@2.1.1/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/clsx.bundle.mjs",
+      "file": "clsx.module.mjs",
+      "sha256": "ad5345831644b484a5e452a55f4b8cf9e79a70329abfbc019cfa7d0cc662e876"
+    }
+  },
+  {
+    "alias": "checkbox",
+    "package": "@radix-ui/react-checkbox",
+    "version": "1.3.3",
+    "license": "MIT",
+    "entry": {
+      "url": "https://esm.sh/@radix-ui/react-checkbox@1.3.3?bundle&external=react,react-dom&target=es2022",
+      "file": "checkbox.entry.mjs",
+      "sha256": "6001c1915503a2eda3cf2d6530bab0acf3c6b3759664a17926865472d1388e80"
+    },
+    "payload": {
+      "url": "https://esm.sh/@radix-ui/react-checkbox@1.3.3/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/react-checkbox.bundle.mjs",
+      "file": "checkbox.module.mjs",
+      "sha256": "446a688ade76f937deccb8a07426d2307459e60d0642dcbd33e045849bc80416"
+    }
+  },
+  {
+    "alias": "boundary",
+    "package": "react-error-boundary",
+    "version": "6.0.0",
+    "license": "MIT",
+    "entry": {
+      "url": "https://esm.sh/react-error-boundary@6.0.0?bundle&external=react,react-dom&target=es2022",
+      "file": "boundary.entry.mjs",
+      "sha256": "d7dce8e5f5231cc78f7116f6785d95a16029af3af2d01f81f1aa4873104d5357"
+    },
+    "payload": {
+      "url": "https://esm.sh/react-error-boundary@6.0.0/X-ZXJlYWN0LHJlYWN0LWRvbQ/es2022/react-error-boundary.bundle.mjs",
+      "file": "boundary.module.mjs",
+      "sha256": "a6ad48903a3103e6a7672e1c50d1cfabf292dc1e456679ac52c133acf679b828"
+    }
+  }
+]

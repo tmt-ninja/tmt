@@ -21,6 +21,7 @@ import {
   type DesignTreeNode,
 } from './design-system-pages.js';
 import { DesignSystemDialog } from './design-system-ui.js';
+import { DesignLibraryDialog } from './design-library-dialog.js';
 import { DesignHeader } from './design-header.js';
 import { DesignPage, designPageHref } from './design-page.js';
 import { builtInDesign, type BuiltInDesign } from './design-built-in.js';
@@ -168,6 +169,7 @@ export function DesignLibrary({
   // What the last Publish or repin said, for the system it was about; the header shows it a while.
   const [notice, setNotice] = useState<{ system: string; text: string }>();
   const [creating, setCreating] = useState(false);
+  const [librariesOpen, setLibrariesOpen] = useState<string>();
   const [publishing, setPublishing] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   // The release the header shows for each system in place of its draft (#5967).
@@ -443,6 +445,18 @@ export function DesignLibrary({
               Open in Work
             </a>
           )}
+          {transport.intakeDesignLibrary &&
+            !selected.builtIn &&
+            selected.config.runtime === '5' && (
+              <BrowserAction
+                type="button"
+                variant="secondary"
+                presentation="compact"
+                label="Libraries"
+                disabled={publishing || loading}
+                onActivate={() => setLibrariesOpen(selected.id)}
+              />
+            )}
           {transport.management && !unchanged && (
             <BrowserAction
               type="button"
@@ -593,6 +607,19 @@ export function DesignLibrary({
           </Suspense>
         )}
       </section>
+      {selected && librariesOpen === selected.id && (
+        <DesignLibraryDialog
+          root={selected.id}
+          transport={transport}
+          libraries={selected.config.userLibraries ?? []}
+          onDismiss={() => setLibrariesOpen(undefined)}
+          onAdded={() => {
+            setLibrariesOpen(undefined);
+            setNotice({ system: selected.id, text: 'Library added.' });
+            void refresh();
+          }}
+        />
+      )}
       {transport.management && (
         <DesignSystemDialog
           open={creating}
