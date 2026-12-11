@@ -985,10 +985,10 @@ jobs:
     timeout-minutes: 20
     env:
       # Plain file names from typescript/scripts/e2e-shards.mjs (a shard of the full
-      # suite, or the Ops scope's file). Only the first shard of a full run also runs
-      # the Rust adapter tests.
+      # suite, or the Ops scope's file). The Rust adapter tests no longer run: they test
+      # the retired Rust CLI crates (#6938).
       TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}
-      TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}
+      TMT_E2E_ADAPTER_TESTS: '0'
     steps: &docker-e2e-steps
       - name: Check out repository
         uses: actions/checkout@v4

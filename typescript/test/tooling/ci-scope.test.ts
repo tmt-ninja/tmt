@@ -3987,7 +3987,7 @@ describe('required CI gate', () => {
       'cargo +"$MSRV" check --locked --workspace --exclude tmt-adapters --exclude tmt-cli --exclude tmt-command-output --exclude tmt-core --exclude tmt-sys --all-targets'
     );
     // The E2E suite is three shard jobs; only the first runs for a scoped component that
-    // names E2E files, and only the first of a full run also runs the Rust adapter tests.
+    // names E2E files. No shard runs the retired Rust adapter tests (#6938).
     // An empty file list would make the harness run every file, so it skips the job.
     expect(job('docker-e2e-shard-1')).toContain(
       "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.native == 'true' && needs.changes.outputs.e2e_shard_1 != ''"
@@ -3995,9 +3995,7 @@ describe('required CI gate', () => {
     expect(job('docker-e2e-shard-1')).toContain(
       'TMT_E2E_FILES: ${{ needs.changes.outputs.e2e_shard_1 }}'
     );
-    expect(job('docker-e2e-shard-1')).toContain(
-      "TMT_E2E_ADAPTER_TESTS: ${{ needs.changes.outputs.native_scope == 'full' && '1' || '0' }}"
-    );
+    expect(job('docker-e2e-shard-1')).toContain("TMT_E2E_ADAPTER_TESTS: '0'");
     expect(job('docker-e2e-shard-1')).toContain('steps: &docker-e2e-steps');
     for (const index of [2, 3]) {
       const worker = job(`docker-e2e-shard-${index}`);
