@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -188,9 +189,7 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	esc := key.Code.Kind == tui.KeyEsc
 	switch {
 	case a.confirm != nil:
-		if esc {
-			a.confirm = nil
-		}
+		a.confirmEvent(&key, nil)
 		return true
 	case a.newMember != nil && a.newMember.shown:
 		if esc {
@@ -325,6 +324,16 @@ func (a *boardApp) workspaceAction(name string) {
 		a.focus, a.searching = 0, true
 	case "Fold", "Expand":
 		a.foldOrExpand(name == "Fold")
+	case "TerminalNew":
+		owner := a.terminalsOwner()
+		if owner == nil {
+			return
+		}
+		if !slices.Contains(a.boundMembers(), *owner) {
+			a.say("Only an agent with a live pane has terminals.")
+			return
+		}
+		a.terminals.open(*owner)
 	case "TerminalType":
 		a.terminalType()
 	case "TerminalFullScreen":
