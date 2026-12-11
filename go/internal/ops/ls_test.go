@@ -41,7 +41,7 @@ esac`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := lsDocument(core, config, nil)
+	document, err := lsDocument(core, config, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

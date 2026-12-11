@@ -9,7 +9,7 @@ import (
 
 // observeSquad is observe.rs in read mode: roster with presence, cached
 // provider values, the staleness record, then the projected document.
-func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata bool) (*Object, []*Member, *SquadError) {
+func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata, refresh bool) (*Object, []*Member, *SquadError) {
 	layout, err := config.Layout(squad.Name)
 	if err != nil {
 		return nil, nil, err
@@ -64,6 +64,10 @@ func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata boo
 	snapshot := observer.Record(members, providers, cached, notes, room, nowMS())
 	active := make([]*Member, len(members))
 	copy(active, members)
+	if refresh {
+		RefreshProviders(squad.Name, providers, members, nowMS())
+		cached = LoadProviderCache(squad.Name)
+	}
 	ApplyProviders(providers, members, cached)
 	now := nowMS()
 	sleeping := map[string]bool{}
@@ -112,7 +116,7 @@ func cloneMap[V any](items map[string]V) map[string]V {
 
 // lsDocument is `ls`: one squad's document with --squad, else
 // {squads: [...]} in name order; "you" resolved once.
-func lsDocument(core *Core, config *Config, explicit *string) (*Object, *SquadError) {
+func lsDocument(core *Core, config *Config, explicit *string, refresh bool) (*Object, *SquadError) {
 	var squads []Squad
 	if explicit != nil {
 		squad, err := ResolveSquad(core, explicit)
@@ -135,7 +139,7 @@ func lsDocument(core *Core, config *Config, explicit *string) (*Object, *SquadEr
 	var documents []*Object
 	active := map[string]bool{}
 	for i := range squads {
-		document, members, err := observeSquad(core, config, &squads[i], me, false)
+		document, members, err := observeSquad(core, config, &squads[i], me, false, refresh)
 		if err != nil {
 			return nil, err
 		}
@@ -162,9 +166,6 @@ func lsDocument(core *Core, config *Config, explicit *string) (*Object, *SquadEr
 
 // runLs dispatches `tmt ops squad ls`.
 func (a *app) runLs(sub *Matches, bare bool) int {
-	if sub.Flag("refresh-fields") {
-		return notPorted(a.streams, "ls --refresh-fields")
-	}
 	document, err := func() (*Object, *SquadError) {
 		core, err := discoverCore()
 		if err != nil {
@@ -184,7 +185,7 @@ func (a *app) runLs(sub *Matches, bare bool) int {
 		if name, ok := sub.Value("squad"); ok {
 			explicit = &name
 		}
-		return lsDocument(core, config, explicit)
+		return lsDocument(core, config, explicit, sub.Flag("refresh-fields"))
 	}()
 	return a.finish(document, err, func(term clistyle.Terminal) string {
 		body := StatusText(document, term)
