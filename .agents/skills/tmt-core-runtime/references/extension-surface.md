@@ -7,10 +7,10 @@ Code-side rules for what core exposes to extensions. Wire shapes and limits are 
 
 ## Ownership overview
 
-The grammar (`rust/crates/tmt-cli/src/grammar.rs` and its `grammar/` modules) owns
+The grammar (`go/internal/cli/grammar.go`) owns
 core command registration, option placement and rejection, and the help projection;
 each owner's parser turns its grammar into typed invocations and publishes through
-`tmt-command-output`. Hidden commands parse for internal workflows but never appear
+`go/internal/output`. Hidden commands parse for internal workflows but never appear
 in help or completion. [Argument parsing](../../tmt-dev/references/coding-conventions.md#commands-effects-and-contracts) stays with typed parsers.
 Human/JSON share typed result/status contracts; [list](../../../../contracts/identity-status-v1.md#list-runtime-driver) owns runtime-driver proof.
 Command dispatch, help and completion rules are in
@@ -31,7 +31,7 @@ ordinary CLI: one versioned JSON request on stdin, one JSON resource or error on
 stdout. Explicit `--session` uses ordered JSON lines and a lazy resource connection;
 workspace capture retains its bounded read-only snapshot.
 Request admission stays fresh and a schema change ends it with a reopen code.
-`tmt-adapters::api` owns composition/storage; shared `framed_stdio` bounds API/MCP
+`go/internal/adapters/api` owns composition/storage; shared `framed_stdio` bounds API/MCP
 frames. The CLI owns publication, request boundaries and cleanup, with no listener
 or daemon. Protocol major 1 accepts additive operations and fields; incompatible
 changes need a new major.
@@ -43,14 +43,14 @@ ordinary JSON commands, not duplicate API implementations. The
 
 `tmt mcp --identity <saved-name-or-uuid>` is an agent-launched stdio interface over
 the existing exchange. The [MCP contract](../../../../contracts/mcp-v1.md) owns its wire,
-schemas and bounds; `tmt-adapters::mcp` owns admission and framing and
-`tmt-cli::mcp_command` composes the existing command owners in process. It adds no
+schemas and bounds; `go/internal/adapters/mcp` owns admission and framing.
+The Go MCP command composes the existing command owners in process. It adds no
 exchange state, persistence or retry semantics and is separate from the private
 Claude channel server.
 
 ### Extension hooks (v1)
 
-`tmt-adapters::extension_hooks` delivers consented, best-effort lifecycle
+`go/internal/adapters/exthooks` delivers consented, best-effort lifecycle
 observations and context lines to verified `tmt-<name>` executables
 ([wire contract](../../../../contracts/extension-api.md#lifecycle-hooks)). PATH discovery alone
 never runs a hook; ownership and a stat fingerprint are re-checked before each
@@ -61,7 +61,7 @@ nothing.
 
 ## Core command surface
 
-The [grammar](../../../../rust/crates/tmt-cli/src/grammar.rs) owns primary names, aliases and
+The [grammar](../../../../go/internal/cli/grammar.go) owns primary names, aliases and
 the public help surface; core reserves its names before external dispatch.
 Core owns [workspace geometry/codecs](../../../../contracts/workspace-v1.md#restore-authority) and generations; adapters, atomic publication/fenced
 creation; CLI, consent/output. The built-in host's store records running members, which restore restarts one at a time through ordinary resume ([built-in snapshots](../../../../contracts/workspace-v1.md#built-in-host-snapshots)). Restore pins bytes; full restore uses ordinary
@@ -75,9 +75,8 @@ check keeps name/pane routing and its existing Digest opportunity.
 
 ## Command output boundary
 
-Ordinary commands on the shared output path return a `tmt-cli-style::Render`
-report. `CliOutput` chooses its human or JSON presentation and stream.
-`tmt-command-output::Failure` preserves error details and status through
+Ordinary commands on the shared output path return typed results. The CLI chooses the human or JSON presentation and stream.
+`output.Failure` preserves error details and status through
 the shared renderer. Consent questions and declines use stderr, and interactive
 prompts require stdin and stderr terminals. Live streams and interactive
 commands keep their timing and protocols. Core's exhaustive `OutputBoundary`
@@ -86,17 +85,16 @@ protocols with their own contracts.
 
 ## Command dispatch and help
 
-- `tmt-cli/src/grammar.rs` owns the ordered core registrations, shared spec/option helpers
-  and help projection; private `grammar/` modules own builders by group and do not import each
-  other. Each visible core command registers from a `CommandSpec` through
-  `tmt_cli_style::apply`; hidden commands have no help page. Every public core option has a
+- `go/internal/cli/grammar.go` owns the ordered core registrations, shared spec/option helpers
+  and help projection; command specs supply group-specific options. Each visible core command registers from a `CommandSpec` through
+  the Go CLI style renderer; hidden commands have no help page. Every public core option has a
   nonblank single-line description, checked recursively. Core help never enters runtime
   dispatch or skill-drift inspection. Unknown help topics name the nearest resolved public
   parent's help command; error code, presentation mode and JSON fields stay unchanged.
 - Unknown-argument diagnostics reuse that scan's nearest canonical public path for a
   human-only help hint through the existing suggestion renderer. Hidden commands,
   values, `--` data and launch tails never select the hint topic; JSON keeps the
-  original parser message and fields. Clap's typed subcommand suggestions omit hidden
+  original parser message and fields. The parser's subcommand suggestions omit hidden
   registrations and their aliases; when all candidates are hidden, human errors use
   the same public-scope hint without changing the offending token or JSON fields.
 - The help scan shares option-value boundaries with error-mode recovery so `-h` bypasses
@@ -104,7 +102,7 @@ protocols with their own contracts.
   `finish_parse` and returns `JSON_UNSUPPORTED` before operand validation. `OutputMode` holds only JSON;
   unsupported `--verbose`/`--debug` fail with `USAGE_ERROR` before effects.
 - Core names and aliases are reserved before external PATH dispatch; the recursive listing
-  guard in `tmt-cli-style::audit` covers core and Ops.
+  guard in `go/internal/archtest` covers Core; Ops keeps its extension-side audit.
 - `skill_reminder` prints at most one best-effort stderr line after a successful result and
   never changes JSON or raw stdout; `TMT_HINTS=off` disables transition hints, not error
   recovery or drift reports.
@@ -143,9 +141,8 @@ protocols with their own contracts.
   validator admits the command. Its bounded process group, output, timeout and
   refusal semantics belong to the [extension API contract](../../../../contracts/extension-api.md#shell-command).
 
-- `tmt-adapters::api` owns envelope admission and composition; the facade `api.rs` keeps the
-  dispatcher, bounds, per-request settings/admission and lazy `Session` storage lifetime;
-  private `api/` modules own operation families. Explicit `tmt api --session` reuses one
+- `go/internal/adapters/api` owns envelope admission and composition; the dispatcher owns
+  framing limits, per-request admission and the lazy storage session. Explicit `tmt api --session` reuses one
   resource connection and drains lifecycle observations per request, with no transaction across frames.
   The sole exception, `workspace.capture`, retains its bounded zero-busy-timeout read-only
   identity snapshot and its no-create/current-schema admission.
@@ -167,12 +164,12 @@ protocols with their own contracts.
   excludes presence (host observation, `ls --room --json`). `identity_projection` gives CLI
   and API identical identity bytes. `identityHooks.*` are scoped to the named consumer;
   another consumer's hook is `HOOK_NOT_FOUND`.
-- `extensions.uses` (`api/extensions.rs`) resolves the default install prefix and reads only receipts through
+- `extensions.uses` (`go/internal/adapters/api`) resolves the default install prefix and reads only receipts through
   `native_install::uses`; it never installs, runs an extension or opens storage. The declaration is the optional
   release file `TMT-USES.json`, validated at acquisition and inspected like the other release files.
 - History reads never acknowledge or renew retention; dispatch operation IDs recover
   immutable acceptance and replay never wakes again.
-- `tmt-cli::mcp_command` pins one saved identity UUID and data root and composes the existing
+- The Go MCP command pins one saved identity UUID and data root and composes the existing
   command owners in process with the same JSON encoders. API dispatch distinguishes local name
   lookup from an exact saved UUID so retirement cannot retarget a pinned writer.
 

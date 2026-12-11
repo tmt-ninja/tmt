@@ -6,7 +6,7 @@ description: 'Coordinate local agents with TMT: send `tmt talk` through a host t
 # TMT
 
 Use `tmt` for local agent communication across supported hosts and runtimes.
-The native CLI needs no Node/npm/pnpm or Rust toolchain. A live host terminal is needed
+The released Go CLI is named `tmt` and needs no Go toolchain or Node/npm/pnpm. A live host terminal is needed
 for terminal delivery; existing identities can receive through the local inbox.
 
 ## Quick start
