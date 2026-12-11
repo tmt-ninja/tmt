@@ -44,7 +44,7 @@
       },
       "prepare": {
         "steps": ["uses:./.github/workflows/native-release-prepare.yml"],
-        "sha256": "1d64f3cc4df7dd250df4df9123617057806939f2c6ba39b5157e6db6ef2ea536",
+        "sha256": "da50bee7de3d648a154d56f8245d5f4da71ba0ca7b7e128d9c7893ba059f6047",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

@@ -101,6 +101,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.check.outputs.todo == 'true'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/native-release-prepare.yml
     with:
       product: ${{ inputs.product }}
