@@ -122,3 +122,27 @@ func TestCloseAfterStderrEndedAndAFailedReceiveIsReaped(t *testing.T) {
 		}
 	}
 }
+
+// A stopped wait is not a failure of the child: it keeps running until the
+// caller's Terminate signals its group, as native terminate after receive.
+func TestAnInterruptedReceiveLeavesTheChildForTerminate(t *testing.T) {
+	channel, f := startChannel(t, `echo $$ > pid; trap 'echo graceful > term; exit 0' TERM; printf 'a\n'; while :; do sleep 1; done`, 64)
+	if frame, err := channel.Receive(time.Now().Add(startBudget), nil); err != nil || string(frame) != "a" {
+		t.Fatalf("receive = %q, %+v", frame, err)
+	}
+	at := time.Now().Add(200 * time.Millisecond)
+	_, err := channel.Receive(time.Now().Add(startBudget), func() bool { return time.Now().After(at) })
+	if err == nil || err.Kind != invoke.FailureInterrupted || err.Cleanup != invoke.CleanupNotStarted {
+		t.Fatalf("interrupted receive = %+v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.dir, "term")); statErr == nil {
+		t.Fatal("the interrupted receive signalled the child")
+	}
+	if _, err := channel.Terminate(time.Now().Add(startBudget)); err != nil {
+		t.Fatalf("terminate = %+v", err)
+	}
+	gone(t, filepath.Join(f.dir, "pid"))
+	if raw, err := os.ReadFile(filepath.Join(f.dir, "term")); err != nil || string(raw) != "graceful\n" {
+		t.Fatalf("the child did not stop on its own TERM handler: %q, %v", raw, err)
+	}
+}
