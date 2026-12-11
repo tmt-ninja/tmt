@@ -2,6 +2,7 @@ package settings
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,12 +23,13 @@ type MemberEdit struct {
 
 // SaveMember applies one override and returns the inherited or overridden mode
 // even when the global switch masks that mode for delivery.
-func SaveMember(path string, edit MemberEdit) (Config, string, *Failure) {
+func SaveMember(ctx context.Context, path string, edit MemberEdit) (Config, string, *Failure) {
 	fields, failure := edit.fields()
 	if failure != nil {
 		return Config{}, "", failure
 	}
-	config, failure := updateSettings(path, func(source []byte, _ Config) ([]byte, *Failure) {
+	retry := settingsRetry("tmt digest "+edit.Identity+" "+edit.Mode, edit.MaxWaitMs, edit.MaxCount)
+	config, failure := updateSettings(ctx, path, retry, func(source []byte, _ Config) ([]byte, *Failure) {
 		next, err := rewriteMember(source, edit.Identity, fields)
 		if err != nil {
 			return nil, invalid(err.Error())
