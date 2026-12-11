@@ -13,6 +13,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   ./cmd/tmt` in the native `tmt-cli-<target>` archive; the isolated `tmt-go`
   is a development build with no archive or installer. The trial tag stays
   for its guarded build only.
+- [x] Go-only guard narrowed for the Rust rollback archive, lead decision under
+  Ben's delegation (2026-12-11, #6938). `release.CheckNativeCLIExecutable`:
+  a Go binary must still be this cmd/tmt for this target and flavor; a binary
+  without Go build information is admitted as the Rust CLI by the
+  nativecompat build only, as a Mach-O or ELF executable for this OS and CPU.
+  Checksum, manifest, inventory, pin and downgrade checks are unchanged. Rows
+  `TestNativeCLIExecutableAdmitsTheRustCLIOnlyForThisTarget`,
+  `TestNativeInstallTakesTheRustCLIReleaseAndUpgradesFromIt`.
 - Out of scope (Ben, 2026-12-05 via PM): Firestore and the Remote relay paths
   are not ported. Core and GUI remove them from native (#7263); any item that
   only serves them is dropped, not tracked here.
