@@ -572,6 +572,11 @@ jobs:
           workspaces: rust
           shared-key: native-process-rust
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
@@ -585,9 +590,9 @@ jobs:
           extension_started=$SECONDS
           cargo build --locked -p tmt-remote -p tmt-colab -p tmt-digest --bins
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
-          cargo build --locked --example storage-probe --example runtime-caller-fixture
+          cargo build --locked --example runtime-caller-fixture
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-cli -p tmt-driver-herdr --bins
+          cargo build --locked --release -p tmt-driver-herdr --bins
       - name: Build Ops process fixtures
         if: needs.changes.outputs.native_scope == 'ops'
         working-directory: rust
@@ -598,7 +603,17 @@ jobs:
           echo "Built Remote/Colab/Digest process fixtures in $((SECONDS - extension_started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           cargo build --locked -p tmt-adapters --example runtime-caller-fixture
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
-          cargo build --locked --release -p tmt-cli -p tmt-driver-herdr --bins
+          cargo build --locked --release -p tmt-driver-herdr --bins
+      - name: Build the shipped Go CLI and its storage probe
+        run: |
+          set -euo pipefail
+          started=$SECONDS
+          # go/bin is the CLI's Go-owned test location; the Herdr companion sits beside it,
+          # as in a release archive (#6938).
+          sh go/scripts/build-cli.sh go/bin/tmt
+          cp rust/target/release/tmt-driver-herdr go/bin/tmt-driver-herdr
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe)
+          echo "Built the Go CLI and storage probe in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Prove source runtime contracts before release
         if: needs.changes.outputs.remote_runtime_proof == 'true' || needs.changes.outputs.colab_runtime_proof == 'true'
         env:
@@ -620,12 +635,9 @@ jobs:
         run: |
           set -euo pipefail
           started=$SECONDS
-          cargo build --offline --locked -p tmt-cli --bin tmt
           expected=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' "$RUNNER_TEMP/release-version-state.json")
-          test "$(target/debug/tmt --version)" = "$expected"
-          mkdir -p target/debug/native-release-fixture
-          cp target/debug/tmt target/debug/native-release-fixture/tmt
-          cp target/release/tmt-driver-herdr target/debug/native-release-fixture/tmt-driver-herdr
+          sh ../go/scripts/build-cli.sh ../go/bin/native-release-fixture/tmt "" "$expected"
+          cp target/release/tmt-driver-herdr ../go/bin/native-release-fixture/tmt-driver-herdr
           echo "Synthetic alpha installation fixture debug build: $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify the synthetic alpha fixture source gate
         if: needs.changes.outputs.native_scope == 'full' || contains(needs.changes.outputs.scoped_native_tests, 'extension-install.test.ts')
@@ -653,6 +665,9 @@ jobs:
           } | sort > "$list"
           started=$SECONDS
           tar --zstd -cf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -T "$list"
+          (cd "$GITHUB_WORKSPACE/go" && find bin -type f | sort) > "$RUNNER_TEMP/go-cli-fixtures.txt"
+          tar --zstd -cf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C "$GITHUB_WORKSPACE/go" -T "$RUNNER_TEMP/go-cli-fixtures.txt"
+          sed 's/^/- go\//' "$RUNNER_TEMP/go-cli-fixtures.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           raw=$(tr '\n' '\0' < "$list" | du -cb --files0-from=- | tail -n1 | cut -f1)
           packed=$(stat -c %s "$RUNNER_TEMP/native-process-fixtures.tar.zst")
           {
@@ -663,7 +678,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: native-process-fixtures
-          path: ${{ runner.temp }}/native-process-fixtures.tar.zst
+          path: |
+            ${{ runner.temp }}/native-process-fixtures.tar.zst
+            ${{ runner.temp }}/go-cli-fixtures.tar.zst
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
@@ -706,12 +723,13 @@ jobs:
           started=$SECONDS
           mkdir -p rust/target
           tar --zstd -xf "$RUNNER_TEMP/native-process-fixtures.tar.zst" -C rust/target
+          tar --zstd -xf "$RUNNER_TEMP/go-cli-fixtures.tar.zst" -C go
           echo "Unpacked the process-test executables in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify this shard's native process contracts
         working-directory: typescript
         env:
-          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/rust/target/release/tmt","args":[]}'
-          TMT_TEST_STORAGE_PROBE: ${{ needs.changes.outputs.native_scope == 'full' && format('{{"executable":"{0}/rust/target/debug/examples/storage-probe","args":[]}}', github.workspace) || '' }}
+          TMT_TEST_CLI: '{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}'
+          TMT_TEST_STORAGE_PROBE: ${{ needs.changes.outputs.native_scope == 'full' && format('{{"executable":"{0}/go/bin/storage-probe","args":[]}}', github.workspace) || '' }}
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
           # Plain file names from the component map, validated when it is parsed.
           SCOPED_NATIVE_TESTS: ${{ needs.changes.outputs.scoped_native_tests }}
@@ -860,6 +878,10 @@ jobs:
         run: |
           chmod +x ../rust/target/debug/tmt ../rust/target/debug/tmt-driver-herdr ../rust/target/debug/examples/colab-runtime-fixture
           chmod +x ../rust/target/debug/examples/runtime-caller-fixture
+          # The runtime's tmt is the Go CLI: it goes to its Go-owned default path, beside its companion.
+          mkdir -p ../go/bin
+          mv ../rust/target/debug/tmt ../go/bin/tmt
+          cp ../rust/target/debug/tmt-driver-herdr ../go/bin/tmt-driver-herdr
           node scripts/unit-test-consumers.mjs context tooling "$RUNNER_TEMP/unit-tooling"
       - name: Run retained developer tooling tests
         working-directory: typescript
@@ -906,7 +928,9 @@ jobs:
         env:
           UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-shell
         run: |
-          chmod +x ../rust/target/debug/tmt
+          mkdir -p ../go/bin
+          mv ../rust/target/debug/tmt ../go/bin/tmt
+          chmod +x ../go/bin/tmt
           node scripts/unit-test-consumers.mjs context shell "$RUNNER_TEMP/unit-shell"
           pnpm test:run --project=shell --maxWorkers=1 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-shell/results.json"
       - name: Preserve shell contract evidence
@@ -1099,13 +1123,27 @@ jobs:
           workspaces: rust
           shared-key: runtime-${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Build the reviewed native runtime
-        working-directory: rust
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
+          TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
           started=$SECONDS
-          cargo build --locked --release --target '${{ matrix.target }}' -p tmt-cli -p tmt-driver-herdr --bins
+          case "$TARGET" in
+            x86_64-unknown-linux-musl) platform=linux/amd64 ;;
+            aarch64-unknown-linux-musl) platform=linux/arm64 ;;
+            aarch64-apple-darwin) platform=darwin/arm64 ;;
+            *) echo "Unsupported runtime target: $TARGET" >&2; exit 1 ;;
+          esac
+          # The shipped CLI is the Go tmt (#6938); its Herdr companion is still Rust.
+          sh go/scripts/build-cli.sh "go/bin/$TARGET/tmt" "$platform"
+          (cd rust && cargo build --locked --release --target "$TARGET" -p tmt-driver-herdr --bins)
           echo "Built native runtime in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the Rust TOML helper for tooling fixtures
         if: matrix.target == 'x86_64-unknown-linux-musl'
@@ -1140,15 +1178,22 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: cargo build --locked --release --target '${{ matrix.target }}' -p tmt-test-support --example colab-runtime-fixture
+      - name: Stage the runtime with the Go CLI beside its companions
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          release="rust/target/$TARGET/release"
+          stage="$RUNNER_TEMP/runtime"
+          mkdir -p "$stage/examples"
+          cp "go/bin/$TARGET/tmt" "$stage/tmt"
+          cp "$release/tmt-driver-herdr" "$release/version.txt" "$stage/"
+          cp "$release/examples/colab-runtime-fixture" "$stage/examples/"
       - name: Share the same executable with matching runtime environments
         uses: actions/upload-artifact@v4
         with:
           name: runtime-${{ matrix.target }}
-          path: |
-            rust/target/${{ matrix.target }}/release/tmt
-            rust/target/${{ matrix.target }}/release/tmt-driver-herdr
-            rust/target/${{ matrix.target }}/release/examples/colab-runtime-fixture
-            rust/target/${{ matrix.target }}/release/version.txt
+          path: ${{ runner.temp }}/runtime/
           if-no-files-found: error
           retention-days: 1
 

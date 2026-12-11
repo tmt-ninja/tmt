@@ -27,3 +27,4 @@ go/scripts/__pycache__/
 *service-account*.json
 *-firebase-adminsdk-*.json
 application_default_credentials.json
+go/bin/

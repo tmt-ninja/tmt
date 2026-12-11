@@ -4,12 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const defaultNativeExecutable = fileURLToPath(
-  new URL('../../../rust/target/debug/tmt', import.meta.url)
-);
+// The shipped CLI is the Go tmt (#6938), built by go/scripts/build-cli.sh into go/bin.
+const defaultNativeExecutable = fileURLToPath(new URL('../../../go/bin/tmt', import.meta.url));
 
 const checkedBinaries = new Map();
-const rebuild = 'cargo build --locked --manifest-path rust/Cargo.toml -p tmt-cli --bin tmt';
+const rebuild = 'sh go/scripts/build-cli.sh go/bin/tmt';
 
 function fileKey(stat) {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
@@ -100,7 +99,7 @@ function resolveDescriptor(serialized, label) {
   } catch (error) {
     const hint =
       serialized === undefined
-        ? ' Build it with cargo build --manifest-path rust/Cargo.toml --locked, or set an explicit test executable descriptor.'
+        ? ' Build it with sh go/scripts/build-cli.sh go/bin/tmt, or set an explicit test executable descriptor.'
         : '';
     throw new Error(
       `${label} executable is unavailable or not executable: ${value.executable}.${hint}`,

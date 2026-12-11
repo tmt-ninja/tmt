@@ -15,6 +15,8 @@ on:
       - 'typescript/test/tooling/release-version-injection.test.ts'
       - 'rust/crates/tmt-release-tool/**'
       - 'scripts/retry-command.sh'
+      - 'go/scripts/go-native-artifact.sh'
+      - 'go/scripts/go-dist-manifest.py'
   push:
     branches: [main]
     paths:
@@ -27,6 +29,8 @@ on:
       - 'typescript/test/tooling/release-version-injection.test.ts'
       - 'rust/crates/tmt-release-tool/**'
       - 'scripts/retry-command.sh'
+      - 'go/scripts/go-native-artifact.sh'
+      - 'go/scripts/go-dist-manifest.py'
   schedule:
     - cron: '29 3 * * *'
 
@@ -90,6 +94,12 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
+      - name: Set up Go for the CLI
+        if: matrix.product == 'cli'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Install pinned Rust
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.host.target }}'
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -141,7 +151,16 @@ jobs:
           export TMT_NATIVE_REAL_CARGO
           export CARGO="$PWD/scripts/native-cargo.sh"
           dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
-          scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/build.json"
+          if [ "$PRODUCT" = cli ]; then
+            # The CLI is the Go build (#6938), with the release pipeline's archive and manifest.
+            go/scripts/go-native-artifact.sh "$TARGET" "${tag#v}" target/distrib
+            mkdir "$RUNNER_TEMP/go-manifest"
+            cp "target/distrib/tmt-cli-$TARGET.tar.gz" "target/distrib/tmt-cli-$TARGET.tar.gz.sha256" "$RUNNER_TEMP/go-manifest/"
+            python3 -I go/scripts/go-dist-manifest.py "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
+            cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
+          else
+            scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/build.json"
+          fi
           mkdir "$RUNNER_TEMP/extracted"
           tar -xzf "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" -C "$RUNNER_TEMP/extracted"
           executable="$RUNNER_TEMP/extracted/tmt-$PRODUCT-$TARGET/$binary"

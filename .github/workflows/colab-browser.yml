@@ -287,7 +287,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/rust/target/debug
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - uses: actions/checkout@v4
         with:
@@ -314,8 +314,26 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Build all three real executables once
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
+        # The CLI is the Go tmt (#6938); Remote and Colab are still Rust.
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
+      - &stage-real-binaries
+        name: Stage the real executables in one directory
+        run: |
+          set -euo pipefail
+          dir="$GITHUB_WORKSPACE/go/bin/real-binaries"
+          mkdir -p "$dir/examples"
+          cp go/bin/tmt rust/target/debug/tmt-remote rust/target/debug/tmt-colab "$dir/"
+          if [ -f rust/target/debug/examples/provider-script-fixture ]; then
+            cp rust/target/debug/examples/provider-script-fixture "$dir/examples/"
+          fi
       # Last: the embedded proof temporarily hides checkout dist, always restoring it on exit.
       - name: Run native served specs without skips
         env:
@@ -370,7 +388,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_INCREMENTAL: 0
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/rust/target/debug
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - name: Record acceptance job start
         run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -403,19 +421,28 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
+      - name: Set up Go for the shipped CLI
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: false
       - name: Build all three real executables once
-        run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-cli -p tmt-remote -p tmt-colab --bins
+        # The CLI is the Go tmt (#6938); Remote and Colab are still Rust.
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-remote -p tmt-colab --bins
+          sh go/scripts/build-cli.sh go/bin/tmt
       # Core's native fixture the recipient provider runs as (codex/claude basename, managed launch
       # options accepted, then the recipient script under Node). Its own invocation, like the example above.
       - name: Build Core's interpreted provider fixture
         run: cargo build --locked --manifest-path rust/Cargo.toml -j 2 -p tmt-adapters --example provider-script-fixture
+      - *stage-real-binaries
       - name: Record the tested source and exact build hashes
         shell: bash
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
-          sha256sum rust/target/debug/tmt rust/target/debug/tmt-remote rust/target/debug/tmt-colab rust/target/debug/examples/provider-script-fixture > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
+          (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
           find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
       - name: Run this shard of the real-binary suite with one worker
         working-directory: typescript
