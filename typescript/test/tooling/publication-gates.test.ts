@@ -4,8 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { ownerOf, parseComponentMap } from '../../scripts/ci-scope.mjs';
 import {
+  COLAB_MAX_ATTEMPT,
+  COLAB_WAIT_MS,
   EARLY_GATES,
+  FINISH_GATES,
   GATES,
+  checkColab,
+  checkColabRun,
+  waitForColabRun,
   UNSKIPPABLE_GATE,
   REQUIRED_CONTEXTS,
   checkChannel,
@@ -128,9 +134,11 @@ describe('required contexts and gate order', () => {
       'immutability',
       'monotonic',
       'migration',
+      'colab',
       'upgrade',
     ]);
     expect(EARLY_GATES).toEqual(GATES.slice(0, 5));
+    expect(FINISH_GATES).toEqual(GATES.slice(5));
     // The cheapest, tag-only gate runs first, and releasing a hold can never skip it.
     expect(GATES[0]).toBe(UNSKIPPABLE_GATE);
   });
@@ -594,5 +602,142 @@ describe('renderGateSummary', () => {
     expect(held).toContain('publication-held.json');
     const passed = renderGateSummary({ tag: 'v5.0.0-alpha.9', results: [results[0]], held: null });
     expect(passed).toContain('Every gate passed. The next job publishes the release.');
+  });
+});
+
+describe('the Colab alpha gate (#6938 CI step 1)', () => {
+  const sha = 'a'.repeat(40);
+  const run = (fields: Record<string, unknown> = {}) => ({
+    id: 1,
+    head_sha: sha,
+    head_branch: 'main',
+    event: 'push',
+    path: '.github/workflows/colab-browser.yml',
+    status: 'completed',
+    conclusion: 'success',
+    run_attempt: 1,
+    html_url: 'https://github.test/runs/1',
+    ...fields,
+  });
+
+  it('passes only a main-push colab-browser.yml run of the release commit on attempt 1 or 2', () => {
+    expect(COLAB_MAX_ATTEMPT).toBe(2);
+    expect(checkColabRun({ runs: [run()], sha }).ok).toBe(true);
+    expect(checkColabRun({ runs: [run({ run_attempt: 2 })], sha }).ok).toBe(true);
+    expect(checkColabRun({ runs: [run({ run_attempt: 3 })], sha })).toMatchObject({ ok: false });
+    for (const other of [
+      { head_sha: 'b'.repeat(40) },
+      { event: 'pull_request' },
+      { event: 'workflow_dispatch' },
+      { head_branch: 'feature' },
+      { path: '.github/workflows/ci.yml' },
+    ]) {
+      expect(checkColabRun({ runs: [run(other)], sha }), JSON.stringify(other)).toEqual({
+        ok: false,
+        reason: `no main-push Colab browser run exists for ${sha.slice(0, 8)}`,
+      });
+    }
+    for (const conclusion of ['failure', 'cancelled', 'timed_out', 'skipped', null]) {
+      expect(checkColabRun({ runs: [run({ conclusion })], sha })).toEqual({
+        ok: false,
+        reason: `https://github.test/runs/1 (attempt 1) concluded ${conclusion}`,
+      });
+    }
+    // The newest run decides, whatever an older one concluded.
+    expect(checkColabRun({ runs: [run({ id: 2, conclusion: 'failure' }), run()], sha }).ok).toBe(
+      false
+    );
+    expect(checkColabRun({ runs: [run({ id: 2, status: 'queued' }), run()], sha })).toMatchObject({
+      pending: true,
+    });
+  });
+
+  it('waits for a run still going until its deadline, and treats lookup errors as still going', () => {
+    let clock = 0;
+    const sleeps: number[] = [];
+    const sleep = (ms: number) => {
+      sleeps.push(ms);
+      clock += ms;
+    };
+    const answers = [
+      () => {
+        throw new Error('HTTP 502');
+      },
+      () => [run({ status: 'in_progress', conclusion: null })],
+      () => [run()],
+    ];
+    let reads = 0;
+    const outcome = waitForColabRun({
+      read: () => answers[reads++](),
+      sha,
+      deadline: 10 * 60_000,
+      now: () => clock,
+      sleep,
+    });
+    expect(outcome).toEqual({ ok: true, reason: 'https://github.test/runs/1 (attempt 1) passed' });
+    expect(sleeps).toEqual([60_000, 60_000]);
+    clock = 0;
+    const late = waitForColabRun({
+      read: () => [run({ status: 'in_progress', conclusion: null })],
+      sha,
+      deadline: 150_000,
+      now: () => clock,
+      sleep,
+    });
+    expect(late).toEqual({
+      ok: false,
+      reason: `https://github.test/runs/1 (attempt 1) is in_progress at the ${COLAB_WAIT_MS / 60_000}-minute deadline`,
+    });
+    expect(clock).toBe(120_000);
+    // A missing or finished run never waits.
+    let missingReads = 0;
+    expect(
+      waitForColabRun({
+        read: () => {
+          missingReads++;
+          return [];
+        },
+        sha,
+        deadline: Infinity,
+        now: () => 0,
+        sleep: () => {
+          throw new Error('must not wait');
+        },
+      }).ok
+    ).toBe(false);
+    expect(missingReads).toBe(1);
+  });
+
+  it('turns the gates job verdict into the finish decision', () => {
+    expect(checkColab({ result: 'success', reason: 'r passed' })).toEqual({
+      ok: true,
+      reason: 'r passed',
+    });
+    expect(checkColab({ result: 'failure', reason: 'r failed' })).toEqual({
+      ok: false,
+      reason: 'r failed',
+    });
+    expect(checkColab({ result: '' })).toEqual({
+      ok: false,
+      reason: 'the Colab browser gate did not run',
+    });
+  });
+
+  it('sizes the gates job timeout to the wait and lets the gate only read runs', () => {
+    const bundle = read('.github/workflows/native-release-bundle.yml');
+    const gates = bundle.slice(bundle.indexOf('\n  gates:\n'), bundle.indexOf('\n  upgrade:\n'));
+    const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(gates)?.[1]);
+    expect(timeout * 60_000).toBeGreaterThanOrEqual(COLAB_WAIT_MS + 5 * 60_000);
+    expect(gates).toContain('      actions: read\n');
+    expect(gates).not.toContain('actions: write');
+    expect(gates).toContain(
+      "if: steps.gates.outputs.held == '' && steps.gates.outputs.skip != 'colab'"
+    );
+    expect(gates).toContain(
+      'node typescript/scripts/publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG"'
+    );
+    const finish = bundle.slice(bundle.indexOf('\n  finish:\n'), bundle.indexOf('\n  publish:\n'));
+    expect(finish).toContain('COLAB_RESULT: ${{ needs.gates.outputs.colab_result }}');
+    expect(finish).toContain('--colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON"');
   });
 });

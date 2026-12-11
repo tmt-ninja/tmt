@@ -3,6 +3,10 @@ import type { ComponentMap } from './ci-scope.mjs';
 export const REQUIRED_CONTEXTS: readonly string[];
 export const EARLY_GATES: readonly string[];
 export const GATES: readonly string[];
+export const FINISH_GATES: readonly string[];
+export const COLAB_WORKFLOW: string;
+export const COLAB_MAX_ATTEMPT: number;
+export const COLAB_WAIT_MS: number;
 export const UNSKIPPABLE_GATE: string;
 
 export interface GateOutcome {
@@ -65,6 +69,28 @@ export function checkUpgrade(input: {
   reason?: string;
   url?: string;
 }): GateOutcome;
+export interface ColabRun {
+  readonly id: number;
+  readonly head_sha: string;
+  readonly head_branch: string;
+  readonly event: string;
+  readonly path: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly run_attempt: number;
+  readonly html_url: string;
+}
+export type ColabOutcome = GateOutcome & { readonly pending?: boolean };
+export function checkColabRun(input: { runs: readonly ColabRun[]; sha: string }): ColabOutcome;
+export function waitForColabRun(input: {
+  read: (sha: string) => readonly ColabRun[];
+  sha: string;
+  deadline: number;
+  now?: () => number;
+  sleep: (ms: number) => void;
+  intervalMs?: number;
+}): GateOutcome;
+export function checkColab(input: { result: string; reason?: string }): GateOutcome;
 export function runGates(input: {
   order: readonly string[];
   checks: Record<string, () => GateOutcome>;

@@ -85,9 +85,10 @@
           "name:Install reviewed publication-gate dependencies",
           "name:Install the pinned metadata toolchain",
           "name:Restore dependency cache for locked source acquisition",
-          "id:gates"
+          "id:gates",
+          "id:colab"
         ],
-        "sha256": "499f24480c8a5d8983de5bc10f49ed35d642a12584df2bc1327c126c4fa06da5",
+        "sha256": "26cd215ab304101c21352e3a6deb919759d58871592a7a7d951bbf51bb6350af",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -102,7 +103,7 @@
           "name:Install reviewed publication-gate dependencies",
           "id:finish"
         ],
-        "sha256": "aba14215f843bc9e8f10a55895ed482d6fcefea9eb6f8277b854b70c1de508fe",
+        "sha256": "874febac474ebf9ebf96d331a88bcd4b74fea374e774de6f05b761e463f4ccf0",
         "releaseOnly": "The decision removes or preserves the real draft hold marker after the live upgrade outcome; policy tests do not attest that live state transition."
       },
       "publish": {
@@ -586,6 +587,37 @@
       ]
     },
     "migration": {
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": [
+            "typescript/test/tooling/publication-gates.test.ts",
+            "typescript/test/tooling/publication-gates-script.test.ts"
+          ]
+        }
+      ],
+      "mainPush": [
+        {
+          "workflow": "release-rehearsal.yml",
+          "job": "prepare",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "release_rehearsal",
+            "value": "true",
+            "source": "typescript/scripts/release-rehearsal.mjs"
+          },
+          "coverage": "runtime"
+        }
+      ]
+    },
+    "colab": {
       "preMerge": [
         {
           "workflow": "ci.yml",

@@ -19,7 +19,7 @@ describe('release gate parity inventory', () => {
     expect(checkReleaseParity(manifest(), { read })).toEqual({
       workflows: 8,
       jobs: 30,
-      publicationGates: 6,
+      publicationGates: 7,
     });
     expect(Object.keys(releaseInventory(read))).toContain('release-index-bootstrap.yml');
     expect(Object.keys(releaseInventory(read))).toContain('native-release-upgrade.yml');
