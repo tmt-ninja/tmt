@@ -41,7 +41,7 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 		}
 	}
 	binary := filepath.Join(bin, flavor.Binary)
-	build := fixtureBuild(ctx, binary, "../../cmd/tmt-go")
+	build := fixtureBuild(ctx, binary, "../../cmd/tmt")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build tmt-go: %v\n%s", err, output)
 	}

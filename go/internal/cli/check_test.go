@@ -90,7 +90,7 @@ func directCheckSnapshotReply(spec ports.ProcessSpec, socket, pane string) (port
 // Both check modes initialize only the selected private tmux server, then
 // capture the same pane with the same ID on subsequent calls.
 func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
-	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCLI.err != nil {
 		t.Fatal(goCLI.err)
 	}
@@ -163,7 +163,7 @@ func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
 }
 
 func TestDirectCheckOutsideTmuxPreservesCLocaleCaptureMatchesNative(t *testing.T) {
-	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCLI.err != nil {
 		t.Fatal(goCLI.err)
 	}
@@ -542,7 +542,7 @@ func TestDirectCheckClassifiesTmuxLookupFailure(t *testing.T) {
 
 // The fake tmux records the one permitted read and never starts a server.
 func TestDirectCheckDefaultLookupMatchesNative(t *testing.T) {
-	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if binary.err != nil {
 		t.Fatal(binary.err)
 	}
@@ -600,7 +600,7 @@ func TestDirectCheckPATHLookupMatchesNative(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Fatal("the private PATH permission fixture requires a non-root effective UID")
 	}
-	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	binary := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if binary.err != nil {
 		t.Fatal(binary.err)
 	}
@@ -925,7 +925,7 @@ func TestCheckExplicitLinesStillValidatesConfigBeforeStorage(t *testing.T) {
 }
 
 func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
-	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if launcher.err != nil {
 		t.Fatal(launcher.err)
 	}

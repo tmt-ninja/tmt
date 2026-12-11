@@ -33,7 +33,7 @@ func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
 	server := tmuxtest.Start(t)
 	world, bin := t.TempDir(), t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
@@ -217,7 +217,7 @@ func TestCodexAwaitingDigestContinuationMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {

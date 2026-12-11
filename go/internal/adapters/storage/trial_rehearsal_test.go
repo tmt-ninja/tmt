@@ -33,7 +33,7 @@ func TestTrialRehearsalOnNativeRootMatchesNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	trial := filepath.Join(t.TempDir(), "tmt")
-	if output, err := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat,trial", "-o", trial, "../../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if output, err := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat,trial", "-o", trial, "../../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build the trial binary: %v\n%s", err, output)
 	}
 	homeDir := filepath.Join(world, "home")

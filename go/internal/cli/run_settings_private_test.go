@@ -29,7 +29,7 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 	defer cancel()
 	tools := t.TempDir()
 	launcher := filepath.Join(tools, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {

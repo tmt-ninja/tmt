@@ -154,7 +154,7 @@ func checkAgyExternalFixtures(t *testing.T, scenario string) {
 	defer cancel()
 	binaries := t.TempDir()
 	executable, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
-	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	run := func(t *testing.T, binary string, native bool) string {
 		if scenario == "startup" || scenario == "fallback" || scenario == "usage" {
@@ -1268,7 +1268,7 @@ func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	defer cancel()
 	binaries := t.TempDir()
 	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
@@ -2187,7 +2187,7 @@ func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 	defer cancel()
 	binaries := t.TempDir()
 	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
@@ -2897,7 +2897,7 @@ func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	defer cancel()
 	goBinary := filepath.Join(world, flavor.Binary)
 	fake := filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, scenario := range scenarios {
@@ -2925,7 +2925,7 @@ func TestManagedAgyExactResumeMatchesNative(t *testing.T) {
 	defer cancel()
 	fake, goBinary := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, stage := range []string{"startup", "adopt-first", "quit", "explicit plain", "resume-exit-31", "hooked-exit-31"} {
 		t.Run(stage, func(t *testing.T) {

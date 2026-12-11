@@ -345,7 +345,7 @@ printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"
 func TestCLIAdmittedGrammarMatchesNative(t *testing.T) {
 	world := t.TempDir()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, t.Context(), goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), goBinary, "../../cmd/tmt")
 	driver := writeAdmittedGrammarFixture(t, world)
 	for _, arm := range []struct{ name, binary, rootKey string }{
 		{"go", goBinary, flavor.EnvHome},

@@ -50,7 +50,7 @@ func forEachWorkspaceRuntime(t *testing.T, test func(t *testing.T, w *workspaceW
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, executable, homeKey, database, binary string }{
 		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
 		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db", "tmt"},

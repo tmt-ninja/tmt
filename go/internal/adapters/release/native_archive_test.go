@@ -157,7 +157,7 @@ func TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor(t *testing.T) {
 		if native {
 			args = append(args, "-tags", "nativecompat")
 		}
-		args = append(args, "./cmd/tmt-go")
+		args = append(args, "./cmd/tmt")
 		result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
 			Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module, Env: os.Environ(),
 			Timeout: 50 * time.Second, MaxOut: 256 << 10,

@@ -35,7 +35,7 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 		t.Skip("native release target unavailable")
 	}
 	binary := filepath.Join(world, "fixture-tmt")
-	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", binary, "../../../cmd/tmt-go")
+	build := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat", "-o", binary, "../../../cmd/tmt")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build archive executable without running it: %v\n%s", err, output)
 	}

@@ -139,7 +139,7 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 	binary := filepath.Join(world, flavor.Binary)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	server := tmuxtest.Start(t)
 	server.Run("set-option", "-gw", "pane-border-status", "off")
 	owner := filepath.Join(world, "child-pid")

@@ -36,7 +36,7 @@ func TestPrivateSharedCodexHookKeepsAdmittedForeground(t *testing.T) {
 	server := tmuxtest.Start(t)
 	world, bin := t.TempDir(), t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
@@ -186,7 +186,7 @@ func TestOwnerlessSharedCodexLifecycleMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	got := ownerlessSharedCodexLifecycle(t, ctx, launcher, fake)
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {

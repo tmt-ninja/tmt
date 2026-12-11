@@ -66,7 +66,7 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			launcher, codex := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-			for _, build := range [][2]string{{launcher, "../../cmd/tmt-go"}, {codex, "../../test/fixtures/fakeprovider"}} {
+			for _, build := range [][2]string{{launcher, "../../cmd/tmt"}, {codex, "../../test/fixtures/fakeprovider"}} {
 				buildPrivateFixture(t, t.Context(), build[0], build[1])
 			}
 			executable := launcher

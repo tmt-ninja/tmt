@@ -38,7 +38,7 @@ func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(bin) })
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}

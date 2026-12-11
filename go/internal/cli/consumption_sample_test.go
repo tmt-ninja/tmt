@@ -23,7 +23,7 @@ import (
 )
 
 func TestUsageSampleWorkerAdmitsExactPrivateCodexSource(t *testing.T) {
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}
@@ -180,7 +180,7 @@ func verifyUsageSampleWorker(t *testing.T, executable string) {
 }
 
 func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

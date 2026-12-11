@@ -62,7 +62,7 @@ var buildJobWakeFixtures = sync.OnceValues(func() ([]jobWakeFixture, error) {
 	var fixtures []jobWakeFixture
 	for _, build := range []struct{ name, source string }{
 		{"codex", "../../test/fixtures/fakeprovider"},
-		{flavor.Binary, "../../cmd/tmt-go"},
+		{flavor.Binary, "../../cmd/tmt"},
 	} {
 		path := filepath.Join(dir, build.name)
 		if out, err := privateFixtureBuild(ctx, path, build.source).CombinedOutput(); err != nil {

@@ -32,7 +32,7 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	fakePi := filepath.Join(world, "bin", "pi")
 	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
 		t.Fatal(err)

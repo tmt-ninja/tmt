@@ -42,7 +42,7 @@ func TestNestedExternalHookMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	type engine struct{ name, binary, rootKey string }

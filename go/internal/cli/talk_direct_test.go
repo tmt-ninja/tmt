@@ -306,7 +306,7 @@ func TestDirectTalkToPrivateDefaultPaneMatchesNative(t *testing.T) {
 	if !flavor.NativeCompatible || native == "" {
 		t.Skip("nativecompat oracle not configured")
 	}
-	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCLI.err != nil {
 		t.Fatal(goCLI.err)
 	}
@@ -375,7 +375,7 @@ func TestDirectPaneTalkUsesDurableReceipt(t *testing.T) {
 	binary, codex := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	for _, build := range [][2]string{{binary, "../../cmd/tmt-go"}, {codex, "../../test/fixtures/fakeprovider"}} {
+	for _, build := range [][2]string{{binary, "../../cmd/tmt"}, {codex, "../../test/fixtures/fakeprovider"}} {
 		buildPrivateFixture(t, ctx, build[0], build[1])
 	}
 	t.Setenv("HOME", world)

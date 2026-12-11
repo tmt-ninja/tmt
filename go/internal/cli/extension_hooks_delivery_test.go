@@ -32,7 +32,7 @@ func TestExtensionHookDeliveryFollowsFramedRoomResponse(t *testing.T) {
 
 func forEachHookDeliveryRuntime(t *testing.T, verify func(*testing.T, string, string)) {
 	t.Helper()
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

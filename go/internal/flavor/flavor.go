@@ -4,8 +4,10 @@
 // prints a command name, chooses a data root or writes a tmux option reads it
 // here, so switching flavors is one build tag, never a code search.
 //
-// The default build is isolated (tmt-go names). `-tags nativecompat` builds the
-// replacement: native names, native root and native tmux options. Tests of the
-// native suites run that build inside private homes and tmux sockets only; it
-// is installed for Ben only at the trial, after a backup. Owner: tmt-go-lead.
+// The shipped tmt is `go build -tags nativecompat ./cmd/tmt`: native names,
+// native root and native tmux options (Ben, 2026-12-11, #6938). The default
+// build is the isolated tmt-go (tmt-go names and its own root), kept only for
+// development and never shipped. Tests of the native suites run the
+// nativecompat build inside private homes and tmux sockets only. Owner:
+// tmt-go-lead.
 package flavor

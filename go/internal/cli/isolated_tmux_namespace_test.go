@@ -28,7 +28,7 @@ func TestIsolatedFlavorWritesOnlyItsOwnTmuxNamespace(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted CI only: this row drives a tmux server")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

@@ -51,7 +51,7 @@ func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial build never creates a store")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

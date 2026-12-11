@@ -514,7 +514,7 @@ func TestShippedHerdrCommandAdmissionMatchesNative(t *testing.T) {
 		t.Skip("merged flavor and native oracle required")
 	}
 	goBinary := filepath.Join(t.TempDir(), flavor.Binary)
-	if logs, err := clitest.FixtureBuild(t.Context(), "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if logs, err := clitest.FixtureBuild(t.Context(), "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build Go fixture: %v\n%s", err, logs)
 	}
 	const first = "✓ Approved host driver herdr automatically: it ships with this tmt. Remove it with: tmt driver rm herdr\n"

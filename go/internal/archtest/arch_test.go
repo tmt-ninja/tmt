@@ -261,10 +261,10 @@ func TestLayerRules(t *testing.T) {
 					fail("leaf packages import no other TMT package except output and flavor")
 				}
 			case under(f.pkg, "internal/adapters"):
-				if internal && (under(target, "internal/cli") || target == "cmd/tmt-go") {
+				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
 					fail("adapters never import the application layer")
 				}
-			case under(f.pkg, "cmd/tmt-go"):
+			case under(f.pkg, "cmd/tmt"):
 				if internal && target != "internal/cli" {
 					fail("the entry point imports only internal/cli")
 				}

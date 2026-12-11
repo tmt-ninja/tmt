@@ -343,7 +343,7 @@ func buildNativeManagedFixture(t *testing.T, executable, version string) {
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	args = append(args, "./cmd/tmt-go")
+	args = append(args, "./cmd/tmt")
 	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
 		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
 		Env: clitest.FixtureCompilerEnvironment(), Timeout: 50 * time.Second, MaxOut: 256 << 10,

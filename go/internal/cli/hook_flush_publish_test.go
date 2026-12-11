@@ -125,7 +125,7 @@ func TestHookPublicationStartsDeclaredWorkerAfterLeavingClaim(t *testing.T) {
 	defer cancel()
 	root, queue := hookFlushFixture(t)
 	binary := filepath.Join(t.TempDir(), "tmt")
-	if output, err := privateFixtureBuild(ctx, binary, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if output, err := privateFixtureBuild(ctx, binary, "../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build private CLI: %v %s", err, output)
 	}
 	t.Setenv(home.EnvHome, root.Dir)

@@ -32,7 +32,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	fake, launcher := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	server := tmuxtest.Start(t)
@@ -574,7 +574,7 @@ func checkPrivateAgyAdoptionFixtures(t *testing.T, fixtures []agyAdoptionFixture
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	launcher, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, tc := range fixtures {

@@ -27,7 +27,7 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 	defer cancel()
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "t:", "#{pane_id}"))
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 
 	// A caller's own -c hooks table whose events and keys are out of sorted
 	// order: native keeps both in source order (toml_edit, serde_json

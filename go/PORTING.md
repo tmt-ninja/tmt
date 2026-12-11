@@ -8,10 +8,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## Lead (home, archtest, CI, leaves)
 
-- [ ] Trial switch: native root at the exact native schema only (refuse to
-  migrate), `sqlite .backup` before the first write, the same busy timeout and
-  IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
-  Ben page; binary renamed `tmt` only at merge.
+- [x] Trial switch: closed by Ben's main-merge decision (2026-12-11, #6938
+  comment 7608127581). The shipped `tmt` is `go build -tags nativecompat
+  ./cmd/tmt` in the native `tmt-cli-<target>` archive; the isolated `tmt-go`
+  is a development build with no archive or installer. The trial tag stays
+  for its guarded build only.
 - Out of scope (Ben, 2026-12-05 via PM): Firestore and the Remote relay paths
   are not ported. Core and GUI remove them from native (#7263); any item that
   only serves them is dropped, not tracked here.
@@ -1406,7 +1407,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     --extern "tmt_core=$TMT_NATIVE_CORE_RLIB" \
     --extern "tmt_adapters=$TMT_NATIVE_ADAPTERS_RLIB" \
     internal/adapters/storage/testdata/native_queued_peer.rs -o "$scratch/peer"
-  GOMAXPROCS=3 GOFLAGS=-p=3 go build -tags nativecompat -o "$scratch/tmt" ./cmd/tmt-go
+  GOMAXPROCS=3 GOFLAGS=-p=3 go build -tags nativecompat -o "$scratch/tmt" ./cmd/tmt
   env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
     "$scratch/peer" "$TMT_NATIVE_DEBUG/tmt" "$scratch/native" > "$scratch/native.out"
   env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
@@ -3161,7 +3162,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   native's lines are the proof. The handoff recheck has no command-line
   surface (the driver switch sets it) and is unit only. In the room row
   of the pair the sender is not a member either.
-- [ ] Claude background no-pane hint through native `identity_context::optional` (`identity_context.rs:102–142`). Ported (go-2, 12-08): room dispatch (`room_command/dispatch.rs:111`) and an orchestration job's send (`orch_command/jobs.rs:188–192`), which share `roomDispatchSender`, and resume (`resume_command.rs:98`), through one function, `hintMissingCallerPane` (`cli/room_dispatch.go`); row `TestOptionalCallersHintForClaudeBackgroundWithoutPane`, red first in its own commit. Remains open: orchestration writes (`orch_command/write.rs:88–93`): Go's orchestration write commands select no actor from the caller, so there is no optional caller there to hint for.
+- [x] Claude background no-pane hint through native `identity_context::optional` (`identity_context.rs:102–142`). Ported (go-2, 12-08): room dispatch (`room_command/dispatch.rs:111`) and an orchestration job's send (`orch_command/jobs.rs:188–192`), which share `roomDispatchSender`, and resume (`resume_command.rs:98`), through one function, `hintMissingCallerPane` (`cli/room_dispatch.go`); row `TestOptionalCallersHintForClaudeBackgroundWithoutPane`, red first in its own commit. Closed (lead, 2026-12-11): orchestration writes (`orch_command/write.rs:88–93`) have no Go counterpart to port, because Go's orchestration write commands select no actor from the caller, so there is no optional caller there to hint for.
 - [x] The caller's host choice comes before the recipient (core-opus).
   Native talk chooses which host an implicit sender runs in before the
   room and any recipient work (preparation.rs :21-25,
@@ -6756,7 +6757,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   main.rs:173. The package-level name and identity helpers (ValidateName,
   IsPaneTarget, ResolveIdentity, FindIdentityByName, AddressesPane) consult
   it, so every command and api operation reads approved targets as native.
-  Only ProcessMain (cmd/tmt-go) registers; in-process callers of Main and
+  Only ProcessMain (cmd/tmt) registers; in-process callers of Main and
   app.run never do.
   `TestRegisteredHostsReserveTargetsOncePerProcess`,
   `TestRegistersExternalHostsLikeNativeMain` and the pair

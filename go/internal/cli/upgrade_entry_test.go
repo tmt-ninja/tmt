@@ -614,7 +614,7 @@ func TestUpgradeCompactionRunsGuardedWorkerOnPrivateDatabase(t *testing.T) {
 	dir := t.TempDir()
 	env := installProviderFixture(t, dir)
 	worker := filepath.Join(env["PATH"], flavor.Binary)
-	buildPrivateFixture(t, t.Context(), worker, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), worker, "../../cmd/tmt")
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
@@ -898,7 +898,7 @@ func TestNativeSchemaExport(t *testing.T) {
 	}
 	env := installProviderFixture(t, world)
 	binary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, t.Context(), binary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, t.Context(), binary, "../../cmd/tmt")
 	got := runSetupFixtureCommand(t, world, env, binary, 0, args...)
 	if bytes.Count(got, []byte("\n")) != 1 || !bytes.HasSuffix(got, []byte("\n")) {
 		t.Fatalf("export is not a single JSON line: %q", got)

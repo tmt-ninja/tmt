@@ -36,7 +36,7 @@ func TestImportNativeReadsARootNativeWrote(t *testing.T) {
 	before := importRootListing(t, nativeHome)
 
 	isolated := filepath.Join(world, "bin", "tmt-go")
-	if out, err := clitest.FixtureBuild(t.Context(), "-o", isolated, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if out, err := clitest.FixtureBuild(t.Context(), "-o", isolated, "../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build the isolated tmt-go: %v\n%s", err, out)
 	}
 	var result struct {

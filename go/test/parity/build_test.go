@@ -15,7 +15,7 @@ func buildGoBinary(t *testing.T, output string) {
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	args = append(args, "-o", output, "../../cmd/tmt-go")
+	args = append(args, "-o", output, "../../cmd/tmt")
 	if out, err := clitest.FixtureBuild(t.Context(), args...).CombinedOutput(); err != nil {
 		t.Fatalf("build tmt-go: %v\n%s", err, out)
 	}

@@ -47,7 +47,7 @@ func TestImportNativeAdoptsTheLiveAgentsNativeLaunched(t *testing.T) {
 	fakeBin, isolated := filepath.Join(world, "fake"), filepath.Join(world, "bin", "tmt-go")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	for target, source := range map[string]string{isolated: "../../cmd/tmt-go", filepath.Join(fakeBin, "codex"): "../fixtures/fakeprovider"} {
+	for target, source := range map[string]string{isolated: "../../cmd/tmt", filepath.Join(fakeBin, "codex"): "../fixtures/fakeprovider"} {
 		if out, err := clitest.FixtureBuild(ctx, "-o", target, source).CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", source, err, out)
 		}

@@ -24,7 +24,7 @@ func TestConfigShowJSONBytesMatchNative(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial build reads the native root only")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

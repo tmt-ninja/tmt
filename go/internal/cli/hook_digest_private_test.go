@@ -27,7 +27,7 @@ import (
 )
 
 func TestAgyDigestEmptyResponseMatchesNative(t *testing.T) {
-	goCore := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	goCore := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCore.err != nil {
 		t.Fatal(goCore.err)
 	}
@@ -74,7 +74,7 @@ func TestPrivateAgyStopLeavesDigestPending(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	fake, launcher := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	server := tmuxtest.Start(t)
@@ -198,7 +198,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	t.Setenv(flavor.EnvHome, root.Dir)
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
-	for _, build := range [][2]string{{launcher, "../../cmd/tmt-go"}, {fake, "../../test/fixtures/fakeclaude"}} {
+	for _, build := range [][2]string{{launcher, "../../cmd/tmt"}, {fake, "../../test/fixtures/fakeclaude"}} {
 		if output, err := privateFixtureBuild(ctx, build[0], build[1]).CombinedOutput(); err != nil {
 			t.Fatalf("build fixture: %v %s", err, output)
 		}
@@ -368,7 +368,7 @@ func TestManagedClaudeStartupStorageDiagnosticMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
-	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	t.Run("Go", func(t *testing.T) { checkClaudeStartupStorageDiagnostic(t, ctx, bin, fake, goCore) })
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
@@ -544,7 +544,7 @@ func TestClaudeAwaitingDigestContinuationMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	goCore, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
-	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {

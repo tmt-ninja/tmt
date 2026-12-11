@@ -101,7 +101,7 @@ func TestPTYServeStartsOpaqueTailAtProgram(t *testing.T) {
 }
 
 func TestPTYServeProgramBoundaryMatchesNative(t *testing.T) {
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -221,7 +221,7 @@ func TestSavedShellMemberOwnerUsesNumericPID(t *testing.T) {
 }
 
 func TestPTYServeSavedShellOwnerRefusalMatchesNative(t *testing.T) {
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -303,7 +303,7 @@ func setPTYFixtureDirectoryMode(t *testing.T, path string, mode os.FileMode) {
 }
 
 func TestPTYServeTerminalDirectoryRefusalMatchesNative(t *testing.T) {
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -406,7 +406,7 @@ func checkPTYWorkerRefusalPair(t *testing.T, goBinary string, status int, messag
 }
 
 func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -437,7 +437,7 @@ func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
 }
 
 func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -695,7 +695,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	bin := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt")
 	cmd := exec.CommandContext(ctx, bin, "run", "--host", "pty", "--", "Member", filepath.Join(world, "nonexistent"))
 	root := filepath.Join(world, "state")
 	cmd.Dir = world
@@ -734,7 +734,7 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 
 func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 	t.Setenv("TMPDIR", "/tmp")
-	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	bin := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if bin.err != nil {
 		t.Fatal(bin.err)
 	}
@@ -996,7 +996,7 @@ func TestPTYCallerContextMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	bin := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt")
 
 	writeScript := func(name, body string) string {
 		t.Helper()
@@ -1512,7 +1512,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "pi" {
 		provider, providerFixture = filepath.Join(world, "pi"), "../../test/fixtures/fakepi"
 	}
-	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt")
 	if launch == "pi-channel" {
 		provider = installPrivatePiChannelFake(t, ctx, world)
 	} else {

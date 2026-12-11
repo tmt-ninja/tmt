@@ -34,7 +34,7 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	clientName := regexp.MustCompile(`"client":"[^"]*"`)
 

@@ -592,7 +592,7 @@ func TestManagedProviderPromptContextMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	for _, tc := range []struct {
 		provider, pkg, ready, start, prompt, foreign, end, afterEnd, quit string
 	}{
@@ -837,7 +837,7 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	fake := filepath.Join(bin, "claude")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	got := checkExternalIndependentHooks(t, ctx, fake, launcher, "claude", true)
@@ -909,7 +909,7 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type engine struct{ name, binary string }
 	engines := []engine{{"Go", launcher}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
@@ -1916,7 +1916,7 @@ func TestClaudeSessionStartContextMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
@@ -2042,7 +2042,7 @@ func TestCodexSessionStartContextMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
@@ -2140,7 +2140,7 @@ func TestUnboundSessionStartMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
@@ -2242,7 +2242,7 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	providers := map[string]string{
 		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,
 		"codex":  `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,

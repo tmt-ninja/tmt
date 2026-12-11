@@ -90,7 +90,7 @@ func TestCommandDirectoryWireMatchesNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	goBinary := filepath.Join(dir, "tmt-go")
-	if out, err := clitest.FixtureBuild(ctx, "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if out, err := clitest.FixtureBuild(ctx, "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v\n%s", err, out)
 	}
 	for _, name := range []string{"home", "xdg", "state", "work"} {

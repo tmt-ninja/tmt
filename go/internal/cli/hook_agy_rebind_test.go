@@ -43,7 +43,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 	defer cancel()
 	world := t.TempDir()
 	fake, launcher := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	executable, prefix := launcher, ""
 	if native != "" {

@@ -79,7 +79,7 @@ func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
 	if c.native != "" {
 		executable = c.native
 	} else {
-		buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+		buildPrivateFixture(t, ctx, executable, "../../cmd/tmt")
 	}
 	implementation := filepath.Join(bin, "codex-channel-fixture")
 	if c.npm {

@@ -33,7 +33,7 @@ func TestRememberedProviderSessionStartRebindsMatchesNative(t *testing.T) {
 	defer cancel()
 	world := t.TempDir()
 	goBinary := filepath.Join(world, flavor.Binary)
-	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	const session = "22222222-2222-4222-8222-222222222222"
 	providers := map[string]string{
 		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `"}`,

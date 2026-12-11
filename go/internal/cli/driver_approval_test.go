@@ -25,7 +25,7 @@ import (
 func TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe(t *testing.T) {
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
-	if output, err := privateFixtureBuild(t.Context(), launcher, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if output, err := privateFixtureBuild(t.Context(), launcher, "../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v %s", err, output)
 	}
 	candidate := filepath.Join(world, "candidate")
@@ -217,7 +217,7 @@ esac
 
 func TestShippedHerdrApprovalPinsActivePrivateReceipt(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
-	if output, err := privateFixtureBuild(t.Context(), launcher, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+	if output, err := privateFixtureBuild(t.Context(), launcher, "../../cmd/tmt").CombinedOutput(); err != nil {
 		t.Fatalf("build fixture: %v %s", err, output)
 	}
 	for _, tc := range []struct{ name, executable, rootKey string }{

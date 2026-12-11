@@ -52,7 +52,7 @@ func restoreRuntimes(t *testing.T) []restoreRuntime {
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	build := clitest.FixtureBuild(t.Context(), append(args, "../../../cmd/tmt-go")...)
+	build := clitest.FixtureBuild(t.Context(), append(args, "../../../cmd/tmt")...)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)
 	}

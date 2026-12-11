@@ -12,7 +12,7 @@ tmt-go never reads or writes the native root. Its root is `TMT_GO_HOME`; it igno
 
 ```sh
 cd go
-GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$PWD/.bin/tmt-go" ./cmd/tmt-go
+GOWORK=off CGO_ENABLED=0 go build -trimpath -o "$PWD/.bin/tmt-go" ./cmd/tmt
 export TMT_GO_HOME="$(mktemp -d)"   # a fresh private root per session
 env -u TMUX -u TMUX_PANE ./.bin/tmt-go --version
 ```

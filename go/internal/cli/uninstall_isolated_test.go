@@ -58,7 +58,7 @@ func TestIsolatedUninstallLeavesNativeIntegrations(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted CI only: this row runs uninstall --yes against seeded provider settings")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}
@@ -278,7 +278,7 @@ func TestUninstallRemovesProviderHooksMatchesNative(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted CI only: this row runs uninstall --yes against seeded provider settings")
 	}
-	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
 		t.Fatal(build.err)
 	}

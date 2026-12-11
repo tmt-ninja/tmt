@@ -55,7 +55,7 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 	defer cancel()
 	bin := t.TempDir()
 	launcher := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	// The Codex Stop that names no turn: native's usage-only event
 	// (provider_hook_command.rs:513-521, :556-560), which is what the
 	// TypeScript case sends.
