@@ -134,7 +134,7 @@ func clapHelpUsage(chain []*commandSpec) (path, rest string) {
 	if usage, ok := clapHiddenUsage[key]; ok {
 		return path, usage
 	}
-	page := helpStyleCodes.Replace(helpPages[key])
+	page := helpStyleCodes.Replace(helpPages()[key])
 	for line := range strings.SplitSeq(page, "\n") {
 		if after, ok := strings.CutPrefix(line, "Usage: "+path); ok {
 			// The help page is the public projection; the parsing command
@@ -349,7 +349,7 @@ func (s *argumentScan) tooManyValues(chain []*commandSpec, opt *optionSpec, valu
 // order: the help page's command rows, each followed by its aliases.
 func clapSubcommandNames(chain []*commandSpec) []string {
 	leaf := chain[len(chain)-1]
-	page := helpStyleCodes.Replace(helpPages[strings.Join(chainNames(chain), " ")])
+	page := helpStyleCodes.Replace(helpPages()[strings.Join(chainNames(chain), " ")])
 	_, rows, _ := strings.Cut(page, "\nCommands:\n")
 	rows, _, _ = strings.Cut(rows, "\n\n")
 	var names []string

@@ -14,7 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func init() {
+func registerMcpEntryGrammar() {
 	command := grammar.child("mcp")
 	if command == nil {
 		grammar.children = append(grammar.children, commandSpec{name: "mcp"})
