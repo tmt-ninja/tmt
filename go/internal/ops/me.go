@@ -113,5 +113,44 @@ func MigrateMe(core *Core, config *Config) *SquadError {
 	if name == "" && id == "" {
 		return nil
 	}
-	return newError("SQUAD_NOT_PORTED", "`me` and `me_id` in "+config.Path()+" move into tmt's user name; the Go tmt ops does not migrate them yet. Run the native tmt ops once.")
+	shown, err := core.JSON("config", "show")
+	if err != nil {
+		return err
+	}
+	if source, _ := Str(Path(shown, "sources", "user", "name")); source == "default" {
+		var recorded *Me
+		if id != "" {
+			if recorded, err = lookupIdentity(core, id); err != nil {
+				return err
+			}
+		}
+		if recorded == nil && name != "" {
+			if recorded, err = lookupIdentity(core, name); err != nil {
+				return err
+			}
+		}
+		if recorded != nil {
+			if err := markAsPerson(core, recorded.ID); err != nil {
+				return err
+			}
+			if _, err := core.JSON("config", "set", "user.name", recorded.Name, "--global"); err != nil {
+				return err
+			}
+		}
+	}
+	return config.ClearMe()
+}
+
+// markAsPerson writes Core's reserved `user` entry for the migrated identity
+// only when it is absent and the metadata table has room.
+func markAsPerson(core *Core, id string) *SquadError {
+	listed, err := core.JSON("identity", "meta", "list", "--identity", id)
+	if err != nil {
+		return err
+	}
+	if metadata, ok := Path(listed, "metadata").(*Object); ok && (metadata.Has("user") || metadata.Len() >= metadataEntryLimit) {
+		return nil
+	}
+	_, err = core.JSON("identity", "meta", "set", "user", "true", "--identity", id)
+	return err
 }

@@ -1,0 +1,459 @@
+[
+ {
+  "op": "clear_me",
+  "text": "# Ops settings\nme = \"ben\"\nme_id = \"x\"\n\n[squad.a]\nlayout = \"team\"\n",
+  "want": {
+   "text": "\n[squad.a]\nlayout = \"team\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "layout = 1\n\n# who\nme = \"ben\" # trailing\n  me_id=\"x\"\nother = 2\n",
+  "want": {
+   "text": "layout = 1\nother = 2\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "me = \"ben\"\n",
+  "want": {
+   "text": ""
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "a = 1\nme = \"ben\"\n\n\n[x]\n",
+  "want": {
+   "text": "a = 1\n\n\n[x]\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "me = {name = \"x\"}\n[me_id]\na=1\n[b]\n",
+  "want": {
+   "text": "[b]\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "me = 1\n# tail\n",
+  "want": {
+   "text": "# tail\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "a = 1\n\n# keep?\n\n[t]\n",
+  "want": {
+   "text": "a = 1\n\n# keep?\n\n[t]\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "me = \"x\"\r\n[squad.old]\r\nlayout = \"team\"  # c\r\n",
+  "want": {
+   "text": "[squad.old]\nlayout = \"team\"  # c\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "me = \"x\"\r\n[squad.old]\r\nlayout = \"team\"  # c\r\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "me = \"x\"\n[squad.new-name]\nlayout = \"team\"  # c\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "me = \"x\"\r\n[squad.old]\r\nlayout = \"team\"  # c\r\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"team\"  # c\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "# top\n[squad.old]\nlayout = \"team\"\n\n# states\n[squad.old.states]\nx = 1\n[squad.b]\ny = 2\n",
+  "want": {
+   "text": "# top\n[squad.old]\nlayout = \"team\"\n\n# states\n[squad.old.states]\nx = 1\n[squad.b]\ny = 2\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "# top\n[squad.old]\nlayout = \"team\"\n\n# states\n[squad.old.states]\nx = 1\n[squad.b]\ny = 2\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "# top\n[squad.new-name]\nlayout = \"team\"\n\n# states\n[squad.new-name.states]\nx = 1\n[squad.b]\ny = 2\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "# top\n[squad.old]\nlayout = \"team\"\n\n# states\n[squad.old.states]\nx = 1\n[squad.b]\ny = 2\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad]\nold = { layout = \"team\" }\nb = { y = 1 }\n",
+  "want": {
+   "text": "[squad]\nold = { layout = \"team\" }\nb = { y = 1 }\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad]\nold = { layout = \"team\" }\nb = { y = 1 }\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad]\nb = { y = 1 }\nnew-name = { layout = \"team\" }\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad]\nold = { layout = \"team\" }\nb = { y = 1 }\n",
+  "old": "old",
+  "want": {
+   "scope": " { layout = \"team\" }"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "squad.old.layout = \"team\"\nsquad.b.y = 1\n",
+  "want": {
+   "text": "squad.old.layout = \"team\"\nsquad.b.y = 1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "squad.old.layout = \"team\"\nsquad.b.y = 1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "squad.b.y = 1\nsquad.new-name.layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "squad.old.layout = \"team\"\nsquad.b.y = 1\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.b]\ny=1\n[squad.old]\nlayout = \"team\"\n[other]\n",
+  "want": {
+   "text": "[squad.b]\ny=1\n[squad.old]\nlayout = \"team\"\n[other]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.b]\ny=1\n[squad.old]\nlayout = \"team\"\n[other]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.b]\ny=1\n[squad.new-name]\nlayout = \"team\"\n[other]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.b]\ny=1\n[squad.old]\nlayout = \"team\"\n[other]\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.old.states]\nx = 1\n",
+  "want": {
+   "text": "[squad.old.states]\nx = 1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.old.states]\nx = 1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name.states]\nx = 1\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.old.states]\nx = 1\n",
+  "old": "old",
+  "want": {
+   "scope": ""
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "a = 1\n# c old\nsquad.old.layout = \"team\" # t\nz = 2\nsquad.b.y = 1\nw = 3\n[x]\n",
+  "want": {
+   "text": "a = 1\n# c old\nsquad.old.layout = \"team\" # t\nsquad.b.y = 1\nz = 2\nw = 3\n[x]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "a = 1\n# c old\nsquad.old.layout = \"team\" # t\nz = 2\nsquad.b.y = 1\nw = 3\n[x]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "a = 1\nsquad.b.y = 1\n# c old\nsquad.new-name.layout = \"team\" # t\nz = 2\nw = 3\n[x]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "a = 1\n# c old\nsquad.old.layout = \"team\" # t\nz = 2\nsquad.b.y = 1\nw = 3\n[x]\n",
+  "old": "old",
+  "want": {
+   "scope": "# c old\nlayout = \"team\" # t\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad]\n# c old\nold = { layout = \"team\" } # t\nb = { y = 1 }\n\n# end\n[x]\n",
+  "want": {
+   "text": "[squad]\n# c old\nold = { layout = \"team\" } # t\nb = { y = 1 }\n\n# end\n[x]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad]\n# c old\nold = { layout = \"team\" } # t\nb = { y = 1 }\n\n# end\n[x]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad]\nb = { y = 1 }\nnew-name = { layout = \"team\" } # t\n\n# end\n[x]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad]\n# c old\nold = { layout = \"team\" } # t\nb = { y = 1 }\n\n# end\n[x]\n",
+  "old": "old",
+  "want": {
+   "scope": " { layout = \"team\" } # t"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad]\nold.layout = \"team\"\nb.y = 1\n",
+  "want": {
+   "text": "[squad]\nold.layout = \"team\"\nb.y = 1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad]\nold.layout = \"team\"\nb.y = 1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad]\nb.y = 1\nnew-name.layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad]\nold.layout = \"team\"\nb.y = 1\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"team\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[ squad . \"old\" ]\nlayout = 1\n",
+  "want": {
+   "text": "[ squad . \"old\" ]\nlayout = 1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[ squad . \"old\" ]\nlayout = 1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad .new-name]\nlayout = 1\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[ squad . \"old\" ]\nlayout = 1\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = 1\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.old]\na=1\n[[squad.old.cron]]\nx=1\n[squad.old.states]\ny=1\n",
+  "want": {
+   "text": "[squad.old]\na=1\n[[squad.old.cron]]\nx=1\n[squad.old.states]\ny=1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.old]\na=1\n[[squad.old.cron]]\nx=1\n[squad.old.states]\ny=1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name]\na=1\n[[squad.new-name.cron]]\nx=1\n[squad.new-name.states]\ny=1\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.old]\na=1\n[[squad.old.cron]]\nx=1\n[squad.old.states]\ny=1\n",
+  "old": "old",
+  "want": {
+   "scope": "a=1\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.old]\na=1\n[x]\n[squad.old.states]\ny=1\n",
+  "want": {
+   "text": "[squad.old]\na=1\n[x]\n[squad.old.states]\ny=1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.old]\na=1\n[x]\n[squad.old.states]\ny=1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name]\na=1\n[x]\n[squad.new-name.states]\ny=1\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.old]\na=1\n[x]\n[squad.old.states]\ny=1\n",
+  "old": "old",
+  "want": {
+   "scope": "a=1\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.old] # c\n# above\na = 1 # t\n\n[squad.old.s]\nb=2\n",
+  "want": {
+   "text": "[squad.old] # c\n# above\na = 1 # t\n\n[squad.old.s]\nb=2\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.old] # c\n# above\na = 1 # t\n\n[squad.old.s]\nb=2\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name] # c\n# above\na = 1 # t\n\n[squad.new-name.s]\nb=2\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.old] # c\n# above\na = 1 # t\n\n[squad.old.s]\nb=2\n",
+  "old": "old",
+  "want": {
+   "scope": "# above\na = 1 # t\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.old]\ncolors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n\n[squad.old.views.main]\nrows = [[\"x\"]]\n",
+  "want": {
+   "text": "[squad.old]\ncolors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n\n[squad.old.views.main]\nrows = [[\"x\"]]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.old]\ncolors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n\n[squad.old.views.main]\nrows = [[\"x\"]]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name]\ncolors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n\n[squad.new-name.views.main]\nrows = [[\"x\"]]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.old]\ncolors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n\n[squad.old.views.main]\nrows = [[\"x\"]]\n",
+  "old": "old",
+  "want": {
+   "scope": "colors = [\n  \"a\", # one\n  \"b\",\n]\nwhen = 1979-05-27 07:32:00Z\ntext = \"\"\"\nx = 1\n[not]\n\"\"\"\nmap = { a = 1, b = [1, 2] }\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[tabs]\norder = [\"a\"]\n\n[[squad.old.cron]]\nm = 1\n\n[[squad.old.cron]]\nm = 2\n[squad.b]\n",
+  "want": {
+   "text": "[tabs]\norder = [\"a\"]\n\n[[squad.old.cron]]\nm = 1\n\n[[squad.old.cron]]\nm = 2\n[squad.b]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[tabs]\norder = [\"a\"]\n\n[[squad.old.cron]]\nm = 1\n\n[[squad.old.cron]]\nm = 2\n[squad.b]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[tabs]\norder = [\"a\"]\n\n[[squad.new-name.cron]]\nm = 1\n\n[[squad.new-name.cron]]\nm = 2\n[squad.b]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[tabs]\norder = [\"a\"]\n\n[[squad.old.cron]]\nm = 1\n\n[[squad.old.cron]]\nm = 2\n[squad.b]\n",
+  "old": "old",
+  "want": {
+   "scope": ""
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.b]\nx = 1\n[squad.old.states]\ny = 1\n[squad.old]\nlayout = \"crew\"\n[squad.c]\n",
+  "want": {
+   "text": "[squad.b]\nx = 1\n[squad.old.states]\ny = 1\n[squad.old]\nlayout = \"crew\"\n[squad.c]\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.b]\nx = 1\n[squad.old.states]\ny = 1\n[squad.old]\nlayout = \"crew\"\n[squad.c]\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.b]\nx = 1\n[squad.new-name.states]\ny = 1\n[squad.new-name]\nlayout = \"crew\"\n[squad.c]\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.b]\nx = 1\n[squad.old.states]\ny = 1\n[squad.old]\nlayout = \"crew\"\n[squad.c]\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = \"crew\"\n"
+  }
+ },
+ {
+  "op": "clear_me",
+  "text": "[squad.'old']\nlayout = 'team'\n\"quoted key\" = 1\n",
+  "want": {
+   "text": "[squad.'old']\nlayout = 'team'\n\"quoted key\" = 1\n"
+  }
+ },
+ {
+  "op": "rename",
+  "text": "[squad.'old']\nlayout = 'team'\n\"quoted key\" = 1\n",
+  "old": "old",
+  "new": "new-name",
+  "want": {
+   "text": "[squad.new-name]\nlayout = 'team'\n\"quoted key\" = 1\n"
+  }
+ },
+ {
+  "op": "scope",
+  "text": "[squad.'old']\nlayout = 'team'\n\"quoted key\" = 1\n",
+  "old": "old",
+  "want": {
+   "scope": "layout = 'team'\n\"quoted key\" = 1\n"
+  }
+ }
+]
