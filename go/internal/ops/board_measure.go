@@ -169,8 +169,10 @@ func (a *boardApp) renderExchanges(buffer *tui.Buffer, area tui.Rect, squad *Ops
 			participants = append(participants, exchangeParticipant{id, member.Name})
 		}
 	}
-	// The usage report's traffic joins with the usage report reader.
 	var traffic *exchangeTraffic
+	if report := a.reportFor(a.tokRange()); report != nil {
+		traffic = report.exchange
+	}
 	ranked := byTraffic(participants, traffic)
 	var selected *string
 	if target := a.workspace.Selected; target != nil && target.Kind == TargetMember {

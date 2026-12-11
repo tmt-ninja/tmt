@@ -358,3 +358,35 @@ func sessionScene(t *testing.T, scene string, look Look) *boardApp {
 	app.memberSession, app.modal = modal, true
 	return app
 }
+
+// measureExchanges is workspace::tests::measure_exchanges: extra agents in
+// the squad and the report's message flows between them.
+func measureExchanges(t *testing.T, app *boardApp, extra int, flows [][3]uint64) {
+	id := func(i int) string { return fmt.Sprintf("40000000-0000-4000-8000-%012d", i) }
+	app.tab, app.rightTab = TabAgents, RightMeasure
+	workspace := &app.view.home.workspace
+	template := *workspace.Roster.Members[sceneMember]
+	room := workspace.Roster.Squads[0].RoomID
+	for i := 1; i <= extra; i++ {
+		member := template
+		member.ID, member.Name = id(i), fmt.Sprintf("agent-%d", i)
+		workspace.Roster.Members[id(i)] = &member
+		workspace.Roster.Squads[0].Members = append(workspace.Roster.Squads[0].Members, id(i))
+		row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":"agent-%d","state":"working"}`, id(i), i)))
+		workspace.Rows[memberTarget(&room, id(i))] = row.(*Object)
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	ids := []string{sceneMember}
+	for i := 1; i <= extra; i++ {
+		ids = append(ids, id(i))
+	}
+	var pairs []trafficFlow
+	for _, flow := range flows {
+		pairs = append(pairs, trafficFlow{sender: ptr(ids[flow[0]]), recipient: ptr(ids[flow[1]]), count: flow[2]})
+	}
+	traffic, err := newExchangeTraffic(100_000_000, 103_600_000, pairs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.usageReport = &heldUsageReport{since: app.tokRange(), observedAtMS: 103_600_000, exchange: traffic}
+}

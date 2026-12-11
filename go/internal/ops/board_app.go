@@ -65,6 +65,8 @@ type boardApp struct {
 	references boardInventory
 	// memberSession is the open Session modal.
 	memberSession *memberSession
+	// usageReport is the last delivered usage report.
+	usageReport *heldUsageReport
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect
