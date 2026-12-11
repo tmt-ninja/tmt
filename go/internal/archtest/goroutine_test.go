@@ -23,6 +23,7 @@ var concurrentPackages = []string{
 	"internal/adapters/channel",
 	"internal/adapters/tick",
 	"internal/adapters/release",
+	"internal/ops/run",
 }
 
 func TestGoroutinesOnlyInConcurrentPackages(t *testing.T) {

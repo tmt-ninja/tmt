@@ -17,6 +17,10 @@ const HangupSignal = syscall.SIGHUP
 // KillSignal ends a process that ignored TERM (native explicit stop's KILL).
 const KillSignal = syscall.SIGKILL
 
+// StopSignals end a foreground loop after its joined cleanup (native
+// signal_hook registration of INT, TERM and HUP).
+func StopSignals() []os.Signal { return []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} }
+
 // ProcessGone reports only conclusive kernel evidence that a positive PID is absent.
 func ProcessGone(pid int) bool {
 	return pid > 0 && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)

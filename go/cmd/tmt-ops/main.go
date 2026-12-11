@@ -7,8 +7,9 @@ import (
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
+	"github.com/tmt-ninja/tmt/go/internal/ops/run"
 )
 
 func main() {
-	os.Exit(ops.Main(os.Args, ops.Streams{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
+	os.Exit(run.Main(os.Args, ops.Streams{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}))
 }
