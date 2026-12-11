@@ -19,6 +19,14 @@ type boardView struct {
 	home           *boardHome
 	me, meID       *string
 	historyPending bool
+	// homeRate is each squad's held rate observation, by squad name.
+	homeRate map[string]rateView
+}
+
+// rateView is a squad's roster input and its token-rate settings.
+type rateView struct {
+	input    rateInput
+	settings TokenRate
 }
 
 type boardApp struct {
@@ -42,6 +50,7 @@ type boardApp struct {
 	checklists              map[checklistKey]checklistSummary
 	headerHover             headerControl
 	searchPreviewTab        *OpsTab
+	meters                  map[string]*boardMeter
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

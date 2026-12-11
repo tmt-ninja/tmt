@@ -1,0 +1,72 @@
+package ops
+
+import (
+	"os"
+	"testing"
+)
+
+func digestVectors(t *testing.T) any {
+	t.Helper()
+	data, err := os.ReadFile("../../../extensions/tmt-digest/contracts/vectors/status-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func TestEveryDigestStatusVectorParsesIntoLabelsAndStatus(t *testing.T) {
+	vectors, _ := Arr(Path(digestVectors(t), "status"))
+	if len(vectors) == 0 {
+		t.Fatal("no status vectors")
+	}
+	for _, vector := range vectors {
+		name, _ := Str(Path(vector, "name"))
+		response := Path(vector, "response")
+		supplied := labelsFromDocument("digest", response, false)
+		status, stale, ok := supplied.digest()
+		members, _ := Arr(Path(response, "members"))
+		if !ok || stale || len(status.members) != len(members) {
+			t.Fatalf("%s: digest status not admitted", name)
+		}
+		for _, member := range members {
+			id, _ := Str(Path(member, "identityId"))
+			labels := supplied.of(id)
+			if len(labels) == 0 {
+				t.Fatalf("%s: %s has no labels", name, id)
+			}
+			if labels[0].label.action == nil {
+				t.Fatalf("%s: %s offers no choose action", name, id)
+			}
+		}
+	}
+}
+
+func TestSavingsSumOneWindowAndRefuseMixedPrices(t *testing.T) {
+	document, _ := Decode([]byte(`{"version":1,"observedAtMs":5,"members":[
+	 {"identityId":"10000000-0000-4000-8000-000000000001","name":"a","mode":"auto","intervalMs":null,"settingSource":"default","settingValue":"default","heldCount":0,"statsObservedAtMs":null,"nextSendAtMs":null,"timeToSendMs":null,"labels":[{"text":"Auto","colorClass":"text"}],
+	  "savings":{"method":"context-input-avoided-v1","window":"24h","fromMs":0,"throughMs":1000,"estimatedInputTokensAvoided":18200,"complete":true,"gap":null,
+	   "cost":{"usdMicros":12398600,"modelId":"m","modelObservedAtMs":1,"pricingVersion":"v1","usdMicrosPerMillion":{"input":2000000},"lowerBound":false},
+	   "percent":{"basisPoints":1820,"estimatedInputTokensAvoided":18200,"observedInputTokens":81800,"fromMs":60000,"throughMs":120000}}},
+	 {"identityId":"10000000-0000-4000-8000-000000000002","name":"b","mode":"off","intervalMs":null,"settingSource":"member","settingValue":"off","heldCount":null,"statsObservedAtMs":null,"nextSendAtMs":null,"timeToSendMs":null,"labels":[{"text":"Off","colorClass":"dim"}],
+	  "savings":{"method":"context-input-avoided-v1","window":"24h","fromMs":500,"throughMs":1000,"estimatedInputTokensAvoided":100,"complete":false,"gap":null,
+	   "cost":{"usdMicros":200,"modelId":"m","modelObservedAtMs":1,"pricingVersion":"v2","usdMicrosPerMillion":{"input":2000000},"lowerBound":false}}}]}`))
+	supplied := labelsFromDocument("digest", document, false)
+	status, stale, held := supplied.digest()
+	summary := summarizeSavings(status, stale, held, []string{"10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000002"}, DigestDay)
+	if summary.tokens == nil || *summary.tokens != 18_300 || summary.included != 2 || summary.total != 2 {
+		t.Fatalf("summary = %+v", summary)
+	}
+	if !summary.cost.conflict || summary.cost.value != nil {
+		t.Fatalf("mixed pricing versions must not sum: %+v", summary.cost)
+	}
+	if summary.percent.value == nil || *summary.percent.value != 1820 {
+		t.Fatalf("percent = %+v", summary.percent)
+	}
+	if week := summarizeSavings(status, stale, held, []string{"10000000-0000-4000-8000-000000000001"}, DigestWeek); week.tokens != nil {
+		t.Fatalf("another window has no savings: %+v", week)
+	}
+}
