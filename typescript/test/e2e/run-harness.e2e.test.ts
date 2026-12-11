@@ -886,6 +886,9 @@ exec /opt/tmt-tests/claude "$@"
     });
   });
 
+  // #7462: TestRunSuspendedHoldsNoStorageMatchesNative covers real Ctrl-Z after launch storage closes.
+  // #7462: TestStoppedObservationAdmitsOnlyTheExactStoppedChild, TestStoppedLaunchKeepsExactOwnershipAsUnknown/fresh, and TestForegroundLaunchAdmissionMatchesNativeOutcomes/stopped_owner_retained_as_Unknown cover admission and duplicate refusal.
+
   it('preserves argv and TTY, remembers only the claim, and records fast exit before returning to the shell', async () => {
     await withE2EFixture(async (fixture) => {
       const shell = fixture.createShellPane('run-fast');
