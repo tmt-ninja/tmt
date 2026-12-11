@@ -42,3 +42,17 @@ func TestUIRefusesRetiredTabsAndAResetWithoutATerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestReloadAllRecordsTheRequestTimeInTheReloadCache(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	status, out, _ := run(t, "ui", "--reload-all", "--json")
+	raw, err := os.ReadFile(filepath.Join(cache, "tmt-ops", "reload", "request"))
+	if status != 0 || err != nil || !strings.Contains(out, `"requested":true`) || !strings.Contains(out, `"atMs":`+string(raw)) {
+		t.Fatalf("%d %q, request %q %v", status, out, raw, err)
+	}
+	status, out, _ = run(t, "ui", "--reload-all")
+	if status != 0 || !strings.Contains(out, "Every open board reloads when it is idle") {
+		t.Fatalf("%d %q", status, out)
+	}
+}
