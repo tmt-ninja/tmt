@@ -956,7 +956,11 @@ impl App {
             self.menu = Some(Menu {
                 link: None,
                 prefill: String::new(),
-                title: format!("#{}", reference.number),
+                title: if number == &reference.number && !number.starts_with("colab://") {
+                    format!("#{number}")
+                } else {
+                    reference.title.clone()
+                },
                 entries: vec![
                     entry(
                         "Open in Colab",
@@ -965,7 +969,14 @@ impl App {
                             target: reference.target.clone(),
                         },
                     ),
-                    entry("Copy number", Choice::LinkCopy(reference.number.clone())),
+                    entry(
+                        if number.starts_with("colab://") || number.starts_with("tmt/colab/") {
+                            "Copy reference"
+                        } else {
+                            "Copy number"
+                        },
+                        Choice::LinkCopy(number.clone()),
+                    ),
                 ],
                 selected: 0,
                 anchor: Some(hit.area),

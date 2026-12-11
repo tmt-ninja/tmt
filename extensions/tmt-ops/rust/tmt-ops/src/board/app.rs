@@ -4055,7 +4055,12 @@ impl App {
                 return Effect::None;
             }
         }
-        if self.in_flight > 0 {
+        if self.in_flight > 0
+            && !self
+                .input
+                .as_ref()
+                .is_some_and(|input| matches!(input.compose, Compose::Talk { .. }))
+        {
             return self
                 .say("Still working on the previous request; press Enter again in a moment.");
         }
@@ -4111,6 +4116,16 @@ impl App {
             }
             let draft = self.input.as_ref().expect("admitted Talk draft").clone();
             return self.open_talk_run(&command, draft);
+        }
+        if self.input.as_ref().is_some_and(|input| {
+            matches!(input.compose, Compose::Talk { .. })
+                && input
+                    .target()
+                    .and_then(|target| self.target_row(target))
+                    .and_then(|row| row["id"].as_str())
+                    .is_some_and(|recipient| self.outgoing_pending_to(recipient))
+        }) {
+            return self.say("A message to this member is still sending. Draft retained.");
         }
         let persistent = self
             .input
@@ -4269,7 +4284,6 @@ impl App {
             );
         }
         self.begin_outgoing(&input, &text);
-        self.sending_draft(&input);
         if persistent {
             self.input = Some(Input {
                 text: Default::default(),

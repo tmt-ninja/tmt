@@ -75,10 +75,17 @@ pub(in crate::board) fn reference_case(
     view.look = look;
     view.home.as_mut().unwrap().workspace.squad_looks.clear();
     match scene {
-        "notes-reference-completion" => {
+        "notes-reference-completion" | "colab-page-picker" | "colab-todo-picker" => {
             work_references(&mut app);
             press(&mut app, KeyCode::Enter);
-            press(&mut app, KeyCode::Char('#'));
+            type_text(
+                &mut app,
+                if scene == "colab-todo-picker" {
+                    "##"
+                } else {
+                    "#"
+                },
+            );
         }
         "notes-reference-menu" | "work-reference-menu" => {
             let current = &app.notes.preview(&key).unwrap().current;
@@ -1928,20 +1935,11 @@ fn reopen_keeps_the_focused_field_when_the_discard_line_appears() {
 }
 
 #[test]
-fn talk_completes_a_member_item_and_checklist_hash_quotes_it() {
+fn checklist_hash_still_quotes_an_item_into_talk() {
     let item = todo(1);
     let reference = format!("#item 1 ({})", item.item.id.short_in([&item.item.id]));
     let (mut app, _) = read_with(vec![item]);
     press(&mut app, KeyCode::Enter);
-    type_text(&mut app, "#item");
-    assert_eq!(app.mentions.completion.matches.len(), 1);
-    press(&mut app, KeyCode::Tab);
-    let editor = &app.input.as_ref().unwrap().text;
-    assert_eq!(editor.as_str(), format!("{reference} "));
-    assert!(!editor.folds()[0].expanded);
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Backspace);
-    assert!(app.input.as_ref().unwrap().text.is_empty());
     type_text(&mut app, "draft");
     press_with(&mut app, KeyCode::Char('l'), KeyModifiers::CONTROL);
     press(&mut app, KeyCode::Char('#'));
@@ -1965,6 +1963,11 @@ fn work_references(app: &mut App) {
                     "title": "Terminal resize",
                     "summary": {
                         "status": "working",
+                        "sections": [{
+                            "id": "12345678-cccc-4ccc-8ccc-123456789abc",
+                            "title": "Resize details",
+                            "state": "working"
+                        }],
                         "todos": [{
                             "id": "12345678-bbbb-4bbb-8bbb-123456789abc",
                             "number": "TUI-13",
@@ -1980,40 +1983,96 @@ fn work_references(app: &mut App) {
 }
 
 #[test]
-fn talk_hash_reference_finds_work_and_checklist_and_sends_number_with_title() {
+fn talk_splits_colab_references_and_sends_their_source_and_titles() {
     let (mut app, _) = read_with(vec![todo(1)]);
     work_references(&mut app);
     press(&mut app, KeyCode::Enter);
     type_text(&mut app, "#");
     let screen = paint(&app);
     assert!(screen.contains("TUI-12 Terminal resize"), "{screen}");
-    assert!(screen.contains("TUI-13 Check narrow pane"), "{screen}");
+    assert!(screen.contains("Resize details"), "{screen}");
+    assert!(!screen.contains("TUI-13 Check narrow pane"), "{screen}");
     assert!(screen.contains("● In progress"), "{screen}");
-    assert!(screen.contains("item 1"), "{screen}");
-    type_text(&mut app, "narrow");
+    assert!(!screen.contains("item 1"), "{screen}");
+    type_text(&mut app, "#narrow");
+    let screen = paint(&app);
+    assert!(screen.contains("TUI-13 Check narrow pane"), "{screen}");
+    assert!(!screen.contains("Resize details"), "{screen}");
+    assert!(!screen.contains("Terminal resize"), "{screen}");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.input.as_ref().unwrap().text.as_str(), "#TUI-13 ");
+    assert_eq!(
+        app.input.as_ref().unwrap().text.as_str(),
+        "tmt/colab/TUI-13 "
+    );
     type_text(&mut app, "and #tui-12");
     press(&mut app, KeyCode::Enter);
     assert_eq!(
         app.input.as_ref().unwrap().text.as_str(),
-        "#TUI-13 and #TUI-12 "
+        "tmt/colab/TUI-13 and tmt/colab/TUI-12 "
     );
-    type_text(&mut app, "plus `#TUI-12` plus #UNKNOWN-97");
+    type_text(&mut app, "plus `#TUI-12` plus #7420");
     let sent = press(&mut app, KeyCode::Enter);
     let Effect::Act(Request::Chat { text, .. } | Request::Talk { text, .. }) = sent else {
         panic!("expected the Talk body, got {sent:?}");
     };
     assert_eq!(
         text,
-        "#TUI-13 (Check narrow pane) and #TUI-12 (Terminal resize) plus `#TUI-12` plus #UNKNOWN-97"
+        "tmt/colab/TUI-13 (Check narrow pane) and tmt/colab/TUI-12 (Terminal resize) plus `#TUI-12` plus #7420"
     );
     let painted = paint(&app);
     assert_eq!(
-        painted.matches("#TUI-13 Check narrow pane").count(),
+        painted
+            .matches("tmt/colab/TUI-13 Check narrow pane")
+            .count(),
         1,
         "{painted}"
     );
+}
+
+#[test]
+fn colab_picker_keeps_keyboard_selection_visible_at_each_width() {
+    for width in [160, 100, 80, 60] {
+        let mut app = reference_case("colab-page-picker", crate::look::Look::default(), width, 36);
+        let shown = paint_at(&app, width);
+        assert!(
+            shown.contains("Terminal resize") && shown.contains("Resize details"),
+            "{shown}"
+        );
+        assert_eq!(app.mentions.completion.matches.len(), 2);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.mentions.completion.selected, 0);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.mentions.completion.selected, 1);
+        let shown = paint_at(&app, width);
+        assert!(
+            shown
+                .lines()
+                .any(|line| line.contains("› ") && line.contains("Resize details")),
+            "{shown}"
+        );
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(
+            app.input.as_ref().unwrap().text.as_str(),
+            "colab://block/12345678-aaaa-4aaa-8aaa-123456789abc/12345678-cccc-4ccc-8ccc-123456789abc "
+        );
+        assert!(!app.mentions.completion.open());
+
+        let mut app = reference_case("colab-todo-picker", crate::look::Look::default(), width, 36);
+        let shown = paint_at(&app, width);
+        assert!(
+            shown
+                .lines()
+                .any(|line| line.contains("› ") && line.contains("TUI-13")),
+            "{shown}"
+        );
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.mentions.completion.selected, 0);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "##");
+        assert!(!app.mentions.completion.open());
+    }
 }
 
 #[test]

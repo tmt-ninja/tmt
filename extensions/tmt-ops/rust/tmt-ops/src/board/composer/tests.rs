@@ -204,7 +204,7 @@ fn unrelated_action_feedback_does_not_clear_a_pending_message() {
     let input = app.input.take().unwrap();
     app.sending_draft(&input);
     app.finished(Ok("Configuration saved".into()));
-    assert!(app.composer.pending.is_some());
+    assert!(!app.composer.pending.is_empty());
     assert!(app.composer.has_drafts());
     app.finish_draft(false);
     open(&mut app, "auth-fix");

@@ -1536,7 +1536,7 @@ impl App {
         draft.keep_reply = false;
         self.standalone.result_send = ResultSend::Sending;
         self.standalone.notice = Some("Sending result…".into());
-        self.begin_outgoing_for(&draft, &text, Some(self.standalone.run_id));
+        let _ = self.begin_outgoing_for(&draft, &text, Some(self.standalone.run_id));
         Effect::Act(Request::Chat {
             sender,
             recipient,

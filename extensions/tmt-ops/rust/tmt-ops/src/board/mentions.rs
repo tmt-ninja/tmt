@@ -34,6 +34,7 @@ pub(super) struct State {
     pub completion: Completion,
     pub(super) hash: bool,
     pub(super) work: bool,
+    todo: bool,
     hits: RefCell<Vec<(Rect, usize)>>,
 }
 
@@ -82,7 +83,7 @@ impl App {
                 else {
                     return false;
                 };
-                let text = format!("#{} ", reference.number);
+                let text = format!("{} ", reference.token());
                 self.reference_editor_mut()
                     .is_some_and(|editor| editor.replace_range(range, &text, limit))
             } else if hash {
@@ -133,6 +134,7 @@ impl App {
         let mut completion = std::mem::take(&mut self.mentions.completion);
         let mut hash = false;
         let mut work = false;
+        let mut todo = false;
         if let Some(editor) = self.reference_editor() {
             // Completion owns token boundaries, folds and dismissal.
             let token = editor.as_str()[..editor.cursor()]
@@ -150,8 +152,13 @@ impl App {
             {
                 hash = true;
                 work = talk;
+                let (trigger, query) = query
+                    .strip_prefix('#')
+                    .map_or(("#", query), |query| ("##", query));
+                todo = trigger == "##";
                 let mut candidates = key
                     .as_ref()
+                    .filter(|_| !talk && trigger == "#")
                     .and_then(|key| self.notes.preview(key))
                     .map_or_else(Vec::new, |preview| {
                         let current = &preview.current;
@@ -169,23 +176,37 @@ impl App {
                     });
                 if talk && let Some(index) = self.work.references() {
                     // An exact number uses the completion engine's exact-label rank.
-                    candidates.extend(index.iter().map(|reference| Candidate {
-                        id: format!("{WORK_ID}{}", reference.number),
-                        kind: "Work".into(),
-                        label: if reference.number.eq_ignore_ascii_case(query) {
-                            reference.number.clone()
-                        } else {
-                            format!(
-                                "{} {} {}",
-                                reference.number,
-                                reference.title,
-                                reference.status.label()
-                            )
-                        },
-                        insertion: String::new(),
-                    }));
+                    candidates.extend(
+                        index
+                            .iter()
+                            .filter(|reference| reference.todo == (trigger == "##"))
+                            .map(|reference| Candidate {
+                                id: format!("{WORK_ID}{}", reference.number),
+                                kind: if reference.todo {
+                                    "To-do"
+                                } else if reference.target.block.is_some() {
+                                    "Section"
+                                } else {
+                                    "Page"
+                                }
+                                .into(),
+                                label: if reference.number.starts_with("colab://") {
+                                    reference.title.clone()
+                                } else if reference.number.eq_ignore_ascii_case(query) {
+                                    reference.number.clone()
+                                } else {
+                                    format!(
+                                        "{} {} {}",
+                                        reference.number,
+                                        reference.title,
+                                        reference.status.label()
+                                    )
+                                },
+                                insertion: String::new(),
+                            }),
+                    );
                 }
-                completion.update(editor, &candidates, "#");
+                completion.update(editor, &candidates, trigger);
             } else {
                 let trigger = if token.starts_with(PRIMARY_TRIGGER) {
                     PRIMARY_TRIGGER
@@ -205,6 +226,7 @@ impl App {
         }
         self.mentions.hash = hash;
         self.mentions.work = work;
+        self.mentions.todo = todo;
         self.mentions.completion = completion;
         self.mentions.hits.borrow_mut().clear();
     }
@@ -500,8 +522,10 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
         let rect = Rect::new(x, y + row, width, 1);
         let line = if row == height - 1 && app.mentions.hash {
             Line::styled(
-                if app.mentions.work {
-                    "Work & Checklist · # · ↑↓ choose · ⏎ insert"
+                if app.mentions.work && app.mentions.todo {
+                    "Colab · ## to-dos · ↑↓ choose · ⏎ insert"
+                } else if app.mentions.work {
+                    "Colab · # pages and sections · ↑↓ choose · ⏎ insert"
                 } else {
                     "Checklist · # · ↑↓ choose · Tab insert"
                 },
@@ -545,7 +569,11 @@ pub(super) fn render(frame: &mut Frame, app: &App) {
                 .and_then(|number| app.work.references()?.get(number))
             {
                 let state = reference.status.marked_label();
-                let lead = format!("{} ", reference.number);
+                let lead = if reference.number.starts_with("colab://") {
+                    format!("{} · ", candidate.kind)
+                } else {
+                    format!("{} ", reference.number)
+                };
                 let title_cells = usize::from(width).saturating_sub(
                     2 + lead.len() + 2 + unicode_width::UnicodeWidthStr::width(state.as_str()),
                 );
