@@ -100,3 +100,20 @@ func storedCaps(row map[string]any) AutoCaps {
 	count, _ := row["maxCount"].(int64)
 	return AutoCaps{WaitMs: ms, Count: uint64(count)}
 }
+
+// MemberSetting returns only the member's own stored override and attribution.
+func (s TickSettings) MemberSetting(id string) (mode string, setter *string, at *uint64) {
+	row := s.members[id]
+	if row == nil {
+		return "", nil, nil
+	}
+	mode = ModeText(row["mode"].(string))
+	if value, ok := row["setByIdentityId"].(string); ok {
+		setter = &value
+	}
+	if value, ok := row["setAtMs"].(int64); ok {
+		ms := uint64(value)
+		at = &ms
+	}
+	return mode, setter, at
+}
