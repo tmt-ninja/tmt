@@ -86,3 +86,75 @@ func (c *Config) ClearMe() *SquadError {
 		return nil
 	})
 }
+
+var errInlineSquads = invalidConfig("`squad` in ops.toml is an inline table; write it as [squad.<name>] tables so Ops can rename a squad.")
+
+// squadEntry finds squad.<name> in the editable document.
+func squadEntry(document *editDocument, name string) (*editTable, *editItem, *SquadError) {
+	squad := document.root.get("squad")
+	if squad == nil {
+		return nil, nil, nil
+	}
+	if squad.table == nil {
+		return nil, nil, errInlineSquads
+	}
+	return squad.table, squad.table.get(name), nil
+}
+
+// squadConfigText is config/rename.rs squad_config_text: the squad's
+// toml_edit Item text, recorded in the rename journal.
+func (c *Config) squadConfigText(name string) (*string, *SquadError) {
+	document, err := parseEditDocument(string(c.original))
+	if err != nil {
+		return nil, invalidConfig(c.path + ": " + err.Error())
+	}
+	_, item, problem := squadEntry(document, name)
+	if problem != nil || item == nil {
+		return nil, problem
+	}
+	text, ok := itemText(item)
+	if !ok {
+		return nil, errInlineSquads
+	}
+	return &text, nil
+}
+
+func sameText(left, right *string) bool {
+	return (left == nil) == (right == nil) && (left == nil || *left == *right)
+}
+
+// checkSquadRename reports whether the source table still has to move.
+func (c *Config) checkSquadRename(old, new string, expected *string) (bool, *SquadError) {
+	source, err := c.squadConfigText(old)
+	if err != nil {
+		return false, err
+	}
+	destination, err := c.squadConfigText(new)
+	if err != nil {
+		return false, err
+	}
+	if sameText(source, expected) && destination == nil {
+		return source != nil, nil
+	}
+	if source == nil && sameText(destination, expected) {
+		return false, nil // Repair after a confirmed or uncertain publication.
+	}
+	return false, newError("SQUAD_RENAME_CONFIG_CONFLICT", "The squad configuration changed; reconcile the old and new tables before repairing the rename.")
+}
+
+// renameSquad moves [squad.<old>] to [squad.<new>], keeping its text.
+func (c *Config) renameSquad(old, new string, expected *string) (bool, *SquadError) {
+	move, err := c.checkSquadRename(old, new, expected)
+	if err != nil || !move {
+		return false, err
+	}
+	return true, c.write(func(document *editDocument) *SquadError {
+		squads, _, problem := squadEntry(document, old)
+		if problem != nil {
+			return problem
+		}
+		entry, _ := squads.remove(old)
+		squads.insert(&editKey{name: new}, entry.item)
+		return nil
+	})
+}

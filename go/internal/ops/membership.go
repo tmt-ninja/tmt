@@ -354,6 +354,11 @@ func membershipText(command string, document any, term clistyle.Terminal) string
 		return leadText(document, term)
 	case "delete":
 		return deleteText(document)
+	case "rename":
+		if status, _ := Str(Path(document, "ownedStatus")); status == "Applied" {
+			return doneLine(term, "Renamed squad "+text("old")+" to "+text("new")+" (room "+text("roomId")+")")
+		}
+		return ""
 	case "add":
 		var b strings.Builder
 		results, _ := Arr(Path(document, "results"))
@@ -409,6 +414,15 @@ func membershipFailures(command string, document any) [][2]string {
 				name, _ := Str(object.Get("name"))
 				failures = append(failures, [2]string{"Could not add " + name + ": " + message(object.Get("error")), ""})
 			}
+		}
+	case "rename":
+		if object, ok := document.(*Object); ok && object.Has("failed") {
+			status, ok := Str(object.Get("roomStatus"))
+			if !ok {
+				status = "Unknown"
+			}
+			repair, _ := Str(object.Get("repair"))
+			failures = append(failures, [2]string{"Room rename " + status + "; Ops namespaces incomplete: " + message(Path(object, "failed", "error")), repair})
 		}
 	case "rm":
 		if object, ok := document.(*Object); ok && object.Has("failed") {

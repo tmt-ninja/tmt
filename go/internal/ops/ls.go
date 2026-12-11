@@ -260,6 +260,18 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return InitSquad(core, name, value("me"))
 		case "me":
 			return MeCommand(core, value("name"))
+		case "rename":
+			old, _ := sub.Value("old")
+			new, _ := sub.Value("new")
+			room, ok := sub.Value("room-id")
+			if !ok {
+				squad, err := ResolveSquad(core, &old)
+				if err != nil {
+					return Outcome{}, err
+				}
+				room = squad.RoomID
+			}
+			return RenameSquad(core, config, RenameRequest{RoomID: room, Old: old, New: new, Repair: sub.Flag("repair")})
 		case "delete":
 			name, _ := sub.Value("name")
 			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), NewConsent(false, a.interaction().Prompt()), a.asker())
