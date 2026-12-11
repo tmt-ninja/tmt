@@ -184,3 +184,23 @@ func TestASiblingLockSerializesWithItsNativeWriter(t *testing.T) {
 		t.Fatal("path admitted as a lock name")
 	}
 }
+
+func TestAFixedPublishModeReplacesTheCurrentMode(t *testing.T) {
+	dir, document := fixture(t)
+	path := filepath.Join(dir, "ops.toml")
+	os.WriteFile(path, []byte("a\n"), 0o644)
+	os.Chmod(path, 0o644)
+	document.PublishMode = 0o600
+	if err := document.Update(t.Context(), func(current []byte) ([]byte, error) { return current, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o644 {
+		t.Fatalf("an unchanged document changed mode: %o", info.Mode().Perm())
+	}
+	if err := document.Update(t.Context(), replace("b\n")); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("published mode %o", info.Mode().Perm())
+	}
+}
