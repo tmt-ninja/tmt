@@ -316,7 +316,12 @@ jobs:
           export CARGO="$PWD/scripts/native-cargo.sh"
           package="tmt-$PRODUCT"
           export PACKAGE="$package"
-          version=$(cargo metadata --manifest-path rust/Cargo.toml --locked --no-deps --format-version 1 | node -pe 'const p=process.env.PACKAGE; JSON.parse(require("fs").readFileSync(0,"utf8")).packages.find(x => x.name === p).version')
+          if [ "$PRODUCT" = cli ]; then
+            # The Go CLI's version source (#6938); the injection edits and verifies it with the tag.
+            version=$(cat go/VERSION)
+          else
+            version=$(cargo metadata --manifest-path rust/Cargo.toml --locked --no-deps --format-version 1 | node -pe 'const p=process.env.PACKAGE; JSON.parse(require("fs").readFileSync(0,"utf8")).packages.find(x => x.name === p).version')
+          fi
           tag="v$version"
           if [ "$PRODUCT" != cli ]; then tag="tmt-$PRODUCT-v$version"; fi
           # The draft tag must agree with the injected source version.
