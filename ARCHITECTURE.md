@@ -23,7 +23,9 @@ child; it listens on no network port.
 Infra reviews the [layout map/allowlist](.github/repository-layout.json).
 [Component ownership](.github/components.json) is separate.
 
-`go/` owns the shipped CLI. `typescript/` owns private tooling, tests and fixtures.
+`go/` owns the shipped CLI. `typescript/` owns private tooling, tests and fixtures,
+and `typescript/packages/wire` (`@tmt/wire`), the TypeScript generated from
+`contracts/proto` that browser packages import.
 Ops, Colab, Remote, Digest and the Herdr driver continue to ship Rust executables
 from their extension and driver source trees; `contracts/` owns normative
 interfaces. Root files are entry points/configuration; `.github/` owns automation

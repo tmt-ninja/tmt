@@ -18,7 +18,9 @@ message shapes and their JSON form.
   method, in canonical proto3 JSON. A Go test (`go/internal/wire`) and a
   TypeScript test read the same files. Every method has at least one vector.
 - Generated code is committed. Go goes to `go/internal/wire/gen`. TypeScript
-  (connect-es and protobuf-es) goes to the shared package that GUI names.
+  (protobuf-es v2, whose service descriptors connect-es clients use) goes to
+  `@tmt/wire` in `typescript/packages/wire`. Core owns that package, and GUI
+  and Remote import it. It imports nothing from an app.
 
 Run `go/scripts/proto.sh lint | breaking <ref> | generate | check`. buf and the
 generators are pinned as tools in `go/tools/proto/go.mod`. Code quality runs

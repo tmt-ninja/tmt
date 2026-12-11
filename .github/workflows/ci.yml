@@ -125,7 +125,9 @@ jobs:
       - name: Lint, breaking-check and drift-check the wire contracts
         run: |
           set -euo pipefail
-          # contracts/proto is the browser<->tmt wire (#6938); buf is pinned in go/tools/proto.
+          # contracts/proto is the browser<->tmt wire (#6938); buf is pinned in go/tools/proto,
+          # protoc-gen-es in @tmt/wire, whose check and vector test run here too.
+          (cd typescript && pnpm --filter @tmt/wire install --frozen-lockfile --ignore-scripts)
           sh go/scripts/proto.sh lint
           if git cat-file -e origin/main:contracts/proto/buf.yaml 2>/dev/null; then
             sh go/scripts/proto.sh breaking origin/main
@@ -133,6 +135,7 @@ jobs:
             echo 'origin/main has no contracts/proto yet: nothing to check breaking changes against.'
           fi
           sh go/scripts/proto.sh check
+          (cd typescript && pnpm --filter @tmt/wire --fail-if-no-match check && pnpm --filter @tmt/wire --fail-if-no-match test)
       - name: Install dependencies
         working-directory: typescript
         run: pnpm --filter tmt install --frozen-lockfile

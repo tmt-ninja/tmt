@@ -1,4 +1,5 @@
-# Run through go/scripts/proto.sh generate, which builds the pinned plugins.
+# Run through go/scripts/proto.sh generate, which builds the pinned Go plugins and
+# uses @tmt/wire's locked protoc-gen-es (pnpm --filter @tmt/wire install first).
 version: v2
 managed:
   enabled: true
@@ -12,4 +13,9 @@ plugins:
   - local: protoc-gen-connect-go
     out: ../../go/internal/wire/gen
     opt: paths=source_relative
+  - local: protoc-gen-es
+    out: ../../typescript/packages/wire/src/gen
+    opt:
+      - target=ts
+      - import_extension=ts
 clean: true
