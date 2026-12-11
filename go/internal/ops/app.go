@@ -121,6 +121,9 @@ func Main(argv []string, streams Streams) int {
 	if command == "checklist" {
 		return a.runChecklist(sub)
 	}
+	if command == "cron" {
+		return a.runCron(sub)
+	}
 	if command == "hotkeys" {
 		return a.runHotkeys(sub.Sub)
 	}

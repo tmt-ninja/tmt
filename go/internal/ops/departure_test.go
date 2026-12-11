@@ -19,9 +19,10 @@ func newDepartureFixture(t *testing.T) (string, *Core) {
 	os.WriteFile(filepath.Join(root, "metadata"), []byte(`{"metadata":{"squad.product.state":"working","squad.other.task":"kept","task":"identity field"}}`), 0o600)
 	core := fakeTMT(t, `root=`+root+`
 printf '%s\n' "$*" >> "$root/calls"
-row='{"jobId":"`+departJob+`","revision":1,"legacy":{"roomId":"`+departRoom+`","cronId":1},"state":"on","nextRunAtMs":null,"definition":{"squadRoomId":"`+departRoom+`","ownerIdentityId":"`+departWorker+`","message":"check","title":null,"schedule":{"kind":"every"},"pause":PAUSE}}'
+row='{"jobId":"`+departJob+`","revision":1,"legacy":{"roomId":"`+departRoom+`","cronId":1},"state":"on","nextRunAtMs":null,"definition":{"squadRoomId":"`+departRoom+`","ownerIdentityId":"`+departWorker+`","message":"check","title":null,"schedule":{"kind":"every","zone":"UTC","seconds":3600,"anchorMs":0,"from":null},"pause":PAUSE}}'
 pause=null; [ -e "$root/paused" ] && pause='{"by":"`+departWorker+`","atMs":5}'
 row=$(printf '%s' "$row" | sed "s/PAUSE/$pause/")
+written='{"id":"`+departJob+`","revision":2,"legacy":{"roomId":"`+departRoom+`","cronId":1},"manualPause":{"by":"`+departWorker+`","atMs":5},"definition":{"squadRoomId":"`+departRoom+`","ownerIdentityId":"`+departWorker+`","message":"check","title":null,"schedule":{"kind":"every","zone":"UTC","seconds":3600,"anchorMs":0,"from":null}}}'
 case "$1:$2" in
   identity:show) printf '{"identity":{"id":"%s","name":"worker","lifetime":"saved"}}\n' "$3" ;;
   identity:meta)
@@ -43,7 +44,7 @@ case "$1:$2" in
         mutation=$(printf '%s' "$input" | sed 's/.*"mutation":\({[^}]*}\).*/\1/')
         printf '{"schemaVersion":1,"mutation":%s,"requiresConsent":true,"configurationRevision":3,"previewAtMs":9,"previewDigest":"d"}' "$mutation" > "$root/preview"
         cat "$root/preview" ;;
-      *'"phase":"apply"'*) touch "$root/paused"; printf '{"schemaVersion":1,"preview":%s,"requiresConsent":false,"changed":true,"removed":false,"job":{}}\n' "$(cat "$root/preview")" ;;
+      *'"phase":"apply"'*) touch "$root/paused"; printf '{"schemaVersion":1,"preview":%s,"requiresConsent":false,"changed":true,"removed":false,"job":%s}\n' "$(cat "$root/preview")" "$written" ;;
       *) exit 2 ;;
     esac ;;
   *) exit 2 ;;
