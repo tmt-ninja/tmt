@@ -307,3 +307,71 @@ func formatCount(number float64) string {
 	}
 	return grouped.String()
 }
+
+func (s *ColumnSource) raw(member *Member) (any, bool) {
+	text := func(value any) (any, bool) {
+		if text, ok := value.(string); ok {
+			return text, true
+		}
+		return nil, false
+	}
+	seen := member.Seen
+	usage := Path(seen, "resume", "usage")
+	switch s.kind {
+	case originMember:
+		return member.Name, true
+	case originPresence:
+		return member.Presence, true
+	case originCwd:
+		return text(Path(seen, "cwd"))
+	case originTarget:
+		return text(Path(seen, "target"))
+	case originSessionDriver:
+		return text(Path(seen, "resume", "driver"))
+	case originSessionModel:
+		if name, ok := Str(Path(seen, "resume", "model")); ok {
+			return modelName(name), true
+		}
+	case originUsageTokens:
+		if tokens, ok := U64(Path(usage, "tokens")); ok {
+			return Number(strconv.FormatUint(tokens, 10)), true
+		}
+	case originUsageRemaining:
+		used, usedOK := U64(Path(usage, "tokens"))
+		window, windowOK := U64(Path(usage, "windowTokens"))
+		if usedOK && windowOK {
+			if used > window {
+				used = window
+			}
+			return Number(strconv.FormatUint(window-used, 10)), true
+		}
+	case originMeta:
+		if value, ok := member.Meta[s.key]; ok {
+			return value, true
+		}
+	case originSquadField:
+		if value, ok := member.Fields[s.key]; ok {
+			return value, true
+		}
+	}
+	return nil, false
+}
+
+// Number is the source's value as a finite number.
+func (s *ColumnSource) Number(member *Member) (float64, bool) {
+	raw, ok := s.raw(member)
+	if !ok {
+		return 0, false
+	}
+	return sourceNumber(raw)
+}
+
+// Value is the source's shown value; empty is none.
+func (s *ColumnSource) Value(member *Member, format Format, nowMS uint64) (string, bool) {
+	raw, ok := s.raw(member)
+	if !ok {
+		return "", false
+	}
+	shown, ok := renderValue(raw, format, nowMS)
+	return shown, ok && shown != ""
+}
