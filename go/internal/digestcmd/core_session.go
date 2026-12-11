@@ -3,9 +3,6 @@ package digestcmd
 import (
 	"context"
 	"encoding/json"
-	"os"
-
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 )
 
 type coreLineSession interface {
@@ -23,10 +20,6 @@ type persistentAPI struct {
 func (c coreClient) persistent(dial func(context.Context, string) (coreLineSession, error)) coreClient {
 	c.session = &persistentAPI{dial: dial}
 	return c
-}
-
-func startCoreSession(ctx context.Context, path string) (coreLineSession, error) {
-	return process.StartLineSession(ctx, path, []string{"api", "--session"}, os.Environ(), coreFrameBytes)
 }
 
 func (c coreClient) negotiate(ctx context.Context) (json.RawMessage, *operationError) {
