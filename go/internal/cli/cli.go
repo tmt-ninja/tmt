@@ -96,7 +96,6 @@ type application struct {
 	extensionAcquire      release.ExtensionArchiveAcquirer
 	extensionRemoteRunner ports.Process
 	upgradeSource         coreUpgradeSource
-	goUpgradeSource       goUpgradeSource
 	upgradeRunner         ports.Process
 	upgradeTerminal       *upgradeTerminal
 	// processEntry is set only by ProcessMain, the executable's one
@@ -334,10 +333,6 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 			return publish(stdout, stderr, failure, invocation.json)
 		}
-	}
-	if invocation.path[0] == "import-native" {
-		// Go-only, before anything below can open the store it replaces.
-		return publish(stdout, stderr, runImportNative(ctx, root, userHome, invocation), invocation.json)
 	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.

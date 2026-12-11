@@ -827,9 +827,6 @@ func TestNativePRHandoffEntryBoundsAndFlavor(t *testing.T) {
 // unmanaged executable is refused as such first, after the schema-ahead
 // warning, like native prepare_upgrade; a managed one meets the dormant guard.
 func TestNativePRPublicUpgradeRemainsDormant(t *testing.T) {
-	if !flavor.NativeCompatible {
-		t.Skip("the isolated build follows the tmt-go prerelease channel; its refusals are pinned in upgrade_go_test.go")
-	}
 	// The rows below run in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees them. This is the same
 	// refusal, stated here.
