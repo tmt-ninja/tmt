@@ -52,6 +52,8 @@ type boardApp struct {
 	quit bool
 	// jobs wait for the loop to hand them to the action lane.
 	jobs []LaneJob
+	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
+	clipboard []string
 	// lastClick is the previous row press, for double-click.
 	lastClick *lastClick
 	// hits are the painted rows, quota lines and timer footers a press reaches.
