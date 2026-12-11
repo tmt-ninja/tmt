@@ -3,6 +3,7 @@ package ops
 import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"time"
 )
 
 // The board's state (board/app.rs App): the frame reads it, input changes
@@ -67,6 +68,8 @@ type boardApp struct {
 	memberSession *memberSession
 	// usageReport is the last delivered usage report.
 	usageReport *heldUsageReport
+	// localZone reads chart times; nil is UTC.
+	localZone *time.Location
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

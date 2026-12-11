@@ -461,6 +461,11 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	a.renderUsagePanel(buffer, layout.usage, a.nowMS)
+	if layout.usage.Height > 1 && a.overviewPanels().Shown(OverviewMonitor) {
+		// The Agents/Usage resize boundary's minimum: native records it after
+		// the band paints, so its Auto interval is the frame's last word.
+		a.overviewDemand(satSub16(layout.column.Width, 1), layout.column.Height, a.nowMS)
+	}
 	place := layout.placement
 	list, detail, split := place.columns()
 	if split {

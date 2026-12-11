@@ -136,6 +136,8 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 			measureExchanges(t, app, 8, [][3]uint64{{8, 7, 90}, {7, 8, 80}, {1, 2, 1}, {0, 3, 4000}, {3, 0, 2}})
 		}
 		return app
+	case "usage-auto", "usage-newest", "usage-short-range", "usage-middle":
+		return chartCase(t, scene, look, sceneSize[0])
 	case "header-usage":
 		return metered(t, look, meteredNow)
 	case "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
@@ -272,7 +274,7 @@ func sceneCase(t *testing.T, scene string, look Look) *boardApp {
 }
 
 func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
-	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many"} {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				sceneSize = size
@@ -284,11 +286,6 @@ func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
 		}
 	}
 }
-
-// sessionModalScenes match once go/internal/tui paints a modal title over
-// its border style (ratatui Block titles patch; PaintLeft resets the cells,
-// dropping the border's DIM in the terminal look). Reported to tmt-go-lead.
-var sessionModalScenes = []string{"session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"}
 
 // sceneSize is the frame a scene is built for; count scenes draw once first.
 var sceneSize [2]uint16

@@ -140,6 +140,9 @@ func installRate(app *boardApp, name string, input rateInput, settings TokenRate
 	meter := app.meters[name]
 	if meter == nil || meter.room != input.room {
 		meter = newBoardMeter(settings, input, app.nowMS)
+	} else {
+		meter.settings = settings
+		meter.rate.retain(input)
 	}
 	if seeds != nil {
 		meter.seed(input, seeds, app.nowMS, false)

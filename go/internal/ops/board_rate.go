@@ -138,6 +138,7 @@ type rateMember struct {
 	drivers        []string
 	currentDriver  *uint16
 	account        *[2]string
+	retained       *rateRetained
 }
 
 // rateReading is a window's token total and whether it is a lower bound.
@@ -267,16 +268,7 @@ func (m *rateMember) recorded(slice historySlice, held *[]uint16) rateAttributio
 }
 
 func (m *rateMember) providerTokens(bucket rateBucket) map[uint16]uint64 {
-	portions := map[uint16]uint64{}
-	if bucket.provider.kind == 1 {
-		portions[bucket.provider.driver] += bucket.tokens
-	}
-	if bucket.provider == providerMixed && bucket.slot != nil {
-		for id, tokens := range m.providerSplits[*bucket.slot] {
-			portions[id] += tokens
-		}
-	}
-	return portions
+	return providerTokensIn(bucket, m.providerSplits)
 }
 
 func (m *rateMember) reset(index int, slot uint64) {

@@ -1,0 +1,187 @@
+package ops
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The chart host's acquired-data cases (overview/chart/host/tests).
+
+var chartValues = [12]uint64{0, 1, 0, 51, 12, 72, 49, 110, 85, 24, 180, 105}
+
+var chartShortMinutes = [5]uint64{10, 30, 0, 20, 45}
+
+const chartNow = uint64(1_791_600_000_000)
+
+// chartResume is rate::tests::input(100)'s resume.
+func chartResume(t *testing.T) any {
+	value, err := Decode([]byte(`{"driver":"claude","session":"redacted-session","consumption":{"inputTokens":100,"outputTokens":50,"cachedInputTokens":25,"epoch":"00000000-0000-4000-8000-000000000001","sequence":101,"observedAtMs":101,"complete":true,"gap":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func chartSeed(values [12]uint64, resume any) *historySeed {
+	seed := &historySeed{from: chartNow - 3_600_000, through: chartNow, available: ptr(chartNow - 3_600_000),
+		sampled: ptr(chartNow - 5_000), latest: resume, reporting: true}
+	for index := uint64(0); index < 120; index++ {
+		bar := index / 10
+		unknown, partial := bar == 2, bar == 3
+		slice := historySlice{fromMS: chartNow - 3_600_000 + index*30_000, toMS: chartNow - 3_600_000 + (index+1)*30_000,
+			coveredMS: 30_000, complete: !unknown && !partial, gap: unknown || partial}
+		if index%10 == 0 {
+			slice.inputTokens = values[bar]
+		}
+		switch {
+		case unknown:
+			slice.coveredMS = 0
+		case partial:
+			slice.coveredMS = 10_000
+		}
+		seed.buckets = append(seed.buckets, slice)
+	}
+	return seed
+}
+
+// cloneSeed copies a seed with its own slices.
+func cloneSeed(seed *historySeed) *historySeed {
+	copy := *seed
+	copy.buckets = append([]historySlice(nil), seed.buckets...)
+	return &copy
+}
+
+// chartMixed is fixtures::mixed_with_recent_minutes: three members on the
+// chart-fixture rate (claude, codex, one with no watermark) and two limits.
+func chartMixed(t *testing.T, app *boardApp, recent *[5]uint64) {
+	workspace := &app.view.home.workspace
+	first := sceneMember
+	room := workspace.Roster.Squads[0].RoomID
+	resume := chartResume(t)
+	seed := chartSeed(chartValues, resume)
+	if recent != nil {
+		for i, tokens := range recent {
+			seed.buckets[110+2*i].inputTokens = tokens
+		}
+	}
+	input := rateInput{room: room, resumes: map[string]any{first: resume}, names: map[string]string{first: "worker"}}
+	seeds := map[string]*historySeed{first: seed}
+	template := *workspace.Roster.Members[first]
+	row := workspace.Rows[memberTarget(&room, first)]
+	for _, extra := range [][3]string{
+		{"44444444-4444-4444-8444-444444444444", "codex-worker", "codex"},
+		{"55555555-5555-4555-8555-555555555555", "unproven-worker", "unknown"},
+	} {
+		id, name := extra[0], extra[1]
+		member := template
+		member.ID, member.Name = id, name
+		workspace.Roster.Members[id] = &member
+		workspace.Roster.Squads[0].Members = append(workspace.Roster.Squads[0].Members, id)
+		next := row.Clone()
+		next.Set("id", id).Set("name", name)
+		workspace.Rows[memberTarget(&room, id)] = next
+		copy := cloneSeed(seed)
+		if extra[2] == "unknown" {
+			copy.latest = nil
+		} else {
+			latest := copy.latest.(*Object).Clone()
+			latest.Set("driver", extra[2])
+			copy.latest = latest
+		}
+		input.resumes[id] = copy.latest
+		input.names[id] = name
+		seeds[id] = copy
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	settings := TokenRate{Enabled: true, ReducedMotion: true, Every: 5 * time.Second, Window: TokenWindow(60_000), Windows: defaultTokenWindows}
+	installRate(app, "chart-fixture", input, settings, seeds)
+	listed, err := Decode([]byte(fmt.Sprintf(`{"identities":[{"id":%q,"name":"worker","canonicalName":"worker"},{"id":"44444444-4444-4444-8444-444444444444","name":"codex-worker","canonicalName":"codex-worker"},{"id":"33333333-3333-4333-8333-333333333333","name":"Owner","canonicalName":"owner"}]}`, first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.references = inventoryFromListed(listed.(*Object))
+	app.limits = []limitStanding{
+		{provider: boardProviderNamed("claude"), latest: &limitReading{observedAtMs: chartNow,
+			weekly: limitWindow{82, chartNow + 86_400_000}, short: &limitWindow{98, chartNow + 3_600_000}}},
+		{provider: boardProviderNamed("codex"), latest: &limitReading{observedAtMs: chartNow,
+			weekly: limitWindow{88, chartNow + 576_000_000}}},
+	}
+}
+
+// chartRetained is fixtures::retained: each member's rollup for the
+// resolved grid, the first bucket missing and the second partial.
+func chartRetained(app *boardApp) map[string]*rollupSeed {
+	selection := app.chart.selection
+	request, ok := newRollupRequest(uint64(selection.eachMinutes)*60_000, uint64(selection.rangeMinutes)*60_000)
+	if !ok {
+		return nil
+	}
+	retained := map[string]*rollupSeed{}
+	for _, rate := range app.view.homeRate {
+		for id, resume := range rate.input.resumes {
+			from := chartNow - request.rangeMS
+			seed := &rollupSeed{request: request, through: chartNow, fineThrough: chartNow, sampled: ptr(chartNow - 5_000), latest: resume}
+			for index := 0; index < request.buckets(); index++ {
+				missing, partial := index == 0, index == 1
+				slice := historySlice{fromMS: from + uint64(index)*request.eachMS, toMS: from + uint64(index+1)*request.eachMS,
+					inputTokens: uint64(index+1) * 17, coveredMS: request.eachMS, complete: !missing && !partial, gap: missing || partial}
+				switch {
+				case missing:
+					slice.inputTokens, slice.coveredMS = 0, 0
+				case partial:
+					slice.coveredMS = 300_000
+				}
+				seed.buckets = append(seed.buckets, slice)
+			}
+			retained[id] = seed
+		}
+	}
+	return retained
+}
+
+// chartCase is cases::board_case for the static chart scenes.
+func chartCase(t *testing.T, name string, look Look, width uint16) *boardApp {
+	app := sceneBoard(t, look)
+	var recent *[5]uint64
+	if name == "usage-short-range" {
+		recent = &chartShortMinutes
+	}
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	chartMixed(t, app, recent)
+	app.view.home.workspace.SquadLooks = nil
+	rangeMinutes := uint32(10_080)
+	switch name {
+	case "usage-disabled-each":
+		rangeMinutes = 43_200
+	case "usage-short-range":
+		rangeMinutes = 5
+	}
+	each := chartEachSetting(60)
+	if name == "usage-auto" || name == "usage-short-range" {
+		each = 0
+	}
+	app.chart.restoreControls(rangeMinutes, each)
+	frame := func() { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, width, 51))) }
+	frame()
+	if rangeMinutes > 60 {
+		seeds := map[string]*historySeed{}
+		for _, rate := range app.view.homeRate {
+			for id, resume := range rate.input.resumes {
+				seeds[id] = chartSeed(chartValues, resume)
+			}
+		}
+		app.applyHistory(historyRead{seeds: seeds, reseedRecent: true, retained: chartRetained(app)})
+	}
+	frame()
+	if name == "usage-middle" {
+		app.chart.scroll(int(app.chart.selection.bars()), -40)
+	}
+	return app
+}

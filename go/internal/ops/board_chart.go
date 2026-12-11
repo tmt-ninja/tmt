@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -73,9 +74,7 @@ type observedSeries struct {
 }
 
 // projectSeries is rate::series::project: interval totals over the held
-// rings, never a second history store. Retained rollups for ranges past an
-// hour join with the retained history reader; until then those members
-// read as unobserved.
+// rings, or over each member's retained rollup for ranges past an hour.
 func projectSeries(grid chartGrid, rates []*boardRate, expected []string, several map[string]bool) *observedSeries {
 	wanted := map[string]bool{}
 	for _, id := range expected {
@@ -152,12 +151,25 @@ type seriesEvidence struct {
 	coveredMS                       uint64
 }
 
+// retained is the member's retained view when it answers exactly this grid.
+func (g chartGrid) retained(member *rateMember) *rateRetained {
+	if r := member.retained; r != nil && r.request.eachMS == g.eachMS && r.request.rangeMS == g.rangeMS && int64(r.through) == g.throughMS {
+		return r
+	}
+	return nil
+}
+
 func seriesIntervals(member *rateMember, grid chartGrid) []seriesEvidence {
 	values := make([]seriesEvidence, grid.count())
+	selected, splits := member.buckets, member.providerSplits
 	if grid.rangeMS > 3_600_000 {
-		return values
+		retained := grid.retained(member)
+		if retained == nil {
+			return values
+		}
+		selected, splits = retained.buckets, retained.splits
 	}
-	for _, bucket := range member.buckets {
+	for _, bucket := range selected {
 		if bucket.history && bucket.sourceFrom == nil || bucket.slot == nil {
 			continue
 		}
@@ -181,7 +193,7 @@ func seriesIntervals(member *rateMember, grid chartGrid) []seriesEvidence {
 		value.gap = value.gap || bucket.gap
 		value.known = value.known || bucket.evidence || bucket.tokens > 0
 		value.tokens += bucket.tokens
-		for driver, part := range member.providerTokens(bucket) {
+		for driver, part := range providerTokensIn(bucket, splits) {
 			if value.providers == nil {
 				value.providers = map[uint16]uint64{}
 			}
@@ -206,7 +218,23 @@ type seriesRankKey struct {
 
 func seriesRank(member *rateMember, grid chartGrid) seriesRankKey {
 	if grid.rangeMS > 3_600_000 {
-		return seriesRankKey{}
+		retained := grid.retained(member)
+		if retained == nil {
+			return seriesRankKey{}
+		}
+		key := seriesRankKey{complete: len(retained.buckets) == grid.count()}
+		for _, bucket := range retained.buckets {
+			if bucket.gap || bucket.coveredMS == nil || uint64(*bucket.coveredMS) != grid.eachMS {
+				key.complete = false
+			}
+			if bucket.coveredMS != nil {
+				key.covered += uint64(*bucket.coveredMS)
+			}
+			if bucket.evidence || bucket.tokens > 0 {
+				key.observe++
+			}
+		}
+		return key
 	}
 	reading, slots, ok := member.reading(uint64(grid.throughMS), TokenWindow(grid.rangeMS))
 	if !ok {
@@ -494,6 +522,27 @@ type usageChart struct {
 
 func newUsageChart() *usageChart { return &usageChart{selection: defaultChartSelection()} }
 
+// restoreControls applies a remembered range and interval.
+func (c *usageChart) restoreControls(rangeMinutes uint32, each chartEachSetting) {
+	if !slices.Contains(chartRange, rangeMinutes) {
+		return
+	}
+	c.each = each
+	c.selection = each.resolve(rangeMinutes, c.viewport)
+	c.observed, c.viewportFrom = nil, nil
+}
+
+// scroll moves the viewport by delta bars; the newest edge follows new bars.
+func (c *usageChart) scroll(total, delta int) {
+	start, end := c.window(total)
+	newest := max(total-(end-start), 0)
+	next := min(max(start+delta, 0), newest)
+	c.viewportFrom = nil
+	if next < newest {
+		c.viewportFrom = &next
+	}
+}
+
 func (c *usageChart) window(total int) (int, int) {
 	count := min(max(c.viewport, 1), total)
 	start := total - count
@@ -656,6 +705,11 @@ func (a *boardApp) paintChart(buffer *tui.Buffer, area tui.Rect, now uint64) uin
 		rows.rows[index].values = rows.rows[index].values[from:to]
 	}
 	rows.buckets = to - from
+	starts := make([]int64, len(a.chart.observed.buckets))
+	for index, bucket := range a.chart.observed.buckets {
+		starts[index] = bucket.fromMS
+	}
+	rows.axis = axisLabels(a.chart.selection.rangeMinutes, a.chart.selection.eachMinutes, starts, from, to, a.zone())
 	if from > 0 {
 		rows.axis[0] = "  " + rows.axis[0]
 	}
@@ -720,4 +774,31 @@ func (a *boardApp) chartDisplay() chartDisplay {
 		display.drivers[name] = true
 	}
 	return display
+}
+
+// axisLabels are the time labels under a chart's bars: the range's relative
+// ticks for a whole short range, otherwise the window's start, middle and end.
+func axisLabels(rangeMinutes, eachMinutes uint32, starts []int64, from, to int, zone *time.Location) [3]string {
+	if rangeMinutes <= 1_440 && from == 0 && to == len(starts) {
+		return chartAxis(rangeMinutes)
+	}
+	at := func(index int) string {
+		if index == len(starts) {
+			return "now"
+		}
+		layout := "15:04"
+		if uint32(to-from)*eachMinutes >= 1_440 {
+			layout = "Jan 2"
+		}
+		return time.UnixMilli(starts[index]).In(zone).Format(layout)
+	}
+	return [3]string{at(from), at((from + to) / 2), at(to)}
+}
+
+// zone is the person's zone for chart times; UTC when it is unknown.
+func (a *boardApp) zone() *time.Location {
+	if a.localZone != nil {
+		return a.localZone
+	}
+	return time.UTC
 }
