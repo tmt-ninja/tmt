@@ -39,6 +39,14 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		(selected.has("max-wait") || selected.has("max-count")) {
 		return writeFailure(selected, stdout, stderr, operationError{"DIGEST_SETTINGS_INVALID", "--max-wait and --max-count apply to auto only"})
 	}
+	var span usageSpan
+	if selected.route == reportRoute {
+		var failure *operationError
+		span, failure = selectUsageSpan(selected, time.Now())
+		if failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+	}
 	path, failure := discoverCore()
 	if failure != nil {
 		return writeFailure(selected, stdout, stderr, *failure)
@@ -97,8 +105,14 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		}
 		return writeExit(stdout, string(result), 0)
 	}
-	// Online commands are wired to their real owners in the following slices.
-	return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", "Digest operation is not yet implemented in this build"})
+	if selected.route == reportRoute {
+		result, failure := newCoreClient(path).usageReport(context.Background(), span, selected.values["csv"])
+		if failure != nil {
+			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		return writeExit(stdout, string(result), 0)
+	}
+	return writeFailure(selected, stdout, stderr, operationError{"DIGEST_INPUT_INVALID", "Unknown Digest command"})
 }
 
 func (c coreClient) verifyClock(ctx context.Context, token string, parent int) *operationError {
