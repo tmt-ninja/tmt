@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 )
 
 var errCleanupInput = errors.New("Invalid cleanup request.")
@@ -26,10 +26,10 @@ func stopResidents(args []string) error {
 		return errCleanupInput
 	}
 	deadline := time.Now().Add(time.Duration(budget) * time.Millisecond)
-	var targets []int
+	var targets []*process.PinnedProcess
 	defer func() {
-		for _, fd := range targets {
-			_ = unix.Close(fd)
+		for _, target := range targets {
+			_ = target.Close()
 		}
 	}()
 	for _, arg := range args[3:] {
@@ -38,44 +38,42 @@ func stopResidents(args []string) error {
 		if !ok || err != nil || pid <= 1 {
 			return errCleanupInput
 		}
-		fd, err := unix.PidfdOpen(int(pid), 0)
-		if errors.Is(err, unix.ESRCH) {
+		target, err := process.PinProcess(int(pid))
+		if errors.Is(err, os.ErrProcessDone) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
 		if err := verifyResident(int(pid), args[0], args[1], start); err != nil {
+			exited := false
 			if errors.Is(err, os.ErrNotExist) {
-				exited, _ := residentExited(fd, 0)
-				if exited {
-					_ = unix.Close(fd)
-					continue
-				}
+				exited, _ = target.Exited(0)
 			}
-			_ = unix.Close(fd)
-			return err
-		}
-		targets = append(targets, fd)
-	}
-	for _, fd := range targets {
-		if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
-			return err
-		}
-	}
-	for _, fd := range targets {
-		for {
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				return errors.New("Resident is still live.")
-			}
-			exited, err := residentExited(fd, int((remaining+time.Millisecond-1)/time.Millisecond))
+			_ = target.Close()
 			if exited {
-				break
+				continue
 			}
-			if err != nil && !errors.Is(err, unix.EINTR) {
-				return err
-			}
+			return err
+		}
+		targets = append(targets, target)
+	}
+	for _, target := range targets {
+		if err := target.Kill(); err != nil {
+			return err
+		}
+	}
+	for _, target := range targets {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errors.New("Resident is still live.")
+		}
+		exited, err := target.Exited(remaining)
+		if err != nil {
+			return err
+		}
+		if !exited {
+			return errors.New("Resident is still live.")
 		}
 	}
 	return nil
@@ -93,8 +91,8 @@ func verifyResident(pid int, root, session, start string) error {
 		return errCleanupInput
 	}
 	fields := strings.Fields(text[end+2:])
-	var metadata unix.Stat_t
-	if err := unix.Stat(proc, &metadata); err != nil {
+	owner, err := process.ProcessOwner(pid)
+	if err != nil {
 		return err
 	}
 	cwd, err := os.Readlink(filepath.Join(proc, "cwd"))
@@ -106,14 +104,8 @@ func verifyResident(pid int, root, session, start string) error {
 		return fmt.Errorf("compare resident root: %w", err)
 	}
 	if len(fields) <= 19 || fields[3] != session || fields[19] != start ||
-		metadata.Uid != uint32(os.Geteuid()) || relative == ".." || strings.HasPrefix(relative, "../") {
+		owner != uint32(os.Geteuid()) || relative == ".." || strings.HasPrefix(relative, "../") {
 		return errors.New("Resident identity no longer matches.")
 	}
 	return nil
-}
-
-func residentExited(fd, millis int) (bool, error) {
-	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	_, err := unix.Poll(poll, millis)
-	return poll[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0, err
 }

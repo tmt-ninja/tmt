@@ -10,11 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"syscall"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/sys"
-	"golang.org/x/sys/unix"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 )
 
 const fixtureThreadID = "11111111-1111-4111-8111-111111111111"
@@ -86,11 +84,8 @@ func controlResult(socket string, action func(*net.UnixConn) error) int {
 	defer control.Close()
 	if err := action(control); err != nil {
 		code := "NEUTRAL_PARENT_FAILED"
-		var errno syscall.Errno
-		if errors.As(err, &errno) {
-			if name := unix.ErrnoName(errno); name != "" {
-				code = name
-			}
+		if _, name, ok := process.ErrorNumber(err); ok && name != "" {
+			code = name
 		}
 		_ = json.NewEncoder(control).Encode(map[string]any{"error": map[string]string{"message": err.Error(), "code": code}})
 		return 1
@@ -119,18 +114,18 @@ func supervise(control *net.UnixConn, setupPID string, args []string) error {
 	}
 	cmd := exec.Command(executable, append([]string{"neutral-execute"}, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	sys.OwnProcessGroup(cmd)
+	process.OwnProcessGroup(cmd)
 	err = cmd.Run()
 	if err != nil && cmd.ProcessState == nil {
 		return err
 	}
-	value, signaled, ok := sys.ProcessExitStatus(cmd.ProcessState)
+	value, signaled, ok := process.ExitStatus(cmd.ProcessState)
 	if !ok {
 		return errors.New("Could not read selected executable status.")
 	}
 	result := map[string]any{"status": nil, "signal": nil}
 	if signaled {
-		result["signal"] = unix.SignalName(syscall.Signal(value))
+		result["signal"] = process.SignalName(value)
 	} else {
 		result["status"] = value
 	}
@@ -159,14 +154,11 @@ func executeNeutral(control *net.UnixConn, args []string) error {
 		return err
 	}
 	defer input.Close()
-	if err := unix.Dup2(int(input.Fd()), 0); err != nil {
-		return err
-	}
 	cmd := exec.Command(args[1], args[2:]...)
 	if cmd.Err != nil {
 		return cmd.Err
 	}
-	return unix.Exec(cmd.Path, cmd.Args, cmd.Environ())
+	return process.Replace(cmd.Path, cmd.Args, cmd.Environ(), input)
 }
 
 // Read only the acknowledgement, leaving any already-buffered data in the
@@ -190,7 +182,7 @@ func runProviderShape(mode string, args []string) int {
 			fmt.Fprintln(os.Stderr, "Exec fixture:", cmd.Err)
 			return 1
 		}
-		if err := unix.Exec(cmd.Path, cmd.Args, cmd.Environ()); err != nil {
+		if err := process.Replace(cmd.Path, cmd.Args, cmd.Environ(), nil); err != nil {
 			fmt.Fprintln(os.Stderr, "Exec fixture:", err)
 		}
 		return 1
