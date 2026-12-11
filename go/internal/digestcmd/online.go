@@ -70,13 +70,11 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		defer stop()
 		client := newCoreClient(path).persistent(dialCoreSession)
 		defer client.session.close()
-		if failure := client.verifyClock(ctx, selected.values["component-lease"], os.Getppid()); failure != nil {
+		until, _ := strconv.ParseUint(selected.values["component-until-ms"], 10, 64)
+		if failure := runManagedDigestTick(ctx, client, selected.values["component-lease"], until, stderr); failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
-		until, _ := strconv.ParseInt(selected.values["component-until-ms"], 10, 64)
-		if time.Now().UnixMilli() >= until {
-			return 0
-		}
+		return 0
 	}
 	// Online commands are wired to their real owners in the following slices.
 	return writeFailure(selected, stdout, stderr, operationError{"CORE_UNAVAILABLE", "Digest operation is not yet implemented in this build"})
