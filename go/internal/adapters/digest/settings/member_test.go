@@ -47,7 +47,7 @@ func TestMemberSettingsKeepExistingFormsAndUnknownFields(t *testing.T) {
 			save := func(edit MemberEdit, want string) {
 				t.Helper()
 				edit.Identity = fixtureMember
-				config, effective, failure := SaveMember(path, edit)
+				config, effective, failure := SaveMember(t.Context(), path, edit)
 				if failure != nil || effective != want || config.FlushCount != 5 {
 					t.Fatalf("member edit %+v = %+v, %q, %+v", edit, config, effective, failure)
 				}

@@ -2,6 +2,8 @@ package settings
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,14 +14,15 @@ import (
 
 	"github.com/pelletier/go-toml/v2/unstable"
 
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const fileLimit = 1 << 20
 
 // SaveGlobal updates the native document under the native writer lock.
-func SaveGlobal(path string, edit GlobalEdit) (Config, *Failure) {
-	return updateSettings(path, func(original []byte, current Config) ([]byte, *Failure) {
+func SaveGlobal(ctx context.Context, path string, edit GlobalEdit) (Config, *Failure) {
+	return updateSettings(ctx, path, settingsRetry("tmt digest global "+edit.Mode, edit.MaxWaitMs, edit.MaxCount), func(original []byte, current Config) ([]byte, *Failure) {
 		fields, failure := edit.rootFields(current)
 		if failure != nil {
 			return nil, failure
@@ -32,7 +35,9 @@ func SaveGlobal(path string, edit GlobalEdit) (Config, *Failure) {
 	})
 }
 
-func updateSettings(path string, edit func([]byte, Config) ([]byte, *Failure)) (Config, *Failure) {
+var errMissingSettingsUnchanged = errors.New("absent Digest settings unchanged")
+
+func updateSettings(ctx context.Context, path, retry string, edit func([]byte, Config) ([]byte, *Failure)) (Config, *Failure) {
 	original, failure := read(path)
 	if failure != nil {
 		return Config{}, failure
@@ -41,44 +46,75 @@ func updateSettings(path string, edit func([]byte, Config) ([]byte, *Failure)) (
 	if _, failure = parse(original); failure != nil {
 		return Config{}, failure
 	}
+	if err := ctx.Err(); err != nil {
+		return Config{}, settingsIO(err)
+	}
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0777); err != nil {
 		return Config{}, settingsIO(err)
 	}
-	lock, err := os.OpenFile(filepath.Join(directory, ".digest.toml.lock"), os.O_RDWR|os.O_CREATE, 0600)
+	document, err := extstate.New(directory, path, fileLimit, retry)
 	if err != nil {
 		return Config{}, settingsIO(err)
 	}
-	defer lock.Close()
-	if err := sys.LockExclusive(lock); err != nil {
-		return Config{}, &Failure{"DIGEST_SETTINGS_IO", sys.FlockErrorText(err)}
+	document, err = document.WithSiblingLock(".digest.toml.lock")
+	if err != nil {
+		return Config{}, settingsIO(err)
 	}
-
-	original, failure = read(path)
-	if failure != nil {
-		return Config{}, failure
-	}
-	current, failure := parse(original)
-	if failure != nil {
-		return Config{}, failure
-	}
-	next, failure := edit(original, current)
-	if failure != nil {
-		return Config{}, failure
-	}
-	if len(next) > fileLimit {
-		return Config{}, invalid("Updated digest.toml exceeds 1 MiB")
-	}
-	result, failure := parse(next)
-	if failure != nil {
-		return Config{}, failure
-	}
-	if !bytes.Equal(original, next) {
-		if failure := publish(path, original, next); failure != nil {
-			return Config{}, failure
+	document.PublishMode = 0600
+	var result Config
+	err = document.Update(ctx, func(original []byte) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		current, failure := parse(original)
+		if failure != nil {
+			return nil, failure
+		}
+		next, failure := edit(original, current)
+		if failure != nil {
+			return nil, failure
+		}
+		if len(next) > fileLimit {
+			return nil, invalid("Updated digest.toml exceeds 1 MiB")
+		}
+		result, failure = parse(next)
+		if failure != nil {
+			return nil, failure
+		}
+		if original == nil && len(next) == 0 {
+			// Native Digest does not create an empty file for a no-op edit.
+			return nil, errMissingSettingsUnchanged
+		}
+		return next, nil
+	})
+	switch {
+	case err == nil || errors.Is(err, errMissingSettingsUnchanged):
+		return result, nil
+	case errors.As(err, &failure):
+		return Config{}, failure
+	default:
+		var stateFailure *extstate.Error
+		if errors.As(err, &stateFailure) {
+			switch stateFailure.Reason {
+			case "document exceeds its byte bound":
+				return Config{}, invalid("digest.toml exceeds 1 MiB")
+			case "document changed during the edit; retry":
+				return Config{}, &Failure{"DIGEST_SETTINGS_IO", "digest.toml changed during the edit; retry"}
+			}
+		}
+		return Config{}, settingsIO(err)
 	}
-	return result, nil
+}
+
+func settingsRetry(command string, wait, count *uint64) string {
+	if wait != nil {
+		command += " --max-wait " + capsText(*wait)
+	}
+	if count != nil {
+		command += " --max-count " + strconv.FormatUint(*count, 10)
+	}
+	return command
 }
 
 // Load reads and validates the current Digest configuration without a write lock.
@@ -116,54 +152,13 @@ func read(path string) ([]byte, *Failure) {
 	return data, nil
 }
 
-func publish(path string, original, next []byte) *Failure {
-	directory := filepath.Dir(path)
-	stage := filepath.Join(directory, ".digest.toml."+strconv.Itoa(os.Getpid()))
-	file, err := os.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return settingsIO(err)
-	}
-	removeStage := true
-	defer func() {
-		if removeStage {
-			_ = os.Remove(stage)
-		}
-	}()
-	_, writeErr := file.Write(next)
-	if writeErr != nil {
-		_ = file.Close()
-		return settingsIO(writeErr)
-	}
-	syncErr, closeErr := file.Sync(), file.Close()
-	if syncErr != nil {
-		return settingsIO(syncErr)
-	}
-	if closeErr != nil {
-		return settingsIO(closeErr)
-	}
-	latest, failure := read(path)
-	if failure != nil {
-		return &Failure{"DIGEST_SETTINGS_IO", failure.Message}
-	}
-	if !bytes.Equal(latest, original) {
-		return &Failure{"DIGEST_SETTINGS_IO", "digest.toml changed during the edit; retry"}
-	}
-	if err := os.Rename(stage, path); err != nil {
-		return settingsIO(err)
-	}
-	removeStage = false
-	parent, err := os.Open(directory)
-	if err != nil {
-		return settingsIO(err)
-	}
-	defer parent.Close()
-	if err := parent.Sync(); err != nil {
-		return settingsIO(err)
-	}
-	return nil
-}
+func (f *Failure) Error() string { return f.Message }
 
 func settingsIO(err error) *Failure {
+	var stateFailure *extstate.Error
+	if errors.As(err, &stateFailure) {
+		return &Failure{"DIGEST_SETTINGS_IO", stateFailure.Error()}
+	}
 	return &Failure{"DIGEST_SETTINGS_IO", sys.NativeFileErrorText(err)}
 }
 
