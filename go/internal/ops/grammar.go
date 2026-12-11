@@ -94,6 +94,8 @@ type Command struct {
 
 	nextOrder int
 	parent    *Command
+	// inherited are global arguments propagated from an ancestor.
+	inherited map[string]bool
 }
 
 // command registers a spec with tmt-cli-style's shared -h/--help.
@@ -179,6 +181,10 @@ func (c *Command) build() {
 		for _, a := range c.Args {
 			if a.Global && s.find(a.ID) == nil {
 				s.Args = append(s.Args, a)
+				if s.inherited == nil {
+					s.inherited = map[string]bool{}
+				}
+				s.inherited[a.ID] = true
 			}
 		}
 		s.build()
