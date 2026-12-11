@@ -4,6 +4,10 @@ package storage
 // schema. It is not part of the main database migration inventory.
 const hookQueueVersion = 3
 
+// HookQueueSchemaVersion lets the external test peers wait for the queue schema
+// owned here, without maintaining a second version pin in a fixture.
+const HookQueueSchemaVersion = hookQueueVersion
+
 const hookQueueSchema = `CREATE TABLE IF NOT EXISTS hook_writes(sequence INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,identity_id TEXT,provisional_batch TEXT,kind TEXT NOT NULL CHECK(kind='capture'),enqueued_ms INTEGER NOT NULL CHECK(enqueued_ms>=0),committed INTEGER NOT NULL DEFAULT 0 CHECK(committed IN (0,1)),payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=131072)) STRICT;
 CREATE INDEX IF NOT EXISTS hook_writes_identity_pending ON hook_writes(identity_id,committed,sequence);
 CREATE INDEX IF NOT EXISTS hook_writes_provisional_batch ON hook_writes(provisional_batch);

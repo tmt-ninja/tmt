@@ -304,12 +304,11 @@ it.each(nativeStages)('preserves Rust embedded source inputs in %s', (file, stag
 
 it('places the native caller fixture in the Docker E2E image', () => {
   const dockerfile = readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
-  // native-tests copies the runtime-caller-fixture build to /native-artifacts/codex.
   expect(dockerfile).toContain(
-    'cp target/debug/examples/runtime-caller-fixture /native-artifacts/codex'
+    'COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /opt/tmt-tests/codex'
   );
   expect(dockerfile).toContain(
-    'COPY --from=native-tests /native-artifacts/codex /workspace/rust/target/debug/examples/runtime-caller-fixture'
+    'COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture'
   );
 });
 
@@ -654,11 +653,11 @@ it('renders only two dependency COPYs while preserving the shipped native/runtim
   const rendered = renderDependencyDockerfile(text);
   expect(rendered.replace(inserted, '')).toBe(text);
   expect(rendered.split(inserted)).toHaveLength(2);
-  expect(rendered).toContain(inserted + 'RUN cargo build --locked --example tmux-probe');
+  expect(rendered).toContain(inserted + 'RUN case "$TMT_NATIVE_PROFILE" in');
   for (const invalid of [
     text.replace('AS native-tests', 'AS other'),
-    text.replace('RUN cargo build --locked --example tmux-probe', 'RUN cargo changed'),
-    text + '\nRUN cargo build --locked --example tmux-probe',
+    text.replace('RUN case "$TMT_NATIVE_PROFILE" in', 'RUN cargo changed'),
+    text + '\nRUN case "$TMT_NATIVE_PROFILE" in',
     text.replace('CARGO_INCREMENTAL=0', 'CARGO_INCREMENTAL=1'),
   ]) {
     expect(() => renderDependencyDockerfile(invalid)).toThrow(

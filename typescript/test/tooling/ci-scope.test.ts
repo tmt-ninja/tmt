@@ -4212,6 +4212,13 @@ describe('required CI gate', () => {
       'Build independent native process fixtures',
     ]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Build Ops process fixtures']);
+    const goFixtures = steps(job('native-process-build')).find(
+      (step) => step.name === 'Build the shipped Go CLI and its process fixtures'
+    );
+    expect(goFixtures?.scope).toBeUndefined();
+    expect(goFixtures?.body).toContain(
+      'go build -trimpath -tags nativecompat -o bin/fixtures/runtime-caller-fixture ./test/fixtures/runtime-caller-fixture'
+    );
     // Both scopes run extension-install, whose archives use these debug executables.
     for (const scope of ['full', 'ops']) {
       const fixtures = steps(job('native-process-build')).find(
@@ -4230,10 +4237,6 @@ describe('required CI gate', () => {
           `${scope} native process fixtures must build ${product} in debug`
         ).toBe(true);
       }
-      expect(
-        debugBuilds.some((args) => /(?:^|\s)--example\s+runtime-caller-fixture(?=\s|$)/.test(args)),
-        `${scope} native process fixtures must build the shared ancestry launcher`
-      ).toBe(true);
       expect(
         debugBuilds.some((args) =>
           /(?:^|\s)-p\s+tmt-test-support\s+--example\s+recording-cli-fixture(?=\s|$)/.test(args)

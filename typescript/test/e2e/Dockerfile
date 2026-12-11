@@ -37,8 +37,8 @@ ARG TMT_E2E_NATIVE_CLI=0
 # The example build is package-scoped like the dependency archive's cook (dependency-cache.Dockerfile): an unscoped
 # example build resolves features across the workspace and rebuilds archived dependencies.
 ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-RUN cargo build --locked --example tmux-probe --example runtime-caller-fixture --example claude-hook-fixture --example codex-channel-fixture -p tmt-adapters \
-  && case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
+RUN case "$TMT_NATIVE_PROFILE" in dev) native_output=debug ;; release) native_output=release ;; *) exit 2 ;; esac \
+  && cargo build --locked --example tmux-probe -p tmt-adapters \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-ops \
   && cargo build --locked --profile "$TMT_NATIVE_PROFILE" -p tmt-remote \
   && mkdir -p /native-artifacts/cli \
@@ -47,8 +47,6 @@ RUN cargo build --locked --example tmux-probe --example runtime-caller-fixture -
       && cp "target/$native_output/tmt" /native-artifacts/cli/tmt; \
   fi \
   && cp target/debug/examples/tmux-probe /native-artifacts/tmux-probe \
-  && cp target/debug/examples/runtime-caller-fixture /native-artifacts/codex \
-  && cp target/debug/examples/claude-hook-fixture /native-artifacts/claude \
   && cp "target/$native_output/tmt-ops" /native-artifacts/tmt-ops \
   && cp "target/$native_output/tmt-remote" /native-artifacts/tmt-remote
 # Keep the shared build layer independent of this shard-only selection.
@@ -73,6 +71,13 @@ COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
 COPY go/VERSION ./VERSION
 RUN sh scripts/build-cli.sh /go-cli/tmt
 
+FROM go-cli AS go-fixtures
+COPY go/test/fixtures/ ./test/fixtures/
+RUN mkdir -p /go-fixtures \
+  && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-fixtures/ \
+    ./test/fixtures/runtime-caller-fixture ./test/fixtures/claude-hook-fixture \
+    ./test/fixtures/codex-channel-fixture
+
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 RUN set -eu; corepack_dir=$(mktemp -d); trap 'rm -rf "$corepack_dir"' EXIT; \
   npm pack corepack@0.36.0 --pack-destination "$corepack_dir" --silent; \
@@ -90,11 +95,12 @@ COPY typescript/package.json typescript/pnpm-lock.yaml typescript/pnpm-workspace
 COPY design/browser-ui/package.json design/browser-ui/package.json
 RUN cd typescript && pnpm --filter tmt install --frozen-lockfile
 COPY . .
+# The Rust adapter suite still selects the Rust probe for its command-shape assertions (#7462).
 COPY --from=native-tests /native-artifacts/tmux-probe /opt/tmt-tests/tmux-probe
-COPY --from=native-tests /native-artifacts/codex /opt/tmt-tests/codex
-COPY --from=native-tests /native/rust/target/debug/examples/codex-channel-fixture /opt/tmt-tests/codex-channel-fixture
-COPY --from=native-tests /native-artifacts/claude /opt/tmt-tests/claude
-COPY --from=native-tests /native-artifacts/claude /opt/tmt-tests/hook-runtime/codex
+COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /opt/tmt-tests/codex
+COPY --from=go-fixtures /go-fixtures/codex-channel-fixture /opt/tmt-tests/codex-channel-fixture
+COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/claude
+COPY --from=go-fixtures /go-fixtures/claude-hook-fixture /opt/tmt-tests/hook-runtime/codex
 COPY --from=native-tests /native-artifacts/adapter-tests /opt/tmt-tests/adapter-tests
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; the extension fixtures stay Cargo outputs.
@@ -106,7 +112,7 @@ COPY --from=native-tests /native-artifacts/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-ops /workspace/rust/target/debug/tmt-ops
 COPY --from=native-tests /native-artifacts/tmt-remote /workspace/rust/target/debug/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.
-COPY --from=native-tests /native-artifacts/codex /workspace/rust/target/debug/examples/runtime-caller-fixture
+COPY --from=go-fixtures /go-fixtures/runtime-caller-fixture /workspace/go/bin/fixtures/runtime-caller-fixture
 # Selection changes never invalidate the Cargo or frozen-pnpm build layers above.
 COPY typescript/scripts/e2e-adapter-tests.mjs /opt/tmt-tests/e2e-adapter-tests.mjs
 ENV TMT_TEST_TMUX_PROBE='{"executable":"/opt/tmt-tests/tmux-probe","args":[]}'

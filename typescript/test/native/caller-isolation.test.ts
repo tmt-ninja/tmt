@@ -11,7 +11,7 @@ it('isolates inherited shared-runtime ancestry while a direct CLI remains fenced
     // with app-server in its argv, without a provider, model or host tmux server.
     const codex = path.join(sandbox.root, 'codex');
     const fixture = fileURLToPath(
-      new URL('../../../rust/target/debug/examples/runtime-caller-fixture', import.meta.url)
+      new URL('../../../go/bin/fixtures/runtime-caller-fixture', import.meta.url)
     );
     writeExecutable(codex, readFileSync(fixture));
     const parent = path.join(sandbox.root, 'shared-runtime.mjs');
