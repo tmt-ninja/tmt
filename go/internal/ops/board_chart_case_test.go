@@ -1215,3 +1215,64 @@ func frameCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+func listedTerminalAt(n int, busy bool) listedTerminal {
+	hex := strings.Repeat(fmt.Sprintf("%02x", n), 16)
+	listed := listedTerminal{id: "term_" + hex, socket: "/nonexistent/tmt-terminal/term_" + itoa(n) + ".sock", busy: busy, createdMS: uint64(n), shell: ptr("zsh")}
+	if busy {
+		listed.program = ptr("cargo")
+	}
+	return listed
+}
+
+func terminalScreenOf(text string) *programScreen {
+	screen := tui.NewTerminalScreen(62, 12)
+	screen.Feed([]byte(text))
+	return &programScreen{TerminalFrame: screen.Frame()}
+}
+
+// terminalsCase is member_terminals/scenes.rs capture_case.
+func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	builtIn(app)
+	member := *app.workspace.Selected
+	app.view.home.workspace.SquadLooks = nil
+	Path(app.snapshot().Rows[member], "pane").(*Object).Set("cwd", "/work/core-ops-spinner")
+	app.terminal.connect = func(uint64, streamAddress) terminalStream { return nullStream{} }
+	app.focus = 0
+	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
+	if scene == "terminals-row-roles" {
+		app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false)}}, 0)
+	}
+	pick := 1
+	if scene == "terminals-close-confirm" {
+		pick = 2
+	}
+	target, _ := terminalTarget(member, listedTerminalAt(pick, false).id)
+	app.workspace.Selected = &target
+	if _, row := app.selectedTerminal(); row == nil {
+		t.Fatal("the terminal row is selected")
+	}
+	if !app.terminalSync() {
+		t.Fatal("the selected terminal's stream opens")
+	}
+	shell := "\x1b[36mcore-ops-spinner\x1b[0m \u276f git status\r\nOn branch fix/spinner\r\n\x1b[31m        modified:   src/board/header/spinner.rs\x1b[0m\r\n\x1b[36mcore-ops-spinner\x1b[0m \u276f cargo test -p tmt-ops header::spinner\r\n\x1b[32m    Finished\x1b[0m `test` profile [unoptimized] in 8.41s\r\ntest result: \x1b[32mok\x1b[0m. 12 passed; 0 failed\r\n\x1b[36mcore-ops-spinner\x1b[0m \u276f "
+	if scene != "terminals-close-confirm" {
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: terminalScreenOf(shell)})
+		if scene == "terminals-panel-switching" {
+			target, _ := terminalTarget(member, listedTerminalAt(2, true).id)
+			app.workspace.Selected = &target
+			if !app.terminalSync() {
+				t.Fatal("Terminal 2 replaces the old stream")
+			}
+		}
+		if scene == "terminals-panel-focused" {
+			app.terminalType()
+		}
+	} else {
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: terminalScreenOf("\x1b[36mcore-ops-spinner\x1b[0m \u276f cargo build -p tmt-ops\r\n\x1b[32m   Compiling\x1b[0m tmt-tui v0.42.0\r\n\x1b[32m   Compiling\x1b[0m tmt-ops v0.42.0\r\n\x1b[36m    Building\x1b[0m [=======>   ] 371/398: tmt-ops")})
+		app.terminalClose()
+		app.modal = true
+	}
+	return app
+}

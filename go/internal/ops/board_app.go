@@ -45,7 +45,11 @@ type boardApp struct {
 	asciiGlyphs bool
 	look        Look
 	// terminal is the member frame's stream state.
-	terminal         terminalTab
+	terminal terminalTab
+	// terminals are the built-in members\' extra terminals.
+	terminals memberTerminals
+	// confirm is the open confirm dialog.
+	confirm          *boardConfirm
 	chart            *usageChart
 	scrolls          scrollOffsets
 	follow           bool
@@ -188,7 +192,7 @@ func (a *boardApp) rows() []OpsTreeRow {
 	if snapshot == nil {
 		return nil
 	}
-	return a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft())
+	return a.withTerminalRows(a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft()))
 }
 
 func (a *boardApp) selectionState() SelectionState {
@@ -597,7 +601,7 @@ func keyLabel(event string) string {
 // from the row scope while the Reader holds focus.
 func (a *boardApp) uiKey(name, preferred string) string {
 	key := a.effectiveKey(a.bindings(), isUI(name), preferred)
-	if key == "" && name != "PaneTalk" && name != "PaneMeasure" && a.scope() == ScopeReader {
+	if key == "" && (name == "PaneTalk" || name == "PaneMeasure") && a.scope() == ScopeReader {
 		scope := a.rowScope()
 		keys := a.contextKeys(a.workspace.Selected, scope, a.selectedHost())
 		key = a.configuredKey(keys.Bindings, a.bindingSources(scope), isUI(name), preferred)

@@ -281,6 +281,16 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
 				continue
 			}
+			if row.Target.Kind == TargetTerminal {
+				if terminal := a.terminals.row(row.Target.Identity, row.Target.Terminal); terminal != nil {
+					if selected {
+						a.ink = append(a.ink, stripe)
+					}
+					paintTerminalRow(buffer, stripe, slots, row, terminal.ended, nil, !continues(rows, at+1, row.Depth),
+						continues(rows, at+1, max(row.Depth-1, 0)), selected, look)
+				}
+				continue
+			}
 			stateSlot, _ := slotOf(slots, FieldState)
 			stateWidth := int(stateSlot.Width)
 			var state tui.Line
