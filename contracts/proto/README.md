@@ -24,7 +24,8 @@ message shapes and their JSON form.
 
 Run `go/scripts/proto.sh lint | breaking <ref> | generate | check`. buf and the
 generators are pinned as tools in `go/tools/proto/go.mod`. Code quality runs
-lint, a breaking check against `main` and the generated-code drift check.
+lint, a breaking check against `main` and the generated-code drift check when
+these inputs change, and on every push to `main`.
 
 ## Rules
 
