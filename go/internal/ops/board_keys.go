@@ -254,25 +254,6 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	a.workspaceKey(key)
 }
 
-// movingKey: a lifted row takes the arrows, Enter and Esc.
-func (a *boardApp) movingKey(key tui.KeyEvent) bool {
-	switch key.Code.Kind {
-	case tui.KeyUp:
-		a.shiftMove(shiftEarlier)
-	case tui.KeyDown:
-		a.shiftMove(shiftLater)
-	case tui.KeyRight:
-		a.shiftMove(shiftNest)
-	case tui.KeyLeft:
-		a.shiftMove(shiftOutdent)
-	case tui.KeyEsc:
-		a.moving = nil
-	default:
-		return false
-	}
-	return true
-}
-
 func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && key.Code.Kind == tui.KeyEsc {
 		a.focus = 0
