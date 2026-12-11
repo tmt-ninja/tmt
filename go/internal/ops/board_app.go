@@ -46,6 +46,10 @@ type boardApp struct {
 	look        Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
+	// tabHits are the tab strip\'s painted tabs.
+	tabHits []tabHit
+	// hits are the painted rows, quota lines and timer footers a press reaches.
+	hits []boardHit
 	// terminals are the built-in members\' extra terminals.
 	terminals memberTerminals
 	// confirm is the open confirm dialog.
@@ -613,3 +617,28 @@ func (a *boardApp) uiKey(name, preferred string) string {
 }
 
 func (a *boardApp) role(role clistyle.Role) tui.Style { return a.look.role(role) }
+
+// tabHit is one painted tab of the strip.
+type tabHit struct {
+	area tui.Rect
+	tab  int
+}
+
+type hitKind int
+
+const (
+	hitRow hitKind = iota
+	hitQuota
+	hitAllRoomTimers
+)
+
+// boardHit is app.rs Hit: one painted line a press reaches.
+type boardHit struct {
+	area tui.Rect
+	kind hitKind
+	row  int
+}
+
+func (a *boardApp) addHit(area tui.Rect, kind hitKind, row int) {
+	a.hits = append(a.hits, boardHit{area: tui.NewRect(area.X, area.Y, area.Width, 1), kind: kind, row: row})
+}
