@@ -87,7 +87,8 @@ func TestRemoteStrictSignaturePointAndScalarRefusals(t *testing.T) {
 	if VerifySignature(key[:31], nil, signature) || VerifySignature(key, nil, signature[:63]) {
 		t.Fatal("accepted an invalid field length")
 	}
-	order := signatureFixtureHex(t, "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000000010")
+	order := signatureFixtureHex(t, "edd3f55c1a631258d69cf7a2def9de14"+
+		"00000000000000000000000000000010")
 	scalar := bytes.Clone(signature)
 	var carry uint16
 	for i, b := range order {
