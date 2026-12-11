@@ -23,7 +23,7 @@ func migrateMembers(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		for _, grant := range grants {
-			if err := insertLegacyMember(ctx, tx, machine.ID, grant); err != nil {
+			if err := insertMemberMapping(ctx, tx, machine.ID, grant); err != nil {
 				return err
 			}
 		}
@@ -31,21 +31,21 @@ func migrateMembers(ctx context.Context, tx *sql.Tx) error {
 	return syncMemberDesignation(ctx, tx)
 }
 
-type legacyMemberGrant struct {
+type memberGrant struct {
 	id, name, scopes string
 	issued           int64
 	disabled         bool
 }
 
-func legacyMemberGrants(ctx context.Context, tx *sql.Tx) ([]legacyMemberGrant, error) {
+func legacyMemberGrants(ctx context.Context, tx *sql.Tx) ([]memberGrant, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT client_id, name, scopes, issued_at_ms, disabled FROM grants ORDER BY client_id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var grants []legacyMemberGrant
+	var grants []memberGrant
 	for rows.Next() {
-		var grant legacyMemberGrant
+		var grant memberGrant
 		if err := rows.Scan(&grant.id, &grant.name, &grant.scopes, &grant.issued, &grant.disabled); err != nil {
 			return nil, err
 		}
@@ -54,7 +54,7 @@ func legacyMemberGrants(ctx context.Context, tx *sql.Tx) ([]legacyMemberGrant, e
 	return grants, rows.Err()
 }
 
-func insertLegacyMember(ctx context.Context, tx *sql.Tx, machineID string, grant legacyMemberGrant) error {
+func insertMemberMapping(ctx context.Context, tx *sql.Tx, machineID string, grant memberGrant) error {
 	if grant.issued < 0 || grant.issued > 9_007_199_254_740_991 {
 		return errMemberTime
 	}
@@ -72,8 +72,17 @@ func insertLegacyMember(ctx context.Context, tx *sql.Tx, machineID string, grant
 }
 
 func syncMemberDesignation(ctx context.Context, tx *sql.Tx) error {
-	// The new members are all users. Only a live grant with the exact current
-	// designation can be promoted, and the promotion advances its revision.
+	// A role reflects the owner designation; the role itself grants no authority.
+	if _, err := tx.ExecContext(ctx, `UPDATE members SET role='user',revision=revision+1
+		WHERE role='owner' AND NOT EXISTS(
+			SELECT 1 FROM member_machines mm
+			JOIN settings_designation d ON d.client_id=mm.client_id
+			JOIN machine m ON m.singleton=d.singleton
+			JOIN grants g ON g.client_id=d.client_id
+			WHERE mm.remote_id=members.remote_id AND mm.member_id=members.member_id
+			AND d.machine_id=m.machine_id AND d.public_key=g.public_key)`); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE members SET role='owner',revision=revision+1
 		WHERE role!='owner' AND revoked_at_ms IS NULL AND EXISTS(
 			SELECT 1 FROM member_machines mm

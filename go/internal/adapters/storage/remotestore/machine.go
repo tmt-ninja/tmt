@@ -77,7 +77,11 @@ func newRoutePrefix() string {
 }
 
 func machineIDShape(id string) bool {
-	if len(id) != 36 || id[14] != '4' {
+	return storedIDShape(id) && id[14] == '4'
+}
+
+func storedIDShape(id string) bool {
+	if len(id) != 36 || id == "00000000-0000-0000-0000-000000000000" {
 		return false
 	}
 	for index, char := range id {
