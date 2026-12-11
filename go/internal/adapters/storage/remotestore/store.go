@@ -72,7 +72,7 @@ func openServingDatabase(ctx context.Context, dir *os.File, directory string) (*
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := openSQLite(ctx, directory, false)
+	db, err := openRemoteSQLite(ctx, directory, false)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +126,7 @@ func StoppedPort(ctx context.Context, dataRoot string) (uint16, bool, error) {
 	if err := file.Close(); err != nil {
 		return 0, false, err
 	}
-	db, err := openSQLite(ctx, directory, true)
+	db, err := openRemoteSQLite(ctx, directory, true)
 	if err != nil {
 		return 0, false, err
 	}
@@ -179,7 +179,7 @@ func (s *Store) Machine(ctx context.Context) (Machine, error) {
 	return machine, tx.Commit()
 }
 
-func openSQLite(ctx context.Context, directory string, readOnly bool) (*sql.DB, error) {
+func openRemoteSQLite(ctx context.Context, directory string, readOnly bool) (*sql.DB, error) {
 	// Keep the complete admission on every replacement database/sql connection.
 	query := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(" + strconv.FormatInt(authorityWait.Milliseconds(), 10) + ")"}}
 	if !readOnly {

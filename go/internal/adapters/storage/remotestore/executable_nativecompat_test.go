@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 const (
@@ -97,8 +98,9 @@ func runStorePeer(t *testing.T, dir, self, native string, rust bool, action stri
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "LC_ALL=C",
+		"TMT_HOME=" + filepath.Join(dir, "native"), "TMT_GO_HOME=" + filepath.Join(dir, "go"),
 		"TMT_REMOTE_STORE_PEER_ACTION=" + action}
-	if output, err := cmd.CombinedOutput(); err != nil {
+	if output, err := clitest.CombinedOutput(cmd); err != nil {
 		t.Fatalf("%s (%s): %v\n%s", program, action, err, output)
 	}
 	raw, err := os.ReadFile(result)
