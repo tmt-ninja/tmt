@@ -423,8 +423,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `compaction.go:trialCompactionDSN` | `NoFollow, NoCheckpointOnClose` | Trial compaction additionally refuses a linked leaf and gates the first write on exact schema and an online backup. |
   | `trial_open.go:trialCoreDSN` | `NoFollow, NoCheckpointOnClose` | Trial accepts an existing regular native Core database only and delays any checkpoint until backup admission. |
   | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
-  | `trial_backup.go:onlineBackup` | `NoFollow` | Trial online backup writes only an exclusively created private sibling. |
   | `trial_backup.go:validateTrialBackup` | `NoFollow` | Trial validates the standalone backup using read-only immutable SQLite. |
+
+  The shared `sqliteopen.OnlineBackup` opens a caller-reserved destination with
+  no-follow and FULL synchronization. Core retains its standalone journal finalizer.
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
   behavior for both provider paths. GO1-42 covers production `__flush` dispatch.
