@@ -1,0 +1,65 @@
+package ops
+
+import (
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// A paste goes where keys go (app.rs paste): the shown overlay's focused
+// field, else the open input. Terminal, search and composer pastes join
+// with their surfaces.
+
+func (a *boardApp) paste(text string) {
+	switch {
+	case a.newMember != nil && a.newMember.shown:
+		a.newMemberPaste(text)
+	case a.switchTool != nil && a.switchTool.shown:
+		c := a.switchTool
+		if c.stage == switchForm && c.focus < 2 && !hasControl(text, "") {
+			c.fields[c.focus].Insert(text, 1024)
+			if c.focus == 0 {
+				c.fields[1] = tui.NewEditor("")
+			}
+		}
+	case a.modal:
+	case a.input != nil:
+		if !a.input.text.Insert(text, inputLimit) {
+			a.say("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes; draft unchanged.")
+		}
+	}
+}
+
+func (a *boardApp) newMemberPaste(text string) {
+	c := a.newMember
+	if hasControl(text, "") {
+		return
+	}
+	if e := c.edit; e != nil {
+		switch {
+		case c.list != nil:
+			c.list.filter.Insert(text, 1024)
+			c.list.row = 0
+		case c.stage == memberStageForm && e.dialog.Focus.Kind == tui.FocusField:
+			fields := e.fields(&c.draft, c.loaded)
+			if index := e.dialog.Focus.Index; index < len(fields) {
+				switch field := fields[index]; {
+				case field.kind == "member" && field.slot == slotName:
+					c.draft.fields[slotName].Insert(text, 1024)
+				case field.kind == "after":
+					e.after.Insert(text, 64)
+				}
+			}
+		}
+		return
+	}
+	switch {
+	case c.stage == memberStageTemplate:
+		c.template.Insert(text, 16384)
+	case c.list != nil:
+		c.list.filter.Insert(text, 1024)
+		c.list.row = 0
+	case c.stage == memberStageForm && c.at.kind == "slot" && c.at.slot.typed():
+		c.draft.fields[c.at.slot].Insert(text, 1024)
+	}
+}
