@@ -13,10 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 )
 
 // OpenExistingCapture opens the bounded provider hook store. Like native

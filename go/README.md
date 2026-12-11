@@ -27,8 +27,9 @@ Phase 2 (area review, alignment and fixes by the TUI, GUI and Core squads) start
 
 `internal/archtest` enforces: core imports only the standard library and `golang.org/x/text`, with no I/O;
 ports imports only core; adapters never import cli; only `internal/sys` uses
-`syscall` or `x/sys`. Only `internal/sys` and the storage-owned `sqliteopen` package
-use `unsafe`. Only adapters import `internal/sys`. Production code
+`syscall` or `x/sys`. Only `internal/sys` and the shared `internal/sqliteopen` package
+use `unsafe`, and only the stores archtest names import `internal/sqliteopen`. Only
+adapters and extstate import `internal/sys`. Production code
 never imports `go/test`; modules outside the standard library are on an approved list.
 
 ## Shipped build and development build
@@ -67,7 +68,7 @@ and the mapping is listed in that owner's section of `PORTING.md`.
 
 `TestMixedNativeSQLiteProcess` verifies Go and native SQLite locking, WAL
 visibility and the opted-in last close on one temporary database. Build
-`internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs` with
+`internal/sqliteopen/testdata/native_peer.rs` with
 the same Rust toolchain and bundled SQLite artifacts as the native parity
 target. Use the exact `librusqlite-*.rlib` and the directory containing the
 matching `libsqlite3.a` from that build. Run from `go/`:
@@ -77,10 +78,10 @@ rustc --edition 2024 \
   -L "dependency=$TMT_NATIVE_DEBUG/deps" \
   -L "native=$TMT_NATIVE_SQLITE_LIB_DIR" \
   --extern "rusqlite=$TMT_NATIVE_RUSQLITE_RLIB" \
-  internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs \
+  internal/sqliteopen/testdata/native_peer.rs \
   -o "$TMT_GO_SQLITE_RUST_PEER"
 TMT_GO_SQLITE_RUST_PEER="$TMT_GO_SQLITE_RUST_PEER" GOMAXPROCS=3 GOFLAGS=-p=3 \
-  go test -tags nativecompat -count=1 -v ./internal/adapters/storage/internal/sqliteopen \
+  go test -tags nativecompat -count=1 -v ./internal/sqliteopen \
   -run '^TestMixedNativeSQLiteProcess$'
 ```
 

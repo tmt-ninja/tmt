@@ -713,7 +713,7 @@ jobs:
           cd go
           env -u TMUX -u TMUX_PANE TMT_GO_SQLITE_RUST_PEER="$peer_dir/native-peer" \
             go test -json -tags nativecompat -count=1 -timeout 1m \
-              ./internal/adapters/storage/internal/sqliteopen -run '^TestMixedNativeSQLiteProcess$' \
+              ./internal/sqliteopen -run '^TestMixedNativeSQLiteProcess$' \
             | tee "$reports/mixed-sqlite.json"
           python3 - "$reports/mixed-sqlite.json" <<'PY'
           import json
@@ -2048,7 +2048,7 @@ jobs:
           set -euo pipefail
           image="$PARITY_IMAGE-native"
           peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
-          peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
+          peer_source="$GITHUB_WORKSPACE/go/internal/sqliteopen/testdata/native_peer.rs"
           mkdir -p "$peer_dir"
 
           python3 - "$image" "$peer_source" "$peer_dir" <<'PY'

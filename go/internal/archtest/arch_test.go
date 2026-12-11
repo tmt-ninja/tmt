@@ -20,7 +20,7 @@ import (
 )
 
 const module = "github.com/tmt-ninja/tmt/go"
-const sqliteOpenPackage = "internal/adapters/storage/internal/sqliteopen"
+const sqliteOpenPackage = "internal/sqliteopen"
 
 type file struct {
 	pkg     string // module-relative package dir, e.g. internal/core
@@ -208,6 +208,10 @@ func TestLayerRules(t *testing.T) {
 			}
 			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/extstate") {
 				fail("only adapters and extstate import internal/sys")
+			}
+			// The shared SQLite opener serves exactly its named stores.
+			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") {
+				fail("only adapters/storage imports internal/sqliteopen")
 			}
 			// Test support never reaches production code.
 			if internal && under(target, "test") && !f.test && !under(f.pkg, "test") {
