@@ -44,7 +44,7 @@ func lockPrivateFile(dir *os.File, name string, contention error) (*os.File, err
 		return nil, err
 	}
 	info, err := file.Stat()
-	if err == nil && (!info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info)) {
+	if err == nil && !privateFile(info) {
 		err = errUnsafeFile
 	}
 	if err == nil {
@@ -95,14 +95,14 @@ func readKeyring(dir *os.File) (*Keyring, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+	if !privateFile(info) {
 		return nil, errUnsafeFile
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, ed25519.SeedSize+1))
+	defer clear(raw)
 	if err != nil {
 		return nil, err
 	}
-	defer clear(raw)
 	if len(raw) != ed25519.SeedSize {
 		return nil, ErrInvalidOwnerKey
 	}

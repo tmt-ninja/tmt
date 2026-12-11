@@ -112,10 +112,14 @@ func existingDatabase(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+	if !privateFile(info) {
 		return false, errUnsafeFile
 	}
 	return true, nil
+}
+
+func privateFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Mode().Perm() == 0600 && sys.FileOwnedByEffectiveUser(info)
 }
 
 func prepareDatabase(directory string, create bool) error {
