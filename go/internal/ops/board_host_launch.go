@@ -1,8 +1,15 @@
 package ops
 
+import (
+	"strings"
+	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
 // The board's view of `tmt host templates` (board/host_launch.rs): published
 // hosts, the host Ops runs in, the operator's launch overrides and each
-// driver's models and efforts. The read joins with the input port's lane.
+// driver's models and efforts, read on the action lane.
 
 // callerHost is `callerHost`: advisory, never evidence.
 type callerHost struct {
@@ -33,6 +40,55 @@ type launchLoaded struct {
 	config                        *Config
 	executable, displayExecutable string
 	choices                       map[string]launchChoices
+}
+
+// readLaunch is host_launch.rs read.
+func readLaunch(core *Core) (*launchLoaded, *SquadError) {
+	templates, err := core.JSON("host", "templates")
+	if err != nil {
+		return nil, err
+	}
+	hosts, refusal := LaunchHosts(templates)
+	if refusal != "" {
+		return nil, launchUnavailable(refusal)
+	}
+	executable := core.Executable()
+	if strings.IndexFunc(executable, unicode.IsControl) >= 0 {
+		return nil, launchUnavailable("Core executable cannot be copied.")
+	}
+	config, err := LoadConfig(core)
+	if err != nil {
+		return nil, err
+	}
+	search, _ := invoke.LookupEnv("PATH")
+	return &launchLoaded{hosts: hosts, caller: callerHostOf(templates), config: config, choices: readLaunchChoices(core),
+		executable: executable, displayExecutable: DisplayExecutable(executable, search)}, nil
+}
+
+// readLaunchChoices is `drivers.models`: suggestions only, so a failed read leaves none.
+func readLaunchChoices(core *Core) map[string]launchChoices {
+	words := func(value any) []string {
+		var kept []string
+		items, _ := Arr(value)
+		for _, item := range items {
+			if word, ok := item.(string); ok && word != "" && strings.IndexFunc(word, unicode.IsControl) < 0 {
+				kept = append(kept, word)
+			}
+		}
+		return kept
+	}
+	choices := map[string]launchChoices{}
+	document, err := core.API("drivers.models", Obj())
+	if err != nil {
+		return choices
+	}
+	rows, _ := Arr(Path(document, "drivers"))
+	for _, row := range rows {
+		if driver, ok := Path(row, "driver").(string); ok {
+			choices[driver] = launchChoices{models: words(Path(row, "models")), efforts: words(Path(row, "efforts"))}
+		}
+	}
+	return choices
 }
 
 func launchUnavailable(text string) *SquadError { return newError("SQUAD_LAUNCH_UNAVAILABLE", text) }
