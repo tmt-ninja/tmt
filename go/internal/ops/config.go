@@ -59,10 +59,17 @@ func LoadConfig(core *Core) (*Config, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	config.applyGlobalTheme(shown)
+	return config, nil
+}
+
+// applyGlobalTheme takes `config show`'s resolved CLI theme and its error.
+func (c *Config) applyGlobalTheme(shown any) {
+	c.globalTheme, c.themeError = nil, ""
 	if theme, ok := Path(shown, "resolved", "theme").(*Object); ok {
 		for _, key := range theme.Keys() {
 			if value, ok := Str(theme.Get(key)); ok {
-				config.globalTheme = append(config.globalTheme, [2]string{key, value})
+				c.globalTheme = append(c.globalTheme, [2]string{key, value})
 			}
 		}
 	}
@@ -72,9 +79,8 @@ func LoadConfig(core *Core) (*Config, *SquadError) {
 			key = "theme"
 		}
 		message, _ := Str(problem.Get("message"))
-		config.themeError = key + " " + strings.TrimRight(message, ".")
+		c.themeError = key + " " + strings.TrimRight(message, ".")
 	}
-	return config, nil
 }
 
 // rustIOError renders an I/O error as Rust's io::Error Display (sys owns the errno text).

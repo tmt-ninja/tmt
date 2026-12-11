@@ -131,7 +131,7 @@ func (c *Config) viewDraft(scope ViewScope, view ViewName) (*editDocument, *Squa
 	path := scope.path()
 	switch old, same := c.viewText(path); {
 	case view == "":
-		err = document.removeSetting(path)
+		err = document.removeSetting(path, true)
 	case !same || old != string(view):
 		// A value already naming the view keeps its exact text.
 		err = document.insertSetting(path, strconv.Quote(string(view)))

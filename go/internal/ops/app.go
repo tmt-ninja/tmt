@@ -127,6 +127,9 @@ func Main(argv []string, streams Streams) int {
 	if command == "cron" {
 		return a.runCron(sub)
 	}
+	if command == "theme" {
+		return a.runTheme(sub)
+	}
 	if command == "view" {
 		return a.runView(sub)
 	}

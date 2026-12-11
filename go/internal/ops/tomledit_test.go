@@ -89,7 +89,7 @@ func TestSettingEditsMatchTomlEdit(t *testing.T) {
 		if c.Op == "insert" {
 			err = doc.insertSetting(c.Path, c.Value)
 		} else {
-			err = doc.removeSetting(c.Path)
+			err = doc.removeSetting(c.Path, true)
 		}
 		if (err != nil) != (c.Want.Error != nil) {
 			t.Errorf("%s %v %q: error %v, want %v", c.Op, c.Path, c.Text, err, c.Want.Error)

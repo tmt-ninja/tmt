@@ -724,9 +724,9 @@ func (d *editDocument) insertSetting(path []string, raw string) error {
 	return nil
 }
 
-// removeSetting removes path's value and then its table when that table
-// is left empty and is a plain table without comments.
-func (d *editDocument) removeSetting(path []string) error {
+// removeSetting removes path's value and, with cleanup, then its table
+// when that table is left empty and is a plain table without comments.
+func (d *editDocument) removeSetting(path []string, cleanup bool) error {
 	tables := []*editTable{d.root}
 	for index, name := range path[:len(path)-1] {
 		item := tables[len(tables)-1].get(name)
@@ -740,7 +740,7 @@ func (d *editDocument) removeSetting(path []string) error {
 		tables = append(tables, table)
 	}
 	table := tables[len(tables)-1]
-	if _, had := table.remove(path[len(path)-1]); had && len(path) > 1 && len(table.entries) == 0 {
+	if _, had := table.remove(path[len(path)-1]); had && cleanup && len(path) > 1 && len(table.entries) == 0 {
 		parent := tables[len(tables)-2]
 		if key := path[len(path)-2]; parent.get(key).emptyWithoutComments() {
 			parent.remove(key)
