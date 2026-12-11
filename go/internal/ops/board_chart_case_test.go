@@ -638,3 +638,18 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 	app.recovery, app.modal = c, true
 	return app
 }
+
+// crudCase is review_modal.rs crud_capture_case.
+func crudCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	switch scene {
+	case "crud-squad":
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+	case "crud-pool":
+		target := poolTarget()
+		app.workspace.Selected = &target
+	}
+	return app
+}
