@@ -1,0 +1,213 @@
+{
+  "plans": [
+    {
+      "id": "max",
+      "label": "Claude Max 5x",
+      "color": "muted",
+      "legend": "Claude Max 5x ($100)",
+      "legendOrder": 1
+    },
+    {
+      "id": "ultra",
+      "label": "Claude Ultra",
+      "color": "paper",
+      "legend": "Claude Ultra ($200)",
+      "connect": true
+    },
+    {
+      "id": "lite",
+      "label": "Pro 100 / Lite",
+      "color": "coral",
+      "legend": "ChatGPT Pro 100 / Lite ($100)",
+      "legendOrder": 3
+    },
+    {
+      "id": "pro",
+      "label": "Pro 200",
+      "color": "accent",
+      "legend": "ChatGPT Pro 200 ($200)",
+      "connect": true,
+      "legendOrder": 2
+    },
+    {
+      "id": "google",
+      "label": "Google AI Pro",
+      "color": "blue",
+      "legendOrder": 4
+    }
+  ],
+  "weeks": [
+    {
+      "label": "09/27",
+      "observations": {
+        "max": [
+          {
+            "usd": 1700,
+            "detail": "A $1,760, B $1,630",
+            "annotation": "$1.7k"
+          }
+        ]
+      }
+    },
+    {
+      "label": "10/02",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 3030,
+            "detail": "C, 97%"
+          }
+        ]
+      }
+    },
+    {
+      "label": "10/07",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 2610,
+            "detail": "D, 95%"
+          }
+        ],
+        "lite": [
+          {
+            "usd": 950,
+            "detail": "win 5–8",
+            "annotation": "$950"
+          }
+        ]
+      }
+    },
+    {
+      "label": "10/14",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 2750,
+            "detail": "E, 93%"
+          }
+        ],
+        "pro": [
+          {
+            "usd": 970,
+            "detail": "win 9–15"
+          }
+        ]
+      }
+    },
+    {
+      "label": "10/21",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 2890,
+            "detail": "G, 96%"
+          }
+        ],
+        "pro": [
+          {
+            "usd": 990,
+            "detail": "win 16–17"
+          }
+        ]
+      }
+    },
+    {
+      "label": "10/28",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 3720,
+            "detail": "C1, ≥86%, Opus 99%",
+            "annotation": "≤$3.7k",
+            "qualifier": "upper-bound"
+          }
+        ],
+        "pro": [
+          {
+            "usd": 1065,
+            "detail": "100% + 1,413 credits",
+            "qualifier": "upper-bound"
+          }
+        ]
+      }
+    },
+    {
+      "label": "11/04",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 3230,
+            "detail": "C2, 52%, Opus 94%",
+            "annotation": "$3.2k"
+          }
+        ],
+        "pro": [
+          {
+            "usd": 740,
+            "detail": "W1, 49%, Terra 75%",
+            "annotation": "$740"
+          }
+        ]
+      }
+    },
+    {
+      "label": "11/11",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 2400,
+            "detail": "C3, 94%, Fable 24%",
+            "annotation": "$2.4k"
+          }
+        ],
+        "pro": [
+          {
+            "usd": 908,
+            "detail": "W2, 86%, Terra 48%",
+            "annotation": "$908"
+          }
+        ],
+        "google": [
+          {
+            "usd": 140,
+            "detail": "11/17, 47%",
+            "annotation": "$140–257",
+            "upperUsd": 257
+          }
+        ]
+      }
+    },
+    {
+      "label": "11/18*",
+      "observations": {
+        "ultra": [
+          {
+            "usd": 2050,
+            "detail": "C4, 59% used, Fable 33%",
+            "annotation": "$2.0k*",
+            "qualifier": "partial"
+          }
+        ],
+        "lite": [
+          {
+            "usd": 656,
+            "detail": "W3, 98%, Astra 6.2 55%",
+            "annotation": "$656"
+          }
+        ]
+      }
+    }
+  ],
+  "resets": [
+    {
+      "before": "10/28",
+      "label": "10/29–30 plan changes"
+    },
+    {
+      "before": "11/18*",
+      "label": "11/18 10x + 6.2"
+    }
+  ],
+  "axisNote": "week starting (* 11/18 Claude is partial at 59% used)"
+}
