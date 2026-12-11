@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 )
 
 const (

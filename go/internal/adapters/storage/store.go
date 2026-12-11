@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"

@@ -20,7 +20,7 @@ import (
 )
 
 const module = "github.com/tmt-ninja/tmt/go"
-const sqliteOpenPackage = "internal/adapters/storage/internal/sqliteopen"
+const sqliteOpenPackage = "internal/sqliteopen"
 
 type file struct {
 	pkg     string // module-relative package dir, e.g. internal/core
@@ -206,8 +206,12 @@ func TestLayerRules(t *testing.T) {
 			if (imp == "modernc.org/libc" || strings.HasPrefix(imp, "modernc.org/libc/")) && f.pkg != sqliteOpenPackage {
 				fail("only sqliteopen may bind the translated SQLite callback ABI")
 			}
-			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") {
-				fail("only adapters import internal/sys")
+			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") && !under(f.pkg, "internal/extstate") {
+				fail("only adapters and extstate import internal/sys")
+			}
+			// The shared SQLite opener serves exactly its named stores.
+			if internal && target == sqliteOpenPackage && !under(f.pkg, sqliteOpenPackage) && !under(f.pkg, "internal/adapters/storage") {
+				fail("only adapters/storage imports internal/sqliteopen")
 			}
 			// Test support never reaches production code.
 			if internal && under(target, "test") && !f.test && !under(f.pkg, "test") {
@@ -259,6 +263,11 @@ func TestLayerRules(t *testing.T) {
 			case under(f.pkg, "internal/clistyle"), under(f.pkg, "internal/output"), under(f.pkg, "internal/invoke"), under(f.pkg, "internal/home"):
 				if internal && !under(target, "internal/output") && !under(target, "internal/flavor") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
 					fail("leaf packages import no other TMT package except output and flavor")
+				}
+			case under(f.pkg, "internal/extstate"):
+				// The native extension-state document writer: files and locks only.
+				if internal && !under(target, "internal/sys") && !under(target, f.pkg) && !(f.test && under(target, "test")) {
+					fail("extstate imports only internal/sys")
 				}
 			case under(f.pkg, "internal/adapters"):
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
