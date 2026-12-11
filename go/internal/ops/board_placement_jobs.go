@@ -186,6 +186,7 @@ func (a *boardApp) savePlacement(next Placements, reveal *OpsTarget, notice save
 func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *OpsTarget, notice saveNotice, name string) {
 	a.savingPlacement = false
 	if failure != "" {
+		a.placementPruneFailed = a.placementPruneFailed || notice == savePrune
 		switch notice {
 		case saveLanded:
 			a.say("Moved " + name + ". Placement not saved: " + failure)
@@ -194,7 +195,7 @@ func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *O
 		}
 		return
 	}
-	a.workspace.Placements = saved
+	a.workspace.Placements, a.placementPruneFailed = saved, false
 	if reveal != nil {
 		delete(a.workspace.FoldedMembers, *reveal)
 	}
