@@ -1919,9 +1919,7 @@ fn apply_event(
         .map_err(|_| Code::Unavailable)?;
     result
 }
-/// Sync first, then Registration, matching upgrade/event and per-turn admission.
-/// The callback commits owner effects before pending subscriptions are rechecked.
-/// Reserved local routes derive authority from the socket, never forwarded headers.
+/// Requires owner context and performs one bounded esm.sh download per POST.
 fn design_library_intake(request: &Request) -> (u16, Vec<u8>) {
     use crate::design_library_fetch::{self as intake, IntakeError};
 
@@ -1957,6 +1955,9 @@ fn design_library_intake(request: &Request) -> (u16, Vec<u8>) {
     }
 }
 
+/// Sync first, then Registration, matching upgrade/event and per-turn admission.
+/// The callback commits owner effects before pending subscriptions are rechecked.
+/// Reserved local routes derive authority from the socket, never forwarded headers.
 fn local_denied(request: &Request) -> bool {
     request.context.is_some() || request.event.is_some()
 }
