@@ -3864,9 +3864,11 @@ values or a stale revision refuse the write. Native and browser decoders validat
 and epoch baselines retain them. A shell cannot carry them.
 `meta.team` (#7314) names the squad whose Work page this is: 1 to 64 lowercase letters, digits
 and hyphens, starting and ending with a letter or digit (`vectors/team-name-v1.json`). The owner
-admits one page per team: naming a team that another readable page holds refuses the write with
-`COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearing a team needs no admission.
-It is display and grouping data, not authority.
+admits one page per team: naming a team that another readable, unarchived page holds refuses the
+write with `COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearing a team needs no
+admission. An archived page holds no team (#7508), as the team tree leaves it out: archiving frees
+the name, and unarchiving keeps a team that another page took meanwhile, so both carry it until
+one clears it. It is display and grouping data, not authority.
 On a team Work page made of blocks, the header's Needs you menu lists live registered
 question blocks with a verified open state. Choosing an item goes to that question block.
 The menu uses the existing per-reader acknowledgement, versioned against the admitted
