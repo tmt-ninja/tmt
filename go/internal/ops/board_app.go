@@ -78,6 +78,10 @@ type boardApp struct {
 	settings *settingsOverlay
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
+	// idleAlertHover is the squad whose idle-alert cell is under the
+	// pointer; idleHoverArea is where this frame painted it.
+	idleAlertHover *string
+	idleHoverArea  *tui.Rect
 	// Frame-scoped paint records, cleared by renderFrame.
 	screen    tui.Rect
 	inputBand *tui.Rect

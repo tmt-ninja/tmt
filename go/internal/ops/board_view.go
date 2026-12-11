@@ -128,6 +128,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
 	a.counters.begin()
+	a.idleHoverArea = nil
 	defer a.counters.finish()
 	header, tabs, body, footer := workspaceBands(buffer.Area)
 	a.paintShell(buffer, header)
@@ -158,6 +159,16 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
 		a.look.selectedWords(buffer, a.ink, a.tinted)
+	}
+	// The hovered idle-alert cell reads as a control.
+	if area := a.idleHoverArea; area != nil && !a.modal {
+		for y := area.Y; y < area.Bottom(); y++ {
+			for x := area.X; x < area.Right(); x++ {
+				if cell := buffer.At(x, y); cell != nil {
+					cell.SetStyle(a.look.role(clistyle.RoleAccent))
+				}
+			}
+		}
 	}
 }
 

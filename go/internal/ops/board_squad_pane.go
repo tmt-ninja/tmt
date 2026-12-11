@@ -194,7 +194,11 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 				label = "◷ " + idleThreshold(time.Duration(alert.AfterMS)*time.Millisecond)
 			}
 		}
-		tui.PaintLeft(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), neutralLine(fit(" Idle alert  "+label, int(area.Width)), look))
+		text := " Idle alert  " + label
+		tui.PaintLeft(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), neutralLine(fit(text, int(area.Width)), look))
+		if width := clistyle.DisplayWidth(text); squad.IdleAlert != nil && a.selectionVisible() && width <= int(area.Width) && a.idleAlertHover != nil && *a.idleAlertHover == squad.RoomID {
+			a.idleHoverArea = ptr(tui.NewRect(area.X, w.y, uint16(width), 1))
+		}
 		w.y++
 	}
 	w.blank(area)
