@@ -201,7 +201,9 @@ func (a *boardApp) applyTerminalLocated(identity string, answer located) {
 func (a *boardApp) terminalSync() bool {
 	var wanted *string
 	var address *streamAddress
-	if identity, ok := a.terminal.framedIdentity(); ok {
+	if id, found, ok := a.wantedTerminalStream(); ok {
+		wanted, address = &id, &found
+	} else if identity, ok := a.terminal.framedIdentity(); ok {
 		if found, ok := a.terminal.address(identity); ok {
 			wanted, address = &identity, &found
 		}

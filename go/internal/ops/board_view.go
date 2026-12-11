@@ -164,6 +164,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
+	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
