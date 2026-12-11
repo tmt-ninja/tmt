@@ -43,6 +43,12 @@ export function parseRefused(value, engines, platform) {
   return refused;
 }
 
+/** The notice the app shows a refused browser: its `text.browserUpdate` and `text.browserUpdateBody`. */
+export const REFUSAL_NOTICE = {
+  heading: 'Update your browser',
+  body: 'This browser cannot safely verify Work signatures. Update it or open Work in another supported browser.',
+};
+
 export function validateRefusal(result) {
   if (
     result.diagnostics?.cleanup !== 'closed' ||
@@ -53,9 +59,8 @@ export function validateRefusal(result) {
     !Number.isInteger(result.policyMismatches) ||
     result.policyMismatches < 1 ||
     result.notices !== 1 ||
-    result.heading !== 'Update your browser' ||
-    result.body !==
-      'This browser cannot safely verify Colab signatures. Update it or open Colab in another supported browser.' ||
+    result.heading !== REFUSAL_NOTICE.heading ||
+    result.body !== REFUSAL_NOTICE.body ||
     result.sdkRequests !== 0 ||
     result.iframes !== 0 ||
     result.actions !== 0
