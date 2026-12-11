@@ -479,6 +479,30 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 		t.Fatal("worker lifts")
 	}
 	app.shiftMove(shiftNest)
+	if scene == "agents-nesting-lifted" {
+		return app
+	}
+	// Enter saves worker under spare; the save's result lands the order.
+	draft := app.moving.draft()
+	if app.workspace.Placements == nil {
+		app.workspace.Placements = Placements{}
+	}
+	app.workspace.Placements[placementKey(draft.room)] = draft.order
+	app.moving = nil
+	// placement.rs finish's notice for a saved display order; the save
+	// itself joins with the action lane.
+	app.notice = &boardNotice{text: "Moved worker in the Agents list."}
+	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
+	if scene == "agents-nesting-folded" {
+		spareRow := memberTarget(ptr(sceneRoom), spare)
+		app.workspace.Selected = &spareRow
+		if app.workspace.FoldedMembers == nil {
+			app.workspace.FoldedMembers = map[OpsTarget]bool{}
+		}
+		app.workspace.FoldedMembers[spareRow] = true
+		// The Left key that folds spare clears the notice.
+		app.notice = nil
+	}
 	return app
 }
 
