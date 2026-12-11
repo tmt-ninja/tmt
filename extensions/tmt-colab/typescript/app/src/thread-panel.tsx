@@ -391,6 +391,7 @@ export function CommentExchange({
   binding,
   ask,
   asks,
+  threadAsks,
   blocked,
   allowEdit = true,
   readOnly = false,
@@ -405,6 +406,8 @@ export function CommentExchange({
   binding?: ThreadBinding;
   ask?: AskBinding;
   asks: readonly PageAsk[];
+  /** `conversationAsks(thread, asks, true)`, when the caller already has it for every turn. */
+  threadAsks?: readonly PageAsk[];
   blocked: boolean;
   allowEdit?: boolean;
   readOnly?: boolean;
@@ -413,7 +416,7 @@ export function CommentExchange({
   title: string;
   retryInput?: AskRetryInput;
 }) {
-  const records = conversationAsks(thread, asks, true).filter((record) =>
+  const records = (threadAsks ?? conversationAsks(thread, asks, true)).filter((record) =>
     record.messageIds?.includes(comment.messageId),
   );
   const ordinaryRetryInput =
@@ -430,13 +433,17 @@ export function CommentExchange({
             message: comment.ref,
             threadRevision: thread.revision,
             messageRevision: comment.revision,
-            conversation: captureConversation(
-              {
-                ...thread,
-                comments: thread.comments.slice(0, thread.comments.indexOf(comment)),
-              },
-              asks,
-            ),
+            // Only a retry reads what was said before this comment, so drawing a turn never
+            // gathers the whole conversation (#7489).
+            get conversation() {
+              return captureConversation(
+                {
+                  ...thread,
+                  comments: thread.comments.slice(0, thread.comments.indexOf(comment)),
+                },
+                asks,
+              );
+            },
           },
         }
       : undefined;

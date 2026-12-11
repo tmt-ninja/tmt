@@ -407,6 +407,44 @@ for (const surface of ['reply', 'chat']) {
     expect(await run(page, 'proof')).toMatchObject({ writes: 1 });
   });
 
+  // Chat's composer takes the next message once the last is recorded; a thread reply still holds
+  // its send until its Asks are done (#7489).
+  if (surface === 'chat')
+    test('chat: the next message sends while the last one is still reaching its agent', async ({
+      page,
+    }) => {
+      const input = await mount(page, surface);
+      // The agent is not reached until the test says so: both sends stay in delivery (#7489).
+      await run(page, 'holdAskPublication');
+      await input.pressSequentially('@alpha First message.');
+      await input.press('Enter');
+      await expect(echo(page)).toHaveCount(1);
+      await expect(input).toHaveText('', { useInnerText: true });
+      await input.pressSequentially('@alpha Second message.');
+      await expect(send(page)).toBeEnabled();
+      await expect(send(page)).not.toHaveAttribute('aria-busy', 'true');
+      await input.press('Enter');
+      await expect(input).toHaveText('', { useInnerText: true });
+      await expect(echo(page)).toHaveCount(2);
+      await expect(echo(page).nth(0)).toContainText('First message.');
+      await expect(echo(page).nth(1)).toContainText('Second message.');
+      // Both are recorded; the second's Ask waits until the first has finished asking alpha.
+      expect(await run(page, 'proof')).toMatchObject({ writes: 2, preparations: 1, sends: [] });
+      await run(page, 'releaseAskPublication');
+      // Both reach alpha once each, and the second never before the first.
+      await expect
+        .poll(async () =>
+          ((await run(page, 'proof')) as { sends: { message: string }[] }).sends.map((sent) =>
+            sent.message.includes('First message.')
+              ? 'first'
+              : sent.message.includes('Second message.')
+                ? 'second'
+                : sent.message,
+          ),
+        )
+        .toEqual(['first', 'second']);
+    });
+
   test(`${surface}: a second Send while one is pending records nothing and keeps the new text`, async ({
     page,
   }) => {
