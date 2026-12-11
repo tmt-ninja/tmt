@@ -29,6 +29,8 @@ type closeDialog struct {
 	result *closeOutcome
 	// closeAndDelete: the reviewed request stops the agent before deleting.
 	closeAndDelete bool
+	// squad is set when this dialog deletes a squad rather than one member.
+	squad *frozenSquad
 }
 
 type closeAct int
@@ -82,7 +84,16 @@ type closeLine struct {
 func closeText(draft *workspaceDraft, jump bool) []closeLine {
 	var rows []closeLine
 	push := func(text string, role clistyle.Role) { rows = append(rows, closeLine{text, role}) }
-	name := draft.member.Name
+	if squad := draft.close.squad; squad != nil && draft.stage != stagePending {
+		for _, line := range squad.review() {
+			push(line, clistyle.RoleText)
+		}
+		return rows
+	}
+	name := ""
+	if draft.member != nil {
+		name = draft.member.Name
+	}
 	switch result := draft.close.result; {
 	case draft.stage == stagePending:
 		push("◌ Checking and applying the reviewed operation…", clistyle.RoleWaiting)
@@ -166,14 +177,47 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	}
 	// Jump to pane joins with Talk's agent references.
 	pane := false
-	title := "Delete " + draft.member.Name
+	title := ""
+	if squad := draft.close.squad; squad != nil {
+		title = "Delete squad " + squad.room.name
+	} else {
+		title = "Delete " + draft.member.Name
+	}
 	content := []closeLine{{"Enlarge to review · Esc close", clistyle.RoleMuted}}
 	if !compact {
 		content = closeText(draft, pane)
 	}
+	publish := false
+	if squad := draft.close.squad; !compact && draft.stage == stageReview && squad != nil && squad.lead {
+		var lines []string
+		switch {
+		case !squad.read:
+			lines = []string{"Checking the leads update. Delete alone keeps Core's leads."}
+		case squad.publicationErr != nil:
+			lines = []string{"The leads update is unavailable. Delete keeps Core's leads."}
+		default:
+			lines = squad.publication.deletionLines()
+			measurement := tui.Dialog{Title: title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter,
+				Buttons: []tui.Button{tui.SecondaryButton("Cancel")}}.Areas(body, [2]uint16{90, 30}, false)
+			count := 0
+			for _, line := range content {
+				count += len(noteWrap(line.text, int(measurement.Content.Width)))
+			}
+			for _, line := range lines {
+				count += len(noteWrap(line, int(measurement.Content.Width)))
+			}
+			publish = count <= int(measurement.Content.Height)
+			if !publish {
+				lines = []string{"The leads update does not fit here. Delete keeps Core's leads."}
+			}
+		}
+		for _, line := range lines {
+			content = append(content, closeLine{line, clistyle.RoleMuted})
+		}
+	}
 	acts := []closeAct{actCancel}
 	if !compact {
-		acts = closeActions(draft, pane, false)
+		acts = closeActions(draft, pane, publish)
 	}
 	makeDialog := func(enabled bool) tui.Dialog {
 		dialog := tui.Dialog{Title: title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter}

@@ -141,7 +141,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	w := &paneWriter{app: a, buffer: buffer, area: area, y: area.Y}
 	retained := a.retainedSearchTarget()
 	if retained == nil && !a.selectionVisible() {
-		w.rule("Selection", tui.Line{})
+		w.rule(area, "Selection", tui.Line{})
 		w.line(area, neutralLine(selectionMessage(a.selectionState()), look))
 		return
 	}
@@ -229,7 +229,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	if !memberHeader && w.y == area.Y+1 {
 		w.blank(area)
 	} else if !memberHeader {
-		w.rule("Conversation", tui.Line{})
+		w.rule(area, "Conversation", tui.Line{})
 	}
 	if recipient == nil {
 		w.line(area, neutralLine(" No current recipient observed.", look))

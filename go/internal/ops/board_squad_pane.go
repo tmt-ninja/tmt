@@ -143,13 +143,15 @@ func (w *paneWriter) line(bounds tui.Rect, text tui.Line) {
 	}
 }
 
-func (w *paneWriter) rule(title string, note tui.Line) {
-	if satSub16(w.area.Bottom(), w.y) < 2 {
-		w.y = w.area.Bottom()
+// rule paints a section rule in bounds, or ends bounds when fewer than two
+// rows are left for it.
+func (w *paneWriter) rule(bounds tui.Rect, title string, note tui.Line) {
+	if satSub16(bounds.Bottom(), w.y) < 2 {
+		w.y = bounds.Bottom()
 		return
 	}
-	at := tui.NewRect(w.area.X, w.y, w.area.Width, 1)
-	if w.y == w.area.Y {
+	at := tui.NewRect(bounds.X, w.y, bounds.Width, 1)
+	if w.y == bounds.Y {
 		at = w.app.paintTalkMeasure(w.buffer, at, nil, 0)
 	}
 	paintSectionRule(w.buffer, at, title, note, false, w.app.look)
@@ -207,7 +209,7 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 		row.Paint(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), []tui.Button{tui.SecondaryButton(a.roomChecklistLabel(squad.RoomID))})
 		w.y++
 	}
-	w.rule("Board", tui.Line{})
+	w.rule(area, "Board", tui.Line{})
 	for _, key := range []string{"task", "pending", "next"} {
 		value, _ := Str(Path(lead, "fields", key))
 		if w.y < area.Bottom() {
@@ -234,7 +236,7 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 	if hasEstimate {
 		note += " · " + estimate
 	}
-	w.rule("Usage", neutralLine(note, look))
+	w.rule(area, "Usage", neutralLine(note, look))
 	members := map[string]bool{}
 	var ids []string
 	for _, id := range squad.Members {
@@ -296,7 +298,7 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 	if model.total == 0 && a.cron.cron != nil && a.cron.failure == nil {
 		timersNote = ""
 	}
-	w.rule("Timers", neutralLine(timersNote, look))
+	w.rule(area, "Timers", neutralLine(timersNote, look))
 	if len(model.rows) == 0 {
 		empty := " Timers unavailable."
 		if a.cron.cron != nil {
