@@ -484,16 +484,16 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 	if scene == "agents-nesting-lifted" {
 		return app
 	}
-	// Enter saves worker under spare; the save's result lands the order.
-	draft := app.moving.draft()
-	if app.workspace.Placements == nil {
-		app.workspace.Placements = Placements{}
+	// Enter saves worker under spare on the lane, into a private state root.
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	data := t.TempDir()
+	core := fakeTMT(t, `cat >/dev/null; printf '%s\n' '{"dataRoot":"`+data+`"}'`)
+	for _, job := range app.TakeJobs() {
+		app.Apply(job.Run(core))
 	}
-	app.workspace.Placements[placementKey(draft.room)] = draft.order
-	app.moving = nil
-	// placement.rs finish's notice for a saved display order; the save
-	// itself joins with the action lane.
-	app.notice = &boardNotice{text: "Moved worker in the Agents list."}
+	if saved, err := os.ReadFile(filepath.Join(data, "ops", placementFile)); err != nil || !strings.Contains(string(saved), `"parent":"`+spare+`"`) {
+		t.Fatalf("saved %s %v", saved, err)
+	}
 	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
 	if scene == "agents-nesting-folded" {
 		spareRow := memberTarget(ptr(sceneRoom), spare)
