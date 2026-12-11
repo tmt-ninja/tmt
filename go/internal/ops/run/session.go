@@ -90,6 +90,10 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 	var previous *tui.Buffer
 	for {
 		actions.Submit(board.TakeJobs()...)
+		if board.WantsReload() {
+			refreshed = time.Now()
+			reload()
+		}
 		if job, ok := board.ViewJob(time.Now()); ok {
 			actions.Submit(job)
 		}

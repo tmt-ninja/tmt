@@ -265,8 +265,8 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	if !ok {
 		return
 	}
-	if action := a.bindings()[name]; action != nil && action.UI != nil {
-		a.workspaceAction(action.UI.action)
+	if action := a.bindings()[name]; action != nil && !action.Retired {
+		a.perform(action)
 	}
 }
 
