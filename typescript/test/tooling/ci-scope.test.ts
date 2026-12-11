@@ -4744,6 +4744,13 @@ describe('required CI gate', () => {
     expect(served).toContain(
       'COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab'
     );
+    // The isolated door's paired checks run the same executables, or they would skip.
+    expect(served).toContain(
+      'TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote'
+    );
+    expect(served).toContain(
+      'TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab'
+    );
     expect(served).toContain('name: Colab native served specs (Chromium)');
     expect(served).toContain("COLAB_SERVE_REQUIRED: '1'");
     expect(served).toContain("COLAB_SERVE_EMBEDDED: '1'");

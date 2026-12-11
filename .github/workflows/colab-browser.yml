@@ -372,6 +372,9 @@ jobs:
     env:
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+      # The isolated door runs the once-built executables, not a checkout's Cargo output.
+      TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
+      TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
     steps:
       - uses: actions/checkout@v4
         with:
