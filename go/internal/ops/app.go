@@ -127,6 +127,9 @@ func Main(argv []string, streams Streams) int {
 	if command == "cron" {
 		return a.runCron(sub)
 	}
+	if command == "view" {
+		return a.runView(sub)
+	}
 	if command == "hotkeys" {
 		return a.runHotkeys(sub.Sub)
 	}
