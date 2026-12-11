@@ -96,7 +96,9 @@ type boardApp struct {
 	// painted this frame.
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
-	terminalKeys   *terminalKeysForm
+	terminalKeys *terminalKeysForm
+	// recovery is the Workspace snapshots window.
+	recovery       *recoveryController
 	driverChipArea *tui.Rect
 	rowsEnd        uint16
 	// Frame-scoped paint records, cleared by renderFrame.

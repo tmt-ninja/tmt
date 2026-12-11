@@ -575,3 +575,66 @@ func driverCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+const recoverySocket = "/tmp/private-workspace/socket"
+
+func recoveryPreviewValue(t *testing.T, name string, digest string, captured uint64) *recoveryPreview {
+	document, err := Decode([]byte(fmt.Sprintf(`{"version":1,"name":%q,"digest":%q,"snapshot":{"version":1,"capturedAtMs":%d,
+		"server":{"socket":%q},"sessions":[{"id":"$1","name":"work","windows":[{"index":0,"window":"@1","active":true}]}],
+		"windows":[{"id":"@1","name":"editor","layout":"layout bytes","visibleLayout":"visible bytes","width":80,"height":24,"activePane":"%%1"}],
+		"panes":[{"id":"%%1","window":"@1","index":0,"left":0,"top":0,"width":80,"height":24,"cwd":"/tmp/project","identity":null,"command":{"argv":["tmt","ops","ui","argument with spaces","$(touch should-not-run)"]}}]},
+		"sessions":[{"session":"$1","action":"create"}],"panes":[{"pane":"%%1","action":"relaunch_command","identity":null}]}`, name, digest, captured, recoverySocket)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodeRecoveryPreview(document.(*Object))
+}
+
+// recoveryCase is recovery::tests generation_case and action_needed_case.
+func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	digest := func(index int) string { return fmt.Sprintf("%064x", index) }
+	c := newRecoveryController(time.UTC)
+	if scene == "action-needed" {
+		const aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		c.store = &recoveryStore{socket: recoverySocket}
+		c.entries = []recoverySummary{{digest: aaa, capturedAtMs: 1000}, {name: ptr("saved"), digest: aaa, capturedAtMs: 1000}}
+		c.selected = ptr("snapshot:saved")
+		document, _ := Decode([]byte(`{"version":1,"socket":"` + recoverySocket + `","name":"saved","digest":"` + aaa + `","layoutOnly":false,"status":"partial",
+			"sessions":[{"recorded":"$1","name":"work","action":"created","native":"$7","retainedBootstrap":"%9"}],
+			"windows":[{"recorded":"@1","native":"@7"}],"panes":[{"recorded":"%1","native":"%7"}],"failures":["link failed"],
+			"revival":[{"recorded":"%2","native":null,"name":"worker","status":"needs_you","message":"needs you (identity name changed; resume it explicitly)"},
+			{"recorded":"%5","native":"%9","name":"launch","status":"needs_you","message":"needs you (startup refused or uncertain: startup result lost)"}]}`))
+		restored := decodeRecoveryRestore(document.(*Object))
+		c.screen, c.details, c.restored = recoveryResults, recoveryResultNotes(restored), restored
+		app.recovery, app.modal = c, true
+		return app
+	}
+	inventory := recoveryInventory{socket: ptr(recoverySocket)}
+	for index := 1; index <= 5; index++ {
+		inventory.snapshots = append(inventory.snapshots, recoverySummary{generation: ptr("g:" + digest(index)), digest: digest(index),
+			capturedAtMs: 1_791_600_000_000 - uint64(index)*14*60_000})
+	}
+	inventory.snapshots = append(inventory.snapshots, recoverySummary{name: ptr("saved"), digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", capturedAtMs: 1_791_500_000_000})
+	c.listed(inventory)
+	c.shown(recoveryPreviewValue(t, "g:"+digest(1), digest(1), 1_791_600_000_000-14*60_000))
+	if scene != "snapshots-generations" {
+		c.stepList()
+		c.shown(recoveryPreviewValue(t, "g:"+digest(2), digest(2), 1_791_600_000_000-28*60_000))
+		switch scene {
+		case "snapshots-generation-preview":
+			c.choose("details")
+		case "snapshots-save-latest":
+			c.choose("save")
+		case "snapshots-save-reopened":
+			// A typed name kept by Esc and reopened: Back · Discard · Save.
+			c.choose("save")
+			c.name = "night"
+			c.close()
+			c.open()
+		}
+	}
+	app.recovery, app.modal = c, true
+	return app
+}
