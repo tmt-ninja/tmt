@@ -39,6 +39,9 @@ const declaredSkips = new Map([
     { type: 'skip', description: mockupLoad }],
 ].map(([identity, reason]) => [JSON.stringify(identity), reason]));
 
+// How many acceptance cases every complete run skips on each arm.
+export const declaredSkipCount = declaredSkips.size;
+
 function declaredSkip(identity, annotations) {
   const reason = declaredSkips.get(identity);
   return reason !== undefined && Array.isArray(annotations) &&
