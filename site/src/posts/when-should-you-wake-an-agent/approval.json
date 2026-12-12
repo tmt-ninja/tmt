@@ -1,0 +1,11 @@
+{
+  "decision": "approved",
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "我選B。請依照這樣把這篇發出去吧",
+  "pageId": "698cffc5-08e1-49bd-b6dc-0565155ffd86",
+  "pageRevision": "v1:f5a53ff50d051669e72d0d96cf4d73eb393b118c03e16ed04186b38a76822a52",
+  "sourceSha256": "6fd1daa27b8c83aaee8537cf20b448588b11837a7d75970e611d1e1d9638a2b0",
+  "approvedAt": "2026-12-12T06:27:07.764Z",
+  "artifactSha256": "f751405c602355515eb36c7eb7aa83d3178401de4e089b547f5da5bdd7c18b2f"
+}

@@ -1,0 +1,12 @@
+{
+  "slug": "when-should-you-wake-an-agent",
+  "title": "When should you wake an agent?",
+  "date": "2026-12-12",
+  "language": "en",
+  "summary": "When should an AI agent wake up? We tracked 1,364 messages in 24 hours and estimated that batching avoided 126 wake-ups. The trade-off was delivery time.",
+  "tags": ["workflow", "engineering", "usage"],
+  "keyNumber": {
+    "value": "126",
+    "label": "estimated wake-ups avoided in 24 hours"
+  }
+}
