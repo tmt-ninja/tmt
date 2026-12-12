@@ -268,11 +268,21 @@ func (b *BoardSession) Quit() bool { return b.app.quit }
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
 
-// SelectedJob is the selected conversation read the last frame asks for,
-// for the read lane; false when it is unchanged.
-func (b *BoardSession) SelectedJob() (LaneJob, bool) { return b.app.selectedJob() }
-func (b *BoardSession) Apply(event BoardEvent)       { b.app.Apply(event) }
-func (b *BoardSession) Refresh() *time.Duration      { return b.refresh }
+// ReadJobs are the read-lane jobs the last frame asks for: the selected
+// conversation's read when it changed, and the originator results and
+// answers read after a view arrived (refresh.rs HomeLeads).
+func (b *BoardSession) ReadJobs() []LaneJob {
+	var jobs []LaneJob
+	if job, ok := b.app.selectedJob(); ok {
+		jobs = append(jobs, job)
+	}
+	if job, ok := b.app.leadsJob(); ok {
+		jobs = append(jobs, job)
+	}
+	return jobs
+}
+func (b *BoardSession) Apply(event BoardEvent)  { b.app.Apply(event) }
+func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
 
 // Reload is the next read of the shown view for the read lane; false
 // while one is out.
@@ -291,6 +301,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			}
 			a.err, a.view = nil, view
 			a.snapshotApplied()
+			a.leadsDue = true
 			// A failed listing keeps the last good one, so resolved mentions keep
 			// their links (#6398); with none yet, the failure is kept.
 			if references := view.references; references != nil && (references.err == nil || a.references.err != nil || len(a.references.agents) == 0) {
