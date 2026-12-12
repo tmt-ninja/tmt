@@ -34,7 +34,7 @@ const (
 type Settings struct {
 	open              *bool
 	remoteName        string
-	sessionsPerDevice *int
+	sessionsPerDevice *uint64
 	sessionsSet       bool
 	// Malformed: the file exists but could not be read; defaults apply.
 	Malformed bool
@@ -59,7 +59,12 @@ func (s Settings) SessionsPerDevice() *int {
 	if !s.sessionsSet {
 		return nil
 	}
-	return s.sessionsPerDevice
+	if s.sessionsPerDevice == nil {
+		return nil
+	}
+	// A count above the host int range cannot be reached by a live slice.
+	limit := int(min(*s.sessionsPerDevice, uint64(^uint(0)>>1)))
+	return &limit
 }
 
 // SessionsSource names where SessionsPerDevice comes from.
@@ -99,12 +104,12 @@ func parseSettings(data []byte) Settings {
 			if member.value.Kind() == 'n' {
 				continue
 			}
-			limit, err := strconv.ParseUint(string(member.value), 10, 63)
-			if err != nil || limit == 0 || uint64(int(limit)) != limit {
+			limit, err := strconv.ParseUint(string(member.value), 10, 64)
+			if err != nil || limit == 0 {
 				settings.Malformed = true
 				continue
 			}
-			value := int(limit)
+			value := limit
 			settings.sessionsPerDevice = &value
 		}
 	}
@@ -248,6 +253,15 @@ func SetOpen(dataRoot string, open bool) (Settings, error) {
 // settings lock. Concurrent setters serialize; a crash mid-write leaves a
 // malformed file, which reads as the defaults with a warning.
 func writeSetting(dataRoot, key string, value jsontext.Value) (Settings, error) {
+	return writeSettingObserved(dataRoot, key, value, nil)
+}
+
+func writeSettingObserved(dataRoot, key string, value jsontext.Value, observe func(string)) (Settings, error) {
+	stage := func(name string) {
+		if observe != nil {
+			observe(name)
+		}
+	}
 	dir, _, err := openRemoteDirectory(dataRoot, true)
 	if err != nil {
 		return Settings{}, err
@@ -288,6 +302,7 @@ func writeSetting(dataRoot, key string, value jsontext.Value) (Settings, error) 
 	if len(encoded) > settingsLimit {
 		return Settings{}, remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Settings file is too large.")
 	}
+	stage("beforeTouch")
 	file, err := openPrivateFile(dir, settingsLeaf, os.O_WRONLY|os.O_CREATE)
 	if err != nil {
 		return Settings{}, err
@@ -296,11 +311,14 @@ func writeSetting(dataRoot, key string, value jsontext.Value) (Settings, error) 
 	if err := file.Truncate(0); err != nil {
 		return Settings{}, err
 	}
+	stage("truncated")
 	if _, err := file.Write(encoded); err != nil {
 		return Settings{}, err
 	}
+	stage("written")
 	if err := file.Sync(); err != nil {
 		return Settings{}, err
 	}
+	stage("synced")
 	return parseSettings(encoded), nil
 }

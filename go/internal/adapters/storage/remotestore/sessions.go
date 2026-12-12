@@ -22,7 +22,7 @@ const exhausted = "exhausted"
 // immediate begins the serve owner's write transaction under the bounded
 // SQLite contention wait. The DSN makes every transaction IMMEDIATE.
 func (s *Store) immediate(ctx context.Context) (*sql.Tx, context.CancelFunc, error) {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		cancel()
@@ -149,7 +149,7 @@ func nextCounter(sequence uint64) string {
 // EndSession records why a live session ended. Session lifetime is
 // independent of grant-owned held work.
 func (s *Store) EndSession(ctx context.Context, client, session, reason string, limit *int, now uint64) error {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	var ended sql.NullInt64
 	if limit != nil {
@@ -165,7 +165,7 @@ func (s *Store) EndSession(ctx context.Context, client, session, reason string, 
 // EndedReason returns the recorded end code and session cap of a session on
 // this window, if one was recorded.
 func (s *Store) EndedReason(ctx context.Context, client, session, window string) (string, *int, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	var code sql.NullString
 	var limit sql.NullInt64
@@ -190,7 +190,7 @@ func (s *Store) EndedReason(ctx context.Context, client, session, window string)
 // PruneSessions drops rows from other windows and end notices past their
 // retention. It takes no write lock when nothing is stale.
 func (s *Store) PruneSessions(ctx context.Context, window string, now uint64) error {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	cutoff := int64(0)
 	if notice := uint64(sessionEndNotice.Milliseconds()); now > notice {
@@ -223,7 +223,7 @@ func recordUse(ctx context.Context, tx *sql.Tx, client string, now uint64) error
 
 // HasHeldOperation reports whether any send waits for its owner's approval.
 func (s *Store) HasHeldOperation(ctx context.Context) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	var held bool
 	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE phase='held')").Scan(&held); err != nil {
@@ -235,7 +235,7 @@ func (s *Store) HasHeldOperation(ctx context.Context) (bool, error) {
 // OperationSession returns the session that adopted the device's operation
 // id, when one is recorded.
 func (s *Store) OperationSession(ctx context.Context, client, id string) (string, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	var session sql.NullString
 	err := s.db.QueryRowContext(ctx, "SELECT session_id FROM operations WHERE client_id=?1 AND id=?2", client, id).Scan(&session)

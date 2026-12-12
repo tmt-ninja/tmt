@@ -490,3 +490,21 @@ func (s *Sessions) OperationResponse(ctx context.Context, grant remoteprotocol.G
 	response, err := s.signedResponse(input, sessionID, sequence, payload, now)
 	return response, err == nil, err
 }
+
+// WithTerminalStore bounds local writer admission. Never start the action
+// after its deadline even if the previous holder unlocks at the boundary.
+func (s *Sessions) WithTerminalStore(ctx context.Context, action func(*remotestore.Store) error) error {
+	deadline := time.Now().Add(remotestore.AuthorityWait)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
+	}
+	busy := remoteprotocol.NewError("REMOTE_MEMBER_BUSY", "Member authority is busy. No change started.")
+	if !lockBy(&s.storeMu, deadline) {
+		return busy
+	}
+	defer s.storeMu.Unlock()
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return busy
+	}
+	return action(s.cfg.Store)
+}

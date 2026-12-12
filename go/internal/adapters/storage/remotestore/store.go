@@ -20,7 +20,7 @@ import (
 const (
 	storeLeaf      = "remote.db"
 	serveLeaseLeaf = "serve.lock"
-	authorityWait  = 5 * time.Second
+	AuthorityWait  = 5 * time.Second
 	portSchema     = 5
 )
 
@@ -200,7 +200,7 @@ func (s *Store) Machine(ctx context.Context) (Machine, error) {
 
 func openRemoteSQLite(ctx context.Context, directory, leaf string, readOnly bool) (*sql.DB, error) {
 	// Keep the complete admission on every replacement database/sql connection.
-	query := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(" + strconv.FormatInt(authorityWait.Milliseconds(), 10) + ")"}}
+	query := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(" + strconv.FormatInt(AuthorityWait.Milliseconds(), 10) + ")"}}
 	if !readOnly {
 		query.Set("mode", "rw")
 		query.Set("_txlock", "immediate")

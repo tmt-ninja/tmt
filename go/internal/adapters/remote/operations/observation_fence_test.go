@@ -153,7 +153,7 @@ func overlap(t *testing.T, operation string, change during) {
 			// An independent connection detects a retained observation transaction.
 			revoker, err := sql.Open("sqlite", "file:"+filepath.Join(door.root, "remote", "remote.db")+"?_txlock=immediate&_pragma=busy_timeout(5000)")
 			if err == nil {
-				_, err = revoker.Exec("UPDATE grants SET disabled=1,revision=revision+1 WHERE client_id=?1", door.grant.ClientID)
+				err = independentRevoke(t.Context(), revoker, door.grant.ClientID)
 				revoker.Close()
 			}
 			changed <- err
