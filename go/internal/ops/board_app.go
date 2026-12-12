@@ -58,6 +58,12 @@ type boardApp struct {
 	popup         bool
 	opener        []string
 	refreshWanted bool
+	// reload watches for a replaced launcher or a reload request;
+	// pendingResume is a reload's carried state until the home view lands;
+	// inFlight counts action-lane jobs not yet applied.
+	reload        reloadWatch
+	pendingResume *boardResume
+	inFlight      int
 	// placementPruneFailed: a prune save failed; no other prune runs this session.
 	placementPruneFailed bool
 	savingPlacement      bool

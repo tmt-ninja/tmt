@@ -1,0 +1,291 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// What an in-place reload carries across (board/resume.rs, app/carry.rs):
+// this session's view, written for the pid that execs and read back by the
+// process it becomes. Selection is an identity looked up in whatever the
+// new process loads; a row that is gone falls back to the usual start.
+
+const (
+	resumeVersion  = 3
+	resumeFreshMS  = 60_000
+	resumeMaxBytes = 64 * 1024
+	// boardAllTab is tabs.rs ALL: the home view's tab name.
+	boardAllTab = "@all"
+)
+
+type boardResume struct {
+	tab, layer     string
+	controls       *viewControls
+	shell          OpsTab
+	squadsExpanded []string
+	poolExpanded   bool
+	visibility     OpsVisibility
+	selected       *OpsTarget
+	focus          int
+	follow         bool
+	scrolls        []paneOffset
+	search         string
+}
+
+func resumePath(directory string, pid int) string {
+	return filepath.Join(directory, "resume-"+strconv.Itoa(pid)+".json")
+}
+
+func (r *boardResume) write(directory string, pid int, nowMS uint64) error {
+	var controls, selected any
+	if r.controls != nil {
+		controls = r.controls.json()
+	}
+	if r.selected != nil {
+		selected = targetJSON(*r.selected)
+	}
+	shell := "agents"
+	if r.shell == TabActivity {
+		shell = "activity"
+	}
+	scrolls := []any{}
+	for _, each := range r.scrolls {
+		scrolls = append(scrolls, []any{each.pane.Title(), uint64(each.offset)})
+	}
+	document := Obj("version", uint64(resumeVersion), "pid", uint64(pid), "writtenAtMs", nowMS, "tab", r.tab, "view", r.layer,
+		"controls", controls, "shell", shell, "squadsExpanded", stringsJSON(r.squadsExpanded), "poolExpanded", r.poolExpanded,
+		"scope", stringsJSON(r.visibility.Scope), "revealHidden", r.visibility.RevealHidden, "selected", selected,
+		"focus", uint64(r.focus), "follow", r.follow, "scrolls", scrolls, "expanded", []any{}, "search", r.search)
+	return cacheReplace(resumePath(directory, pid), []byte(Encode(document)))
+}
+
+func stringsJSON(values []string) []any {
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = value
+	}
+	return out
+}
+
+// takeResume reads and removes the state a reload left for pid.
+func takeResume(directory string, pid int, nowMS uint64) *boardResume {
+	path := resumePath(directory, pid)
+	raw, ok := readRegular(path, resumeMaxBytes)
+	_ = os.Remove(path)
+	if !ok {
+		return nil
+	}
+	document, err := Decode(raw)
+	if err != nil {
+		return nil
+	}
+	return decodeResume(document, pid, nowMS)
+}
+
+func roomIDs(value any) ([]string, bool) {
+	items, ok := Arr(value)
+	if !ok {
+		return nil, false
+	}
+	ids := []string{}
+	for _, item := range items {
+		id, ok := Str(item)
+		if !ok || !uuidLike(id) {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, true
+}
+
+func decodeResume(document any, pid int, nowMS uint64) *boardResume {
+	object, ok := document.(*Object)
+	if !ok {
+		return nil
+	}
+	version, versionOK := U64(object.Get("version"))
+	owner, ownerOK := U64(object.Get("pid"))
+	written, writtenOK := U64(object.Get("writtenAtMs"))
+	if !versionOK || version != resumeVersion || !ownerOK || owner != uint64(pid) || !writtenOK || satSub64(nowMS, written) > resumeFreshMS {
+		return nil
+	}
+	resume := &boardResume{}
+	if resume.tab, ok = Str(object.Get("tab")); !ok {
+		return nil
+	}
+	if object.Has("view") {
+		layer, ok := Str(object.Get("view"))
+		if !ok || viewLayerName(layer) != nil {
+			return nil
+		}
+		resume.layer = layer
+	}
+	if object.Has("controls") && object.Get("controls") != nil {
+		if resume.controls = decodeViewControls(object.Get("controls")); resume.controls == nil {
+			return nil
+		}
+	}
+	switch shell, _ := Str(object.Get("shell")); shell {
+	case "overview", "agents", "work", "digest", "orchestration":
+		resume.shell = TabAgents
+	case "activity":
+		resume.shell = TabActivity
+	default:
+		return nil
+	}
+	if resume.squadsExpanded, ok = roomIDs(object.Get("squadsExpanded")); !ok {
+		return nil
+	}
+	if resume.poolExpanded, ok = object.Get("poolExpanded").(bool); !ok {
+		return nil
+	}
+	if object.Has("scope") {
+		if resume.visibility.Scope, ok = roomIDs(object.Get("scope")); !ok {
+			return nil
+		}
+		if len(resume.visibility.Scope) == 0 {
+			resume.visibility.Scope = nil
+		}
+	}
+	if object.Has("revealHidden") {
+		if resume.visibility.RevealHidden, ok = object.Get("revealHidden").(bool); !ok {
+			return nil
+		}
+	}
+	switch selected := object.Get("selected"); {
+	case selected == nil:
+	default:
+		kind, _ := Str(Path(selected, "kind"))
+		if kind == "member" || kind == "lead" {
+			// A squad tab's row; the home board starts from its usual selection.
+			if !legacyRowValid(selected, kind) {
+				return nil
+			}
+			break
+		}
+		target, ok := targetFrom(selected)
+		if !ok {
+			return nil
+		}
+		resume.selected = &target
+	}
+	focus, ok := U64(object.Get("focus"))
+	if !ok {
+		return nil
+	}
+	resume.focus = int(min(focus, 1<<31))
+	if resume.follow, ok = object.Get("follow").(bool); !ok {
+		return nil
+	}
+	if resume.scrolls, ok = decodeResumeScrolls(object.Get("scrolls")); !ok {
+		return nil
+	}
+	if _, ok := Arr(object.Get("expanded")); !ok {
+		return nil
+	}
+	if resume.search, ok = Str(object.Get("search")); !ok {
+		return nil
+	}
+	return resume
+}
+
+// legacyRowValid is row_from for a squad tab's member or lead row.
+func legacyRowValid(value any, kind string) bool {
+	for _, key := range []string{"tab", "squad", "id"} {
+		if _, ok := Str(Path(value, key)); !ok {
+			return false
+		}
+	}
+	if kind == "member" {
+		_, ok := U64(Path(value, "section"))
+		return ok
+	}
+	return true
+}
+
+// decodeResumeScrolls takes any number of known panes, as resume.rs does.
+func decodeResumeScrolls(value any) ([]paneOffset, bool) {
+	rows, ok := Arr(value)
+	if !ok {
+		return nil, false
+	}
+	var out []paneOffset
+	for _, row := range rows {
+		pair, ok := Arr(row)
+		if !ok || len(pair) < 2 {
+			return nil, false
+		}
+		pane, paneOK := parsePane(pair[0])
+		offset, offsetOK := U64(pair[1])
+		if !paneOK || !offsetOK {
+			return nil, false
+		}
+		out = append(out, paneOffset{pane, int(offset)})
+	}
+	return out, true
+}
+
+// resume is the state a reload carries; nil before the home view is shown.
+func (a *boardApp) resume(ratios map[string]uint16, ratioOrder []string, layer string) *boardResume {
+	if a.view == nil {
+		return nil
+	}
+	var selected *OpsTarget
+	if a.workspace.Selected != nil {
+		target := *a.workspace.Selected
+		selected = &target
+	}
+	var expanded []string
+	if snapshot := a.snapshot(); snapshot != nil {
+		for _, squad := range snapshot.Roster.Squads {
+			if a.workspace.Expanded[squad.RoomID] {
+				expanded = append(expanded, squad.RoomID)
+			}
+		}
+	}
+	return &boardResume{tab: boardAllTab, layer: layer, controls: a.controlsNow(ratios, ratioOrder), shell: a.tab,
+		squadsExpanded: expanded, poolExpanded: a.workspace.PoolExpanded,
+		visibility: OpsVisibility{Scope: append([]string(nil), a.workspace.Visibility.Scope...), RevealHidden: a.workspace.Visibility.RevealHidden},
+		selected:   selected, focus: a.focus, follow: a.follow, scrolls: a.scrollList()}
+}
+
+// restorePending puts a carried state back once the home view exists.
+func (a *boardApp) restorePending() {
+	r := a.pendingResume
+	if r == nil || a.view == nil || a.loading || r.tab != boardAllTab {
+		return
+	}
+	a.pendingResume = nil
+	if r.controls != nil {
+		a.applyControls(r.controls)
+	}
+	a.tab = r.shell
+	a.workspace.Expanded = map[string]bool{}
+	for _, id := range r.squadsExpanded {
+		a.workspace.Expanded[id] = true
+	}
+	a.workspace.PoolExpanded = r.poolExpanded
+	a.focus = min(r.focus, len(focusPanes)-1)
+	for _, each := range r.scrolls {
+		a.scrolls[each.pane] = each.offset
+	}
+	a.follow = r.follow
+	if r.selected != nil && a.snapshot().Roster.contains(*r.selected) {
+		target := *r.selected
+		a.workspace.Selected = &target
+	}
+}
+
+// reloadBlocked: replacing the process now would lose something open or
+// awaited (app/carry.rs reload_blocked).
+func (a *boardApp) reloadBlocked() bool {
+	return a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 || a.input != nil || a.form != nil ||
+		a.searching || a.modal || a.settings != nil || a.quotaDetails != nil || a.help != nil || a.menu != nil ||
+		a.labelDraft != nil || a.moving != nil || a.confirm != nil || a.terminalKeys != nil ||
+		a.recovery != nil && (a.recovery.active || a.recovery.pending != "" || a.recovery.unknown != nil) ||
+		a.newMember != nil || a.switchTool != nil || a.idleEditor != nil || a.memberSession != nil
+}
+
+// reloadWaiting: a reload is due and something open holds it back.
+func (a *boardApp) reloadWaiting() bool { return a.reload.pending() && a.reloadBlocked() }
