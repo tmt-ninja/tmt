@@ -576,18 +576,8 @@ fn snapshots() -> Value {
     })
 }
 
-fn generated_snapshot() -> String {
-    serde_json::to_string_pretty(&snapshots()).unwrap() + "\n"
-}
-
 #[test]
 fn split_squad_tab_snapshots_at_each_width() {
-    // Temporary hosted recording of the approved #7497 snapshot.
-    eprintln!("CRON_RECORD_BEGIN");
-    for line in generated_snapshot().lines() {
-        eprintln!("CRON_RECORD {}", json!(line));
-    }
-    eprintln!("CRON_RECORD_END");
     assert_eq!(
         snapshots(),
         serde_json::from_str::<Value>(include_str!("cron_snapshots.json")).unwrap()
@@ -602,7 +592,7 @@ fn record_split_squad_tab_snapshots() {
             env!("CARGO_MANIFEST_DIR"),
             "/src/board/view/tests/cron_snapshots.json"
         ),
-        generated_snapshot(),
+        serde_json::to_string_pretty(&snapshots()).unwrap() + "\n",
     )
     .unwrap();
 }

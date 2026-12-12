@@ -96,18 +96,8 @@ fn snapshots() -> Value {
     })
 }
 
-fn generated_snapshot() -> String {
-    serde_json::to_string_pretty(&snapshots()).unwrap() + "\n"
-}
-
 #[test]
 fn workspace_boundaries_snapshots_for_selected_squad_and_member() {
-    // Temporary hosted recording of the approved #7497 snapshot.
-    eprintln!("RULES_RECORD_BEGIN");
-    for line in generated_snapshot().lines() {
-        eprintln!("RULES_RECORD {}", json!(line));
-    }
-    eprintln!("RULES_RECORD_END");
     assert_eq!(
         snapshots(),
         serde_json::from_str::<Value>(include_str!("rules_snapshots.json")).unwrap()
@@ -122,7 +112,7 @@ fn record_workspace_boundaries_snapshots() {
             env!("CARGO_MANIFEST_DIR"),
             "/src/board/view/tests/rules_snapshots.json"
         ),
-        generated_snapshot(),
+        serde_json::to_string_pretty(&snapshots()).unwrap() + "\n",
     )
     .unwrap();
 }
