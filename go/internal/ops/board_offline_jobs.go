@@ -64,6 +64,7 @@ func validDigest(digest string) bool {
 
 // StartJobs are the reads a board makes once when it starts.
 func (a *boardApp) StartJobs() []LaneJob {
+	a.readDriverKeys()
 	if a.offlineResumeStart() {
 		a.submit("", func(core *Core) func(a *boardApp) {
 			members, err := builtinMembers(core)

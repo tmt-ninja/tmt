@@ -133,6 +133,8 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// terminalKeysDraft is a closed form kept for the next open.
+	terminalKeysDraft *terminalKeysForm
 	// offline is the once-per-run offline-resume ask.
 	offline offlineResume
 	// switchTool is the Switch AI tool dialog, shown or kept.
