@@ -78,7 +78,7 @@ func fresh(t *testing.T) *fixture {
 	f.client = Client{Directory: f.dir}
 	f.cfg = Config{Origin: origin, Prefix: m.RoutePrefix, Pairing: pairing.New(m.ID, w, [32]byte{}, origin, s), Devices: devices,
 		Approval: operations.NewApproval(live, operations.New(nil, nil, 65536, devices)), Sessions: live, Stop: &atomic.Bool{},
-		Restart: &RestartView{Background: true, Registrations: []any{}}, Objects: observation{}, ValidTarget: func(v string) bool { return v == "/colab" }}
+		Restart: &RestartView{Background: true, Registrations: []map[string]any{}}, Objects: observation{}, ValidTarget: func(v string) bool { return v == "/colab" }}
 	return f
 }
 
@@ -273,10 +273,11 @@ func TestRestartAdmissionFailsClosed(t *testing.T) {
 				f.cfg.Objects = observation{err: errors.New("unreadable")}
 				want = "REMOTE_OBJECTS_UNAVAILABLE"
 			case "poisoned observation":
+				f.start()
 				check(t, f.store.Close())
-				_, err := f.cfg.Sessions.WhileIdle(t.Context(), time.Now().Add(time.Second), func() (bool, error) { t.Fatal("admitted unreadable store"); return true, nil })
-				if err == nil {
-					t.Fatal("lost failure")
+				f.refuse(`{"op":"restart-stop","windowId":"`+id+`"}`, "REMOTE_STATE_UNAVAILABLE")
+				if f.cfg.Stop.Load() {
+					t.Fatal("admitted unreadable store")
 				}
 				return
 			case "spent deadline":

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"runtime"
 	"sync"
 	"time"
 
@@ -122,8 +123,9 @@ func (service *Service) Descriptor(address string) *Descriptor {
 		value := *current.automatic
 		target = &value
 	}
-	return &Descriptor{"local-v1", "loopback-http", service.machineID, service.windowID, current.active.OfferID, address,
-		hex.EncodeToString(current.active.Challenge[:]), target != nil, target}
+	d := service.OfferedDescriptor(OwnerOffer{ID: current.active.OfferID, Challenge: current.active.Challenge}, address)
+	d.Automatic, d.Target = target != nil, target
+	return &d
 }
 
 // Open is for the owner control socket. A nonnil automatic target is reserved
@@ -366,4 +368,48 @@ func (service *Service) end(event Event) {
 func (service *Service) signal() {
 	close(service.changed)
 	service.changed = make(chan struct{})
+}
+
+func (s *Service) MachineID() string { return s.machineID }
+func (s *Service) WindowID() string  { return s.windowID }
+
+// OfferedDescriptor binds a manual link to its own challenge even when a
+// second control client has already replaced that offer.
+func (s *Service) OfferedDescriptor(o OwnerOffer, address string) Descriptor {
+	return Descriptor{Profile: "local-v1", Binding: "loopback-http", MachineID: s.machineID, WindowID: s.windowID, OfferID: o.ID, Address: address, ServerChallenge: hex.EncodeToString(o.Challenge[:])}
+}
+func (s *Service) CancelAutomatic(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if o := s.offer; o != nil && o.active.OfferID == id && o.automatic != nil {
+		s.end(Event{End: "cancelled"})
+	}
+}
+func (s *Service) Shutdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.end(Event{End: "cancelled"})
+}
+func (s *Service) Expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expire()
+}
+
+// WhileIdle holds the offer fence across the live session and store checks.
+// A confirmed receipt remains retrievable but is no longer an open offer.
+func (s *Service) WhileIdle(deadline time.Time, run func() (bool, error)) (bool, error) {
+	for time.Now().Before(deadline) {
+		if s.mu.TryLock() {
+			defer s.mu.Unlock()
+			s.expire()
+			if s.offer != nil && s.offer.receipt == nil {
+				return false, nil
+			}
+			return run()
+		}
+		runtime.Gosched()
+	}
+	return false, nil
 }

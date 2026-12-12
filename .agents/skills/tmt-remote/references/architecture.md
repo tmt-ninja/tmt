@@ -69,7 +69,13 @@ Rules that are easy to get wrong:
   owner. A finite subscribe does not acknowledge; only the explicit signed ack does.
 - **One opener.** `store::Store` opens only with the `state::Serving` proof of the
   serve lock. Pairing and members commands reach state through serve's control
-  socket; local `members` takes the serve lock when stopped.
+  socket. Local `members` takes the serve lock when stopped.
+  The staged Go adapter in `go/internal/adapters/remote/control` binds under
+  the serving lease. Its caller schedules independent sessions and joins the
+  accept loop. Control interrupts reads, waits for sessions and removes its
+  own socket before the caller closes the store. Restart admission shares one
+  deadline across pairing, live sessions, held work and object readiness.
+  A connected peer error or lost mutation reply never authorizes offline retry.
 - **Authority lives in the transaction.** An effect runs in `Store::effect`: it
   rereads the persisted grant (revision, liveness, scope, recipients, expiry)
   inside an IMMEDIATE transaction and performs the core call under that fence. A

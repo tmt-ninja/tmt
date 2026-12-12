@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,7 +99,11 @@ func TestAbsentOwnerAndConnectedErrorStayDistinct(t *testing.T) {
 func TestMutationAndStopNeverRetryAnUncertainAnswer(t *testing.T) {
 	for _, kind := range []string{"members.mutate", "members.machine.mutate", "stop", "restart-stop", "restart-snapshot"} {
 		t.Run(kind, func(t *testing.T) {
-			c, requests := reply(t, `{"stopping":true,"extra":true}`)
+			answer := `{"stopping":true,"extra":true}`
+			if kind == "members.mutate" || kind == "members.machine.mutate" {
+				answer = ""
+			}
+			c, requests := reply(t, answer)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			var err error
@@ -110,7 +115,6 @@ func TestMutationAndStopNeverRetryAnUncertainAnswer(t *testing.T) {
 			case "restart-snapshot":
 				_, err = c.RestartSnapshot(ctx)
 			default:
-				c, requests = reply(t, "")
 				_, err = c.Members(ctx, kind, map[string]any{})
 			}
 			want := "REMOTE_IO"
@@ -122,5 +126,44 @@ func TestMutationAndStopNeverRetryAnUncertainAnswer(t *testing.T) {
 				t.Fatal(req, ctx.Err())
 			}
 		})
+	}
+}
+
+func TestRestartRejectsMalformedSnapshotsAndLostReplies(t *testing.T) {
+	const valid = `{"background":true,"windowId":"00000000-0000-4000-8000-000000000001","origin":"http://127.0.0.1:12345","path":"/r/k7qxm4tz2pbwn6rh","registrations":[]}`
+	for _, bad := range []struct{ old, new string }{
+		{"127.0.0.1", "localhost"}, {":12345", ":01234"}, {"k7qxm4tz2pbwn6rh", "short"}, {"00000000-0000-4000-8000-000000000001", "wrong"}, {"[]", "null"}, {"true", "null"}, {"[]", `[],"extra":1`},
+	} {
+		t.Run(bad.old+bad.new, func(t *testing.T) {
+			c, _ := reply(t, strings.Replace(valid, bad.old, bad.new, 1))
+			_, err := c.RestartSnapshot(t.Context())
+			code(t, err, "REMOTE_IO")
+		})
+	}
+	c, _ := reply(t, "")
+	_, err := c.RestartStop(t.Context(), "original")
+	code(t, err, "REMOTE_IO")
+	absent := Client{Directory: root(t)}
+	if snap, err := absent.RestartSnapshot(t.Context()); snap != nil || err != nil {
+		t.Fatal(snap, err)
+	}
+	_, err = absent.RestartStop(t.Context(), "original")
+	code(t, err, "REMOTE_IO")
+	legacy, _ := reply(t, `{"error":{"code":"REMOTE_INPUT_INVALID","message":"Unknown control operation."}}`)
+	_, err = legacy.RestartSnapshot(t.Context())
+	code(t, err, "REMOTE_SERVE_OUTDATED")
+}
+func TestPrivateLineBoundaryAndPipelinedRefusal(t *testing.T) {
+	f := fresh(t)
+	f.start()
+	const request = `{"op":"status"}`
+	if got := f.call(strings.Repeat(" ", 24*1024-len(request)) + request); got["running"] != true {
+		t.Fatal(got)
+	}
+	c := f.connect()
+	send(t, c, "{\"op\":\"pair\"}\n{\"op\":\"refuse\"}")
+	r := bufio.NewReader(c)
+	if receive(t, r)["event"] != "offer" || receive(t, r)["reason"] != "refused" {
+		t.Fatal("lost buffered answer")
 	}
 }

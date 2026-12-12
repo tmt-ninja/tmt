@@ -42,6 +42,7 @@ type ownerDoor struct {
 }
 
 type doorOptions struct {
+	root   string
 	scopes []string
 	mode   string
 	kind   string
@@ -65,7 +66,10 @@ func newOwnerDoor(t *testing.T, options doorOptions) *ownerDoor {
 		options.agents = "all"
 	}
 	ctx := t.Context()
-	root := filepath.Join(t.TempDir(), "data")
+	root := options.root
+	if root == "" {
+		root = filepath.Join(t.TempDir(), "data")
+	}
 	store, err := remotestore.OpenServing(ctx, root)
 	if err != nil {
 		t.Fatal(err)

@@ -109,3 +109,6 @@ func routePrefixShape(prefix string) bool {
 	}
 	return true
 }
+
+// ValidRoutePrefix validates the live control descriptor with the stored route grammar.
+func ValidRoutePrefix(path string) bool { return routePrefixShape(path) }
