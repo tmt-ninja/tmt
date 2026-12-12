@@ -317,6 +317,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.talkKey(key)
 		return
 	}
+	if !a.modalOpen() && a.selectionKey(key) {
+		return
+	}
 	a.workspaceKey(key)
 }
 

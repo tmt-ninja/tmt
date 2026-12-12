@@ -565,6 +565,7 @@ func (s *convSession) terminalSendCard(paint *convPaint, send terminalSend, plac
 		return
 	}
 	outline.line(paint, outline.top, nil)
+	paint.chrome()
 	look := paint.look
 	muted := look.role(clistyle.RoleMuted)
 	for _, line := range wrapStyled(tui.StyledLine(title, look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)), outline.inner) {
@@ -632,6 +633,7 @@ func (s *convSession) terminalSendCard(paint *convPaint, send terminalSend, plac
 		outline.actions(paint, &spans, &links)
 	}
 	outline.line(paint, outline.bottom, nil)
+	paint.chrome()
 }
 
 func terminalSendOutcome(paint *convPaint, send terminalSend, place string) {
