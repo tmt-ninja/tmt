@@ -3,6 +3,27 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Preserve the noindex redirects emitted before the chapter sources were retired.
+const historicalChapterPaths = [
+  "/",
+  "/concepts",
+  "/working",
+  "/drivers",
+  "/extensions",
+  "/develop/extensions",
+  "/design",
+  "/working/settings",
+  "/drivers/tmux",
+  "/drivers/claude-code",
+  "/drivers/codex",
+  "/extensions/squad",
+  "/working/orchestration",
+  "/extensions/colab",
+  "/extensions/meet",
+  "/extensions/remote",
+  "/develop/drivers",
+];
+
 const languages = [
   { prefix: "", htmlLang: "en" },
   { prefix: "ja", htmlLang: "ja" },
@@ -15,8 +36,6 @@ const escape = (value) =>
 export function writeRoutes(site, { base = "/tmt/", origin = "", hashed = false } = {}) {
   const dist = join(site, "dist");
   const template = readFileSync(join(dist, "index.html"), "utf8");
-  const registry = readFileSync(join(site, "src/chapters/index.ts"), "utf8");
-  const paths = [...new Set([...registry.matchAll(/path: "(\/[^"]*)"/g)].map((match) => match[1]))];
   const absolute = base.startsWith("/") && !hashed;
   const homeHref = (prefix) => `${origin.replace(/\/+$/, "")}${base}${prefix ? `${prefix}/` : ""}`;
   const write = (directory, html) => {
@@ -47,7 +66,7 @@ export function writeRoutes(site, { base = "/tmt/", origin = "", hashed = false 
   write("colab", colab);
   let redirects = 0;
   for (const language of [...languages, { prefix: "zh", htmlLang: "zh-Hant" }]) {
-    for (const path of paths) {
+    for (const path of historicalChapterPaths) {
       if (path === "/" && language.prefix !== "zh") continue;
       const directory = [language.prefix, path.replace(/^\/+/, "")].filter(Boolean).join("/");
       const prefix = language.prefix === "zh" ? "zh-hant" : language.prefix;
@@ -58,7 +77,7 @@ export function writeRoutes(site, { base = "/tmt/", origin = "", hashed = false 
       const url = escape(target);
       write(
         directory,
-        `<!doctype html><html lang="${language.htmlLang}"><head><meta charset="utf-8"><meta name="robots" content="noindex"><link rel="canonical" href="${url}"><meta http-equiv="refresh" content="0;url=${url}"><title>tmt Handbook</title></head><body><a href="${url}">tmt</a></body></html>`,
+        `<!doctype html><html lang="${language.htmlLang}"><head><meta charset="utf-8"><meta name="robots" content="noindex"><link rel="canonical" href="${url}"><meta http-equiv="refresh" content="0;url=${url}"><title>tmt</title></head><body><a href="${url}">tmt</a></body></html>`,
       );
       redirects += 1;
     }

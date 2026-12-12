@@ -9,21 +9,16 @@ function fixture(t) {
   const site = mkdtempSync(join(tmpdir(), "tmt-home-routes-"));
   t.after(() => rmSync(site, { recursive: true, force: true }));
   mkdirSync(join(site, "dist"));
-  mkdirSync(join(site, "src/chapters"), { recursive: true });
   writeFileSync(
     join(site, "dist/index.html"),
     '<html lang="en"><head></head><body><script src="/tmt/assets/home.js"></script></body></html>',
-  );
-  writeFileSync(
-    join(site, "src/chapters/index.ts"),
-    'path: "/", path: "/working", path: "/extensions/squad"',
   );
   return { site, read: (path) => readFileSync(join(site, "dist", path), "utf8") };
 }
 
 test("locale Homes and the Colab landing contain the app; old chapters remain noindex redirects", (t) => {
   const { site, read } = fixture(t);
-  assert.deepEqual(writeRoutes(site), { homes: 4, redirects: 11 });
+  assert.deepEqual(writeRoutes(site), { homes: 4, redirects: 81 });
   for (const prefix of ["", "ja/", "zh-hant/", "zh-hans/"]) {
     const home = read(`${prefix}index.html`);
     assert.match(home, /<script/);

@@ -1,7 +1,7 @@
 ## Colab landing
 
 The English `/colab/` route is a landing design exploration within the site,
-separate from Home and the retained handbook chapters. Four large feature
+separate from Home. Four large feature
 close-ups show annotation, agent conversation, live documents and work
 organization, followed by a short installation guide. The UI close-ups are
 illustrations. The route reuses the site theme and logo; the development embed
@@ -9,7 +9,7 @@ below annotates it directly.
 
 ## Local Colab embed preview
 
-The opt-in development overlay annotates the live handbook DOM without copying it
+The opt-in development overlay annotates the local site DOM without copying it
 into a Colab HTML page. Start from an isolated checkout:
 
 ```sh
@@ -54,8 +54,8 @@ builds, even when the embed flag is set.
 The blog is built as complete HTML under `${SITE_BASE}blog/`. The full Vite build
 remains in `site/dist`; `node src/blog/pages.mjs` creates the blog-only
 `site/dist-pages` directory for GitHub Pages. It retains `blog/**` and only the
-shared assets those pages reference. Home, locale Homes, handbook redirects and
-Colab remain in source and the full build, but are not published. The Pages root
+shared assets those pages reference. The full build also includes Home, locale Homes, the Colab landing and
+redirects from historical chapter URLs. Pages publishes the blog. The Pages root
 redirects to the blog with a meta refresh and visible link; `404.html` links to
 the blog and repository. Home, Colab and blog header/footer navigation share the framework-free
 [chrome renderer](src/shared/site-chrome.mjs) and `src/shared/site-chrome.css`.
@@ -145,7 +145,7 @@ serving changes: `install.tmt.ninja` serves the installer from Releases.
 `verify-dist` takes the same `SITE_ORIGIN` and fails a production artifact whose
 canonical links, RSS or sitemap name another origin. The dev server, `pnpm blog:demo`
 and the unit tests need none and use a neutral local origin.
-The blog requires an absolute directory base. The handbook-only relative/hash
+The blog requires an absolute directory base. The site-only relative/hash
 preview (`SITE_BASE=./ VITE_SITE_HISTORY=hash pnpm exec vp build`) still works,
 but excludes the blog. For local article HMR use `TMT_BLOG_DEMO=1 pnpm dev`;
 production artifacts always reject the development policy. Generated `blog/`

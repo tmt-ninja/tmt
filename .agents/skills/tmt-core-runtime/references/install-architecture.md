@@ -85,8 +85,7 @@ extension-owned skills, and every fixture uses the isolated HOME/config sandbox.
 Review semantic changes and provider invocation behavior; matching installed bytes
 alone does not prove instruction correctness. Canonical ownership stays in
 [Development](../../tmt-dev/references/development.md#installed-guidance-source-ownership).
-Provider and custom-root usage is in the [Settings chapter](../../../../site/src/chapters/settings.mdx)
-and `skills/README.md`.
+Provider and custom-root skill installation is documented in [Installed agent skills](../../../../skills/README.md).
 
 ## Native installation
 
