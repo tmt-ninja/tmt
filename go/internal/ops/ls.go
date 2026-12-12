@@ -241,6 +241,9 @@ func (a *app) runMembership(command string, sub *Matches) int {
 		if err != nil {
 			return Outcome{}, err
 		}
+		if command == "back" {
+			return Back(core)
+		}
 		config, err := LoadConfig(core)
 		if err != nil {
 			return Outcome{}, err
@@ -276,9 +279,24 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			name, _ := sub.Value("name")
 			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), NewConsent(false, a.interaction().Prompt()), a.asker())
 		}
+		if command == "jump" && sub.Flag("lead") {
+			squad, err := CallerSquad(core, value("squad"))
+			if err != nil {
+				return Outcome{}, err
+			}
+			return JumpLead(core, squad, config)
+		}
 		squad, err := ResolveSquad(core, value("squad"))
 		if err != nil {
 			return Outcome{}, err
+		}
+		switch member, _ := sub.Value("member"); command {
+		case "jump":
+			return Jump(core, squad, config, member)
+		case "open":
+			return OpenMember(core, squad, config, member, value("link"))
+		case "copy":
+			return CopyMember(core, squad, config, member, value("format"))
 		}
 		if command == "lead" {
 			outcome, err := SetLead(core, squad, value("name"))
@@ -302,6 +320,10 @@ func (a *app) runMembership(command string, sub *Matches) int {
 		return SetFields(core, squad, member, sub.Values("fields"))
 	}()
 	return a.finishOutcome(outcome, err, func(term clistyle.Terminal) string {
+		switch command {
+		case "jump", "back", "open", "copy":
+			return actionText(command, outcome.Document, term)
+		}
 		return membershipText(command, outcome.Document, term)
 	}, membershipFailures(command, outcome.Document))
 }

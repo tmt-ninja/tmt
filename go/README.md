@@ -28,7 +28,7 @@ Phase 2 (area review, alignment and fixes by the TUI, GUI and Core squads) start
 `internal/archtest` enforces: core imports only the standard library and `golang.org/x/text`, with no I/O;
 ports imports only core; adapters never import cli; only `internal/sys` uses
 `syscall` or `x/sys`. Only `internal/sys` and the shared `internal/sqliteopen` package
-use `unsafe`, and only the stores archtest names import `internal/sqliteopen`. Only
+use `unsafe`, and only `adapters/storage` and `extstate` import `internal/sqliteopen`. Only
 adapters and extstate import `internal/sys`. Production code
 never imports `go/test`; modules outside the standard library are on an approved list.
 

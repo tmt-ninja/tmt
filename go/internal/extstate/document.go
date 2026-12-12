@@ -32,8 +32,9 @@ const (
 type Error struct {
 	Path, Operation, Reason, Retry string
 	Err                            error
-	// Timeout, Uncertain: the native variants with their own wording.
-	Timeout, Uncertain bool
+	// Timeout, Uncertain: the native variants with their own wording;
+	// MaybeSaved marks a timeout after which the change may be saved.
+	Timeout, Uncertain, MaybeSaved bool
 	// Cleanup is a staging cleanup failure that followed this one.
 	Cleanup error
 }
@@ -42,7 +43,11 @@ func (e *Error) Error() string {
 	var text string
 	switch {
 	case e.Timeout:
-		text = e.Path + ": " + e.Operation + " timed out: " + errorText(e.Err) + "; the change was not started. Retry: " + e.Retry
+		started := "the change was not started"
+		if e.MaybeSaved {
+			started = "the change may not be saved"
+		}
+		text = e.Path + ": " + e.Operation + " timed out: " + errorText(e.Err) + "; " + started + ". Retry: " + e.Retry
 	case e.Uncertain:
 		text = e.Path + ": " + e.Operation + ": " + errorText(e.Err) + "; new bytes may already be saved. Retry: " + e.Retry
 	case e.Reason != "":
@@ -61,6 +66,10 @@ func (e *Error) Unwrap() error { return e.Err }
 func errorText(err error) string {
 	if err == nil {
 		return ""
+	}
+	var failure sqliteFailure
+	if errors.As(err, &failure) {
+		return failure.Error()
 	}
 	return sys.IOErrorText(err)
 }

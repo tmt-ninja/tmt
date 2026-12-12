@@ -1,0 +1,338 @@
+package ops
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
+)
+
+// Ports of cron_service/tests.rs over the shared Python fake Core.
+
+const (
+	cronUser   = "11111111-1111-4111-8111-111111111111"
+	cronLead   = "22222222-2222-4222-8222-222222222222"
+	cronWorker = "33333333-3333-4333-8333-333333333333"
+	cronRoomID = "44444444-4444-4444-8444-444444444444"
+)
+
+type cronFixture struct {
+	t    *testing.T
+	root string
+	core *Core
+}
+
+func newCronFixture(t *testing.T) *cronFixture {
+	t.Helper()
+	root := t.TempDir()
+	model := Obj("room", cronRoomID, "user", cronUser, "caller", nil, "retired", []any{}, "rosterWithout", []any{}, "hooks", []any{},
+		"calls", []any{}, "notices", []any{}, "noticeFailure", false, "hookFailure", false,
+		"members", []any{Obj("id", cronUser, "name", "Ben", "lifetime", "saved", "metadata", Obj()),
+			Obj("id", cronLead, "name", "Sol", "lifetime", "saved", "metadata", Obj("squad.product.lead.marker", "true")),
+			Obj("id", cronWorker, "name", "worker", "lifetime", "saved", "metadata", Obj())})
+	script, err := os.ReadFile("testdata/cron_core.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"model.json": Encode(model), "ops.toml": "", "core.py": string(script)} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable := filepath.Join(root, "tmt")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexec python3 '"+filepath.Join(root, "core.py")+"' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &cronFixture{t, root, &Core{executable: executable}}
+}
+
+func (f *cronFixture) model() *Object {
+	data, err := os.ReadFile(filepath.Join(f.root, "model.json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return decodeText(f.t, string(data)).(*Object)
+}
+
+func (f *cronFixture) change(edit func(*Object)) {
+	model := f.model()
+	edit(model)
+	temp := filepath.Join(f.root, "model.go.tmp")
+	os.WriteFile(temp, []byte(Encode(model)), 0o600)
+	if err := os.Rename(temp, filepath.Join(f.root, "model.json")); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *cronFixture) actor(id string) ManagementActor {
+	f.t.Helper()
+	actor, err := CronActor(f.core, &id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return actor
+}
+
+func (f *cronFixture) add(actor ManagementActor, owner string) (CronApplied, *SquadError) {
+	schedule, err := ParseCronSchedule(jobcalendar.Every("30m", nil), "UTC", 0)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ApplyCron(f.core, actor, CronChange{Add: true, Squad: "product", RoomID: cronRoomID, OwnerID: owner, Message: "literal {time}\n!\x00 message", Schedule: schedule}, 0)
+}
+
+func (f *cronFixture) mutate(actor ManagementActor, job CronJob, mutation CronMutation) (CronApplied, *SquadError) {
+	return ApplyCron(f.core, actor, CronChange{Key: jobKeyOf(&job), ExpectedRevision: job.Revision, Mutation: mutation}, 100)
+}
+
+// currentJobs are the stored squad timers, read behind the service's back.
+func (f *cronFixture) currentJobs() []CronJob {
+	jobs, _ := f.model().Get("jobs").(*Object)
+	var out []CronJob
+	if jobs == nil {
+		return out
+	}
+	for _, key := range jobs.Keys() {
+		job := jobs.Get(key)
+		if Path(job, "legacy") == nil {
+			continue
+		}
+		definition := Path(job, "definition")
+		owner, pause := Path(definition, "ownerIdentityId"), Path(job, "manualPause")
+		state := "paused"
+		switch {
+		case owner == nil:
+			state = "no owner"
+		case pause == nil:
+			state = "on"
+		}
+		number, _ := U64(Path(job, "legacy", "cronId"))
+		decoded, err := CronJobFromDocument(Obj("id", "c"+formatUint(number), "roomId", Path(job, "legacy", "roomId"), "ownerId", owner,
+			"message", Path(definition, "message"), "schedule", Path(definition, "schedule"), "revision", Path(job, "revision"), "pause", pause, "state", state))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, decoded)
+	}
+	return out
+}
+
+func (f *cronFixture) must(applied CronApplied, err *SquadError) CronJob {
+	f.t.Helper()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return applied.Job.Job
+}
+
+func TestMissingSquadOwnerIsListedPausedAndReaddingItDoesNotResume(t *testing.T) {
+	f := newCronFixture(t)
+	user := f.actor(cronUser)
+	job := f.must(f.add(user, cronWorker))
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	product := "product"
+	listed, _, err := ListCronJobs(f.core, &product, 100)
+	if err != nil || len(listed) != 1 {
+		t.Fatal(listed, err)
+	}
+	missing := listed[0]
+	if !missing.OwnerMissing || missing.StateLabel() != "paused · owner missing" || *missing.Job.OwnerID != cronWorker ||
+		missing.Job.Pause.AtMS != 100 || len(missing.NextMS) != 0 || missing.Job.Revision != job.Revision+1 || missing.Document().Get("ownerMissing") != true {
+		t.Fatal(Encode(missing.Document()))
+	}
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{}) })
+	restored, err := ShowCronJob(f.core, jobKeyOf(&job), 200)
+	if err != nil || restored.OwnerMissing || *restored.Job.Pause != *missing.Job.Pause || restored.Job.Revision != missing.Job.Revision {
+		t.Fatal(restored, err)
+	}
+	if f.currentJobs()[0].State() != "paused" {
+		t.Fatal("not paused")
+	}
+	if resumed := f.must(f.mutate(user, restored.Job, CronMutation{Kind: CronResume})); resumed.Pause != nil {
+		t.Fatal(resumed)
+	}
+}
+
+func TestManualAdmissionAndExplicitResumePersistMissingOwnerPauseBeforeRefusing(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		f := newCronFixture(t)
+		user := f.actor(cronUser)
+		job := f.must(f.add(user, cronWorker))
+		f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+		var err *SquadError
+		if resume {
+			_, err = f.mutate(user, job, CronMutation{Kind: CronResume})
+		} else {
+			_, _, err = admittedJob(f.core, jobKeyOf(&job), job.Revision, &user)
+		}
+		if err == nil || err.Code != "SQUAD_NOT_A_MEMBER" {
+			t.Fatal(resume, err)
+		}
+		paused := f.currentJobs()[0]
+		if paused.Pause == nil || paused.Revision != job.Revision+1 {
+			t.Fatal(paused)
+		}
+		reassigned := f.must(f.mutate(user, paused, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
+		if *reassigned.Pause != *paused.Pause || *reassigned.OwnerID != cronLead {
+			t.Fatal(reassigned)
+		}
+	}
+}
+
+func TestDirectReassignmentOfAMissingOwnerKeepsAPauseUntilExplicitResume(t *testing.T) {
+	f := newCronFixture(t)
+	user := f.actor(cronUser)
+	job := f.must(f.add(user, cronWorker))
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	reassigned := f.must(f.mutate(user, job, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
+	if reassigned.Pause == nil || reassigned.Revision <= job.Revision {
+		t.Fatal(reassigned)
+	}
+	if resumed := f.must(f.mutate(user, reassigned, CronMutation{Kind: CronResume})); resumed.Pause != nil {
+		t.Fatal(resumed)
+	}
+}
+
+func TestCronNoticesTargetOwnersSuppressActorAndNeverUndoACommittedChange(t *testing.T) {
+	f := newCronFixture(t)
+	user, lead := f.actor(cronUser), f.actor(cronLead)
+	job := f.must(f.add(user, cronWorker))
+	paused := f.must(f.mutate(user, job, CronMutation{Kind: CronPauseJob}))
+	resumed := f.must(f.mutate(user, paused, CronMutation{Kind: CronResume}))
+	reassigned := f.must(f.mutate(user, resumed, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
+	notices, _ := Arr(f.model().Get("notices"))
+	if len(notices) != 5 || Encode(Path(notices[3], "input", "recipientIds")) != `["`+cronWorker+`"]` || Encode(Path(notices[4], "input", "recipientIds")) != `["`+cronLead+`"]` {
+		t.Fatal(Encode(notices))
+	}
+	if message, _ := Str(Path(notices[4], "input", "message")); !strings.Contains(message, `literal {time}\n!\u{0} message`) {
+		t.Fatal(message)
+	}
+	for _, notice := range notices {
+		message, _ := Str(Path(notice, "input", "message"))
+		if Path(notice, "input", "kind") != "announcement" || !strings.HasPrefix(message, "▚ ⏱") || strings.Contains(message, "\n") {
+			t.Fatal(Encode(notice))
+		}
+	}
+	pausedByLead := f.must(f.mutate(lead, reassigned, CronMutation{Kind: CronPauseJob}))
+	if notices, _ := Arr(f.model().Get("notices")); len(notices) != 5 {
+		t.Fatal("the actor was notified")
+	}
+	if again, err := f.mutate(lead, pausedByLead, CronMutation{Kind: CronPauseJob}); err != nil || again.Changed {
+		t.Fatal(again, err)
+	}
+	f.change(func(m *Object) { m.Set("noticeFailure", true) })
+	applied, err := f.mutate(user, pausedByLead, CronMutation{Kind: CronResume})
+	if err != nil || applied.Job.Job.State() != "on" || len(applied.Warnings) == 0 || applied.Warnings[0].Code != "DISPATCH_FAILURE" {
+		t.Fatal(applied, err)
+	}
+	if current := f.currentJobs()[0]; Encode(current.Document()) != Encode(applied.Job.Job.Document()) {
+		t.Fatal(Encode(current.Document()))
+	}
+}
+
+func TestScheduleTextRoundTripsThroughTheEditorGrammar(t *testing.T) {
+	const now = 1_700_000_000_000
+	for _, text := range []string{"every 30m", "every 3h from 09:00", "daily 23:00", "weekdays 09:00", "mon,thu 10:00", "cron 0 */3 * * *"} {
+		parsed, err := ParseScheduleText(text, "Asia/Tokyo", now)
+		if err != nil || ScheduleText(parsed) != text {
+			t.Fatal(text, err)
+		}
+	}
+	bare, _ := ParseScheduleText(" 0  */3 * * * ", "Asia/Tokyo", now)
+	shown, _ := ParseScheduleText("cron 0 */3 * * *", "Asia/Tokyo", now)
+	if !bare.Equal(shown) {
+		t.Fatal("bare cron differs")
+	}
+	for _, text := range []string{"", "soon", "every", "every 0m", "daily", "daily 25:00", "0 0 *"} {
+		if _, err := ParseScheduleText(text, "Asia/Tokyo", now); err == nil || err.Code != "SQUAD_CRON_SCHEDULE_INVALID" {
+			t.Fatalf("%q: %v", text, err)
+		}
+	}
+}
+
+func TestLegacyAndCurrentRetirementHooksFollowRoomAfterRenameOnlyOnce(t *testing.T) {
+	f := newCronFixture(t)
+	original := f.must(f.add(f.actor(cronUser), cronWorker))
+	f.change(func(m *Object) {
+		m.Set("roomName", "squad-renamed")
+		hooks, _ := Arr(m.Get("hooks"))
+		m.Set("hooks", append(hooks, Obj("consumer", "squad-cron", "identityId", cronWorker, "reference", cronRoomID+":product:"+original.ID())))
+		m.Set("retired", []any{cronWorker})
+	})
+	if _, err := DrainRetired(f.core); err != nil {
+		t.Fatal(err)
+	}
+	job := f.currentJobs()[0]
+	if job.OwnerID != nil || job.Revision != original.Revision+1 {
+		t.Fatal(Encode(job.Document()))
+	}
+	if hooks, _ := Arr(f.model().Get("hooks")); len(hooks) != 0 {
+		t.Fatal(Encode(hooks))
+	}
+}
+
+func TestFailedHookRegistrationRollsBackAndNonMembersCannotOwnJobs(t *testing.T) {
+	f := newCronFixture(t)
+	user := f.actor(cronUser)
+	f.change(func(m *Object) { m.Set("hookFailure", true) })
+	if _, err := f.add(user, cronWorker); err == nil || err.Code != "HOOK_FAILURE" || len(f.currentJobs()) != 0 {
+		t.Fatal(err)
+	}
+	f.change(func(m *Object) { m.Set("hookFailure", false) })
+	job := f.must(f.add(user, cronWorker))
+	if job.ID() != "c1" {
+		t.Fatal(job.ID())
+	}
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	if _, _, err := admittedJob(f.core, jobKeyOf(&job), job.Revision, &user); err == nil || err.Code != "SQUAD_NOT_A_MEMBER" {
+		t.Fatal(err)
+	}
+	paused := f.currentJobs()[0]
+	if paused.Revision != job.Revision+1 || paused.Pause == nil {
+		t.Fatal(paused)
+	}
+	blank := " \n"
+	if _, err := f.mutate(user, paused, CronMutation{Kind: CronEdit, Message: &blank}); err == nil || err.Code != "SQUAD_CRON_MESSAGE_INVALID" {
+		t.Fatal(err)
+	}
+	if owner := f.currentJobs()[0].OwnerID; owner == nil || *owner != cronWorker {
+		t.Fatal(owner)
+	}
+}
+
+func TestChangeAnnouncementsDeclareAutomationAndOnlyThatRefusalIsRetried(t *testing.T) {
+	f := newCronFixture(t)
+	dispatches := func() int {
+		calls, _ := Arr(f.model().Get("calls"))
+		count := 0
+		for _, call := range calls {
+			if Path(call, "request", "operation") == "dispatch.create" {
+				count++
+			}
+		}
+		return count
+	}
+	user := f.actor(cronUser)
+	job := f.must(f.add(user, cronWorker))
+	notices, _ := Arr(f.model().Get("notices"))
+	if len(notices) != 1 || Path(notices[0], "input", "origin") != "automation" {
+		t.Fatal(Encode(notices))
+	}
+	f.change(func(m *Object) { m.Set("rejectOrigin", true) })
+	paused, err := f.mutate(user, job, CronMutation{Kind: CronPauseJob})
+	if err != nil || len(paused.Warnings) != 0 {
+		t.Fatal(paused, err)
+	}
+	notices, _ = Arr(f.model().Get("notices"))
+	if len(notices) != 2 || Path(notices[1], "input").(*Object).Has("origin") {
+		t.Fatal(Encode(notices))
+	}
+	f.change(func(m *Object) { m.Set("rejectOrigin", false).Set("noticeFailure", true) })
+	before := dispatches()
+	resumed, err := f.mutate(user, paused.Job.Job, CronMutation{Kind: CronResume})
+	if err != nil || len(resumed.Warnings) == 0 || resumed.Warnings[0].Code != "DISPATCH_FAILURE" || dispatches() != before+1 {
+		t.Fatal(resumed, err, dispatches(), before)
+	}
+}
