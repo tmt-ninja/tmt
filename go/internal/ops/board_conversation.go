@@ -611,6 +611,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if interactive {
 		a.paintTranscriptLinks(buffer, body, offset, shown, session.rendered.mapped.mentions, identity)
 	}
+	a.unread.painted = session.paintedAnswers(a, id, offset, min(offset+shown, len(lines)))
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
 	}

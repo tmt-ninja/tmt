@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -583,4 +584,23 @@ func readHidden(item any, hidden map[string]bool) *SquadError {
 		hidden[id] = true
 	}
 	return nil
+}
+
+// consumeReadMarkers removes the migrated watermarks still at their cutoff.
+func (c *Config) consumeReadMarkers(actor string, completed map[string]uint64) *SquadError {
+	markers, err := c.ReadMarkers()
+	if err != nil {
+		return err
+	}
+	return c.write(func(document *editDocument) *SquadError {
+		for _, member := range slices.Sorted(maps.Keys(completed)) {
+			if markers.Get(actor, member) != completed[member] {
+				continue
+			}
+			if problem := document.removeSetting([]string{"workspace", "read_markers", actor, member}, false); problem != nil {
+				return invalidConfig(problem.Error())
+			}
+		}
+		return nil
+	})
 }

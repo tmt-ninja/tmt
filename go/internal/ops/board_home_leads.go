@@ -320,6 +320,11 @@ func (a *boardApp) leadsJob() (LaneJob, bool) {
 	held := *sender
 	return LaneJob{work: func(core *Core) func(a *boardApp) {
 		read := readLeadResults(core, &held)
-		return func(a *boardApp) { a.leads.replace(read) }
+		return func(a *boardApp) {
+			a.leads.replace(read)
+			if page := a.unreadPage(); page != nil {
+				a.unread.writer.observed(page)
+			}
+		}
 	}}, true
 }
