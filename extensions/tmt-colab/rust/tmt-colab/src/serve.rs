@@ -515,11 +515,19 @@ fn serve(
         let (pages, all_pages) = open_pages(&store, &keyring);
         let save_root = root.to_path_buf();
         let summary_root = root.to_path_buf();
+        let teams_root = root.to_path_buf();
         // One owner-activity cache: the socket's reads fill it, the list reads what it retains.
         let work_facts = Arc::new(tmt_colab::work_facts::Facts::default());
         let registration = Arc::new(Mutex::new(
             Registration::new(store, keyring, std::env::current_exe()?)?
                 .with_work_facts(Arc::clone(&work_facts))
+                .with_agent_teams(Arc::new(move || {
+                    tmt_colab::keyring::Layout::existing(&teams_root)
+                        .ok()
+                        .flatten()
+                        .map(|layout| tmt_colab::agent_teams::read(&layout))
+                        .unwrap_or_default()
+                }))
                 .with_save_source(Arc::new(move || {
                     tmt_colab::page::save::open_source(
                         &save_root,

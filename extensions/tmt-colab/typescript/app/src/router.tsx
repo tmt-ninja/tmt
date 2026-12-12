@@ -242,6 +242,8 @@ import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
 import { MetadataDialogs, TeamWorkDialog } from './metadata-dialogs.js';
+import { OwnerAgentDialog } from './owner-agent-dialog.js';
+import { AgentPageChip } from './agent-page-chip.js';
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
@@ -1670,6 +1672,7 @@ function OpenPage({
   const openProjects = (from?: DOMRect) =>
     setProjects((previous) => ({ request: previous.request + 1, from }));
   const [teamDialog, setTeamDialog] = useState<string>();
+  const [ownerDialog, setOwnerDialog] = useState<string>();
   const [metadataDialog, setMetadataDialog] = useState<'creator' | 'questions' | null>(null);
   // Save as template, Template settings and Remove template, and Use template (#5077).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
@@ -3690,6 +3693,7 @@ function OpenPage({
                   {text.templates.templateChip}
                 </span>
               )}
+
               {(!pageHead || viewerSubpages) && (
                 <PageBarSummary
                   facts={ownFacts}
@@ -3885,6 +3889,21 @@ function OpenPage({
         binding={snapshot.binding}
         onDismiss={() => setMetadataDialog(null)}
       />
+      {ownerDialog === snapshot.id && (
+        <OwnerAgentDialog
+          view={view}
+          binding={snapshot.binding}
+          management={transport.management}
+          onDismiss={() => setOwnerDialog(undefined)}
+          onConfirm={() => {
+            setOwnerDialog(undefined);
+            void transport.spaceHome().then(
+              (home) => rememberPages(transport, space, home.pages),
+              () => {},
+            );
+          }}
+        />
+      )}
       {teamDialog === snapshot.id && (
         <TeamWorkDialog
           view={view}
@@ -4141,6 +4160,12 @@ function OpenPage({
               icon={view.icon}
               onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
+                badge: view.agent && (
+                  <AgentPageChip
+                    agent={view.agent}
+                    binding={liveError || archived ? undefined : pageBinding?.ask}
+                  />
+                ),
                 author: view.creator?.agent.name ?? view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
@@ -4533,6 +4558,9 @@ function OpenPage({
                 } else if (action === 'team-work-page') {
                   close();
                   setTeamDialog(snapshot.id);
+                } else if (action === 'owner-agent') {
+                  close();
+                  setOwnerDialog(snapshot.id);
                 } else if (action === 'page-state') {
                   setManualStateOpen(true);
                 } else if (action === 'rename') {

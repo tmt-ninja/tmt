@@ -1,0 +1,21 @@
+.template-badge[data-kind='agent'] {
+  gap: 6px;
+  background: var(--tmt-ui-surface-rule-soft);
+  color: var(--tmt-ui-color-secondary);
+}
+.template-badge[data-kind='agent'][data-state='working'] {
+  background: var(--tmt-ui-surface-working-soft);
+  color: var(--tmt-ui-color-working);
+}
+.agent-page-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tmt-ui-color-edge);
+}
+.agent-page-chip[data-state='working'] .agent-page-chip-dot {
+  background: var(--tmt-ui-color-working);
+}
+.agent-page-chip[data-state='idle'] .agent-page-chip-dot {
+  background: var(--tmt-ui-color-secondary);
+}

@@ -18645,6 +18645,27 @@ fn serve_makes_agent_pages_at_start_and_after_a_hook_marks_a_change() {
     )
     .unwrap();
     fs::write(pilot.root.join("person"), r#"{"person":null}"#).unwrap();
+    // Two squads with Work pages: builder is in both, reviewer only in the core squad.
+    let mut work = std::collections::BTreeMap::new();
+    for (title, team) in [("GUI squad", "tmt-gui"), ("Core squad", "tmt-core")] {
+        let page =
+            pilot.call(&["page", "create", "--title", title, "--no-open", "--json"])["pageId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        pilot.call(&["page", "set", &page, "--team", team, "--json"]);
+        work.insert(team, page);
+    }
+    let roster = |ids: &[&str]| {
+        let members: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+        json!({"members": members}).to_string()
+    };
+    fs::write(pilot.root.join("roster-squad-tmt-gui"), roster(&[BUILDER])).unwrap();
+    fs::write(
+        pilot.root.join("roster-squad-tmt-core"),
+        roster(&[BUILDER, REVIEWER]),
+    )
+    .unwrap();
     let titles = |pilot: &Pilot| {
         let mut titles: Vec<String> = pilot.call(&["ls", "--json"])["pages"]
             .as_array()
@@ -18669,7 +18690,7 @@ fn serve_makes_agent_pages_at_start_and_after_a_hook_marks_a_change() {
             thread::sleep(Duration::from_millis(200));
         }
     };
-    wait_for(&pilot, &["builder"]);
+    wait_for(&pilot, &["Core squad", "GUI squad", "builder"]);
     // A new agent: the hook marks it, and serve syncs once the marker settles.
     fs::write(
         pilot.root.join("presence"),
@@ -18693,7 +18714,41 @@ fn serve_makes_agent_pages_at_start_and_after_a_hook_marks_a_change() {
         marked.status.success() && marked.stdout.is_empty(),
         "{marked:?}"
     );
-    wait_for(&pilot, &["builder", "reviewer"]);
+    wait_for(&pilot, &["Core squad", "GUI squad", "builder", "reviewer"]);
+    // An agent in one squad is placed under its Work page; each agent page's list row names the
+    // agent's teams from the sync's snapshot, for My team.
+    let reviewer_page = |pilot: &Pilot| {
+        pilot.call(&["ls", "--json"])["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|page| page["title"] == "reviewer")
+            .unwrap()["pageId"]
+            .clone()
+    };
+    assert_eq!(
+        pilot.call(&["subpage", "ls", work["tmt-core"].as_str(), "--json"])["children"],
+        json!([reviewer_page(&pilot)])
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = pilot.call(&["ls", "--json", "--work"])["pages"].clone();
+        let teams = |title: &str| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|page| page["title"] == title)
+                .map(|page| page["summary"]["teams"].clone())
+                .unwrap_or(Value::Null)
+        };
+        if teams("builder") == json!(["tmt-core", "tmt-gui"])
+            && teams("reviewer") == json!(["tmt-core"])
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{rows}");
+        thread::sleep(Duration::from_millis(200));
+    }
     pilot.stop();
 }
 

@@ -787,14 +787,27 @@ it('accepts Work home list fields and refuses malformed ones', async () => {
   expect(listed?.sections).toEqual(sections);
   // An agent's own page (#7522) lists the agent it is bound to, as `owner` is listed.
   const agent = { id: '50000000-0000-4000-8000-0000000000a1', name: 'builder' };
+  // Its row names the agent's teams, as the owner's last agent-page sync read them.
+  const teams = ['tmt-core', 'tmt-gui'];
   await response([
-    { ...metadata, state: 'todo', summary: { ...summary, fields: { owner: agent, agent } } },
+    {
+      ...metadata,
+      state: 'todo',
+      summary: { ...summary, fields: { owner: agent, agent }, teams },
+    },
   ]);
-  expect((await discover(mount)).pages[0].summary?.fields).toEqual({ owner: agent, agent });
+  expect((await discover(mount)).pages[0].summary).toMatchObject({
+    fields: { owner: agent, agent },
+    teams,
+  });
   for (const patch of [
     { fields: { agent: { ...agent, id: 'not-a-uuid' } } },
     { fields: { agent: { ...agent, extra: 1 } } },
     { fields: { agent: 'builder' } },
+    { teams: [] },
+    { teams: ['Not A Team'] },
+    { teams: 'tmt-gui' },
+    { teams: Array.from({ length: 65 }, (_, index) => `team-${index}`) },
     { doneAtMs: -1 },
     { todos: [] },
     { todos: [{ id: 't', text: 'x', checked: false, doneAtMs: 1 }] },

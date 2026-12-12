@@ -46,6 +46,7 @@ export type PageHeaderAction =
   | 'add-subpage'
   | 'page-state'
   | 'team-work-page'
+  | 'owner-agent'
   | 'rename'
   | 'open-parent'
   | 'subpages'
@@ -159,6 +160,7 @@ export function PageHeaderActions({
     ...(canMove ? [{ key: 'put-under', label: text.workBand.putUnder }] : []),
     ...(canAddSubpage ? [{ key: 'add-subpage', label: text.workBand.addSubpage }] : []),
     ...(canSetTeam ? [{ key: 'team-work-page', label: text.teamWorkPage.item }] : []),
+    ...(canSetTeam ? [{ key: 'owner-agent', label: text.agentPages.ownerItem }] : []),
     ...(canSetPageState ? [{ key: 'page-state', label: text.workBand.manualPageState }] : []),
     ...(subpageCount ? [{ key: 'subpages', label: text.pageBar.subpagesItem(subpageCount) }] : []),
     { key: 'questions', label: text.metadata.questionsItem },
@@ -220,7 +222,10 @@ export function PageHeaderActions({
             ]
           : []),
         ...(canSetTeam
-          ? [{ key: 'team-work-page', label: text.teamWorkPage.item, leadingIcon: <UserRound /> }]
+          ? [
+              { key: 'team-work-page', label: text.teamWorkPage.item, leadingIcon: <UserRound /> },
+              { key: 'owner-agent', label: text.agentPages.ownerItem, leadingIcon: <UserRound /> },
+            ]
           : []),
         ...(canSetPageState
           ? [
@@ -319,6 +324,7 @@ export function PageHeaderActions({
         key === 'put-under' ||
         key === 'add-subpage' ||
         key === 'team-work-page' ||
+        key === 'owner-agent' ||
         key === 'page-state' ||
         key === 'rename' ||
         key === 'open-parent' ||

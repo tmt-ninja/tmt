@@ -365,6 +365,13 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         let mut decoder = Decoder::new(std::env::current_exe()?)?;
         let space = read_space(&layout, &key, &mut decoder)?;
         let space_id = key.space_id.clone();
+        // Every agent's teams, read once: where a new page goes, and My team's snapshot. A failed
+        // read keeps the last snapshot.
+        let teams = if agents.is_empty() || space.teams.is_empty() {
+            Some(BTreeMap::new())
+        } else {
+            memberships(&space.teams).ok()
+        };
         let steps = plan(
             &agents,
             &space,
@@ -375,7 +382,11 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
                 )
             },
             &mut || deleted_pages(&layout, &key),
-            &mut || memberships(&space.teams),
+            &mut || {
+                teams
+                    .clone()
+                    .ok_or_else(|| "Core could not read the squad rooms.".into())
+            },
         );
         for step in steps {
             match step {
@@ -417,6 +428,16 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
                         "pageId": page, "reason": reason}),
                     );
                 }
+            }
+        }
+        // My team's snapshot: the saved agents' teams, replaced only when they changed.
+        if let Some(teams) = &teams {
+            let snapshot: tmt_colab::agent_teams::Teams = agents
+                .iter()
+                .filter_map(|agent| Some((agent.id.clone(), teams.get(&agent.id)?.clone())))
+                .collect();
+            if tmt_colab::agent_teams::read(&layout) != snapshot {
+                tmt_colab::agent_teams::write(&layout, &snapshot)?;
             }
         }
     }

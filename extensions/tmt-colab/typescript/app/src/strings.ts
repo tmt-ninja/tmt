@@ -1439,6 +1439,18 @@ export const text = {
     saidOn: 'Said on',
   },
   /** The multi-level team tree on Work home and a Work page's My team (#7314). */
+  /** A saved agent's own page (#7522). */
+  agentPages: {
+    member: 'Agent',
+    chip: (state: 'working' | 'idle' | 'unknown' | 'ended' | undefined) =>
+      state === 'working' ? 'Agent · Working' : state === 'idle' ? 'Agent · Idle' : 'Agent',
+    chipTitle: (name: string) => `${name}'s own page`,
+    ownerItem: 'Owner agent…',
+    ownerTitle: 'Owner agent',
+    ownerSave: 'Save owner',
+    failed: 'The owner could not be saved. Check the page and try again.',
+    agentsUnavailable: 'Agents could not be loaded. Reopen the dialog to try again.',
+  },
   teamWork: {
     view: 'Team',
     /** The capsule menu's team tree (#7522). */

@@ -4,7 +4,8 @@ import type { PageSummary } from './transport.js';
  * The multi-level team Work page (#7314), derived from the owner list alone: a Work page is a page
  * with a `team` work field, the team tree is the sub-page links between Work pages, and a member
  * without a squad is an assignee of to-dos on a lead's Work page. Every count includes everyone
- * below. No Ops roster is read.
+ * below. No Ops roster is read: an agent page's row names its agent's teams, as the owner's last
+ * agent-page sync read them (#7522).
  */
 
 /** Done of all, the needs-you count and the newest update, for one row or a whole subtree. */
@@ -15,10 +16,25 @@ export interface TeamCounts {
   lastMs?: number;
 }
 
-/** A direct member of a Work page's team: a sub-lead with a Work page, or an assignee. */
+/**
+ * A direct member of a Work page's team: a sub-lead with a Work page, an agent with a page of its
+ * own (#7522), or an assignee. An agent opens its own page and counts its own to-dos, the pages it
+ * owns and the to-dos assigned to its name on this Work page.
+ */
 export type TeamMember =
   | ({ kind: 'lead'; name: string; pageId: string } & TeamCounts)
+  | ({ kind: 'agent'; name: string; pageId: string; agentId: string } & TeamCounts)
   | ({ kind: 'assignee'; name: string; pageId: string; blockId: string } & TeamCounts);
+
+/** An agent under a Work page (#7522): its own page, if it sits there, and the pages it owns there. */
+export interface TeamAgent {
+  id: string;
+  /** The live name its own page holds, else the name its pages' owner field holds. */
+  name: string;
+  own?: PageSummary;
+  /** Pages the agent owns under this Work page, in list order. */
+  owned: PageSummary[];
+}
 
 /** One Work page in the tree, its counts including everyone below. */
 export interface TeamNode extends TeamCounts {
@@ -28,8 +44,8 @@ export interface TeamNode extends TeamCounts {
   parent?: string;
   children: TeamNode[];
   members: TeamMember[];
-  /** Pages an agent owns whose nearest Work page is this one (#7522), in list order. */
-  agents: PageSummary[];
+  /** Agents whose own or owned pages have this as their nearest Work page (#7522), in list order. */
+  agents: TeamAgent[];
 }
 
 export interface TeamTree {
@@ -44,6 +60,8 @@ export interface TeamTree {
 }
 
 const teamOf = (page: PageSummary) => page.summary?.fields?.team;
+/** The agent a page is the own page of, or else the agent that owns it. */
+const agentOf = (page: PageSummary) => page.summary?.fields?.agent ?? page.summary?.fields?.owner;
 
 const newer = (a: number | undefined, b: number | undefined) =>
   a === undefined ? b : b === undefined ? a : Math.max(a, b);
@@ -138,6 +156,52 @@ function assignees(page: PageSummary): TeamMember[] {
   return [...rows.values()];
 }
 
+/** One page's own counts: its to-dos, needs-you and newest update. */
+const pageCounts = (page: PageSummary): TeamCounts => ({
+  done: page.summary?.todoCount?.done ?? 0,
+  total: page.summary?.todoCount?.total ?? 0,
+  needsYou: page.summary?.needsYou ?? 0,
+  lastMs: page.lastUpdateAtMs ?? undefined,
+});
+
+/**
+ * A Work page's agents with a page of their own (#7522): those whose page sits under it and those
+ * its team lists by membership, wherever their page sits. An assignee row of the same name joins
+ * its agent's row, so a name appears once.
+ */
+function agentMembers(
+  node: TeamNode,
+  ownPages: readonly PageSummary[],
+  ownedBy: ReadonlyMap<string, PageSummary[]>,
+): TeamMember[] {
+  const here = node.agents.flatMap((agent) => (agent.own ? [agent.own] : []));
+  const listed = ownPages.filter(
+    (page) => !here.includes(page) && page.summary?.teams?.includes(node.team),
+  );
+  return [...here, ...listed].map((page) => {
+    const agent = page.summary!.fields!.agent!;
+    const counts = pageCounts(page);
+    for (const owned of ownedBy.get(agent.id) ?? []) add(counts, pageCounts(owned));
+    const assigned = node.members.find(
+      (member) => member.kind === 'assignee' && member.name === agent.name,
+    );
+    if (assigned) {
+      add(counts, assigned);
+      node.members = node.members.filter((member) => member !== assigned);
+    }
+    return {
+      kind: 'agent',
+      name: agent.name,
+      pageId: page.id,
+      agentId: agent.id,
+      done: counts.done,
+      total: counts.total,
+      needsYou: counts.needsYou,
+      ...(counts.lastMs === undefined ? {} : { lastMs: counts.lastMs }),
+    };
+  });
+}
+
 /** The team tree of the owner list's live pages. */
 export function teamTree(pages: readonly PageSummary[]): TeamTree {
   const live = pages.filter((page) => !page.archived && page.pageType !== 'shell');
@@ -154,16 +218,24 @@ export function teamTree(pages: readonly PageSummary[]): TeamTree {
       members: assignees(page),
       agents: [],
       // Its own to-dos and waiting questions; the subtree is added below.
-      done: page.summary?.todoCount?.done ?? 0,
-      total: page.summary?.todoCount?.total ?? 0,
-      needsYou: page.summary?.needsYou ?? 0,
-      lastMs: page.lastUpdateAtMs ?? undefined,
+      ...pageCounts(page),
     });
   }
+  const ownPages: PageSummary[] = [];
+  const ownedBy = new Map<string, PageSummary[]>();
   for (const page of live) {
-    if (byPage.has(page.id) || !page.summary?.fields?.owner) continue;
+    const agent = agentOf(page);
+    if (byPage.has(page.id) || !agent) continue;
+    const own = page.summary?.fields?.agent !== undefined;
+    if (own) ownPages.push(page);
+    else ownedBy.set(agent.id, [...(ownedBy.get(agent.id) ?? []), page]);
     const work = workAncestor(page, byId);
-    if (work) byPage.get(work)!.agents.push(page);
+    if (!work) continue;
+    const agents = byPage.get(work)!.agents;
+    let entry = agents.find((item) => item.id === agent.id);
+    if (!entry) agents.push((entry = { id: agent.id, name: agent.name, owned: [] }));
+    if (own) Object.assign(entry, { own: page, name: agent.name });
+    else entry.owned.push(page);
   }
   const roots: TeamNode[] = [];
   for (const node of byPage.values())
@@ -178,6 +250,7 @@ export function teamTree(pages: readonly PageSummary[]): TeamTree {
       settle(child);
       add(node, child);
     }
+    const agents = agentMembers(node, ownPages, ownedBy);
     node.members = [
       ...node.children.map((child): TeamMember => ({
         kind: 'lead',
@@ -188,6 +261,7 @@ export function teamTree(pages: readonly PageSummary[]): TeamTree {
         needsYou: child.needsYou,
         ...(child.lastMs === undefined ? {} : { lastMs: child.lastMs }),
       })),
+      ...agents,
       ...node.members,
     ];
   };

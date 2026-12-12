@@ -1,5 +1,5 @@
 import { MAX_MENU_DEPTH, shellCount, type ShellMenuItem } from '@tmt/browser-ui/shell';
-import type { TeamNode, TeamTree } from './team-work-model.js';
+import type { TeamAgent, TeamNode, TeamTree } from './team-work-model.js';
 import type { PageSummary } from './transport.js';
 import { text } from './strings.js';
 
@@ -25,14 +25,18 @@ export interface TeamMenuInput {
 }
 
 const needsYou = (count: number) => (count > 0 ? { count: shellCount(count) } : {});
+/** An agent's pages under one team: its own page first. */
+const agentPages = (agent: TeamAgent) => (agent.own ? [agent.own, ...agent.owned] : agent.owned);
 /** Needs-you on the agent pages under a team, at any depth: the tree counts Work pages only. */
 const agentNeeds = (node: TeamNode): number =>
-  node.agents.reduce((sum, page) => sum + (page.summary?.needsYou ?? 0), 0) +
+  node.agents.flatMap(agentPages).reduce((sum, page) => sum + (page.summary?.needsYou ?? 0), 0) +
   node.children.reduce((sum, child) => sum + agentNeeds(child), 0);
 
 /**
  * The capsule menu's Teams row (#7522): one row per team Work page from the owner list's team tree,
- * sub-teams under their team and, after them, the pages an agent owns under their nearest team.
+ * sub-teams under their team and, after them, its agents. An agent whose own page sits under the
+ * team is one row that opens that page, with the pages it owns there under it; otherwise each page
+ * it owns there is a row named by the agent.
  * A team row is named by its team, its page title the tooltip; counts are needs-you for everyone
  * below. Rows deeper than the rail draws join their deepest drawn team, named by their path, and a
  * tree past `TEAM_MENU_ROWS` leaves agent pages, then sub-teams, to the Team view, and says so.
@@ -41,19 +45,33 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
   const { tree, currentPage, open } = input;
   const opened = (id: string, children: ShellMenuItem[]) =>
     children.length ? { children, expanded: open.has(id), toggle: () => input.toggle(id) } : {};
-  const agentRow = (page: PageSummary, prefix: string): ShellMenuItem => ({
+  const pageRow = (page: PageSummary, label: string, note: string): ShellMenuItem => ({
     id: `agent:${page.id}`,
-    label: `${prefix}${page.summary?.fields?.owner?.name ?? page.title}`,
-    note: page.title,
+    label,
+    note,
     icon: 'user',
     href: input.pageHref(page.id),
     current: page.id === currentPage,
     ...needsYou(page.summary?.needsYou ?? 0),
   });
+  const agentRows = (agent: TeamAgent, depth: number, prefix: string): ShellMenuItem[] => {
+    if (!agent.own)
+      return agent.owned.map((page) => pageRow(page, `${prefix}${agent.name}`, page.title));
+    const row = pageRow(agent.own, `${prefix}${agent.name}`, agent.own.title);
+    if (depth >= MAX_MENU_DEPTH)
+      return [
+        row,
+        ...agent.owned.map((page) =>
+          pageRow(page, `${prefix}${agent.name} › ${page.title}`, page.title),
+        ),
+      ];
+    const owned = agent.owned.map((page) => pageRow(page, page.title, agent.name));
+    return [{ ...row, ...opened(row.id, owned) }];
+  };
   // Every row a node would draw, depth-first, for the row budget.
   const size = (node: TeamNode, agents: boolean): number =>
     1 +
-    (agents ? node.agents.length : 0) +
+    (agents ? node.agents.reduce((sum, agent) => sum + agentPages(agent).length, 0) : 0) +
     node.children.reduce((sum, child) => sum + size(child, agents), 0);
   const all = (agents: boolean) => tree.roots.reduce((sum, root) => sum + size(root, agents), 0);
   const agents = all(true) <= TEAM_MENU_ROWS;
@@ -72,7 +90,7 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
     };
     const below = (into: string) => [
       ...(nested ? node.children : []).flatMap((child) => teamRow(child, depth + 1, into)),
-      ...(agents ? node.agents.map((page) => agentRow(page, into)) : []),
+      ...(agents ? node.agents.flatMap((agent) => agentRows(agent, depth + 1, into)) : []),
     ];
     // The rail draws MAX_MENU_DEPTH levels under the menu's own row: deeper rows follow this one.
     if (depth >= MAX_MENU_DEPTH) return [row, ...below(`${prefix}${node.team} › `)];
@@ -102,7 +120,12 @@ export function teamMenuPath(tree: TeamTree, pageId: string): string[] {
   const path = (node: TeamNode, above: string[]): string[] | undefined => {
     const here = [...above, `team:${node.page.id}`];
     if (node.page.id === pageId) return above;
-    if (node.agents.some((page) => page.id === pageId)) return here;
+    for (const agent of node.agents) {
+      if (agent.own?.id === pageId || (!agent.own && agent.owned.some((p) => p.id === pageId)))
+        return here;
+      if (agent.own && agent.owned.some((page) => page.id === pageId))
+        return [...here, `agent:${agent.own.id}`];
+    }
     for (const child of node.children) {
       const found = path(child, here);
       if (found) return found;

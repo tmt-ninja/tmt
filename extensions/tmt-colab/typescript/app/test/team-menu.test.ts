@@ -176,3 +176,34 @@ it('leaves agent pages, then sub-teams, to the Team view past the row budget (#7
   expect(outline(rootsOnly)).toEqual(['Teams', '>tmt-gui']);
   expect(rootsOnly.note).toBe('More rows are in the Team view');
 });
+
+it('an agent with a page of its own is one row that opens it, its owned pages under it (#7522)', () => {
+  const builder = { id: 'builder-id', name: 'builder' };
+  const base = page('builder-page', { parent: 'gui', needsYou: 1 });
+  const agentPage = { ...base, summary: { ...base.summary!, fields: { agent: builder } } };
+  const task = page('task', { owner: 'builder', parent: 'builder-page', needsYou: 2 });
+  const tree = teamTree([page('gui', { team: 'tmt-gui' }), agentPage, task]);
+  const item = teamMenu({
+    tree,
+    teamView: false,
+    open: new Set([TEAMS_ROW, 'team:gui', 'agent:builder-page']),
+    pageHref: (id) => `/pages/${id}`,
+    teamHref: '/?view=team',
+    toggle: vi.fn(),
+    newTeamPage: vi.fn(),
+  });
+  expect(outline(item)).toEqual([
+    'Teams (3)',
+    '>tmt-gui (3)',
+    '>>builder (1)',
+    '>>>task title (2)',
+  ]);
+  expect(item.children![0]!.children![0]).toMatchObject({
+    id: 'agent:builder-page',
+    href: '/pages/builder-page',
+    expanded: true,
+  });
+  expect(teamMenuPath(tree, 'builder-page')).toEqual([TEAMS_ROW, 'team:gui']);
+  expect(teamMenuPath(tree, 'task')).toEqual([TEAMS_ROW, 'team:gui', 'agent:builder-page']);
+  expect(() => checkShellMenu({ title: 'Colab', groups: [{ items: [item] }] })).not.toThrow();
+});

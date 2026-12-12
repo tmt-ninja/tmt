@@ -3926,6 +3926,13 @@ renamed one, and `reason` on a kept one: `archived`, `deleted` or `unbound`; `un
 room or deletion read failed; or `failed`, with `error: {code, message}`, when that agent's write
 failed. One agent's failure never stops the others, and the serve warns with its message.
 
+Each sync also keeps an owner-local snapshot of every saved agent's teams, the squad rooms of
+teams with a Work page that list it, in `<dataRoot>/colab/agent-teams.json`
+(`{version: 1, agents: {agentId: [team]}}`, replaced whole by an atomic rename, at most 256 KiB).
+It is display data, never signed, synced, published or shared, and a failed room read keeps the
+last one. The owner list row of a page bound to an agent carries `summary.teams`, that agent's
+teams within the discovery bound, so My team lists the agent under every team it is in.
+
 After `tmt extension hooks enable colab`, Core delivers its lifecycle observations to
 `tmt-colab __tmt-hooks 1 observe` (capability `lifecycle_observations_v1`). A batch with an
 `identity.*` or `room.*` event rewrites the owner-only private file

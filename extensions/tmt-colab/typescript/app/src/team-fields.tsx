@@ -130,38 +130,32 @@ export function useTeamFields(
   };
 }
 
-export function TeamFields({
-  form,
+/** One labelled choice with a None row, as the Team and Owner agent dialogs draw them. */
+function PickField({
+  label,
+  items,
+  value,
+  set,
+  none,
   disabled,
-  existing,
-  onOpen,
 }: {
-  form: ReturnType<typeof useTeamFields>;
+  label: string;
+  items: { id: string; label: string }[];
+  value: string;
+  set: (value: string) => void;
+  none: string;
   disabled: boolean;
-  existing?: boolean;
-  onOpen: (id: string) => void;
 }) {
   const id = useId();
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
-  const { team, holder, agents, owner } = form;
-  const choices = agents?.slice() ?? [];
-  if (owner && !choices.some((a) => a.id === owner.id)) choices.push(owner);
-  const select = (
-    name: string,
-    label: string,
-    items: { id: string; label: string }[],
-    value: string,
-    set: (value: string) => void,
-    none: string,
-    unavailable: boolean,
-  ) => (
+  return (
     <BrowserField
-      controlId={id + name}
+      controlId={id}
       label={label}
       renderControl={(props) => (
         <UiTheme theme={theme}>
           <Select
-            disabled={disabled || unavailable}
+            disabled={disabled}
             value={value || NONE}
             onValueChange={(v) => set(v === NONE ? '' : v)}
           >
@@ -181,6 +175,44 @@ export function TeamFields({
       )}
     />
   );
+}
+
+/** The Owner agent choice: the space's agents, and the current owner if it left the list. */
+export function OwnerField({
+  form,
+  disabled,
+}: {
+  form: Pick<ReturnType<typeof useTeamFields>, 'agents' | 'owner' | 'ownerId' | 'setOwnerId'>;
+  disabled: boolean;
+}) {
+  const { agents, owner } = form;
+  const choices = agents?.slice() ?? [];
+  if (owner && !choices.some((a) => a.id === owner.id)) choices.push(owner);
+  return (
+    <PickField
+      label={t.owner}
+      items={choices.map((a) => ({ id: a.id, label: a.name }))}
+      value={form.ownerId}
+      set={form.setOwnerId}
+      none={t.noOwner}
+      disabled={disabled || (!agents && !owner)}
+    />
+  );
+}
+
+export function TeamFields({
+  form,
+  disabled,
+  existing,
+  onOpen,
+}: {
+  form: ReturnType<typeof useTeamFields>;
+  disabled: boolean;
+  existing?: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const id = useId();
+  const { team, holder } = form;
   return (
     <>
       <BrowserField
@@ -219,24 +251,15 @@ export function TeamFields({
           />
         </div>
       )}
-      {select(
-        'parent',
-        t.parent,
-        form.parents,
-        form.parent,
-        form.setSelection,
-        t.none,
-        !form.ready || form.failed,
-      )}
-      {select(
-        'owner',
-        t.owner,
-        choices.map((a) => ({ id: a.id, label: a.name })),
-        form.ownerId,
-        form.setOwnerId,
-        t.noOwner,
-        !agents && !owner,
-      )}
+      <PickField
+        label={t.parent}
+        items={form.parents}
+        value={form.parent}
+        set={form.setSelection}
+        none={t.none}
+        disabled={disabled || !form.ready || form.failed}
+      />
+      <OwnerField form={form} disabled={disabled} />
     </>
   );
 }

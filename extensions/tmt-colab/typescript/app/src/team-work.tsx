@@ -99,6 +99,7 @@ function MemberRow({
     <Row
       name={member.name}
       leads={leads}
+      detail={member.kind === 'agent' ? text.agentPages.member : undefined}
       counts={member}
       now={now}
       depth={depth}

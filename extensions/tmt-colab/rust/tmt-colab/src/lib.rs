@@ -1,4 +1,5 @@
 //! Local-build colab pilot. The server stores ciphertext and never decodes Yjs.
+pub mod agent_teams;
 mod app_inventory;
 pub mod ask;
 pub mod assets;

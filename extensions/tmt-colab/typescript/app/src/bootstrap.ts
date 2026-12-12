@@ -88,6 +88,8 @@ export function pageProgress(value: unknown): asserts value is PageProgress {
   );
 }
 
+/** Teams one agent page's row may name (`agent_teams.rs`). */
+const AGENT_TEAMS = 64;
 /** The owner's computed work status values (contract: Owner page summaries). */
 export const COMPUTED_STATES = [
   'done',
@@ -117,6 +119,8 @@ export interface PageActivity {
   /** The page's creation label (`meta.originalAuthor`); omitted when it has none. */
   author?: string;
   fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team' | 'agent'>;
+  /** An agent page's agent's teams, as the owner's last agent-page sync read them (#7522). */
+  teams?: string[];
   /** The page's sub-pages; omitted for a page with none, so a fresh summary without it is in
    * discussion. */
   work?: PageWorkRow;
@@ -354,6 +358,7 @@ export function activity(value: unknown): asserts value is PageActivity {
     ...('waitingQuestion' in value ? ['waitingQuestion'] : []),
     ...('author' in value ? ['author'] : []),
     ...('fields' in value ? ['fields'] : []),
+    ...('teams' in value ? ['teams'] : []),
     ...('work' in value ? ['work'] : []),
     ...('parent' in value ? ['parent'] : []),
     ...('status' in value ? ['status'] : []),
@@ -465,6 +470,13 @@ export function activity(value: unknown): asserts value is PageActivity {
       }
     }
   }
+  if ('teams' in value)
+    requireValue(
+      Array.isArray(value.teams) &&
+        value.teams.length > 0 &&
+        value.teams.length <= AGENT_TEAMS &&
+        value.teams.every(validTeam),
+    );
   if ('parent' in value) {
     const parent = value.parent;
     requireValue(parent !== null && typeof parent === 'object' && !Array.isArray(parent));

@@ -206,6 +206,8 @@ function TitleRow({
 
 /** Who made the page and when it last changed, under its title (#6997). */
 export interface PageMeta {
+  /** A chip that starts the line, such as an agent page's Agent chip (#7522). */
+  badge?: ReactNode;
   author?: string;
   updatedAtMs?: number | null;
   nowMs: number;
@@ -218,7 +220,7 @@ const separator = (
   </span>
 );
 
-function PageMetaLine({ author, updatedAtMs, nowMs, summary }: PageMeta) {
+function PageMetaLine({ badge, author, updatedAtMs, nowMs, summary }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -230,6 +232,12 @@ function PageMetaLine({ author, updatedAtMs, nowMs, summary }: PageMeta) {
   // Every item carries its preceding dot; the line clips the dot that starts a row (#7305).
   const attribution = (
     <>
+      {badge && (
+        <span className="page-meta-item">
+          {separator}
+          {badge}
+        </span>
+      )}
       {author && (
         <span className="page-meta-item">
           {separator}

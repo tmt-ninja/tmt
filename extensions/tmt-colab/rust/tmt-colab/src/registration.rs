@@ -296,6 +296,8 @@ pub struct Registration {
     /// The serve's owner-activity observations, shared with the socket's reads; the list only
     /// reads what is retained (#6474).
     work_facts: Option<std::sync::Arc<crate::work_facts::Facts>>,
+    /// The serve's read of each saved agent's teams (#7522), for agent pages' list rows.
+    agent_teams: Option<std::sync::Arc<dyn Fn() -> crate::agent_teams::Teams + Send + Sync>>,
 }
 impl Registration {
     pub fn new(
@@ -320,6 +322,7 @@ impl Registration {
             order_source: None,
             summaries: Default::default(),
             summary_source: None,
+            agent_teams: None,
             work_facts: None,
             list_token: Default::default(),
         })
@@ -790,6 +793,29 @@ impl Registration {
                 + 16;
             if !bounded || used.saturating_add(cost) <= crate::limits::DISCOVERY_BYTES {
                 page["summary"]["fields"] = fields.clone();
+                used += cost;
+            }
+        }
+        // An agent page's row names its agent's teams (#7522), as the last sync read them.
+        let teams = self
+            .agent_teams
+            .as_ref()
+            .map(|read| read())
+            .unwrap_or_default();
+        for page in catalog["pages"].as_array_mut().into_iter().flatten() {
+            let Some(names) = page["summary"]["fields"]["agent"]["id"]
+                .as_str()
+                .and_then(|agent| teams.get(agent))
+                .filter(|names| !names.is_empty())
+            else {
+                continue;
+            };
+            let cost = serde_json::to_vec(names)
+                .map_err(|_| Code::Unavailable)?
+                .len()
+                + 16;
+            if !bounded || used.saturating_add(cost) <= crate::limits::DISCOVERY_BYTES {
+                page["summary"]["teams"] = serde_json::json!(names);
                 used += cost;
             }
         }
@@ -1712,6 +1738,15 @@ impl Registration {
     /// large preparation never holds the writer or the sync mutex.
     /// The source the page summary refresh reads through; the serve supplies it, so a registration
     /// built without one (a test, an offline tool) lists pages without summaries.
+    /// Agent pages' list rows carry their agent's teams from this read (#7522); the serve supplies
+    /// the snapshot agent-page sync keeps.
+    pub fn with_agent_teams(
+        mut self,
+        read: std::sync::Arc<dyn Fn() -> crate::agent_teams::Teams + Send + Sync>,
+    ) -> Self {
+        self.agent_teams = Some(read);
+        self
+    }
     pub fn with_summary_source(mut self, open: crate::page::save::SourceOpener) -> Self {
         self.summary_source = Some(open);
         self

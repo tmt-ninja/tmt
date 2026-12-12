@@ -125,3 +125,75 @@ it('the Work page on screen counts as one whatever the list says of it (#7314)',
   expect(nearestWorkPage('note', [unlisted, note], known)).toBe(known);
   expect(nearestWorkPage('lead', [unlisted, note], known)).toBeUndefined();
 });
+
+it('lists an agent with a page of its own under every team it is in, its name once (#7522)', () => {
+  const builder = { id: '50000000-0000-4000-8000-0000000000b1', name: 'builder' };
+  const tree = teamTree([
+    page('gui', { team: 'tmt-gui', todos: [todo('t1', 'builder', false, 'needs-you')] }),
+    page('core', { team: 'tmt-core' }),
+    page('go', { team: 'tmt-go' }),
+    // In two squads, so its page sits at the top level: both teams list it by membership.
+    page(
+      'builder-page',
+      {
+        fields: { agent: builder },
+        teams: ['tmt-core', 'tmt-gui'],
+        todoCount: { done: 1, total: 2 },
+      },
+      { lastUpdateAtMs: 5 },
+    ),
+    // A page it owns, elsewhere: counted with it.
+    page('builder-task', {
+      fields: { owner: builder },
+      parent: 'go',
+      todoCount: { done: 0, total: 1 },
+      needsYou: 1,
+    }),
+  ]);
+  const gui = tree.byPage.get('gui')!;
+  // The to-do assigned to its name on the Work page joins its row.
+  expect(gui.members).toEqual([
+    {
+      kind: 'agent',
+      name: 'builder',
+      pageId: 'builder-page',
+      agentId: builder.id,
+      done: 1,
+      total: 4,
+      needsYou: 2,
+      lastMs: 5,
+    },
+  ]);
+  expect(tree.byPage.get('core')!.members).toMatchObject([
+    { kind: 'agent', pageId: 'builder-page', done: 1, total: 3, needsYou: 1 },
+  ]);
+  // Not in tmt-go: its owned page there is placement, not membership.
+  expect(tree.byPage.get('go')!.members).toEqual([]);
+  expect(tree.byPage.get('go')!.agents).toEqual([
+    { id: builder.id, name: 'builder', owned: [expect.objectContaining({ id: 'builder-task' })] },
+  ]);
+  expect(tree.others.map((item) => item.id)).toEqual(['builder-page']);
+});
+
+it('an agent page under its team is one agent with the pages it owns there (#7522)', () => {
+  const reviewer = { id: '50000000-0000-4000-8000-0000000000c1', name: 'reviewer' };
+  const tree = teamTree([
+    page('core', { team: 'tmt-core' }),
+    page('review-1', { fields: { owner: { ...reviewer, name: 'old name' } }, parent: 'core' }),
+    page('reviewer-page', { fields: { agent: reviewer }, parent: 'core' }),
+    page('review-2', { fields: { owner: reviewer }, parent: 'reviewer-page' }),
+  ]);
+  const core = tree.byPage.get('core')!;
+  // The own page's live name wins over a stale owner name.
+  expect(core.agents).toMatchObject([
+    {
+      id: reviewer.id,
+      name: 'reviewer',
+      own: { id: 'reviewer-page' },
+      owned: [{ id: 'review-1' }, { id: 'review-2' }],
+    },
+  ]);
+  expect(core.members).toMatchObject([
+    { kind: 'agent', name: 'reviewer', pageId: 'reviewer-page' },
+  ]);
+});
