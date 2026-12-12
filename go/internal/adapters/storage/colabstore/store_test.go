@@ -160,7 +160,9 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 		}
 		var failure *SchemaError
 		want := filepath.Join(filepath.Dir(path), backupName(path, 30))
-		if !errors.As(err, &failure) || failure.Version != 31 || failure.Backup != want ||
+		// The store names the backup under the resolved directory; compare
+		// both sides resolved (macOS's temp dir is /var -> /private/var).
+		if !errors.As(err, &failure) || failure.Version != 31 || realPath(t, failure.Backup) != realPath(t, want) ||
 			failure.Code() != "COLAB_STORE_NEWER" {
 			t.Fatalf("newer schema = %v; want backup %s", err, want)
 		}
@@ -183,4 +185,15 @@ func storeBytes(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// realPath resolves path's symlinks, so a test compares the file rather than
+// one spelling of its directory.
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", path, err)
+	}
+	return resolved
 }

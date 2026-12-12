@@ -87,7 +87,13 @@ func TestColabKeyPublicationCleansOnlyReservedStagingAndKeepsOwner(t *testing.T)
 		t.Fatal(err)
 	}
 	stage := filepath.Join(dir, ".owner-0123456789abcdef0123456789abcdef")
-	other := filepath.Join(dir, ".owner-0123456789abcdeF0123456789abcdef")
+	// A case-insensitive filesystem (macOS APFS) cannot hold a case variant
+	// beside the staging name; TestColabKeyPublicationKeepsACaseVariantOfTheStagingName
+	// covers it there.
+	other := filepath.Join(dir, ".owner-note")
+	if caseSensitive(t, dir) {
+		other = filepath.Join(dir, ".owner-0123456789abcdeF0123456789abcdef")
+	}
 	for _, path := range []string{stage, other} {
 		if err := os.WriteFile(path, []byte{1}, 0600); err != nil {
 			t.Fatal(err)
@@ -117,4 +123,52 @@ func TestColabKeyPublicationCleansOnlyReservedStagingAndKeepsOwner(t *testing.T)
 	if key.OwnerPublic() != again.OwnerPublic() || key.SpaceID() != again.SpaceID() {
 		t.Fatal("reopen replaced the owner key")
 	}
+}
+
+// TestColabKeyPublicationKeepsACaseVariantOfTheStagingName runs on every
+// filesystem: cleanup matches the name the directory lists byte for byte and
+// unlinks that exact entry in the open directory, so a file whose name only
+// case-folds to a reserved staging name is never removed, even where the
+// filesystem would resolve the lowercase spelling to it.
+func TestColabKeyPublicationKeepsACaseVariantOfTheStagingName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "colab")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	variant := filepath.Join(dir, ".owner-0123456789ABCDEF0123456789abcdef")
+	if err := os.WriteFile(variant, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := OpenKeyring(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	if text, err := os.ReadFile(variant); err != nil || string(text) != "keep" {
+		t.Fatalf("case-variant sibling changed: %q, %v", text, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range entries {
+		found = found || entry.Name() == filepath.Base(variant)
+	}
+	if !found {
+		t.Fatalf("the listing lost the case-variant name: %v", entries)
+	}
+}
+
+// caseSensitive reports whether dir tells two names apart by case alone.
+func caseSensitive(t *testing.T, dir string) bool {
+	t.Helper()
+	probe := filepath.Join(dir, "case-probe")
+	if err := os.WriteFile(probe, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(probe)
+	_, err := os.Lstat(filepath.Join(dir, "CASE-PROBE"))
+	return errors.Is(err, os.ErrNotExist)
 }
