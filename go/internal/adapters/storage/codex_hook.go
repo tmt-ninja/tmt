@@ -70,8 +70,20 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(event.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &event.Expected, false) || binding.Session.PlainProgram != nil {
+	if err != nil || binding == nil || binding.Session.PlainProgram != nil {
 		return false, err
+	}
+	start := event.Kind == core.CodexHookStarted || event.Kind == core.CodexHookResumed
+	if !matchBinding(binding, &event.Expected, false) {
+		if shared || !start {
+			return false, nil
+		}
+		ok, err := r.matchesRacingAdmission(binding, event.Expected, event.Owner, event.Runtime,
+			core.DriverCodex, event.Session, event.ObservedAtMs)
+		if err != nil || !ok {
+			return false, err
+		}
+		event.Expected = *binding
 	}
 	session := binding.Session
 	if independent {
@@ -86,8 +98,15 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	}
 	switch launch.status {
 	case "intent", "pending":
-		if shared || turnStart || session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
+		// A proved-gone predecessor can still be recorded as running.
+		// Only stage against the new intent. AdmitLaunch must independently
+		// prove the new child before this event can change the binding.
+		if shared || turnStart || session.Runtime != nil && *session.Runtime == event.Runtime ||
 			event.ObservedAtMs >= launch.expires {
+			return false, nil
+		}
+		if session.RuntimeState == "running" && (session.LaunchOwner != nil && *session.LaunchOwner == event.Owner ||
+			!start && launch.status != "pending") {
 			return false, nil
 		}
 	case "admitted":

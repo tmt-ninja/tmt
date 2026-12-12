@@ -321,6 +321,43 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	return r.FindByIdentity(binding.IdentityID)
 }
 
+// A first SessionStart can capture the pre-launch binding, then enter
+// the writer after AdmitLaunch. Accept only the exact running successor
+// that admission could have produced for this owner and child. A named
+// successor must still be awaiting confirmation of this same resume.
+func (r bindingRows) matchesRacingAdmission(current *core.Binding, captured core.Binding,
+	owner, child core.ProcessIncarnation, driver core.DriverName, session string, observedAt uint64,
+) (bool, error) {
+	prior := captured.Session
+	if current == nil || prior.LaunchOwner != nil && *prior.LaunchOwner == owner ||
+		prior.Runtime != nil && *prior.Runtime == child {
+		return false, nil
+	}
+	next := captured
+	next.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &child, LaunchOwner: &owner, LastTransition: new("started")}
+	resuming := current.Session.ProviderSessionID != nil
+	if resuming {
+		next.Session.LastTransition = new("resumed")
+		next.Session.ProviderSessionID = &session
+	}
+	if !matchBinding(current, &next, false) {
+		return false, nil
+	}
+	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: captured, Owner: owner})
+	if err != nil || launch == nil || launch.driver != driver || launch.status != "admitted" ||
+		observedAt < launch.starts || observedAt >= launch.expires {
+		return false, err
+	}
+	digest, err := launchPreferencesFingerprint(r.records, captured.ID)
+	if err != nil || digest != launch.digest {
+		return false, err
+	}
+	if resuming {
+		return r.hasPendingResumeAt(captured.IdentityID, *launch)
+	}
+	return true, nil
+}
+
 // Native SessionPreferences::launched clears the previous driver's channel
 // when the remembered driver takes over. The original intent authorized this
 // exact preference write, so pin its successor before admitting the runtime.
