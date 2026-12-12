@@ -11,8 +11,9 @@ import (
 )
 
 // overBudgetRuns nested maps integrate to about 506 bytes each in ygo
-// (calibrated in budget), about 660 MB: over the child's 512 MiB data limit
-// from a fixed 7.6 MB input well inside the 24 MiB state cap.
+// (calibrated in budget, linear from 100,000 to 300,000), about 660 MB: over
+// the child's 512 MiB data limit from a fixed 7.8 MB input well inside the
+// 24 MiB state cap.
 const overBudgetRuns = 1_300_000
 
 // TestOverBudgetInputEndsTheChildBeforeOwnerReuse is gate 1. A fixed input
@@ -23,7 +24,7 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted-only row (memory boundary): it drives a decoder child past its 512 MiB data limit, so it runs only on the hosted Linux runner")
 	}
-	input := interleavedMaps(overBudgetRuns)
+	input := nestedMaps(overBudgetRuns)
 	if len(input) > MaxStateBytes {
 		t.Fatalf("the over-budget input is %d bytes, past the state cap", len(input))
 	}

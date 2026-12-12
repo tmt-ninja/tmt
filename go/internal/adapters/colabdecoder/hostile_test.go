@@ -112,6 +112,11 @@ func TestArchivedHostileCorpusIsContainedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, index := range savedDumps {
+		// As the native row: each dump under the production deadline, each
+		// reuse under the test budget, so a loaded runner tests reuse only.
+		if err := owner.SetDeadline(Deadline); err != nil {
+			t.Fatal(err)
+		}
 		fixture.forget(t)
 		_, err := owner.Decode(Batch{Namespace: "content", Updates: [][]byte{corpus[index]}}, nil)
 		var failure *invoke.Error
@@ -120,6 +125,9 @@ func TestArchivedHostileCorpusIsContainedTwice(t *testing.T) {
 		}
 		if pid := fixture.recordedPID(t); pid != 0 {
 			assertGone(t, pid)
+		}
+		if err := owner.SetDeadline(time.Minute); err != nil {
+			t.Fatal(err)
 		}
 		reply, err := owner.Decode(Batch{Namespace: "content"}, nil)
 		if err != nil {

@@ -4,13 +4,9 @@ import "github.com/reearth/ygo/encoding"
 
 // interleavedText is a fixed-size content update of n one-character runs
 // typed alternately by two clients, each run linked to the one before it.
-// Two clients keep neighbouring runs from merging, so the integrated
-// document holds n items; its size is a function of n alone.
-func interleavedText(n int) []byte { return interleaved(n, false) }
-
-func interleavedMaps(n int) []byte { return interleaved(n, true) }
-
-func interleaved(n int, maps bool) []byte {
+// Two clients keep neighbouring runs from merging. n stays within ygo's
+// 100,000 pending structs: the second client's runs wait for the first's.
+func interleavedText(n int) []byte {
 	const first, second = 2, 1 // Written from the higher client down.
 	e := encoding.NewEncoder()
 	e.WriteVarUint(2)
@@ -23,12 +19,8 @@ func interleaved(n int, maps bool) []byte {
 		e.WriteVarUint(client)
 		e.WriteVarUint(0)
 		for k := parity; k < n; k += 2 {
-			tag := byte(v1String)
-			if maps {
-				tag = v1Type
-			}
 			if k == 0 {
-				e.WriteUint8(tag)
+				e.WriteUint8(v1String)
 				e.WriteUint8(1)
 				e.WriteVarString("html")
 			} else {
@@ -36,16 +28,40 @@ func interleaved(n int, maps bool) []byte {
 				if (k-1)%2 == 1 {
 					previous = second
 				}
-				e.WriteUint8(v1Origin | tag)
+				e.WriteUint8(v1Origin | v1String)
 				e.WriteVarUint(uint64(previous))
 				e.WriteVarUint(uint64((k - 1) / 2))
 			}
-			if maps {
-				e.WriteUint8(1) // An empty nested map.
-			} else {
-				e.WriteVarString("x")
-			}
+			e.WriteVarString("x")
 		}
+	}
+	e.WriteVarUint(0)
+	return e.Bytes()
+}
+
+// nestedMaps is a fixed-size content update of n empty nested maps in the
+// page source, written by one client, each linked to the one before it. A
+// nested type never merges with its neighbour and no struct waits for
+// another, so the integrated document holds n types; its size is a function
+// of n alone.
+func nestedMaps(n int) []byte {
+	const client = 1
+	e := encoding.NewEncoder()
+	e.WriteVarUint(1)
+	e.WriteVarUint(uint64(n))
+	e.WriteVarUint(client)
+	e.WriteVarUint(0)
+	for k := range n {
+		if k == 0 {
+			e.WriteUint8(v1Type)
+			e.WriteUint8(1)
+			e.WriteVarString("html")
+		} else {
+			e.WriteUint8(v1Origin | v1Type)
+			e.WriteVarUint(client)
+			e.WriteVarUint(uint64(k - 1))
+		}
+		e.WriteUint8(1) // An empty nested map.
 	}
 	e.WriteVarUint(0)
 	return e.Bytes()

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -34,6 +35,9 @@ func TestDeadlineConfirmsCleanupBeforeOwnerReuse(t *testing.T) {
 	}
 	actual := "#!/bin/sh\nexec " + shellQuote(executable) + " \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(fixture.dir, "child"), []byte(actual), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.SetDeadline(time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	reply, err := owner.Decode(Batch{Namespace: "content"}, nil)
@@ -102,6 +106,9 @@ func TestInBudgetInputDecodesUnderTheLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := owner.SetDeadline(time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	reply, err := owner.Decode(Batch{Namespace: "content", Updates: [][]byte{interleavedText(100_000)}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +124,7 @@ func TestInBudgetInputDecodesUnderTheLimit(t *testing.T) {
 	if reply.MemoryLimit != want {
 		t.Fatalf("memory limit = %q; want %q", reply.MemoryLimit, want)
 	}
-	if _, err := owner.Decode(Batch{Namespace: "content", Updates: [][]byte{interleavedMaps(1000)}}, nil); !errors.Is(err, ErrRejected) {
+	if _, err := owner.Decode(Batch{Namespace: "content", Updates: [][]byte{nestedMaps(1000)}}, nil); !errors.Is(err, ErrRejected) {
 		t.Fatalf("nested maps in the page source = %v; want rejected", err)
 	}
 }
