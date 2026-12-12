@@ -191,6 +191,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.confirm != nil:
 		a.confirmEvent(&key, nil)
 		return true
+	case a.terminalKeys != nil:
+		a.terminalKeysEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberKey(key)
 		return true

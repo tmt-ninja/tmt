@@ -168,6 +168,15 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.confirmEvent(nil, &event)
 		return true
 	}
+	if f := a.terminalKeys; f != nil {
+		// A dialog closes on an outside press and takes it.
+		if left(event, tui.MouseDown) && !f.hits.Outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			a.hideTerminalKeys()
+			return true
+		}
+		a.terminalKeysEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if a.form != nil && a.form.shown && a.form.close != nil {
 		a.closeMemberEvent(nil, &event)
 		return true

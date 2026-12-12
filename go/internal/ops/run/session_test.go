@@ -19,6 +19,10 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		"api) cat >/dev/null; printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"*) exit 9 ;;\nesac\n"
+	// Hosted keys already configured: no first-run guide over the board.
+	if err := os.WriteFile(filepath.Join(root, "ops.toml"), []byte("[hosted]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	executable := filepath.Join(root, "tmt")
 	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
