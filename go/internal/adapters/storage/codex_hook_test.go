@@ -2,12 +2,14 @@ package storage
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -939,5 +941,24 @@ func TestCodexReceiptUnlessVerifiedManagedStart(t *testing.T) {
 				t.Fatalf("expected receipt prompt, got %q %v", driver, err)
 			}
 		})
+	}
+}
+
+func TestManagedCodexReplySession(t *testing.T) {
+	store, intent, event := codexHookFixture(t)
+	createCodexHookIntent(t, store, intent)
+	observeCodexFixture(t, store, event, true)
+	admitted := admitCodexFixture(t, store, intent, event.Runtime)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	got, err := ManagedCodexReplySession(t.Context(), root, event.Session)
+	if err != nil || got == nil || admitted == nil || got.PriorBinding == nil || got.PriorBinding.ID != admitted.ID {
+		t.Fatalf("managed session: %+v %v", got, err)
+	}
+	if got, err := ManagedCodexReplySession(t.Context(), home.Root{Dir: root.Dir, Database: root.Dir}, event.Session); err == nil || got != nil {
+		t.Fatalf("unreadable database: %+v %v", got, err)
+	}
+	editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='93a3d016-9454-468b-8a6a-cfbc44bc1b87'")
+	if got, err := ManagedCodexReplySession(t.Context(), root, event.Session); err != nil || got != nil {
+		t.Fatalf("stale session: %+v %v", got, err)
 	}
 }
