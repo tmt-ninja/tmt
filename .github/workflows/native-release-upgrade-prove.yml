@@ -149,6 +149,14 @@ jobs:
           # Source/bootstrap durations and the separately injected adapter proof stay in this log.
           echo "Verified $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           VERIFY
+      # Packed commands reject all stderr, including Go's cold-cache download progress.
+      - name: Fetch Go modules for real-archive adapter acceptance
+        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''
+        working-directory: release-source/go
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+        run: go mod download
       - name: Prove the real-archive CLI upgrade adapter
         if: inputs.product == 'cli'
         env:

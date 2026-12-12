@@ -363,11 +363,12 @@
           "name:Inject the reviewed draft version for upgrade proof and #575 acceptance",
           "uses:./.github/actions/download-artifact-retry",
           "name:Prove last-published and declared-floor installation and bootstrap recovery",
+          "name:Fetch Go modules for real-archive adapter acceptance",
           "name:Prove the real-archive CLI upgrade adapter",
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "6153f633bcd6b3698def71581ef221eb00379c060fe8f23dd1454ccc263710eb",
+        "sha256": "d2a1c6081947077aba7d018a1ad556b28d35102ad0db73c4fa3027e7478abb31",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

@@ -472,6 +472,16 @@ describe('release version gate workflow boundaries', () => {
       }
     }
     expect(prove).toContain('go-version-file: release-source/go/go.mod');
+    const download = prove
+      .split('\n      - ')
+      .find((step) => step.includes('run: go mod download'));
+    expect(download).toContain('working-directory: release-source/go');
+    expect(download).toContain(
+      "if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''"
+    );
+    expect(prove.indexOf('run: go mod download')).toBeLessThan(
+      prove.indexOf('name: Prove the real-archive CLI upgrade adapter')
+    );
     for (const gate of [job(prepare, 'gates-dry'), job(bundle, 'gates')]) {
       expect(gate).toContain('git cat-file -e "$CUT:go/cmd/tmt-driver-herdr/main.go"');
     }

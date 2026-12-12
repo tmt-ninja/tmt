@@ -809,6 +809,8 @@ describe('fetchUpgrade and proveStaged', () => {
             if (++calls === 1) {
               expect(exe).toBe('go');
               expect(args).toContain('nativecompat,releaseproof');
+              expect(options.env.GOPROXY).toBe('off');
+              expect(options.env.GOTOOLCHAIN).toBe('local');
               expect(args).toContain('-c');
               return '';
             }
