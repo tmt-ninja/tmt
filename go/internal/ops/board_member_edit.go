@@ -81,6 +81,8 @@ type memberEdit struct {
 	hidden      bool
 	more        bool
 	dialog      tui.DialogState
+	// hits are the form geometry the last paint drew.
+	hits tui.DialogHits
 }
 
 // editPlan is the frozen changed-only work a Save runs.
@@ -548,9 +550,9 @@ func (a *boardApp) openMemberEdit() {
 	for index := range edit.initial {
 		edit.initial[index] = draft.fields[index].String()
 	}
-	a.openMemberForm(destinationMember)
-	if c := a.newMember; c != nil && c.shown && c.edit == nil && c.loaded == nil {
-		c.draft, c.edit = draft, edit
+	if a.openMemberForm(destinationMember) {
+		a.newMember.draft, a.newMember.edit = draft, edit
+		a.loadMemberForm()
 	}
 }
 
@@ -634,11 +636,12 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	c := a.newMember
 	e := c.edit
 	look := a.look
+	c.readable = false
 	minimum := tui.Dialog{Title: e.title(), Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Cancel")}}.Areas(body, [2]uint16{100, 30}, false)
 	if body.Width < 34 || minimum.Content.Height < 3 {
 		dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogReadOnly, Placement: tui.PlacementCenter}
 		areas := dialog.Areas(body, [2]uint16{100, 4}, false)
-		dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+		e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 		note := areas.Content
 		if note.IsEmpty() {
 			note = areas.Position
@@ -757,7 +760,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		lines = append(lines, noteWrap("Kept draft · Discard starts a fresh review", width)...)
 	}
 	areas := dialog.Areas(body, [2]uint16{wide, uint16(min(len(lines)+4, 0xffff))}, false)
-	dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
 	var selected *tui.LineRange
 	if c.stage == memberStageForm {
 		if e.dialog.Focus.Kind == tui.FocusField {
@@ -786,10 +789,12 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	}
 	for i, field := range fields {
 		if c.stage != memberStageForm || fieldRows[i] < offset || fieldRows[i] >= offset+int(content.Height) {
+			e.hits.Fields = append(e.hits.Fields, tui.Rect{})
 			continue
 		}
 		area := tui.NewRect(content.X, content.Y+uint16(fieldRows[i]-offset), content.Width, 1)
 		value := tui.NewRect(area.X+labelWidth, area.Y, satSub16(area.Width, labelWidth), 1)
+		e.hits.Fields = append(e.hits.Fields, value)
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, min(labelWidth, area.Width), 1), tui.StyledLine(field.label(), look.role(clistyle.RoleMuted)))
 		focused := e.dialog.Focus == tui.Focus{Kind: tui.FocusField, Index: i}
 		text := ""
@@ -843,12 +848,14 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			if field.kind == "after" && value.Width >= 2 {
 				x := min(value.X+uint16(clistyle.DisplayWidth(text))+1, value.Right()-1)
 				tui.PaintLeft(buffer, tui.NewRect(x, value.Y, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
+				e.hits.Fields[len(e.hits.Fields)-1] = tui.NewRect(value.X, value.Y, x-value.X+1, 1)
 			}
 			continue
 		}
 		fitted := strings.TrimRight(clistyle.Fit(text, int(satSub16(value.Width, 2)), clistyle.AlignLeft, clistyle.TruncateEnd), " ")
 		tui.PaintLeft(buffer, value, tui.StyledLine(fitted+" ▾", selection(focused, clistyle.RoleText)))
 	}
+	c.readable = content.Width >= 34 && offset+int(content.Height) >= len(lines)
 	if position, ok := c.scroll.OverflowPosition(); ok {
 		tui.PaintLeft(buffer, areas.Position, tui.StyledLine("Read · "+position, look.role(clistyle.RoleMuted)))
 	}
@@ -867,7 +874,9 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 	dialog := tui.Dialog{Title: label + " · choose", Kind: tui.DialogList, Placement: tui.PlacementCenter, Buttons: buttons}
 	state := tui.NewDialogState(nil, buttons)
 	areas := dialog.Areas(body, [2]uint16{100, uint16(min(len(rows)+6, 0xffff))}, false)
-	dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	defer func() { c.edit.hits = hits }()
+	c.hits = memberHits{}
 	content := areas.Content
 	c.scroll.Update(content, len(rows)+2, &tui.LineRange{Start: list.row + 2, End: list.row + 3})
 	offset := c.scroll.Offset()
@@ -875,6 +884,8 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 		area := tui.NewRect(content.X, content.Y, content.Width, 1)
 		layout := list.filter.Layout(area.Width)
 		layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+		c.editorWidth = area.Width
+		hits.Fields = append(hits.Fields, area)
 		if list.filter.IsEmpty() {
 			tui.PaintLeft(buffer, area, tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
 		}
@@ -890,5 +901,35 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 			cursor, style = "›", look.selection()
 		}
 		tui.PaintLeft(buffer, area, tui.StyledLine(clistyle.Fit(cursor+" "+choice.label, int(area.Width), clistyle.AlignLeft, clistyle.TruncateEnd), style))
+		c.hits.fields = append(c.hits.fields, memberHit{kind: "choice", row: i, area: area})
 	}
+}
+
+// editID is the member Edit reads the recorded launch of, if any.
+func (c *newMemberForm) editID() string {
+	if c.edit != nil && c.edit.target.squad == nil {
+		return c.edit.target.id
+	}
+	return ""
+}
+
+// readLaunchPreset is edit/model.rs Preset::read: the recorded launch.
+func readLaunchPreset(core *Core, id string) (*launchPreset, string) {
+	value, err := core.ResumeShow(id)
+	if err != nil {
+		return nil, err.Message
+	}
+	launch := Path(value, "launch")
+	executable, hasExecutable := Str(Path(launch, "executable"))
+	if _, ok := Str(Path(value, "identity")); !ok || launch != nil && (!hasExecutable || executable == "") {
+		return nil, "Recorded launch settings unavailable."
+	}
+	text := func(key string) *string {
+		if value, ok := Str(Path(launch, key)); ok {
+			return &value
+		}
+		return nil
+	}
+	associated, _ := Path(launch, "associated").(bool)
+	return &launchPreset{executable: text("executable"), model: text("model"), effort: text("effort"), associated: associated}, ""
 }

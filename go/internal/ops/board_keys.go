@@ -1,0 +1,453 @@
+package ops
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The board's keys (board/app.rs key_effect, app/workspace.rs
+// workspace_key and workspace_action): who owns a key, then the bound
+// workspace action. Effects that run commands join with the action lane.
+
+// eventName is the binding name of a key, as app.rs event_name writes it.
+func eventName(key tui.KeyEvent) (string, bool) {
+	if key.Modifiers.Intersects(tui.KeyModHyper | tui.KeyModMeta) {
+		return "", false
+	}
+	// Control letters keep their case normalization.
+	if key.Modifiers&^tui.KeyModShift == tui.KeyModControl && key.Code.Kind == tui.KeyChar {
+		return "ctrl-" + string(unicode.ToLower(key.Code.Char)), true
+	}
+	modified := key.Modifiers.Intersects(tui.KeyModControl | tui.KeyModAlt | tui.KeyModSuper)
+	var name string
+	switch code := key.Code; code.Kind {
+	case tui.KeyChar:
+		switch c := code.Char; {
+		case c == ' ':
+			name = "space"
+		case c == '！' && !modified:
+			name = "！"
+		case c > ' ' && c < 0x7f:
+			name = string(c)
+			if modified {
+				name = strings.ToLower(name)
+			}
+		default:
+			return "", false
+		}
+	case tui.KeyEnter:
+		name = "enter"
+	case tui.KeyUp:
+		name = "up"
+	case tui.KeyDown:
+		name = "down"
+	case tui.KeyLeft:
+		name = "left"
+	case tui.KeyRight:
+		name = "right"
+	case tui.KeyBackspace:
+		name = "backspace"
+	case tui.KeyBackTab:
+		name = "backtab"
+	case tui.KeyTab:
+		name = "tab"
+		if key.Modifiers.Contains(tui.KeyModShift) {
+			name = "backtab"
+		}
+	case tui.KeyDelete:
+		name = "delete"
+	case tui.KeyEsc:
+		name = "esc"
+	case tui.KeyHome:
+		name = "home"
+	case tui.KeyEnd:
+		name = "end"
+	case tui.KeyPageUp:
+		name = "pageup"
+	case tui.KeyPageDown:
+		name = "pagedown"
+	case tui.KeyF:
+		name = "f" + strconv.Itoa(int(code.F))
+	default:
+		return "", false
+	}
+	prefixes := ""
+	for _, each := range []struct {
+		modifier tui.KeyModifiers
+		prefix   string
+	}{{tui.KeyModControl, "ctrl-"}, {tui.KeyModAlt, "alt-"}, {tui.KeyModSuper, "super-"}} {
+		if key.Modifiers.Contains(each.modifier) {
+			prefixes += each.prefix
+		}
+	}
+	kind := key.Code.Kind
+	if key.Modifiers.Contains(tui.KeyModShift) && (modified || kind != tui.KeyChar && kind != tui.KeyTab && kind != tui.KeyBackTab) {
+		prefixes += "shift-"
+	}
+	return prefixes + name, true
+}
+
+func plainKey(code tui.KeyCode) tui.KeyEvent { return tui.NewKeyEvent(code, tui.KeyModNone) }
+
+// backKey is bound to member-back (Ctrl-g by default); it never reaches a member.
+func (a *boardApp) backKey(key tui.KeyEvent) bool {
+	name, ok := eventName(key)
+	if !ok {
+		return false
+	}
+	action := a.effectiveBindings()[name]
+	return action != nil && uiIs(action, "MemberBack")
+}
+
+// frameKey: a framed member's dialog or menu takes its keys first; the
+// back key returns to the board; every other key is the program's.
+func (a *boardApp) frameKey(key tui.KeyEvent) bool {
+	if !a.isFramed() {
+		return false
+	}
+	if a.backKey(key) {
+		a.closeMemberFrame()
+		return true
+	}
+	if dialog, ok := a.frameDialog(); ok {
+		choices := dialogChoices(dialog)
+		switch key.Code.Kind {
+		case tui.KeyEsc:
+			a.terminal.dismiss(dialog)
+		case tui.KeyUp:
+			a.terminal.cursor = (a.terminal.cursor + len(choices) - 1) % len(choices)
+		case tui.KeyDown, tui.KeyTab:
+			a.terminal.cursor = (a.terminal.cursor + 1) % len(choices)
+		case tui.KeyEnter:
+			a.frameAct(choices[min(a.terminal.cursor, len(choices)-1)].hit)
+		case tui.KeyChar:
+			for _, choice := range choices {
+				if choice.key == key.Code.Char {
+					a.frameAct(choice.hit)
+				}
+			}
+		}
+		return true
+	}
+	if menu := a.terminal.menu; menu != nil {
+		rows := a.menuEntries(*menu)
+		step := func(by int) {
+			for range rows {
+				a.terminal.cursor = ((a.terminal.cursor+by)%len(rows) + len(rows)) % len(rows)
+				if rows[a.terminal.cursor].hit != nil {
+					return
+				}
+			}
+		}
+		switch key.Code.Kind {
+		case tui.KeyEsc:
+			a.terminal.setMenu(nil)
+		case tui.KeyUp:
+			step(-1)
+		case tui.KeyDown:
+			step(1)
+		case tui.KeyEnter:
+			if a.terminal.cursor < len(rows) && rows[a.terminal.cursor].hit != nil {
+				a.frameAct(*rows[a.terminal.cursor].hit)
+			}
+		case tui.KeyChar:
+			for _, row := range rows {
+				if row.key == string(key.Code.Char) && row.hit != nil {
+					a.frameAct(*row.hit)
+					break
+				}
+			}
+		}
+		return true
+	}
+	// Keys for the program go to the stream reader (ops/run).
+	return true
+}
+
+// terminalTypingKey: while typing in the right panel every key is the
+// terminal's, except the back key, which returns to the list.
+func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
+	if a.isFramed() || a.terminals.typing == nil {
+		return false
+	}
+	if !a.typingSelectedTerminal() {
+		a.terminals.typing = nil
+		return false
+	}
+	if a.backKey(key) {
+		a.terminals.typing, a.focus = nil, 0
+	}
+	return true
+}
+
+// overlayKey is a key for the shown overlay, if one owns it.
+func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
+	esc := key.Code.Kind == tui.KeyEsc
+	switch {
+	case a.menu != nil && a.menu.anchor != nil:
+		a.menuKey(key)
+		return true
+	case a.confirm != nil:
+		a.confirmEvent(&key, nil)
+		return true
+	case a.terminalKeys != nil:
+		a.terminalKeysEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.newMember != nil && a.newMember.shown:
+		a.newMemberKey(key)
+		return true
+	case a.quotaDetails != nil:
+		a.quotaDetailsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.switchTool != nil && a.switchTool.shown:
+		a.switchToolKey(key)
+		return true
+	case a.idleEditor != nil && a.idleEditor.shown:
+		a.idleAlertEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.offline.dialog != nil && a.offline.dialog.shown:
+		switch {
+		case esc:
+			a.offline.dialog.shown = false
+		case key.Code.Kind == tui.KeyUp:
+			a.offlineResumeKey("up")
+		case key.Code.Kind == tui.KeyDown:
+			a.offlineResumeKey("down")
+		case key.Code.Kind == tui.KeyHome:
+			a.offlineResumeKey("home")
+		case key.Code.Kind == tui.KeyEnd:
+			a.offlineResumeKey("end")
+		case key.Code.Kind == tui.KeyEnter:
+			a.offlineResumeKey("enter")
+		case key.Code.Kind == tui.KeyChar && (key.Code.Char == 'n' || key.Code.Char == 'a'):
+			a.offlineResumeKey(string(key.Code.Char))
+		}
+		return true
+	case a.form != nil && a.form.shown && a.form.close != nil:
+		if esc {
+			a.workspaceClose()
+			a.input = nil
+			return true
+		}
+		a.closeMemberEvent(&key, nil)
+		return true
+	case a.form != nil && a.form.shown:
+		a.workspaceFormKey(key)
+		return true
+	case a.recovery != nil && a.recovery.active:
+		a.recoveryEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.themePicker != nil:
+		a.themePickerEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.settings != nil:
+		a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.menu != nil:
+		// A menu opened from Help's rows takes the keys until it closes.
+		a.menuKey(key)
+		return true
+	case a.help != nil:
+		// The lowest overlay: dialogs opened from its rows take keys first.
+		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	}
+	return false
+}
+
+// key is one key press on the board.
+func (a *boardApp) key(key tui.KeyEvent) {
+	if key.Kind == tui.KeyRelease {
+		return
+	}
+	if a.frameKey(key) || a.terminalTypingKey(key) {
+		return
+	}
+	a.notice = nil
+	if key.Modifiers.Contains(tui.KeyModControl) && key.Code == tui.CharKey('c') {
+		a.quit = true
+		return
+	}
+	if a.moving != nil && a.movingKey(key) {
+		return
+	}
+	if a.overlayKey(key) {
+		return
+	}
+	a.workspaceKey(key)
+}
+
+func (a *boardApp) workspaceKey(key tui.KeyEvent) {
+	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && key.Code.Kind == tui.KeyEsc {
+		a.focus = 0
+		return
+	}
+	name, ok := eventName(key)
+	if !ok {
+		return
+	}
+	if action := a.bindings()[name]; action != nil && !action.Retired {
+		a.perform(action)
+	}
+}
+
+// workspaceSelect selects the shown row at index, clamped.
+func (a *boardApp) workspaceSelect(index int) {
+	rows := a.rows()
+	if len(rows) == 0 {
+		return
+	}
+	target := rows[min(max(index, 0), len(rows)-1)].Target
+	a.workspace.Selected = &target
+	a.follow = true
+}
+
+func (a *boardApp) selectedIndex() int {
+	for index, row := range a.rows() {
+		if a.workspace.Selected != nil && row.Target == *a.workspace.Selected {
+			return index
+		}
+	}
+	return 0
+}
+
+// workspaceAction is one bound workspace UI action.
+func (a *boardApp) workspaceAction(name string) {
+	switch name {
+	case "Quit":
+		a.quit = true
+	case "Help":
+		a.openHelp(false)
+	case "Agents":
+		a.tab = TabAgents
+	case "Activity":
+		a.tab = TabActivity
+	case "Previous":
+		a.workspaceSelect(a.selectedIndex() - 1)
+	case "Next":
+		a.workspaceSelect(a.selectedIndex() + 1)
+	case "First":
+		a.workspaceSelect(0)
+	case "Last":
+		a.workspaceSelect(len(a.rows()) - 1)
+	case "Search":
+		a.focus, a.searching = 0, true
+	case "Fold", "Expand":
+		a.foldOrExpand(name == "Fold")
+	case "TerminalNew":
+		owner := a.terminalsOwner()
+		if owner == nil {
+			return
+		}
+		if !slices.Contains(a.boundMembers(), *owner) {
+			a.say("Only an agent with a live pane has terminals.")
+			return
+		}
+		a.terminals.open(*owner)
+	case "TerminalType":
+		a.terminalType()
+	case "TerminalFullScreen":
+		if _, row := a.selectedTerminal(); row != nil {
+			if row.ended {
+				a.say("This terminal has ended; x removes it.")
+				return
+			}
+			a.terminals.typing = nil
+			a.terminal.openFrame(row.id)
+		}
+	case "TerminalClose":
+		a.terminalClose()
+	case "MemberBack":
+		a.closeMemberFrame()
+	case "NewMember":
+		a.openNewMember()
+	case "MemberLabel":
+		a.openMemberLabel()
+	case "Rename":
+		a.openMemberEdit()
+		if c := a.newMember; c != nil && c.edit != nil {
+			c.edit.rename = true
+		}
+	case "SwitchTool":
+		a.openSwitchTool()
+	case "IdleAlert":
+		a.openIdleAlert(nil)
+	case "QuotaDetails":
+		a.openQuotaDetails()
+	case "WorkspaceSnapshots":
+		a.openRecovery()
+	case "RenameMember":
+		a.workspaceBegin(kindRenameMember)
+	case "RemoveMember":
+		a.workspaceBegin(kindRemoveMember)
+	case "DeleteSquad":
+		a.deleteSquadBegin()
+	case "OrderMember":
+		a.beginMove()
+	}
+}
+
+// foldOrExpand folds or expands the selected row (workspace_action Fold/Expand).
+func (a *boardApp) foldOrExpand(fold bool) {
+	if !a.selectionVisible() {
+		a.say("The selected target is hidden or unavailable; select a visible target explicitly.")
+		return
+	}
+	target := a.workspace.Selected
+	if target == nil || target.Kind == TargetDigestAll {
+		return
+	}
+	snapshot := a.snapshot()
+	switch target.Kind {
+	case TargetMember:
+		if len(a.terminals.rows(target.Identity)) > 0 || snapshot != nil && a.workspace.memberHasChildren(*target, &snapshot.Roster) {
+			if a.workspace.FoldedMembers == nil {
+				a.workspace.FoldedMembers = map[OpsTarget]bool{}
+			}
+			if fold {
+				a.workspace.FoldedMembers[*target] = true
+			} else {
+				delete(a.workspace.FoldedMembers, *target)
+			}
+		}
+	case TargetTerminal:
+		// A terminal leaf folds its owner branch and selects the owner.
+		if fold {
+			parent := *target
+			parent.Kind, parent.Terminal = TargetMember, ""
+			if a.workspace.FoldedMembers == nil {
+				a.workspace.FoldedMembers = map[OpsTarget]bool{}
+			}
+			a.workspace.FoldedMembers[parent] = true
+			a.workspace.Selected = &parent
+		}
+	default:
+		var expanded bool
+		switch target.Kind {
+		case TargetPool:
+			expanded = a.workspace.PoolExpanded
+		case TargetHidden:
+			expanded = a.workspace.Visibility.RevealHidden
+		case TargetSquad:
+			expanded = a.workspace.Expanded[target.Room]
+		}
+		if fold != expanded {
+			return
+		}
+		switch target.Kind {
+		case TargetPool:
+			a.workspace.PoolExpanded = !expanded
+		case TargetHidden:
+			a.workspace.Visibility.RevealHidden = !expanded
+		case TargetSquad:
+			if a.workspace.Expanded == nil {
+				a.workspace.Expanded = map[string]bool{}
+			}
+			a.workspace.Expanded[target.Room] = !expanded
+		}
+	}
+}

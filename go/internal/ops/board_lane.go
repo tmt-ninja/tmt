@@ -1,0 +1,111 @@
+package ops
+
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// The action lane (board/lane.rs): a key or click that needs Core never
+// waits on it. The loop takes the board's LaneJobs, internal/ops/run runs
+// them one at a time in the order taken, and the loop applies each
+// BoardEvent that comes back. A job's work holds only values it was given;
+// only its BoardEvent touches the board, on the loop.
+
+// LaneJob is one unit of Core work the lane runs off the loop.
+type LaneJob struct {
+	// progress is the placeholder notice while it runs; empty for quiet work.
+	progress string
+	work     func(core *Core) func(a *boardApp)
+}
+
+// Progress is the notice shown while the job runs; empty for quiet work.
+func (j LaneJob) Progress() string { return j.progress }
+
+// Run does the job's Core work; the result is applied on the loop.
+func (j LaneJob) Run(core *Core) BoardEvent {
+	if j.work == nil {
+		return BoardEvent{}
+	}
+	return BoardEvent{apply: j.work(core)}
+}
+
+// BoardEvent is a finished job's result for the loop.
+type BoardEvent struct{ apply func(a *boardApp) }
+
+// submit queues a job for the loop to hand to the lane.
+func (a *boardApp) submit(progress string, work func(core *Core) func(a *boardApp)) {
+	a.jobs = append(a.jobs, LaneJob{progress: progress, work: work})
+}
+
+// TakeJobs is every job due, in order: what the person asked for, then
+// what the board offers on its own (a terminal list when it is due).
+func (a *boardApp) TakeJobs() []LaneJob {
+	a.offerTerminals()
+	a.offerOfflineResume()
+	a.offerWorkRead()
+	jobs := a.track(a.jobs)
+	a.jobs = nil
+	// The loop paints a placeholder while the person waits on a job.
+	for _, job := range jobs {
+		if job.progress != "" {
+			a.notice = &boardNotice{text: job.progress}
+		}
+	}
+	return jobs
+}
+
+// track counts each job in flight until its result is applied, which a
+// reload waits for (lane.rs in_flight).
+func (a *boardApp) track(jobs []LaneJob) []LaneJob {
+	for i, job := range jobs {
+		work := job.work
+		if work == nil {
+			continue
+		}
+		a.inFlight++
+		jobs[i].work = func(core *Core) func(a *boardApp) {
+			apply := work(core)
+			return func(a *boardApp) {
+				a.inFlight = max(a.inFlight-1, 0)
+				if apply != nil {
+					apply(a)
+				}
+			}
+		}
+	}
+	return jobs
+}
+
+// Apply applies a finished job on the loop.
+func (a *boardApp) Apply(event BoardEvent) {
+	if event.apply != nil {
+		event.apply(a)
+	}
+}
+
+type copyFeedback int
+
+const (
+	copyDestination copyFeedback = iota
+	copySelection
+)
+
+// copyJob is Request::Copy: the clipboard program, else tmux, else OSC 52.
+func (a *boardApp) copyJob(text string, feedback copyFeedback) {
+	program := a.clipboard
+	a.submit("Copying…", func(*Core) func(a *boardApp) {
+		copied, err := copyText(text, program, tmuxSocket())
+		return func(a *boardApp) {
+			switch {
+			case err == nil && feedback == copySelection:
+				a.notice = &boardNotice{text: "⧉ Copied " + itoa(utf8.RuneCountInString(text)) + " characters"}
+			case err == nil:
+				a.notice = &boardNotice{text: copied.describe()}
+			case feedback == copySelection && !strings.HasPrefix(err.Error(), "Copy failed: "):
+				a.notice = &boardNotice{text: "Could not copy: " + err.Error(), failed: true}
+			default:
+				a.notice = &boardNotice{text: err.Error(), failed: true}
+			}
+		}
+	})
+}

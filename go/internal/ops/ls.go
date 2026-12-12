@@ -132,6 +132,12 @@ func lsDocument(core *Core, config *Config, explicit *string, refresh bool) (*Ob
 		sort.SliceStable(listed, func(i, j int) bool { return listed[i].Name < listed[j].Name })
 		squads = listed
 	}
+	return squadsDocument(core, config, squads, explicit != nil, refresh)
+}
+
+// squadsDocument is the listing projection shared by ls and ui without a
+// terminal: one squad's document when single, else {squads: [...]}.
+func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh bool) (*Object, *SquadError) {
 	me, source, err := ResolveYou(core)
 	if err != nil {
 		return nil, err
@@ -150,7 +156,7 @@ func lsDocument(core *Core, config *Config, explicit *string, refresh bool) (*Ob
 	}
 	var document *Object
 	switch {
-	case explicit != nil && len(documents) == 1:
+	case single && len(documents) == 1:
 		document = documents[0]
 	default:
 		list := make([]any, len(documents))

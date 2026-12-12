@@ -127,6 +127,7 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	area := buffer.Area
 	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
+	a.tabHits, a.hits, a.terminals.surface = nil, nil, nil
 	a.counters.begin()
 	a.idleHoverArea, a.rowsEnd = nil, 0
 	defer a.counters.finish()
@@ -167,14 +168,15 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
+	a.renderThemePicker(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
-	if a.modal {
+	if a.modalOpen() {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
 		a.look.selectedWords(buffer, a.ink, a.tinted)
 	}
 	// The hovered idle-alert cell reads as a control.
-	if area := a.idleHoverArea; area != nil && !a.modal {
+	if area := a.idleHoverArea; area != nil && !a.modalOpen() {
 		for y := area.Y; y < area.Bottom(); y++ {
 			for x := area.X; x < area.Right(); x++ {
 				if cell := buffer.At(x, y); cell != nil {

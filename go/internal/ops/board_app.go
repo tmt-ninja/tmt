@@ -46,6 +46,33 @@ type boardApp struct {
 	look        Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
+	// tabHits are the tab strip\'s painted tabs.
+	tabHits []tabHit
+	// quit: the person asked to leave the board.
+	quit bool
+	// jobs wait for the loop to hand them to the action lane.
+	jobs []LaneJob
+	// savingPlacement: a placement write is on the lane.
+	// popup closes the board after a successful jump (ui --popup); opener is
+	// the view's opener program; refreshWanted asks the loop for a read.
+	popup         bool
+	opener        []string
+	refreshWanted bool
+	// reload watches for a replaced launcher or a reload request;
+	// pendingResume is a reload's carried state until the home view lands;
+	// inFlight counts action-lane jobs not yet applied.
+	reload        reloadWatch
+	pendingResume *boardResume
+	inFlight      int
+	// placementPruneFailed: a prune save failed; no other prune runs this session.
+	placementPruneFailed bool
+	savingPlacement      bool
+	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
+	clipboard []string
+	// lastClick is the previous row press, for double-click.
+	lastClick *lastClick
+	// hits are the painted rows, quota lines and timer footers a press reaches.
+	hits []boardHit
 	// terminals are the built-in members\' extra terminals.
 	terminals memberTerminals
 	// confirm is the open confirm dialog.
@@ -83,6 +110,10 @@ type boardApp struct {
 	help *boardHelp
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
+	// work is the Colab owner-list read behind ticket chips and # references.
+	work workState
+	// themePicker is the open theme preview.
+	themePicker *themePicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails
 	// idleAlertHover is the squad whose idle-alert cell is under the
@@ -92,6 +123,8 @@ type boardApp struct {
 	// idleEditor is the open idle-alert editor; rowsEnd is the row after
 	// the last tree row this frame painted.
 	idleEditor *idleEditor
+	// idleGeneration numbers each opened idle-alert editor.
+	idleGeneration uint64
 	// notice is the held footer notice.
 	notice *boardNotice
 	// menu is the open action menu; labelDraft the label definition being edited.
@@ -104,6 +137,8 @@ type boardApp struct {
 	driverKeys *KeyObservation
 	// terminalKeys is the open keys form.
 	terminalKeys *terminalKeysForm
+	// terminalKeysDraft is a closed form kept for the next open.
+	terminalKeysDraft *terminalKeysForm
 	// offline is the once-per-run offline-resume ask.
 	offline offlineResume
 	// switchTool is the Switch AI tool dialog, shown or kept.
@@ -318,7 +353,7 @@ func (a *boardApp) selectedHost() string {
 }
 
 func (a *boardApp) stripEnabled() bool {
-	return !a.loading && !a.modal && a.input == nil && !a.searching
+	return !a.loading && !a.modalOpen() && a.input == nil && !a.searching
 }
 
 func (a *boardApp) rowScope() OpsKeyScope {
@@ -613,3 +648,28 @@ func (a *boardApp) uiKey(name, preferred string) string {
 }
 
 func (a *boardApp) role(role clistyle.Role) tui.Style { return a.look.role(role) }
+
+// tabHit is one painted tab of the strip.
+type tabHit struct {
+	area tui.Rect
+	tab  int
+}
+
+type hitKind int
+
+const (
+	hitRow hitKind = iota
+	hitQuota
+	hitAllRoomTimers
+)
+
+// boardHit is app.rs Hit: one painted line a press reaches.
+type boardHit struct {
+	area tui.Rect
+	kind hitKind
+	row  int
+}
+
+func (a *boardApp) addHit(area tui.Rect, kind hitKind, row int) {
+	a.hits = append(a.hits, boardHit{area: tui.NewRect(area.X, area.Y, area.Width, 1), kind: kind, row: row})
+}

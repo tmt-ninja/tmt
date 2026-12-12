@@ -176,11 +176,74 @@ func TestBoardOracleDecodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
-	if len(oracle.frames) != 9560 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+	if len(oracle.frames) != 9592 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
 		t.Fatal(len(oracle.frames), frame.Lines)
 	}
 	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
 	if _, runs := encodeFrame(blank); runs[0] != "0:3="+cellDebug(blank.Content[0]) || !strings.Contains(runs[0], "fg: Reset, bg: Reset") {
 		t.Fatal(runs)
+	}
+}
+
+// debugTarget writes a selection as Rust's derived Debug of OpsTarget.
+func debugTarget(target *OpsTarget) string {
+	if target == nil {
+		return "None"
+	}
+	room := func() string {
+		if target.HasRoom {
+			return fmt.Sprintf("Some(%q)", target.Room)
+		}
+		return "None"
+	}
+	var shown string
+	switch target.Kind {
+	case TargetDigestAll:
+		shown = "DigestAll"
+	case TargetPool:
+		shown = "Pool"
+	case TargetLocalTerminals:
+		shown = "LocalTerminals"
+	case TargetSavedTerminal:
+		shown = fmt.Sprintf("SavedTerminal(%q)", target.Terminal)
+	case TargetHidden:
+		shown = "Hidden"
+	case TargetSquad:
+		shown = fmt.Sprintf("Squad(%q)", target.Room)
+	case TargetMember:
+		shown = fmt.Sprintf("Member { room_id: %s, identity_id: %q }", room(), target.Identity)
+	case TargetTerminal:
+		shown = fmt.Sprintf("Terminal { room_id: %s, identity_id: %q, terminal_id: %q }", room(), target.Identity, target.Terminal)
+	}
+	return "Some(" + shown + ")"
+}
+
+// assertBoardState compares the recorded selection with the board's.
+func assertBoardState(t *testing.T, state, look string, width, height uint16, app *boardApp) {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := oracle.frames[oracleKey(state, look, width, height)]
+	var tabs []string
+	for _, hit := range app.tabHits {
+		tabs = append(tabs, fmt.Sprintf("TabHit { y: %d, x: %d, width: %d, tab: %d }", hit.area.Y, hit.area.X, hit.area.Width, hit.tab))
+	}
+	if got := "[" + strings.Join(tabs, ", ") + "]"; want.Tabs != "" && got != want.Tabs {
+		t.Fatalf("%s %s %dx%d tabs:\n got %s\nwant %s", state, look, width, height, got, want.Tabs)
+	}
+	var hits []string
+	for _, hit := range app.hits {
+		target := [...]string{"row: " + fmt.Sprint(hit.row), "target: Quota", "target: AllRoomTimers"}[hit.kind]
+		hits = append(hits, fmt.Sprintf("Hit { y: %d, x: %d, width: %d, %s }", hit.area.Y, hit.area.X, hit.area.Width, target))
+	}
+	if got := "[" + strings.Join(hits, ", ") + "]"; want.Hits != "" && got != want.Hits {
+		t.Fatalf("%s %s %dx%d hits:\n got %s\nwant %s", state, look, width, height, got, want.Hits)
+	}
+	if want.Selected != "" {
+		if got := debugTarget(app.workspace.Selected); got != want.Selected {
+			t.Fatalf("%s %s %dx%d selected:\n got %s\nwant %s", state, look, width, height, got, want.Selected)
+		}
 	}
 }

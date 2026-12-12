@@ -1,0 +1,264 @@
+package ops
+
+// Bound verbs other than UI actions (app.rs perform_context and the
+// lane's execute): jump, back, swap, open and copy reach Core or the
+// desktop on the lane; the composing verbs join with the conversation
+// (S5) and the remaining pickers with their surfaces.
+
+// perform runs one bound action on the selection.
+func (a *boardApp) perform(action *Action) {
+	if action.UI != nil {
+		a.workspaceAction(action.UI.action)
+		return
+	}
+	switch action.Verb {
+	case "back":
+		a.submitAct("Going back…", func(core *Core) (string, *SquadError) {
+			focus, err := backFocus(core)
+			if err != nil || focus == nil {
+				return "Nothing to go back to.", err
+			}
+			return "Back at " + focus.pane + ".", nil
+		})
+		return
+	case "refresh":
+		a.say("Refreshing…")
+		a.refreshWanted, a.work.explicit = true, true
+		return
+	case "talk", "reply", "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "run", "notes":
+		a.say(action.Verb + " opens with the conversation surfaces; not available in this build yet.")
+		return
+	case "theme":
+		a.openThemePicker()
+	case "settings":
+		a.openSettingsJob(nil, false)
+	case "token-window", "menu", "view", "pick-tab", "tab", "toggle", "next-pane", "digest":
+		a.say(action.Verb + " opens with its own surface; not available in this build yet.")
+		return
+	}
+	if a.snapshot() == nil {
+		a.say("Loading the workspace…")
+		return
+	}
+	if action.Verb == "jump" && len(action.Args) > 0 {
+		if literal, ok := action.Args[0].Literal(); ok && literal == "lead" {
+			lead := ""
+			if row := a.selectedRow(); row != nil {
+				lead, _ = Str(Path(row, "fields", "lead"))
+			}
+			if lead == "" {
+				reason := "this squad has no lead; set one with tmt ops squad lead <name>"
+				if a.selectedRow() == nil {
+					reason = "no row is selected"
+				}
+				a.say("jump lead: " + reason + ".")
+				return
+			}
+			a.jump(lead)
+			return
+		}
+	}
+	if actsOnMember(action) && a.messageTarget() == nil {
+		a.say("Select a visible named member before running this action.")
+		return
+	}
+	var row *Object
+	if target := a.messageTarget(); target != nil {
+		row = a.snapshot().Rows[*target]
+	}
+	if row == nil {
+		row = a.selectedRow()
+	}
+	if row == nil {
+		a.say("No row is selected.")
+		return
+	}
+	id, _ := Str(Path(row, "id"))
+	if action.Verb == "jump" {
+		// `z` on an offline member the built-in capture named offers its relaunch.
+		if Path(row, "presence") == "offline" && a.offlineResumeRow(id) {
+			return
+		}
+		// A built-in member's terminal fills the board.
+		if Path(row, "pane", "location", "host") == builtInHost && uuidLike(id) {
+			a.openMemberFrame(id)
+			return
+		}
+		if a.driver == "hosted" {
+			a.say("standalone · opens the conversation; not available in this build yet.")
+			return
+		}
+		if reason := hostAdmits(row, a.driver); reason != "" {
+			a.say(reason)
+			return
+		}
+		a.jump(id)
+		return
+	}
+	parameters := TemplateParameters{Row: row, Ops: a.parameterObservations(row)}
+	name, _ := Str(Path(row, "name"))
+	switch action.Verb {
+	case "swap":
+		direction := ""
+		if len(action.Args) > 0 {
+			direction, _ = action.Args[0].Literal()
+		}
+		if id == "" || name == "" || direction == "" {
+			a.say("swap: Swap needs a visible agent and a direction.")
+			return
+		}
+		shown := sanitize(name)
+		a.submitAct("Swapping…", func(core *Core) (string, *SquadError) {
+			if CurrentKeyDriver() == KeyHerdr {
+				return "", newError("SQUAD_ACTION_REFUSED", "Herdr swap is not available in this build yet.")
+			}
+			swapped, err := swapInto(core, id, direction)
+			switch {
+			case err != nil:
+				return "", err
+			case swapped:
+				return "Swapped " + shown + " into the " + direction + " pane beside the board.", nil
+			}
+			return shown + " is already beside the board.", nil
+		})
+	case "open":
+		link := ""
+		problem := ""
+		if len(action.Args) > 0 {
+			link, problem = action.Args[0].Fill(parameters)
+		} else if value, ok := defaultLink(row); ok {
+			link = value
+		} else {
+			problem = "This row has no link field."
+		}
+		if problem == "" {
+			if _, err := webLink(link); err != nil {
+				problem = err.Error()
+			}
+		}
+		if problem != "" {
+			a.say("open: " + problem + ".")
+			return
+		}
+		opener := a.opener
+		a.submitAct("Opening…", func(*Core) (string, *SquadError) {
+			if err := openLink(link, opener); err != nil {
+				return "", newError("SQUAD_ACTION_FAILED", err.Error())
+			}
+			return "Opened " + link, nil
+		})
+	case "copy":
+		if len(action.Args) == 0 {
+			a.say("copy: Copy needs a template.")
+			return
+		}
+		text, problem := action.Args[0].Fill(parameters)
+		if problem != "" {
+			a.say("copy: " + problem + ".")
+			return
+		}
+		a.copyJob(text, copyDestination)
+	}
+}
+
+// hostAdmits is overview/actions.rs host: a jump reaches only an active
+// member on this terminal's own host.
+func hostAdmits(row *Object, driver string) string {
+	host, ok := Str(Path(row, "pane", "location", "host"))
+	switch {
+	case ok && host == driver:
+		if Path(row, "presence") != "active" {
+			return "target is offline or stale"
+		}
+		if _, ok := Str(Path(row, "id")); !ok {
+			return "target UUID unavailable"
+		}
+		return ""
+	case host == "herdr":
+		return "Herdr focus is unavailable"
+	}
+	return "binding host unavailable"
+}
+
+// jump focuses member's pane on the lane; a popup board closes after a
+// successful jump.
+func (a *boardApp) jump(member string) {
+	popup := a.popup
+	a.submit("Jumping…", func(core *Core) func(a *boardApp) {
+		focus, err := focusPane(core, member)
+		message := ""
+		if err == nil {
+			message = "Showing " + member + " (" + focus.pane + ")."
+			if focus.from == nil || focus.client == "" {
+				message = "Showing " + member + " (" + focus.pane + "); back will not return here: tmt did not report the client or the pane it left."
+			} else if stack, serr := backStackFor(focus.client); serr != nil {
+				message = "Showing " + member + " (" + focus.pane + "); back will not return here: " + serr.Error()
+			} else if serr := stack.push(*focus.from); serr != nil {
+				message = "Showing " + member + " (" + focus.pane + "); back will not return here: " + serr.Error()
+			}
+		}
+		return func(a *boardApp) {
+			if err != nil {
+				a.say(err.Message)
+				return
+			}
+			a.say(message)
+			if popup {
+				a.quit = true
+			}
+		}
+	})
+}
+
+// submitAct runs one request on the lane and shows how it ended.
+func (a *boardApp) submitAct(progress string, work func(core *Core) (string, *SquadError)) {
+	a.submit(progress, func(core *Core) func(a *boardApp) {
+		message, err := work(core)
+		return func(a *boardApp) {
+			if err != nil {
+				a.say(err.Message)
+				return
+			}
+			a.say(message)
+		}
+	})
+}
+
+// swapInto is effects.rs swap on tmux: `tmt focus TARGET --into DIRECTION`.
+func swapInto(core *Core, target, direction string) (bool, *SquadError) {
+	result, err := core.JSON("focus", target, "--into", direction)
+	if err != nil {
+		return false, err
+	}
+	neighbour, _ := Str(Path(result, "with", "pane"))
+	swapped, _ := Str(Path(result, "swapped", "pane"))
+	object, _ := result.(*Object)
+	if neighbour != "" && Path(result, "already") == true && object != nil && object.Has("swapped") && object.Get("swapped") == nil {
+		return false, nil
+	}
+	if neighbour != "" && swapped != "" && (object == nil || !object.Has("already") || Path(result, "already") == false) {
+		return true, nil
+	}
+	return false, newError("SQUAD_CORE_UNAVAILABLE", "tmt focus --into returned no exchange result.")
+}
+
+// offlineResumeRow: `z` on an offline member the capture named shows its
+// relaunch row.
+func (a *boardApp) offlineResumeRow(identity string) bool {
+	dialog := a.offline.dialog
+	if dialog == nil {
+		return false
+	}
+	for index := range dialog.rows {
+		row := &dialog.rows[index]
+		if row.member.identity != identity {
+			continue
+		}
+		if !row.choosable() || !(row.offers(relaunchResume) || row.offers(relaunchNew)) {
+			return false
+		}
+		dialog.selected, dialog.shown = index, true
+		return true
+	}
+	return false
+}

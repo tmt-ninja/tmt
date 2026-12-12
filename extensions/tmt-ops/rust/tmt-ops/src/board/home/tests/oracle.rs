@@ -746,6 +746,43 @@ fn settings_menu_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// The theme picker: all boards, a previewed base, a masked squad and its own scope.
+fn theme_picker_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &[
+            "theme-picker",
+            "theme-picker-preview",
+            "theme-picker-masked",
+            "theme-picker-squad",
+        ],
+        |_| grid(&[160, 80], &[36]),
+        |state, look, _, _| capture_case(state, look),
+        |_, _| {},
+    )
+}
+
+#[test]
+#[ignore = "exports only the theme picker scenes to HOME_ORACLE_OUT; never records fixtures"]
+fn dump_theme_picker_oracle() {
+    let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
+    let captured = crate::status::with_now_ms(NOW, || {
+        let mut styles = Styles::default();
+        let frames = theme_picker_frames(&mut styles);
+        let styles = styles
+            .0
+            .into_iter()
+            .map(|(text, id)| (id, text))
+            .collect::<BTreeMap<_, _>>();
+        json!({"styles": styles, "frames": frames})
+    });
+    fs::write(
+        path,
+        serde_json::to_string_pretty(&captured).unwrap() + "\n",
+    )
+    .unwrap();
+}
+
 fn settings_providers_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
         styles,
@@ -2327,6 +2364,7 @@ macro_rules! oracle_groups {
         $group!(7, 36, terminal_send_frames($styles));
         $group!(7, 16, settings_providers_frames($styles));
         $group!(7, 32, colab_picker_frames($styles));
+        $group!(7, 32, theme_picker_frames($styles));
     };
 }
 

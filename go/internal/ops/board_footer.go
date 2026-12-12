@@ -162,7 +162,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		}
 		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
 	}
-	if a.tab != TabAgents || a.isFramed() || a.modal || a.input != nil || a.searching {
+	if a.tab != TabAgents || a.isFramed() || a.modalOpen() || a.input != nil || a.searching {
 		return nil, nil, false
 	}
 	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {
@@ -293,7 +293,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		line = tui.StyledLine("↑↓ move · ⏎ done · Esc clear", a.role(clistyle.RoleText))
 	case a.err != nil:
 		line = tui.StyledLine(*a.err, a.role(clistyle.RoleBlocked))
-	case a.modal:
+	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
 	default:
@@ -301,15 +301,17 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		if a.tab == TabAgents {
 			width = int(satSub16(area.Width, 1))
 		}
-		hints, ok := a.agentsLine(width)
-		if !ok {
-			// The Activity legend and the Replies guidance join with their panes.
-			return
+		// The Activity legend and the Replies guidance join with their panes.
+		if hints, ok := a.agentsLine(width); ok {
+			line = paintHints(hints, a.look, clistyle.RoleText)
+			if a.tab == TabAgents {
+				line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
+			}
 		}
-		line = paintHints(hints, a.look, clistyle.RoleText)
-		if a.tab == TabAgents {
-			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
-		}
+	}
+	// A prompt or overlay is holding a due reload back; say so beside it.
+	if a.reloadWaiting() {
+		line.Spans = append(line.Spans, tui.StyledSpan(reloadWaiting, a.role(clistyle.RoleDim)))
 	}
 	tui.PaintLeft(buffer, area, line)
 }

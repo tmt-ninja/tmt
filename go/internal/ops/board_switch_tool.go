@@ -45,7 +45,9 @@ type switchTool struct {
 	focus           int
 	notice          *string
 	readable        bool
-	scroll          tui.ScrollState
+	// editorWidth is the painted field width the editor scrolls within.
+	editorWidth uint16
+	scroll      tui.ScrollState
 }
 
 func (c *switchTool) finish(kind switchResultKind, text string) {
@@ -172,7 +174,22 @@ func (a *boardApp) openSwitchTool() {
 		return
 	}
 	tools, models := observedToolChoices(a.references)
-	a.switchTool = &switchTool{shown: true, source: a.switchSourceFromApp(), tools: tools, models: models}
+	owner := &switchTool{shown: true, source: a.switchSourceFromApp(), tools: tools, models: models, editorWidth: 40}
+	a.switchTool = owner
+	a.submit("Preparing or switching AI tool…", func(core *Core) func(a *boardApp) {
+		loaded, err := readLaunch(core)
+		return func(a *boardApp) {
+			// A result for a closed or replaced dialog is dropped.
+			if a.switchTool != owner {
+				return
+			}
+			if err != nil {
+				a.finishedSwitch(switchRefused, err.Message)
+				return
+			}
+			a.finishedSwitchLoad(loaded)
+		}
+	})
 	if dropped != "" {
 		a.say("Dropped the kept Switch tool draft for " + dropped + ".")
 	}
@@ -294,6 +311,9 @@ func (a *boardApp) renderSwitchTool(buffer *tui.Buffer, body tui.Rect) {
 			}
 			layout := field.Layout(rect.Width)
 			layout.Paint(buffer, rect, 0, field.Selection(), look.role(role), look.selection())
+			if c.focus == index {
+				c.editorWidth = rect.Width
+			}
 			if field.IsEmpty() {
 				placeholder := "remembered / default"
 				if index == 0 {

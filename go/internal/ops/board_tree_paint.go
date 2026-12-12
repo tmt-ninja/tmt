@@ -193,6 +193,17 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		slotArea.Width = satSub16(slotArea.Width, 1)
 	}
 	slots := agentsSlots(slotArea, snapshot.LabelsPresent)
+	bound := a.work.bindings(&snapshot.Roster)
+	workHint := func(target OpsTarget) *tui.Line {
+		entry, ok := bound[target.Identity]
+		if target.Kind != TargetMember || !ok {
+			return nil
+		}
+		// The native chip is a Line styled muted whose spans tree_row copies
+		// without the line style, so it draws in the terminal's default.
+		line := tui.LineFromSpans(tui.RawSpan(entry.binding.chip(entry.count)))
+		return &line
+	}
 	var totals tui.Line
 	switch {
 	case a.moving != nil:
@@ -279,6 +290,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
 			if row.Target.Kind == TargetHidden {
 				paintTreeLine(buffer, stripe, a.workspace.Visibility.RevealHidden, a.hiddenGroup(snapshot, row), selected, look)
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			if row.Target.Kind == TargetTerminal {
@@ -289,6 +301,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					paintTerminalRow(buffer, stripe, slots, row, terminal.ended, nil, !continues(rows, at+1, row.Depth),
 						continues(rows, at+1, max(row.Depth-1, 0)), selected, look)
 				}
+				a.addHit(stripe, hitRow, at)
 				continue
 			}
 			stateSlot, _ := slotOf(slots, FieldState)
@@ -427,7 +440,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && a.workspace.memberHasChildren(row.Target, &snapshot.Roster)), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected,
-				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), query: a.workspace.Query,
+				inConversation: inConversation, openHint: a.memberOpenHint(row.Target), workHint: workHint(row.Target), query: a.workspace.Query,
 			}, look)
 			if row.Target.Kind == TargetMember {
 				waiting := row.Activity != nil && row.Activity.Waiting
@@ -466,6 +479,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					a.ink = append(a.ink, *rect)
 				}
 			}
+			a.addHit(stripe, hitRow, at)
 		}
 		if len(rows) == 0 && offset == 0 {
 			message, action := "No agents in this view", (*[2]string)(nil)
