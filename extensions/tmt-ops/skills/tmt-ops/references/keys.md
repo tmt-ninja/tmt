@@ -5,7 +5,7 @@ Read when you need the terminal's return key, scrolling back in a member's termi
 ## Inspect board settings
 
 `?` shows the keys with the workspace settings rows below them, and `,` opens the same
-panel on the first settings row: Auto/Side/Stack, Digest window, TOK range, Bindings,
+panel on the first settings row: Auto/Side/Stack, Motion, Live board, Digest window, TOK range, Bindings,
 Launch templates, Theme, Token window, Actions, Panels and, with a squad selected,
 `Squad settings: <squad>`. On the keys, ↑↓ and PgUp/PgDn read and ↓ past the end reaches
 the rows; on the rows, ↑↓ choose and ↑ on the first one reads again. Enter on a value row
@@ -18,6 +18,18 @@ sort belongs to the current view layer. Config saves compare the opening values
 and file bytes, preserving comments and unrelated keys; a conflict keeps the
 current effective choice. Theme can use all-boards or selected-squad scope;
 Common pool has only the shared scope.
+
+Choose **Live board** with ↑↓ and press Enter to toggle Providers and Flow.
+The global option defaults to on. To keep the live layout without animation,
+turn **Motion** off instead. To restore the classic board, set this in `ops.toml`:
+
+```toml
+[board]
+live_board = false
+```
+
+You can also run `tmt ops sq config set board.live_board false` without a squad.
+Set it to `true` to bring back the live layout.
 
 `tmt ops sq config show` inspects board defaults. Use `--squad product` for one
 squad or `--tab all` (also `leads` or a configured tab name) for an aggregate

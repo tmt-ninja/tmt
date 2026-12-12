@@ -402,6 +402,11 @@ pub(super) fn model(app: &App) -> KeyHelp {
         ("coverage", "— means unavailable; known zero is 0. (N of M) counts included members. A null 30d percentage stays unavailable until Core has full gap-free coverage."),
         ("unit", "Click the estimate, choose Savings unit in the Actions menu, or press a key bound to savings-unit, to cycle tokens, percent of input and cost; the choice is shared by Agents views; Digest u changes window totals only and its chart stays TOK. In Agents, click the TOK or ≈$ word of the column heading (hover shows the unit it switches to), or any TOK figure, to switch the column between tokens and cost; the sort for that column is the one mark cell before the word. Percent is not available for all time. Cost is an estimate at list price for uncached input, never money saved or a bill; Estimate basis lists the price table behind it."),
     ]));
+    sections.push(section("live-board", "Live board", &[
+        (",", "Settings → Live board is on by default (board.live_board). Turn it off for the classic layout. Motion is separate."),
+        ("Providers", "Press 4 or click Providers or Agents to change the 60s ranking. Estimates use observed usage."),
+        ("3", "Open Flow on Unicode terminals. H switches live and hourly traffic, ←/→ page routes and Esc returns."),
+    ]));
     sections.push(section("activity-tab", "Activity tab", &[
         ("chart", "TOK used plus estimated saved input; Per bar combines whole hourly (1d) or daily (7d/30d) buckets. No dollar bars or invented finer data."),
         ("areas", "Tab and Shift+Tab move between the chart, Agents, who can talk to whom, and the bottom deck; only drawn areas are reached. ↑↓, Home and End stop at the first and last row."),

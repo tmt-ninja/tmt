@@ -652,11 +652,11 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::board) mod tests {
     use super::*;
     use crate::board::usage_report::model::{Pair, Who};
     use ratatui::{Terminal, backend::TestBackend};
-    fn traffic(t: u64, count: u64) -> Traffic {
+    pub(in crate::board) fn traffic(t: u64, count: u64) -> Traffic {
         let who = |s: &str| Who {
             id: Some(s.into()),
             name: None,
@@ -776,16 +776,16 @@ mod tests {
         assert_eq!(app.flow.currents.borrow().len(), 6);
     }
     #[test]
-    fn keyboard_and_frame_replay_on_the_opt_in_board() {
+    fn keyboard_and_frame_replay_on_the_live_board() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = crate::board::app::workspace::tests::board();
         app.glyphs = tmt_cli_style::Glyphs::Unicode;
         let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
         app.key(key('3'));
-        assert_eq!(app.flow.open, crate::board::pulse::dashboard(&app));
-        if !app.flow.open {
-            return;
-        }
+        assert!(!app.flow.open);
+        crate::board::pulse::tests::live(&mut app);
+        app.key(key('3'));
+        assert!(app.flow.open);
         let mut terminal = Terminal::new(TestBackend::new(210, 53)).unwrap();
         let mut fx = crate::board::pulse::Animator::default();
         for (t, n) in [(100, 32), (200, 33)] {

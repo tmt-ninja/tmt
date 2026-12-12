@@ -1,3 +1,7 @@
+# Pin the classic layout for the existing markup and public list contract.
+[board]
+live_board = false
+
 # Team has no layout entry, exercising the default; older presets stay explicit.
 [squad.crew]
 layout = "crew"

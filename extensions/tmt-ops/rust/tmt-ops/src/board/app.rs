@@ -497,6 +497,7 @@ pub enum Choice {
     TokRange(crate::config::TokRange),
     ActivityWindow,
     Motion,
+    LiveBoard,
     /// A click on an Agents column header: sort by it, or reverse it.
     SortBy(super::header_sort::Header),
     /// A click on an exchange matrix cell: Talk opens with the row's agent.
@@ -3654,6 +3655,7 @@ impl App {
             Choice::TokRange(range) => self.select_tok_range(range),
             Choice::ActivityWindow => self.cycle_activity_window(),
             Choice::Motion => self.toggle_motion(),
+            Choice::LiveBoard => self.toggle_live_board(),
             Choice::SortBy(header) => self.sort_by_header(header),
             Choice::ExchangeCell { sender, recipient } => {
                 self.open_exchange_pair(&sender, &recipient)

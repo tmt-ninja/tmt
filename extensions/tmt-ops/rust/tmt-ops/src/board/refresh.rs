@@ -30,6 +30,7 @@ use std::{
 };
 
 /// How often an idle worker checks for changes between interval reloads.
+pub(super) const LIVE_CHECK: Duration = Duration::from_millis(500);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// The event fence and its invoke stop adapter advance under one short lock.
@@ -259,7 +260,7 @@ impl Worker {
                     })
                     .is_ok()
                 },
-                super::pulse::check_every(CHECK_EVERY),
+                CHECK_EVERY,
                 &read_generation.number,
                 |generation, automatic| {
                     if automatic {
@@ -991,9 +992,10 @@ fn serve(
     let mut sampling: Option<(MeterRead, Duration, Instant)> = None;
     // The usage cursor a delta was last asked for.
     let mut usage_seen: Option<u64> = None;
+    let mut interval = check_every;
     loop {
-        let wait = sampling.as_ref().map_or(check_every, |(_, _, next)| {
-            check_every.min(next.saturating_duration_since(Instant::now()))
+        let wait = sampling.as_ref().map_or(interval, |(_, _, next)| {
+            interval.min(next.saturating_duration_since(Instant::now()))
         });
         let received = match pending.recv_timeout(wait) {
             Ok(wanted) => wanted,
@@ -1132,6 +1134,17 @@ fn serve(
             job.demand = wanted.demand;
         }
         let cursor = seen.history_cursor();
+        interval = if snapshot
+            .view
+            .as_ref()
+            .ok()
+            .and_then(|v| v.home.as_ref())
+            .is_some_and(|h| !h.workspace.preferences.live_board_off)
+        {
+            check_every.min(LIVE_CHECK)
+        } else {
+            check_every
+        };
         // A squad that failed to load keeps the default interval.
         let automatic = snapshot
             .view
