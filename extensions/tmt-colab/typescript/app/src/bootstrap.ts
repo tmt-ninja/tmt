@@ -116,7 +116,7 @@ export interface PageActivity {
   waitingQuestion?: { count: number; prompt: string; asker?: string; askedAtMs?: number };
   /** The page's creation label (`meta.originalAuthor`); omitted when it has none. */
   author?: string;
-  fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team'>;
+  fields?: Pick<Projection, 'owner' | 'priority' | 'next' | 'blocked' | 'team' | 'agent'>;
   /** The page's sub-pages; omitted for a page with none, so a fresh summary without it is in
    * discussion. */
   work?: PageWorkRow;
@@ -446,10 +446,11 @@ export function activity(value: unknown): asserts value is PageActivity {
     requireValue(fields !== null && typeof fields === 'object' && !Array.isArray(fields));
     exactKeys(
       fields,
-      ['owner', 'priority', 'next', 'blocked', 'team'].filter((key) => key in fields),
+      ['owner', 'priority', 'next', 'blocked', 'team', 'agent'].filter((key) => key in fields),
     );
     if ('owner' in fields) validateRegisteredAgent(fields.owner);
     if ('team' in fields) requireValue(validTeam(fields.team));
+    if ('agent' in fields) validateRegisteredAgent(fields.agent);
     if ('priority' in fields)
       requireValue(['high', 'normal', 'low'].includes(fields.priority as string));
     for (const key of ['next', 'blocked'] as const) {

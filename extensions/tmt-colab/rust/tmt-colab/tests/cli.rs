@@ -8388,12 +8388,12 @@ fn settings_show_and_change_open_with_its_source_and_survive_a_damaged_file() {
     let pilot = Pilot::new(None);
     assert_eq!(
         pilot.call(&["settings", "--json"]),
-        json!({"open":true,"source":"default","pageExpiryDays":180})
+        json!({"open":true,"source":"default","pageExpiryDays":180,"agentPages":true})
     );
     assert!(!pilot.root.join("selected/colab").exists());
     assert_eq!(
         pilot.call(&["settings", "open", "off", "--json"]),
-        json!({"open":false,"source":"settings.json","pageExpiryDays":180})
+        json!({"open":false,"source":"settings.json","pageExpiryDays":180,"agentPages":true})
     );
     let out = pilot.command().arg("settings").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
@@ -8411,7 +8411,7 @@ fn settings_show_and_change_open_with_its_source_and_survive_a_damaged_file() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("settings.json could not be read"));
     assert_eq!(
         pilot.call(&["settings", "open", "on", "--json"]),
-        json!({"open":true,"source":"settings.json","pageExpiryDays":180})
+        json!({"open":true,"source":"settings.json","pageExpiryDays":180,"agentPages":true})
     );
 }
 #[test]
@@ -8422,7 +8422,7 @@ fn the_page_expiry_setting_is_days_off_or_default_and_keeps_other_settings() {
     let file = pilot.root.join("selected/colab/settings.json");
     assert_eq!(
         pilot.call(&["settings", "page-expiry", "90", "--json"]),
-        json!({"open":false,"source":"settings.json","pageExpiryDays":90})
+        json!({"open":false,"source":"settings.json","pageExpiryDays":90,"agentPages":true})
     );
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
@@ -9455,7 +9455,7 @@ fn reading_settings_does_not_wait_for_a_setter_and_sees_the_whole_old_file() {
         );
         assert_eq!(
             serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-            json!({"open":false,"source":"settings.json","pageExpiryDays":180})
+            json!({"open":false,"source":"settings.json","pageExpiryDays":180,"agentPages":true})
         );
     });
 }
@@ -9482,7 +9482,7 @@ fn a_setter_waits_for_another_update_and_both_changes_survive() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-        json!({"open":false,"source":"settings.json","pageExpiryDays":90})
+        json!({"open":false,"source":"settings.json","pageExpiryDays":90,"agentPages":true})
     );
 }
 #[test]
@@ -18382,6 +18382,392 @@ fn a_team_moves_to_another_page_once_its_holder_is_archived() {
         &pilot,
         &["page", "set", &other, "--team", "tmt-go", "--json"],
         "COLAB_TEAM_TAKEN",
+    );
+}
+
+/// A core stand-in for agent-page sync (#7522): `user.person` and `rooms.roster` from files in
+/// the fixture root (a missing `roster-ROOM` file is an unknown room); everything else is the
+/// fixture at `base`, written to `at`. Shell builtins and `/bin` only: the fixture PATH has no
+/// `/usr/bin`.
+fn agents_core(pilot: &Pilot, at: &str, base: &str) -> PathBuf {
+    let path = pilot.root.join(at);
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = api ]; then
+input=$(cat)
+case "$input" in
+*'"user.person"'*) cat {root}/person; exit 0 ;;
+*'"rooms.roster"'*)
+for roster in {root}/roster-*; do
+case "$input" in *"\"room\":\"${{roster##*/roster-}}\""*) cat "$roster"; exit 0 ;; esac
+done
+printf '%s\n' '{{"error":{{"code":"ROOM_NOT_FOUND","message":"Active room was not found."}}}}'
+exit 1 ;;
+esac
+printf '%s' "$input" | {core} api
+exit $?
+fi
+exec {core} "$@"
+"#,
+        root = quote(pilot.root.to_str().unwrap()),
+        core = quote(pilot.root.join(base).to_str().unwrap()),
+    );
+    tmt_test_support::write_executable(&path, script.as_bytes(), 0o700).unwrap();
+    path
+}
+
+#[test]
+fn agents_sync_makes_each_saved_agent_one_page_under_its_team_and_keeps_its_name() {
+    const BUILDER: &str = "50000000-0000-4000-8000-0000000000a1";
+    const SCRATCH: &str = "50000000-0000-4000-8000-0000000000a2";
+    const PERSON: &str = "50000000-0000-4000-8000-0000000000a3";
+    const LOOSE: &str = "50000000-0000-4000-8000-0000000000a4";
+    let pilot = Pilot::new(None);
+    let create = |title: &str| {
+        pilot.call(&["page", "create", "--title", title, "--no-open", "--json"])["pageId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let work = create("GUI work");
+    pilot.call(&["page", "set", &work, "--team", "tmt-gui", "--json"]);
+    let listing = |builder: &str| {
+        json!({"identities": [
+            {"id": BUILDER, "name": builder, "lifetime": "saved", "presence": "active"},
+            {"id": SCRATCH, "name": "scratch", "lifetime": "temporary"},
+            {"id": PERSON, "name": "ben", "lifetime": "saved"},
+            {"id": LOOSE, "name": "loose", "lifetime": "saved"},
+        ]})
+        .to_string()
+    };
+    fs::write(pilot.root.join("presence"), listing("builder")).unwrap();
+    fs::write(
+        pilot.root.join("person"),
+        json!({"person": {"identityId": PERSON, "name": "ben"}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        pilot.root.join("roster-squad-tmt-gui"),
+        json!({"room": {"name": "squad-tmt-gui"}, "members": [{"id": BUILDER, "name": "builder"}]})
+            .to_string(),
+    )
+    .unwrap();
+    let core = agents_core(&pilot, "core-agents", "core");
+    let sync = || {
+        let output = pilot
+            .command()
+            .env("TMT_EXECUTABLE", &core)
+            .args(["agents", "sync", "--json"])
+            .output()
+            .unwrap();
+        let reply = serde_json::from_slice::<Value>(&output.stdout)
+            .unwrap_or_else(|_| panic!("{output:?}"));
+        (output.status.success(), reply)
+    };
+    let shown = |page: &str| pilot.call(&["show", page, "--json"])["page"].clone();
+
+    // A saved agent gets one page, under the Work page of its one team; the temporary identity
+    // and the person get none, and an agent in no squad room starts at the top.
+    let (ok, first) = sync();
+    assert!(ok, "{first}");
+    let created = first["created"].as_array().unwrap();
+    assert_eq!(created.len(), 2, "{first}");
+    assert_eq!(
+        (
+            created[0]["name"].clone(),
+            created[0]["parentPageId"].clone()
+        ),
+        (json!("builder"), json!(work))
+    );
+    assert_eq!(
+        (
+            created[1]["name"].clone(),
+            created[1]["parentPageId"].clone()
+        ),
+        (json!("loose"), Value::Null)
+    );
+    let own = created[0]["pageId"].as_str().unwrap().to_owned();
+    let page = shown(&own);
+    assert_eq!(page["title"], "builder", "{page}");
+    assert_eq!(
+        page["agent"],
+        json!({"id": BUILDER, "name": "builder"}),
+        "{page}"
+    );
+    assert_eq!(
+        page["owner"],
+        json!({"id": BUILDER, "name": "builder"}),
+        "{page}"
+    );
+    assert_eq!(
+        pilot.call(&["subpage", "ls", &work, "--json"])["children"],
+        json!([own])
+    );
+
+    // Again: nothing to do.
+    assert_eq!(
+        sync(),
+        (true, json!({"created": [], "renamed": [], "skipped": []}))
+    );
+
+    // An agent has one page of its own.
+    let other = create("Builder notes");
+    fs::write(
+        pilot.root.join("selected-identity"),
+        json!({"identity": {"name": "builder", "id": BUILDER}}).to_string(),
+    )
+    .unwrap();
+    let taken = failure(
+        &pilot,
+        &["page", "set", &other, "--agent", "builder", "--json"],
+        "COLAB_AGENT_TAKEN",
+    );
+    assert_eq!(taken["error"]["reason"], "agent-taken", "{taken}");
+
+    // A renamed agent's page takes the new name, and the title that was still the old name.
+    fs::write(pilot.root.join("presence"), listing("builder-2")).unwrap();
+    let (ok, renamed) = sync();
+    assert!(ok, "{renamed}");
+    assert_eq!(
+        renamed["renamed"],
+        json!([{"agentId": BUILDER, "name": "builder-2", "pageId": own, "previous": "builder", "retitled": true}])
+    );
+    let page = shown(&own);
+    assert_eq!(
+        (page["title"].clone(), page["agent"]["name"].clone()),
+        (json!("builder-2"), json!("builder-2"))
+    );
+
+    // An archived own page is not made again, and frees the agent for another page.
+    pilot.call(&["archive", &own, "--json"]);
+    let (ok, kept) = sync();
+    assert!(ok, "{kept}");
+    assert_eq!(kept["created"], json!([]), "{kept}");
+    assert_eq!(kept["skipped"][0]["reason"], "archived", "{kept}");
+    pilot.call(&["page", "set", &other, "--agent", "builder", "--json"]);
+    let (_, moved) = sync();
+    assert_eq!(moved["renamed"][0]["pageId"], other.as_str(), "{moved}");
+    // A title that was never the agent's name stays.
+    assert_eq!(moved["renamed"][0]["retitled"], false, "{moved}");
+    assert_eq!(shown(&other)["title"], "Builder notes");
+
+    // A Core that cannot list identities changes nothing: no page, no rename, no binding.
+    let pages = pilot.call(&["ls", "--json"])["pages"]
+        .as_array()
+        .unwrap()
+        .len();
+    fs::write(pilot.root.join("presence"), listing("builder-3")).unwrap();
+    fs::write(pilot.root.join("presence-status"), "1").unwrap();
+    let (ok, failed) = sync();
+    assert!(!ok, "{failed}");
+    assert_eq!(
+        failed["error"]["code"], "COLAB_IDENTITIES_UNAVAILABLE",
+        "{failed}"
+    );
+    assert_eq!(
+        pilot.call(&["ls", "--json"])["pages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        pages
+    );
+    assert_eq!(
+        shown(&other)["agent"],
+        json!({"id": BUILDER, "name": "builder-2"})
+    );
+    assert_eq!(shown(&other)["title"], "Builder notes");
+}
+
+#[test]
+fn with_agent_pages_off_serve_leaves_them_and_two_syncs_through_it_make_one_page() {
+    const BUILDER: &str = "50000000-0000-4000-8000-0000000000c1";
+    let mut pilot = Pilot::new(None);
+    fs::rename(pilot.root.join("core"), pilot.root.join("core-base")).unwrap();
+    agents_core(&pilot, "core", "core-base");
+    fs::write(
+        pilot.root.join("presence"),
+        json!({"identities": [{"id": BUILDER, "name": "builder", "lifetime": "saved"}]})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(pilot.root.join("person"), r#"{"person":null}"#).unwrap();
+    assert_eq!(
+        pilot.call(&["settings", "agent-pages", "off", "--json"])["agentPages"],
+        false
+    );
+    pilot.start();
+    let spawn = || {
+        pilot
+            .command()
+            .args(["agents", "sync", "--json"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (first, second) = (spawn(), spawn());
+    for sync in [first, second] {
+        let output = sync.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let pages = pilot.call(&["ls", "--json"])["pages"].clone();
+    let titled = pages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|page| page["title"] == "builder")
+        .count();
+    assert_eq!(titled, 1, "{pages}");
+    // The serve, with the setting off, read no identities itself: only the two syncs did.
+    let reads = fs::read_to_string(pilot.root.join("presence-calls")).unwrap();
+    assert_eq!(reads.lines().count(), 2, "{reads}");
+    pilot.stop();
+}
+
+#[test]
+fn serve_makes_agent_pages_at_start_and_after_a_hook_marks_a_change() {
+    // #7522: serve syncs once it is up, and again shortly after the lifecycle hook marks a change.
+    const BUILDER: &str = "50000000-0000-4000-8000-0000000000b1";
+    const REVIEWER: &str = "50000000-0000-4000-8000-0000000000b2";
+    let mut pilot = Pilot::new(None);
+    // Every command this pilot runs, serve and its own sync included, reads the agents core.
+    fs::rename(pilot.root.join("core"), pilot.root.join("core-base")).unwrap();
+    agents_core(&pilot, "core", "core-base");
+    let listing = |agents: &[(&str, &str)]| {
+        let rows: Vec<Value> = agents
+            .iter()
+            .map(|(id, name)| json!({"id": id, "name": name, "lifetime": "saved"}))
+            .collect();
+        json!({"identities": rows}).to_string()
+    };
+    fs::write(
+        pilot.root.join("presence"),
+        listing(&[(BUILDER, "builder")]),
+    )
+    .unwrap();
+    fs::write(pilot.root.join("person"), r#"{"person":null}"#).unwrap();
+    let titles = |pilot: &Pilot| {
+        let mut titles: Vec<String> = pilot.call(&["ls", "--json"])["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|page| page["title"].as_str().map(str::to_owned))
+            .collect();
+        titles.sort();
+        titles
+    };
+    let log = pilot.root.join("serve.log");
+    pilot.start_logging(&log);
+    let wait_for = |pilot: &Pilot, wanted: &[&str]| {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while titles(pilot) != wanted {
+            assert!(
+                Instant::now() < deadline,
+                "pages {:?}, wanted {wanted:?}; serve: {}",
+                titles(pilot),
+                fs::read_to_string(&log).unwrap_or_default()
+            );
+            thread::sleep(Duration::from_millis(200));
+        }
+    };
+    wait_for(&pilot, &["builder"]);
+    // A new agent: the hook marks it, and serve syncs once the marker settles.
+    fs::write(
+        pilot.root.join("presence"),
+        listing(&[(BUILDER, "builder"), (REVIEWER, "reviewer")]),
+    )
+    .unwrap();
+    let mut hook = pilot
+        .command()
+        .args(["__tmt-hooks", "1", "observe"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin
+        .take()
+        .unwrap()
+        .write_all(json!({"version": 1, "events": [{"kind": "identity.created", "identityId": REVIEWER, "lifetime": "saved", "retired": false}]}).to_string().as_bytes())
+        .unwrap();
+    let marked = hook.wait_with_output().unwrap();
+    assert!(
+        marked.status.success() && marked.stdout.is_empty(),
+        "{marked:?}"
+    );
+    wait_for(&pilot, &["builder", "reviewer"]);
+    pilot.stop();
+}
+
+#[test]
+fn the_hook_names_its_capability_and_marks_only_a_space_that_exists() {
+    let pilot = Pilot::new(None);
+    let run = |args: &[&str], input: &str| {
+        let mut child = pilot
+            .command()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let capabilities = run(&["__tmt-hooks", "1", "capabilities"], "");
+    assert!(capabilities.status.success());
+    assert_eq!(
+        capabilities.stdout,
+        b"TMT-HOOKS/1\nlifecycle_observations_v1\n"
+    );
+    let marker = pilot.root.join("selected/colab/agents-changed");
+    let event = r#"{"version":1,"events":[{"kind":"identity.renamed","identityId":"x"}]}"#;
+    // No space yet: nothing to mark, and no Colab directory is made.
+    assert!(
+        run(&["__tmt-hooks", "1", "observe"], event)
+            .status
+            .success()
+    );
+    assert!(!pilot.root.join("selected/colab").exists());
+    pilot.call(&["page", "create", "--title", "Notes", "--no-open", "--json"]);
+    assert!(
+        run(&["__tmt-hooks", "1", "observe"], event)
+            .status
+            .success()
+    );
+    let first = fs::read(&marker).unwrap();
+    assert_eq!(
+        fs::metadata(&marker).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(
+        run(&["__tmt-hooks", "1", "observe"], event)
+            .status
+            .success()
+    );
+    assert_ne!(fs::read(&marker).unwrap(), first, "each mark differs");
+    // A link in the marker's place is never followed.
+    let target = pilot.root.join("elsewhere");
+    fs::write(&target, "kept").unwrap();
+    fs::remove_file(&marker).unwrap();
+    std::os::unix::fs::symlink(&target, &marker).unwrap();
+    assert_eq!(
+        run(&["__tmt-hooks", "1", "observe"], event).status.code(),
+        Some(1)
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+    // Another protocol version or a batch that is not one is refused.
+    assert_eq!(
+        run(&["__tmt-hooks", "2", "observe"], event).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        run(&["__tmt-hooks", "1", "observe"], "not json")
+            .status
+            .code(),
+        Some(2)
     );
 }
 

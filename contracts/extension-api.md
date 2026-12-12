@@ -2331,6 +2331,12 @@ user runs `tmt extension hooks enable <name>`. Core then invokes the resolved
   databases or start services. Bounded bookkeeping in the extension's own
   private cache is allowed within the same deadline.
 
+Colab answers `lifecycle_observations_v1` only: an `identity.*` or `room.*` observation
+rewrites its owner-only marker `<dataRoot>/colab/agents-changed` and nothing else, and its
+running serve then syncs agent pages from the public `ls --json` and `rooms.roster` reads
+([Colab agent pages](../extensions/tmt-colab/contracts/colab-v1.md#agent-pages-7522)). Without
+hooks the serve still syncs at start and every 10 minutes.
+
 The public `ls --json` identity rows optionally expose
 [`runningDriver`](identity-status-v1.md#list-runtime-driver) for a freshly observed
 Running runtime with a matching admitted session on the current active binding.

@@ -46,7 +46,7 @@ export const WRITE_TAIL_BYTES = 4 * 1024 * 1024;
 export const READ_TAIL_UPDATES = 5_000;
 export const STATE_BYTES = 24 * 1024 * 1024;
 export const BASELINE_UPDATE_BYTES = STATE_BYTES + UPDATE_BYTES + 1024;
-export const WORK_FIELD_KEYS = ['owner', 'priority', 'next', 'blocked', 'team'] as const;
+export const WORK_FIELD_KEYS = ['owner', 'priority', 'next', 'blocked', 'team', 'agent'] as const;
 export type OwnRoot = 'threads' | 'intents' | 'messages' | 'replies';
 export type FoldCommand =
   | { type: 'apply'; updates: Uint8Array[]; own?: OwnUpdate[]; blockBase?: number }
@@ -114,6 +114,8 @@ export interface Projection {
   blocked?: string;
   /** The squad whose Work page this is (#7314); the owner admits one page per team. */
   team?: string;
+  /** The saved agent whose own page this is (#7522); the owner admits one page per agent. */
+  agent?: RegisteredAgent;
   attachments?: attachment.AttachmentDescriptor[];
   /** The time (ms) a page was converted in place to blocks (`meta.convertedAt`); a page of blocks
    * alone has it. */
@@ -315,6 +317,7 @@ export function validateProjection(value: unknown): asserts value is Projection 
   if (Object.hasOwn(value, 'priority'))
     requireValue(['high', 'normal', 'low'].includes(workFields.priority as string));
   if (Object.hasOwn(value, 'team')) requireValue(validTeam(workFields.team));
+  if (Object.hasOwn(value, 'agent')) validateRegisteredAgent(workFields.agent);
   for (const key of ['next', 'blocked'] as const) {
     if (Object.hasOwn(value, key)) {
       const line = workFields[key];

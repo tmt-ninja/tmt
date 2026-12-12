@@ -70,6 +70,17 @@ name, then save. Select **Choose a parent Work page after saving** to use the ex
 picker after the team has been confirmed. The parent is a separate change and must be confirmed
 in that picker. Use **Clear team** to remove the assignment without moving the page.
 
+## Agent pages
+
+Each saved agent has a page of its own, titled with its name and owned by it. Colab's serve makes
+the missing ones at start, every 10 minutes, and soon after an identity change when
+`tmt extension hooks enable colab` is on; `tmt colab agents sync --json` makes them now. A new
+agent page goes under its squad's Work page when exactly one squad room lists the agent;
+otherwise it starts at the top. A renamed agent's page follows the new name. An archived or deleted
+agent page is not made again: bind another page with `tmt colab page set PAGE --agent NAME`
+(`COLAB_AGENT_TAKEN` while another page holds it), or remove the binding with `--clear-agent`.
+`tmt colab settings agent-pages off` stops the serve from making them.
+
 ## Link rules
 
 A page has one parent, a link never closes a loop, and sub-pages nest at any depth. An attach that

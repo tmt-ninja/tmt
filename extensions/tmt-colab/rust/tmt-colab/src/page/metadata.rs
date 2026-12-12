@@ -76,6 +76,11 @@ pub fn validate(action: &str, body: &Value) -> crate::Result<Option<StructuredKi
             Ok(Some(StructuredKind::Resources))
         }
         "page.set" => {
+            // An agent's own page is bound by the owner's CLI and agent-page sync (#7522), never by
+            // a browser.
+            if body.get("agent").is_some() {
+                return Err(invalid().into());
+            }
             let mut checked = body.clone();
             if let Some(owner) = body.get("owner") {
                 if !owner.is_null() && !owner.as_str().is_some_and(valid_selector) {

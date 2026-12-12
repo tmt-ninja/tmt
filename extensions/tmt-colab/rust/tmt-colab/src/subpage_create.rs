@@ -75,6 +75,11 @@ pub fn create_operation_id(space: &str, operation_id: &str) -> String {
 pub fn new_page_id(space: &str, operation_id: &str) -> String {
     named_id(b"tmt-colab/page-new/v1\0", space, operation_id)
 }
+/// The operation that makes a saved agent's own page (#7522): one per agent ID and space, so the
+/// page has one ID however often sync asks, and a repeat is a replay.
+pub fn agent_page_operation_id(space: &str, agent: &str) -> String {
+    named_id(b"tmt-colab/agent-page/v1\0", space, agent)
+}
 /// The ID that page's creation is recorded under, apart from the browser's operation ID.
 pub fn new_page_create_id(space: &str, operation_id: &str) -> String {
     named_id(b"tmt-colab/page-new-create/v1\0", space, operation_id)

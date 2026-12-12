@@ -9,6 +9,11 @@ use std::{
 use tmt_invoke::Request;
 
 pub fn data_root(stop: &AtomicBool) -> Result<PathBuf> {
+    data_root_within(stop, Duration::from_secs(5))
+}
+
+/// [`data_root`] within `wait`: the lifecycle hook shares a short Core deadline.
+pub fn data_root_within(stop: &AtomicBool, wait: Duration) -> Result<PathBuf> {
     let executable = tmt_invoke::invoking_tmt()?;
     let args = ["api".into()];
     let input = serde_json::to_vec(&json!({"version":1,"operation":"storage.root","input":{}}))?;
@@ -17,7 +22,7 @@ pub fn data_root(stop: &AtomicBool) -> Result<PathBuf> {
             program: &executable,
             args: &args,
             input: &input,
-            deadline: Instant::now() + Duration::from_secs(5),
+            deadline: Instant::now() + wait,
             max_stream_bytes: 64 * 1024,
             launch: Default::default(),
         },
@@ -303,6 +308,144 @@ pub fn lock_presence(
     lock_presence_from_reply(&output.stdout, ids)
         .ok_or_else(|| "Could not verify lock-holder presence; no lock was cleared.".into())
 }
+/// A saved agent, as agent-page sync reads it from Core (#7522).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedAgent {
+    pub id: String,
+    pub name: String,
+}
+
+/// Every saved, unretired identity except the configured person, from the public `ls --json`
+/// rows and `user.person` (#7522). Only `id`, `name`, `lifetime` and `retired` are read. Any
+/// failed, slow, oversized or malformed read is an error: the caller skips that sync, and never
+/// takes a missing list as agents that are gone.
+pub fn saved_agents() -> Result<Vec<SavedAgent>> {
+    let executable = tmt_invoke::invoking_tmt()?;
+    let output = tmt_invoke::invoke(
+        Request {
+            program: &executable,
+            args: &["ls".into(), "--json".into()],
+            input: &[],
+            deadline: Instant::now() + Duration::from_secs(5),
+            max_stream_bytes: 4 * 1024 * 1024,
+            launch: Default::default(),
+        },
+        None,
+    )?;
+    if !output.status.success() {
+        return Err("Core could not list identities; no agent page changed.".into());
+    }
+    let person = api("user.person", json!({}))?;
+    saved_agents_from_reply(&output.stdout, &person).ok_or_else(|| {
+        "Core listed identities in an unexpected shape; no agent page changed.".into()
+    })
+}
+fn saved_agents_from_reply(bytes: &[u8], person: &Value) -> Option<Vec<SavedAgent>> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let person = match &person["person"] {
+        Value::Null => None,
+        found => Some(found["identityId"].as_str()?),
+    };
+    let mut agents = Vec::new();
+    for row in value["identities"].as_array()? {
+        let id = row["id"].as_str()?;
+        let name = row["name"].as_str()?;
+        tmt_colab_model::values::core_id(id).ok()?;
+        let retired = match row.get("retired") {
+            None | Some(Value::Null) => false,
+            Some(retired) => retired.as_bool()?,
+        };
+        if row["lifetime"].as_str()? != "saved" || retired || person == Some(id) {
+            continue;
+        }
+        if !crate::decoder::valid_publisher_agent(name)
+            || agents.iter().any(|a: &SavedAgent| a.id == id)
+        {
+            return None;
+        }
+        agents.push(SavedAgent {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    Some(agents)
+}
+
+/// The member identity IDs of the room named `room` (#7522), or `None` when Core has no such
+/// active room or the name is shared. Any other failure is an error.
+pub fn room_members(room: &str) -> Result<Option<Vec<String>>> {
+    match api("rooms.roster", json!({"room": room})) {
+        Ok(reply) => reply["members"]
+            .as_array()
+            .and_then(|members| {
+                members
+                    .iter()
+                    .map(|member| {
+                        let id = member["id"].as_str()?;
+                        tmt_colab_model::values::core_id(id).ok()?;
+                        Some(id.to_owned())
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .map(Some)
+            .ok_or_else(|| "Core read a room roster in an unexpected shape.".into()),
+        Err(error)
+            if matches!(
+                error.code.as_deref(),
+                Some("ROOM_NOT_FOUND" | "ROOM_AMBIGUOUS")
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// A failed public API call, with Core's error code when it gave one.
+#[derive(Debug)]
+pub struct ApiError {
+    pub code: Option<String>,
+    operation: &'static str,
+}
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Core {} is unavailable", self.operation)?;
+        match &self.code {
+            Some(code) => write!(f, " ({code})."),
+            None => f.write_str("."),
+        }
+    }
+}
+impl std::error::Error for ApiError {}
+
+/// One bounded `tmt api` call: two seconds and 1 MiB, a JSON object reply.
+fn api(operation: &'static str, input: Value) -> std::result::Result<Value, ApiError> {
+    let failed = |code: Option<String>| ApiError { code, operation };
+    let executable = tmt_invoke::invoking_tmt().map_err(|_| failed(None))?;
+    let request = serde_json::to_vec(&json!({"version":1,"operation":operation,"input":input}))
+        .map_err(|_| failed(None))?;
+    let output = tmt_invoke::invoke(
+        Request {
+            program: &executable,
+            args: &["api".into()],
+            input: &request,
+            deadline: Instant::now() + Duration::from_secs(2),
+            max_stream_bytes: 1024 * 1024,
+            launch: Default::default(),
+        },
+        None,
+    )
+    .map_err(|_| failed(None))?;
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| failed(None))?;
+    if !output.status.success() || value.get("error").is_some() {
+        return Err(failed(value["error"]["code"].as_str().map(str::to_owned)));
+    }
+    value
+        .is_object()
+        .then_some(value)
+        .ok_or_else(|| failed(None))
+}
+
 fn lock_presence_from_reply(
     bytes: &[u8],
     ids: &[String],
@@ -372,5 +515,63 @@ mod edit_lock_tests {
         ] {
             assert!(lock_presence_from_reply(reply, &ids).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+    const A: &str = "50000000-0000-4000-8000-00000000000a";
+    const B: &str = "50000000-0000-4000-8000-00000000000b";
+    const T: &str = "50000000-0000-4000-8000-00000000000c";
+    const P: &str = "50000000-0000-4000-8000-00000000000d";
+    const R: &str = "50000000-0000-4000-8000-00000000000e";
+    fn rows(rows: Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({ "identities": rows })).unwrap()
+    }
+
+    #[test]
+    fn saved_agents_are_the_saved_unretired_identities_but_the_person() {
+        let listed = rows(json!([
+            {"id": A, "name": "builder", "lifetime": "saved", "presence": "active"},
+            {"id": T, "name": "scratch", "lifetime": "temporary"},
+            {"id": P, "name": "ben", "lifetime": "saved"},
+            {"id": R, "name": "gone", "lifetime": "saved", "retired": true},
+            {"id": B, "name": "reviewer", "lifetime": "saved", "retired": false},
+        ]));
+        let person = json!({"person": {"identityId": P, "name": "ben"}});
+        let names =
+            |agents: Vec<SavedAgent>| agents.into_iter().map(|a| a.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(saved_agents_from_reply(&listed, &person).unwrap()),
+            ["builder", "reviewer"]
+        );
+        // With no configured person, every saved identity is an agent.
+        assert_eq!(
+            names(saved_agents_from_reply(&listed, &json!({"person": null})).unwrap()),
+            ["builder", "ben", "reviewer"]
+        );
+    }
+
+    #[test]
+    fn a_malformed_listing_is_no_listing_rather_than_fewer_agents() {
+        let person = json!({"person": null});
+        for broken in [
+            json!([{"id": "not-a-uuid", "name": "builder", "lifetime": "saved"}]),
+            json!([{"id": A, "name": "builder"}]),
+            json!([{"id": A, "name": "builder", "lifetime": "saved", "retired": "yes"}]),
+            json!([{"id": A, "name": "", "lifetime": "saved"}]),
+            json!([
+                {"id": A, "name": "builder", "lifetime": "saved"},
+                {"id": A, "name": "builder", "lifetime": "saved"}
+            ]),
+        ] {
+            assert_eq!(saved_agents_from_reply(&rows(broken), &person), None);
+        }
+        assert_eq!(saved_agents_from_reply(b"{}", &person), None);
+        assert_eq!(
+            saved_agents_from_reply(&rows(json!([])), &json!({"person": {"name": "ben"}})),
+            None
+        );
     }
 }

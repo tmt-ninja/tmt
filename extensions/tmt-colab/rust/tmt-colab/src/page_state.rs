@@ -112,8 +112,10 @@ pub(crate) fn valid_icon(value: &serde_json::Value) -> bool {
 }
 
 /// The optional work fields are signed content, not an authorization grant. `team` names the
-/// squad whose Work page this is (#7314); the owner admits one page per team.
-pub(crate) const WORK_FIELDS: [&str; 5] = ["owner", "priority", "next", "blocked", "team"];
+/// squad whose Work page this is (#7314); the owner admits one page per team. `agent` names the
+/// saved agent whose own page this is (#7522), `{id, name}` like `owner`; the owner admits one
+/// page per agent ID, and only the owner's CLI and agent-page sync write it.
+pub(crate) const WORK_FIELDS: [&str; 6] = ["owner", "priority", "next", "blocked", "team", "agent"];
 
 /// A team name: 1 to 64 lowercase letters, digits and hyphens, starting and ending with a letter
 /// or digit (`contracts/vectors/team-name-v1.json`).
@@ -130,7 +132,7 @@ pub(crate) fn valid_team(value: &serde_json::Value) -> bool {
 
 pub(crate) fn valid_work_field(key: &str, value: &serde_json::Value) -> bool {
     match key {
-        "owner" => crate::question_registry::validate_agent(value).is_ok(),
+        "owner" | "agent" => crate::question_registry::validate_agent(value).is_ok(),
         "priority" => matches!(value.as_str(), Some("high" | "normal" | "low")),
         "team" => valid_team(value),
         "next" | "blocked" => value.as_str().is_some_and(|value| {

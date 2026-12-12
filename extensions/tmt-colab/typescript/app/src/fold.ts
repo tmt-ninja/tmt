@@ -276,6 +276,7 @@ export class Fold {
           ...(Object.hasOwn(value, 'next') ? { next: value.next } : {}),
           ...(Object.hasOwn(value, 'blocked') ? { blocked: value.blocked } : {}),
           ...(Object.hasOwn(value, 'team') ? { team: value.team } : {}),
+          ...(Object.hasOwn(value, 'agent') ? { agent: value.agent } : {}),
           ...(Object.hasOwn(value, 'creator') ? { creator: value.creator } : {}),
           ...(Object.hasOwn(value, 'questions') ? { questions: value.questions } : {}),
           ...(Object.hasOwn(value, 'template') ? { template: value.template } : {}),

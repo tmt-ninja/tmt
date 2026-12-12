@@ -149,6 +149,10 @@ struct NewPage {
     parent_page_id: Option<String>,
     #[serde(default, deserialize_with = "new_owner")]
     owner: Option<Value>,
+    /// The saved agent whose own page this is (#7522): only agent-page sync, a local command,
+    /// names one.
+    #[serde(default, deserialize_with = "new_owner")]
+    agent: Option<Value>,
     page_id: String,
     title: String,
     /// A template selector: a compiled name, a user template's name, or a template page's ID.
@@ -689,7 +693,7 @@ impl Command {
             let creating = value.operation == "page.create";
             let revision = if matches!(
                 value.operation.as_str(),
-                "page.projects" | "project.manage" | "page.pin"
+                "page.projects" | "project.manage" | "page.pin" | auth::PAGE_NEW
             ) {
                 auth::management_revision(&value.operation, &value.expected_revision)?.unwrap_or(0)
             } else {
@@ -1112,12 +1116,10 @@ fn new_page(
             touched: Vec::new(),
         })
     };
-    let head = service
-        .owner_head()
-        .ok()
-        .flatten()
-        .ok_or(Code::Unavailable)?;
+    // A space with no page yet has no owner head: its first page is made at revision zero.
+    let head = service.owner_head().map_err(|_| Code::Unavailable)?;
     if service.page_epoch(&new.page_id).is_some() {
+        let head = head.ok_or(Code::Unavailable)?;
         // A replay only observes the link. Never reattach a child moved since creation.
         let attached = new.parent_page_id.as_ref().is_some_and(|parent| {
             service
@@ -1130,13 +1132,35 @@ fn new_page(
         });
         return reply(head, attached, false);
     }
+    if new.agent.is_some() && matches!(command.sender, Sender::Device(_)) {
+        return Err(Code::Invalid);
+    }
     let mut fields = serde_json::json!({});
     if let Some(owner) = &new.owner {
         fields["owner"] = owner.clone();
     }
-    if new.team.is_some() || new.parent_page_id.is_some() {
+    if new.team.is_some() || new.parent_page_id.is_some() || new.agent.is_some() {
         let open = service.save_source().ok_or(Code::Unavailable)?;
         let mut src = open().map_err(|_| Code::Unavailable)?;
+        // An agent has one page of its own; a page bound since the sync read is a conflict.
+        if let Some(agent) = &new.agent {
+            crate::work_admission::admit_agent(
+                &src.layout,
+                &src.store,
+                &src.keyring,
+                &mut src.decoder,
+                &new.page_id,
+                agent,
+            )
+            .map_err(|error| {
+                if crate::work_admission::reason(error.as_ref()) == Some("agent-taken") {
+                    Code::Conflict
+                } else {
+                    Code::Unavailable
+                }
+            })?;
+            fields["agent"] = agent.clone();
+        }
         if let Some(team) = &new.team {
             crate::work_admission::admit_team(
                 &src.layout,
@@ -1179,7 +1203,8 @@ fn new_page(
             .map_err(|_| Code::Conflict)?;
         }
     }
-    let work_fields = (new.team.is_some() || new.owner.is_some()).then_some(&fields);
+    let work_fields =
+        (new.team.is_some() || new.owner.is_some() || new.agent.is_some()).then_some(&fields);
     let html;
     let selected;
     let action = if let Some(template_selector) = &new.template {
@@ -1274,7 +1299,7 @@ fn new_page(
                     &space,
                     &command.operation_id,
                 ),
-                expected_revision: head.revision,
+                expected_revision: head.map_or(0, |head| head.revision),
                 action,
                 transport_digest: Some(command.transport_digest),
                 scope: None,

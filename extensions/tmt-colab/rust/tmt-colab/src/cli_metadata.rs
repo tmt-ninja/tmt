@@ -237,10 +237,15 @@ pub fn set_command() -> Command {
     )
     .arg(crate::cli_grammar::page())
     .arg(revision());
-    for name in ["owner", "priority", "next", "blocked", "team"] {
+    for name in ["owner", "priority", "next", "blocked", "team", "agent"] {
         let mut arg = Arg::new(name).long(name).value_name("VALUE");
         if name == "priority" {
             arg = arg.value_parser(["high", "normal", "low"]);
+        }
+        if name == "agent" {
+            arg = arg
+                .value_name("NAME|UUID")
+                .help("Make this the agent's own page (#7522); an agent has one");
         }
         command = command.arg(arg);
     }
@@ -249,6 +254,7 @@ pub fn set_command() -> Command {
         ("clear-next", "next"),
         ("clear-blocked", "blocked"),
         ("clear-team", "team"),
+        ("clear-agent", "agent"),
     ] {
         command = command.arg(
             Arg::new(name)
@@ -584,6 +590,51 @@ pub(crate) fn now() -> Result<u64> {
         .try_into()?)
 }
 
+/// One owner change of a page's work fields or title, fenced on `expected` (the revision the
+/// caller read; a change since then is a stale base), published as `page set` and `page title`
+/// publish theirs: through the serve when one runs (#7522 sync).
+pub(crate) fn publish_owner_change(
+    layout: &Layout,
+    key: &Keyring,
+    page_id: &str,
+    kind: StructuredKind,
+    action: &str,
+    body: &Value,
+    expected: &str,
+) -> Result<page::Receipt> {
+    let lock = crate::write_owner(layout)?;
+    let store = Store::read(layout)?;
+    store.require_current_schema()?;
+    let mut decoder = Decoder::new(std::env::current_exe()?)?;
+    let prepared = page::prepare_structured_publication(
+        &store,
+        key,
+        page_id,
+        page::StructuredAction {
+            kind,
+            action,
+            body,
+            expected_revision: Some(expected),
+            display_agent: None,
+            operation_id: None,
+        },
+        &mut decoder,
+        &now,
+    );
+    let closed = store.close();
+    let prepared = prepared?;
+    closed?;
+    crate::publish_structured_owned(
+        layout,
+        key,
+        page_id,
+        prepared,
+        &mut decoder,
+        now,
+        lock.as_ref(),
+    )
+}
+
 pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     let resource = group == "resource";
     let (name, args) = if group == "question" || resource {
@@ -734,10 +785,24 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
             ("clear-next", "next"),
             ("clear-blocked", "blocked"),
             ("clear-team", "team"),
+            ("clear-agent", "agent"),
         ] {
             if args.get_flag(flag) {
                 body[field] = Value::Null;
             }
+        }
+        if let Some(selector) = args.get_one::<String>("agent") {
+            let selected = select_agent(
+                selector,
+                &[],
+                &format!(
+                    "tmt colab page set {page_id} {}",
+                    tmt_colab::repair::option("agent", selector)
+                ),
+                &format!("tmt colab page set {page_id} --agent UUID"),
+            )?;
+            body["agent"] = selected.agent;
+            identity_verified = Some(!selected.unverified);
         }
         if let Some(selector) = args.get_one::<String>("owner") {
             let selected = select_agent(
@@ -870,6 +935,17 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     // A team has one Work page (#7314), as the browser's `page.set` admits.
     if let Some(team) = body.get("team").and_then(Value::as_str) {
         tmt_colab::work_admission::admit_team(&layout, &store, &key, &mut decoder, &page_id, team)?;
+    }
+    // An agent has one page of its own (#7522).
+    if let Some(agent) = body.get("agent").filter(|agent| !agent.is_null()) {
+        tmt_colab::work_admission::admit_agent(
+            &layout,
+            &store,
+            &key,
+            &mut decoder,
+            &page_id,
+            agent,
+        )?;
     }
     let prepared = page::prepare_structured_publication(
         &store,

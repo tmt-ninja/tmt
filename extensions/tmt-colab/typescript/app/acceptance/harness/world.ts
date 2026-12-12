@@ -139,16 +139,19 @@ export class AcceptanceWorld {
   private disposal?: Promise<string[]>;
   private readonly caseIdentity: { case: string; worker: number };
   private readonly closerBoundMs: number;
+  /** The world runs the built binaries, not a harness test's stand-ins. */
+  private readonly built: boolean;
 
   constructor(
-    binaries = resolveBinaries(),
+    binaries?: Binaries,
     options: {
       closerBoundMs?: number;
       caseIdentity?: { case: string; worker: number };
       tmuxExecutable?: string;
     } = {},
   ) {
-    this.binaries = binaries;
+    this.built = binaries === undefined;
+    this.binaries = binaries ?? resolveBinaries();
     this.caseIdentity = options.caseIdentity ?? { case: 'direct world', worker: -1 };
     this.closerBoundMs = options.closerBoundMs ?? CLOSER_BOUND_MS;
     for (const directory of [
@@ -278,6 +281,15 @@ export class AcceptanceWorld {
     ]).trim();
     if (!this.socketPath || !this.serverPid || !this.hostPane)
       throw new Error('Could not identify the private tmux server');
+    // Agent pages (#7522) are made only where a spec turns them on: a world's saved recipients
+    // are its fixtures, never pages the other specs count. Stand-in binaries have no Colab.
+    if (this.built)
+      execFileSync(this.binaries.colab, ['settings', 'agent-pages', 'off', '--json'], {
+        cwd: this.workspace,
+        env: this.env(this.hostPane),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000,
+      });
   }
 
   /**
