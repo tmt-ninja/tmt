@@ -1820,7 +1820,9 @@
           }
           function resolveSlots() {
             if (stopped || !slotRequestId) return;
-            const positions = [];
+            // Requests are in layer order, not document order. A question spacer written
+            // late in the batch can move a review that appeared first in the request.
+            const prepared = [];
             for (const slot of slots) {
               // Reading tags cannot displace an existing control, and an unrequested authored
               // tag contributes no slot at all. The parent also reserves ordinary IDs first.
@@ -1853,7 +1855,7 @@
                   : !vanished.has(slot.id)) &&
                 hiddenByClosedDetails(target)
               ) {
-                positions.push({ id: slot.id, hidden: true });
+                prepared.push({ slot, hidden: true });
                 continue;
               }
               if (group?.form === 'chip') {
@@ -1889,14 +1891,6 @@
                 }
                 marker.style.width = `${chip.width}px`;
                 marker.style.height = `${chip.height}px`;
-                let block = marker.parentElement;
-                while (
-                  block &&
-                  block !== document.body &&
-                  block !== document.documentElement &&
-                  /^(inline|contents)/.test(getComputedStyle(block).display)
-                )
-                  block = block.parentElement;
                 const edge = target;
                 let panel = spacers.get(slot.id);
                 if (panel && (!panel.isConnected || panel.previousElementSibling !== edge)) {
@@ -1914,55 +1908,7 @@
                 const panelHeight = `${slot.height}px`;
                 if (panel.style.minHeight !== panelHeight) panel.style.minHeight = panelHeight;
                 panel.style.display = 'block';
-                const box = marker.getBoundingClientRect();
-                // Even a direct body child uses the authored column, not the tiny
-                // inline marker's width. The after spacer owns the trusted block.
-                const container = block ?? marker;
-                const column = container.getBoundingClientRect();
-                const style = getComputedStyle(container);
-                const inset = style
-                  ? [parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0]
-                  : [0, 0];
-                let left = column.left + inset[0];
-                let width = column.width - inset[0] - inset[1];
-                if (container === document.body && document.documentElement.dataset.colabLayout) {
-                  // A direct child of a framed page sits on the frame's column (the frame stylesheet:
-                  // centred, min(column, 100% - 2 gutters), or the whole width for data-width="full"),
-                  // which the body's own box does not show and the hidden target cannot be measured
-                  // for (#4011). The column, the gutter and the marker lane are the frame stylesheet's own
-                  // properties; a full block runs over the lane.
-                  if (target.getAttribute('data-width') === 'full') {
-                    left = column.left;
-                    width =
-                      column.width +
-                      (parseFloat(
-                        getComputedStyle(document.documentElement).getPropertyValue('--colab-lane'),
-                      ) || 0);
-                  } else {
-                    ({ left, width } = framedColumn(column));
-                  }
-                }
-                const top = panel.getBoundingClientRect().top + scrollY;
-                if (
-                  box.width &&
-                  box.height &&
-                  width > 0 &&
-                  Number.isFinite(top) &&
-                  top >= 0 &&
-                  top <= 1000000
-                )
-                  positions.push({
-                    id: slot.id,
-                    top,
-                    chip: {
-                      top: box.top + scrollY,
-                      left: box.left + scrollX,
-                      width: box.width,
-                      height: box.height,
-                    },
-                    left,
-                    width,
-                  });
+                prepared.push({ slot, marker, panel, target });
                 continue;
               }
               let before = beforeSpacers.get(slot.id);
@@ -2020,8 +1966,85 @@
               const height = `${slot.height}px`;
               if (spacer.style.minHeight !== height) spacer.style.minHeight = height;
               spacer.style.display = 'block';
+              prepared.push({ slot, spacer, before, target, anchor: matches[0] });
+            }
+            const positions = [];
+            for (const {
+              slot,
+              hidden,
+              marker,
+              panel,
+              spacer,
+              before,
+              target,
+              anchor,
+            } of prepared) {
+              if (hidden) {
+                positions.push({ id: slot.id, hidden: true });
+                continue;
+              }
+              if (marker) {
+                let block = marker.parentElement;
+                while (
+                  block &&
+                  block !== document.body &&
+                  block !== document.documentElement &&
+                  /^(inline|contents)/.test(getComputedStyle(block).display)
+                )
+                  block = block.parentElement;
+                const box = marker.getBoundingClientRect();
+                // Even a direct body child uses the authored column, not the tiny
+                // inline marker's width. The after spacer owns the trusted block.
+                const container = block ?? marker;
+                const column = container.getBoundingClientRect();
+                const style = getComputedStyle(container);
+                const inset = style
+                  ? [parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0]
+                  : [0, 0];
+                let left = column.left + inset[0];
+                let width = column.width - inset[0] - inset[1];
+                if (container === document.body && document.documentElement.dataset.colabLayout) {
+                  // A direct child of a framed page sits on the frame's column (the frame stylesheet:
+                  // centred, min(column, 100% - 2 gutters), or the whole width for data-width="full"),
+                  // which the body's own box does not show and the hidden target cannot be measured
+                  // for (#4011). The column, the gutter and the marker lane are the frame stylesheet's own
+                  // properties; a full block runs over the lane.
+                  if (target.getAttribute('data-width') === 'full') {
+                    left = column.left;
+                    width =
+                      column.width +
+                      (parseFloat(
+                        getComputedStyle(document.documentElement).getPropertyValue('--colab-lane'),
+                      ) || 0);
+                  } else {
+                    ({ left, width } = framedColumn(column));
+                  }
+                }
+                const top = panel.getBoundingClientRect().top + scrollY;
+                if (
+                  box.width &&
+                  box.height &&
+                  width > 0 &&
+                  Number.isFinite(top) &&
+                  top >= 0 &&
+                  top <= 1000000
+                )
+                  positions.push({
+                    id: slot.id,
+                    top,
+                    chip: {
+                      top: box.top + scrollY,
+                      left: box.left + scrollX,
+                      width: box.width,
+                      height: box.height,
+                    },
+                    left,
+                    width,
+                  });
+                continue;
+              }
               const top = spacer.getBoundingClientRect().top + scrollY;
-              const bounds = matches[0].getBoundingClientRect();
+              const bounds = anchor.getBoundingClientRect();
               if (
                 before &&
                 (target.closest('[hidden]') || !bounds.width || !target.getClientRects().length)

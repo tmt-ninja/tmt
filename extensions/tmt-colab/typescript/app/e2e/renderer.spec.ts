@@ -79,6 +79,7 @@ async function mount(
         },
         onSlots: (slots: unknown[]) => {
           host.dataset.slots = JSON.stringify(slots);
+          if (slots.length) host.dataset.firstSlots ??= host.dataset.slots;
         },
         onQuestions: (questions: unknown[], reviews: unknown[]) => {
           host.dataset.questions = JSON.stringify(questions);
@@ -3793,6 +3794,46 @@ for (const admitted of [false, true])
     await expect.poll(() => page.locator('#probe').getAttribute('data-slots')).toContain(id);
     expect(JSON.parse((await page.locator('#probe').getAttribute('data-slots'))!)).toHaveLength(1);
   });
+
+test('the first slot report matches the final spacers in reverse document order', async ({
+  page,
+}) => {
+  const question = '80000000-0000-4000-8000-000000000091';
+  const review = '80000000-0000-4000-8000-000000000093';
+  await page.goto('/');
+  await mount(
+    page,
+    `<tmt-question data-id="${question}" data-kind="short"><p data-question>Which heading?</p></tmt-question>
+     <tmt-review data-id="${review}"><h2 data-title>Review</h2><p>Review body</p></tmt-review>`,
+    'column',
+  );
+  const probe = page.locator('#probe');
+  await expect(probe).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(
+    ({ question, review }) => {
+      const w = window as unknown as {
+        probe: { handle: Awaited<ReturnType<typeof import('../src/renderer.js').mountRenderer>> };
+      };
+      // The review layer requests its band before the question layer moves it down.
+      w.probe.handle.slots([
+        { id: review, height: 84 },
+        { id: question, height: 245 },
+      ]);
+    },
+    { question, review },
+  );
+  await expect(probe).toHaveAttribute('data-first-slots', /.+/);
+  const first = JSON.parse((await probe.getAttribute('data-first-slots'))!);
+  const spacers = page.frameLocator('#probe iframe').locator('[data-colab-block-slot]');
+  await expect(spacers).toHaveCount(2);
+  const [questionTop, reviewTop] = await spacers.evaluateAll((nodes) =>
+    nodes.map((node) => node.getBoundingClientRect().top + scrollY),
+  );
+  expect(first).toEqual([
+    { id: review, top: reviewTop },
+    { id: question, top: questionTop },
+  ]);
+});
 
 test('all slot kinds including before-answer hide under closed and nested details', async ({
   page,
