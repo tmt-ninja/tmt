@@ -54,7 +54,8 @@ func composerRows(text *tui.Editor, bandWidth uint16, padded bool) uint16 {
 
 type composerProjection struct {
 	recipient string
-	hasKey    bool
+	// key is the draft's sender and recipient, nil without a sender.
+	key *draftKey
 	// text is the focused draft; focused when the Talk input owns the keys.
 	text    *tui.Editor
 	focused bool
@@ -72,7 +73,7 @@ func (a *boardApp) composerProjection() *composerProjection {
 		if input.compose != composeTalk || input.target == nil || *input.target != *target {
 			return nil
 		}
-		return &composerProjection{recipient: input.to, hasKey: input.draftKey != nil, text: &input.text, focused: true}
+		return &composerProjection{recipient: input.to, key: input.draftKey, text: &input.text, focused: true}
 	}
 	row := snapshot.Rows[*target]
 	if row == nil {
@@ -85,9 +86,10 @@ func (a *boardApp) composerProjection() *composerProjection {
 	if !ok {
 		return nil
 	}
-	projection := &composerProjection{recipient: name, hasKey: a.view.meID != nil}
+	projection := &composerProjection{recipient: name}
 	if id, _ := Str(row.Get("id")); a.view.meID != nil {
-		if draft, kept := a.composer.drafts[draftKey{sender: *a.view.meID, recipient: id}]; kept {
+		projection.key = &draftKey{sender: *a.view.meID, recipient: id}
+		if draft, kept := a.composer.drafts[*projection.key]; kept {
 			projection.text = &draft.text
 		}
 	}
@@ -250,6 +252,11 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		a.inputViewport = &editor
 	}
 	a.composerInfo(projection, checklist).paint(buffer, band, a.look)
+	if projection.key != nil && band.Height >= 2 {
+		if fallback := a.chatFallback(*projection.key, projection.recipient); fallback != "" {
+			tui.PaintLeft(buffer, tui.NewRect(band.X, band.Bottom()-1, band.Width, 1), tui.StyledLine(fit(fallback, int(band.Width)), a.look.role(clistyle.RoleMuted)))
+		}
+	}
 	if label != "" {
 		tui.PaintRight(buffer, overflow, tui.StyledLine(label, inputMutedStyle(a.look, projection.focused)))
 	}
