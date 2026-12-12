@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { moreAction } from '../test/page-actions.js';
+import { moreAction, pendingDot } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 
 /**
  * The lean page actions in the shared top bar: Search (the bar's own) stays, the side rail holds Chat and Comments; a
- * needs-you count and an attention mark show only while their state holds; everything else is in More.
+ * page attention mark remains in the bar and pending targets are under More.
  */
 const fixture = '/test/ask-page-browser.tsx';
 for (const width of [390, 1440])
@@ -161,12 +161,12 @@ for (const width of [1440, 390])
         await page.screenshot({ path: capturePath(`header-idle-${width}-${theme}.png`) });
     });
 
-    test(`needs-you 2, shared and Remote offline show as marks, in that order at ${width} ${theme}`, async ({
+    test(`More signals two pending targets while the bar keeps Remote offline and Shared at ${width} ${theme}`, async ({
       page,
     }) => {
       await open(page, width, theme, { shared: true, remoteOffline: true, waiting: true });
       const header = page.locator('.tmt-ui-topbar:visible');
-      await expect(header.getByRole('button', { name: 'Needs you: 2', exact: true })).toBeVisible();
+      await expect(pendingDot(page, 2)).toBeVisible();
       const offline = header.locator('.page-attention[data-attention="remote"]');
       const shared = header.locator('.page-attention[data-attention="shared"]');
       await expect(offline).toContainText('Remote offline');
@@ -183,10 +183,10 @@ for (const width of [1440, 390])
             1,
           );
       const order = await names(page);
-      expect(order[0]).toBe('Needs you: 2');
-      expect(order.slice(1).join(' ')).toMatch(/^△.*◉/s);
+      await expect(header.locator('.page-needs-dot')).toHaveCount(0);
+      expect(order.join(' ')).toMatch(/^△.*◉/s);
       // More is the side rail's, not the bar's (Ben, 12-02).
-      expect(order).toHaveLength(3);
+      expect(order).toHaveLength(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );

@@ -19,6 +19,10 @@
 .annotation-compose .rich-input-accessory {
   padding: 0;
 }
+/* Let the recipient message ellipsize inside the grid instead of pushing Send off the sheet. */
+.annotation-compose .tmt-chat-composer-hint {
+  min-inline-size: 0;
+}
 /* Inside Chat's frame the frame supplies the inline inset, as it does for the design system's
    RichInput: the text starts on the frame's padding, in line with its pending files and actions.
    The field keeps its block padding, the room a mention's remove badge reaches into. */

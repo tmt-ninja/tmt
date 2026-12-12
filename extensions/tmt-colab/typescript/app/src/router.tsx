@@ -176,7 +176,6 @@ import { TemplateDialogs, type TemplateDialogKind } from './template-dialogs.js'
 import { Toast, useToast } from './template-toast.js';
 import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
-import { NeedsYouHeader } from './needs-you-header.js';
 import { shareView } from './share-view.js';
 import {
   focusNeedsYouTarget,
@@ -1607,7 +1606,6 @@ function OpenPage({
     navigate: routing.open,
     pageSurface: () => linkCanvas.current,
   });
-  const needsYouMenuFocus = useRef(false);
   const panels = usePagePanels(snapshot.id, snapshot.binding);
   const sidePanelId = useId();
   const resourcesPanelId = useId();
@@ -3738,56 +3736,7 @@ function OpenPage({
           status={
             <div className="page-header-meta">
               {attentionVersions.failed && <span role="status">{text.needsYouUnavailable}</span>}
-              <NeedsYouHeader
-                ready={
-                  !discussionPending &&
-                  (workBlocks
-                    ? verifiedQuestions !== undefined
-                    : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
-                  attentionVersions.ready
-                }
-                menuFocus={needsYouMenuFocus}
-                href={(item) =>
-                  routing.pageHref(
-                    snapshot.id,
-                    item.blockId
-                      ? { anchor: `block-${item.blockId}` }
-                      : item.kind === 'reading'
-                        ? { read: item.id }
-                        : undefined,
-                  )
-                }
-                items={needsYouItems}
-                onClear={
-                  !discussionBlocked && attentionBinding?.acknowledgeNeedsYou
-                    ? async (items) => {
-                        const heldBinding = attentionBinding;
-                        for (const item of items.filter((item) => item.kind === 'reading')) {
-                          const reading = readings.find((reading) => reading.id === item.id);
-                          if (!reading || !(await readingLayer.actions.mark(reading, false)))
-                            throw new Error(text.needsYouClearFailed);
-                        }
-                        if (binding.current?.discussion !== heldBinding)
-                          throw new Error(text.needsYouClearFailed);
-                        await heldBinding.acknowledgeNeedsYou!(
-                          items.filter((item) => item.kind !== 'reading').map(needsYouTarget),
-                        );
-                      }
-                    : undefined
-                }
-                onPick={(item) => {
-                  if (item.kind === 'reading') readingLayer.jump(item.id, true);
-                  else if (item.kind === 'answer') {
-                    if (item.blockId) {
-                      const target = structuredStage.current?.querySelector<HTMLElement>(
-                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
-                      );
-                      if (focusNeedsYouTarget(target ?? undefined)) return;
-                    } else if (questionLayer.open(item.targetId ?? item.id)) return;
-                    setMetadataDialog('questions');
-                  } else if (item.kind === 'review') reviewLayer.jump(item.id);
-                }}
-              />
+
               {/* The connection state is not shown (a notice below the header carries trouble); its words
                 stay in the document for assistive technology and as the page's readiness signal. */}
               <span
@@ -4445,12 +4394,58 @@ function OpenPage({
         </div>
       </div>
       <PageFloatingActions
-        // The page's More menu is the rail's last control (Ben, 12-02): the column's foot on a
+        // The page's More menu is the rail's last control (Ben, 12-02): after the separator on a
         // wide window, the phone bar's last item. Routes without the rail keep their own menu; a
         // Design page is only the renderer, annotations and Chat, so it has none.
         end={
           design ? undefined : (
             <PageHeaderActions
+              attention={{
+                ready:
+                  !discussionPending &&
+                  (workBlocks
+                    ? verifiedQuestions !== undefined
+                    : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
+                  attentionVersions.ready,
+                href: (item) =>
+                  routing.pageHref(
+                    snapshot.id,
+                    item.blockId
+                      ? { anchor: `block-${item.blockId}` }
+                      : item.kind === 'reading'
+                        ? { read: item.id }
+                        : undefined,
+                  ),
+                items: needsYouItems,
+                onClear:
+                  !discussionBlocked && attentionBinding?.acknowledgeNeedsYou
+                    ? async (items) => {
+                        const heldBinding = attentionBinding;
+                        for (const item of items.filter((item) => item.kind === 'reading')) {
+                          const reading = readings.find((reading) => reading.id === item.id);
+                          if (!reading || !(await readingLayer.actions.mark(reading, false)))
+                            throw new Error(text.needsYouClearFailed);
+                        }
+                        if (binding.current?.discussion !== heldBinding)
+                          throw new Error(text.needsYouClearFailed);
+                        await heldBinding.acknowledgeNeedsYou!(
+                          items.filter((item) => item.kind !== 'reading').map(needsYouTarget),
+                        );
+                      }
+                    : undefined,
+                onPick: (item) => {
+                  if (item.kind === 'reading') readingLayer.jump(item.id, true);
+                  else if (item.kind === 'answer') {
+                    if (item.blockId) {
+                      const target = structuredStage.current?.querySelector<HTMLElement>(
+                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
+                      );
+                      if (focusNeedsYouTarget(target ?? undefined)) return;
+                    } else if (questionLayer.open(item.targetId ?? item.id)) return;
+                    setMetadataDialog('questions');
+                  } else if (item.kind === 'review') reviewLayer.jump(item.id);
+                },
+              }}
               template={
                 transport.management &&
                 snapshot.binding?.canMetadata?.() &&

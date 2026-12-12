@@ -2554,7 +2554,8 @@ for (const kind of ['blocks', 'html'] as const) {
       const right = (await panel.boundingBox())!;
       expect(left.x).toBe(16);
       expect(left.width).toBe(pinned ? 240 : kind === 'blocks' ? 40 : 36);
-      expect(right.x).toBe(width - 440);
+      // A 384px sheet ends 10px before the 56px rail lane.
+      expect(right.x).toBe(width - 450);
       const reading = await contentBox();
       expect(reading.left - (left.x + left.width)).toBeGreaterThanOrEqual(16);
       expect(right.x - reading.right).toBeGreaterThanOrEqual(16);
@@ -2579,20 +2580,20 @@ for (const kind of ['blocks', 'html'] as const) {
         });
       }
     };
-    await check(1920, true, kind === 'blocks' ? 876 : 1164);
-    await check(1440, kind === 'html', kind === 'blocks' ? 804 : 684);
+    await check(1920, true, kind === 'blocks' ? 876 : 1154);
+    await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
     if (kind === 'html') {
-      await check(1316, true, 560);
-      await check(1315, false);
+      await check(1326, true, 560);
+      await check(1325, false);
     }
     await check(1280, false);
-    await check(1920, true, kind === 'blocks' ? 876 : 1164);
+    await check(1920, true, kind === 'blocks' ? 876 : 1154);
     await rail.getByRole('button', { name: /^Comments/ }).click();
     await expect(panel.getByRole('tab', { name: 'Comments' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await check(1440, kind === 'html', kind === 'blocks' ? 804 : 684);
+    await check(1440, kind === 'html', kind === 'blocks' ? 794 : 674);
   });
 }
 

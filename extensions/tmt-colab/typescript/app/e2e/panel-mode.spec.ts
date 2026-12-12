@@ -30,14 +30,14 @@ async function expectPlacement(page: Page, width: number) {
   const shell = page.locator('#ask-page-fixture .tmt-ui-shell');
   const box = (await side.boundingBox())!;
   if (width <= 760) {
-    expect(box).toMatchObject({ x: 0, width });
+    expect(box).toMatchObject({ x: 10, width: width - 20 });
     const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
     expect(box.y + box.height).toBe(900 - 72);
     expect(box.y + box.height).toBeLessThanOrEqual(rail.y);
     return;
   }
-  expect(box).toMatchObject({ x: width - 56 - 384, y: 0, width: 384, height: 900 });
-  await expect(shell).toHaveCSS('padding-inline-end', `${width >= 1280 ? 56 + 384 : 56}px`);
+  expect(box).toMatchObject({ x: width - 66 - 384, y: 12, width: 384, height: 876 });
+  await expect(shell).toHaveCSS('padding-inline-end', `${width >= 1280 ? 66 + 384 : 56}px`);
 }
 
 // The placement follows the viewport at the 1280 and 760 breakpoints.

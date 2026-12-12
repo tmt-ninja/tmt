@@ -74,7 +74,7 @@ state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-stat
 holds back a diagram's Tell and sets the shell pill's `pillAgent`.
 
 `page-header-actions.tsx` owns the page's More menu. It is the side rail's last control, after
-Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): the column's foot on a wide
+Chat, Comments, Select and Tidy (`BrowserSideRail`'s `end` slot): after a separator on a wide
 window, the phone bar's last item, named there like the other tools (Ben, 12-02). A Design page has
 none; routes without the rail (Home, All pages, Remote) keep their own menus. Search is the shell
 pill's. More lists, top to bottom: Share… (the page's sharing and connection words as secondary text; it
@@ -238,19 +238,16 @@ current search open. Filter suggestions remain choices rather than navigation li
 Reading links retain their existing reading hint; Needs-you links open the full page (and
 retain that hint for readings), while plain menu selection still jumps to its local target.
 
-`needs-you-header.tsx` uses the existing page status slot for one `Needs you [N] ▾` entry: the
-shared count chip (`browserUiClasses.countChip` with the boxed `count`, `data-tone="attention"`
-and a chevron), whose menu is the existing `DropdownMenu`. Through 640px the visible label is
-`[N] ▾`, with `Needs you: N` as its accessible name. A menu row is the shared `BrowserAvatar`
+`pendingNeedsYouCount` in `needs-you.ts` supplies the ready page count. More shows a waiting
+dot and a `Needs you (N)` action for a positive count. It opens the grouped list in
+`needs-you-header.tsx`. A menu row is the shared `BrowserAvatar`
 (decorative, size `s`, the first named agent's initials; a row with no agent keeps the room), the
 title on the first line and the agent names (the avatar already shows the agent, so no icon), then
 an answer's question count, on the second; each line is one ellipsized line and the row's
 accessible name stays `title · agents`. The open menu keeps 8px from every edge of the window
 (the shared layer default). At zero nothing shows: only a one-pixel, visually
-hidden element labelled `✓ Nothing waits` remains. When the list empties while the menu is open
-(keyboard focus inside it), that element takes focus (`tabindex=-1`, not a Tab stop) instead of the
-body, and keeps it across the header's remount while the page layers reparse; focus elsewhere,
-or a menu that was already closed, is left alone. The page owns that one flag. The shared DropdownMenu supplies grouped
+hidden element labelled `✓ Nothing waits` remains. When the open list empties,
+focus returns to More. An update with the menu closed leaves focus alone. The shared DropdownMenu supplies grouped
 labels, dismissal and keyboard handling; its modal scroll lock retains Colab's fixed-header
 and safe-area padding, so opening it does not shift the authored page. Menu rows contain a one-line target title and muted
 agent. Groups are `Please read`, `Please answer`, then `Please confirm`, each with its count.
