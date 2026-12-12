@@ -2,6 +2,7 @@ package ops
 
 import (
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -99,4 +100,31 @@ func TestAChosenMentionIsAnExpandedFoldNamingTheIdentityAndEscDismissesIt(t *tes
 	if app.mentions.completion.Open() || app.input == nil {
 		t.Fatal("Esc closes the picker, not the composer")
 	}
+}
+
+// colabPickerCase is conversation_checklist overlay reference_case for the
+// Colab pickers: two checklist to-dos, the work index, Enter, then # or ##.
+func colabPickerCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	app.tab = TabAgents
+	app.checklists = map[checklistKey]checklistSummary{{room: sceneRoom, member: sceneMember}: {counts: &checklistCounts{todo: 2}}}
+	document, err := Decode([]byte(`{"spaceId":"work-space","pages":[{"pageId":"12345678-aaaa-4aaa-8aaa-123456789abc","workNumber":"TUI-12","title":"Terminal resize",
+		"summary":{"status":"working","sections":[{"id":"12345678-cccc-4ccc-8ccc-123456789abc","title":"Resize details","state":"working"}],
+		"todos":[{"id":"12345678-bbbb-4bbb-8bbb-123456789abc","number":"TUI-13","text":"Check narrow pane","checked":false}]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok := decodeWorkSnapshot(document)
+	if !ok {
+		t.Fatal("work snapshot")
+	}
+	app.work.apply(time.Now(), snapshot, false)
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	if scene == "colab-todo-picker" {
+		typeText(app, "##")
+	} else {
+		typeText(app, "#")
+	}
+	return app
 }
