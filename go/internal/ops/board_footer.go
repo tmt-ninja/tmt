@@ -320,9 +320,11 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		// The Activity legend and the Replies guidance join with their panes.
 		if hints, ok := a.agentsLine(width); ok {
 			line = paintHints(hints, a.look, clistyle.RoleText)
-			if a.tab == TabAgents {
-				line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
-			}
+		} else if a.tab == TabAgents {
+			line = paintHints(a.workspacePairs(width), a.look, clistyle.RoleText)
+		}
+		if a.tab == TabAgents && len(line.Spans) > 0 {
+			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
 		}
 	}
 	// A prompt or overlay is holding a due reload back; say so beside it.
@@ -410,3 +412,145 @@ func (a *boardApp) multiSquadNote() string {
 	}
 	return singleLine(member.Name) + " is in " + strconv.Itoa(len(squads)) + " squads: " + strings.Join(squads, ", ")
 }
+
+// actionOrder is a hint's rank in the generic key line (action.rs order).
+func actionOrder(action *Action) uint8 {
+	if action.UI != nil {
+		return action.UI.rank
+	}
+	literal, _ := firstLiteral(action)
+	lead := literal == "lead"
+	switch action.Verb {
+	case "reply":
+		return 0
+	case "talk":
+		return 1
+	case "annotate", "update-status":
+		return 2
+	case "digest", "swap":
+		return 3
+	case "jump":
+		if lead {
+			return 11
+		}
+		return 3
+	case "open":
+		return 4
+	case "copy":
+		return 5
+	case "notes":
+		return 6
+	case "run":
+		return 7
+	case "tab":
+		return 8
+	case "view":
+		return 12
+	case "theme":
+		return 13
+	case "settings":
+		return 14
+	case "refresh":
+		return 15
+	case "pick-tab":
+		return 16
+	case "toggle":
+		return 17
+	case "back":
+		return 18
+	case "menu", "next-pane", "token-window":
+		return 19
+	}
+	// ask-lead, home-message, view-reply, home-write, home-pick, retired, unbound.
+	return 10
+}
+
+// helpOnly actions are listed in Help, never on the key line.
+func helpOnly(action *Action) bool {
+	switch action.Verb {
+	case "next-pane", "copy", "jump", "open":
+		return true
+	}
+	return uiIs(action, "WorkspaceSnapshots", "Unread", "RevealHidden", "Timers", "AllTimers")
+}
+
+// workspacePairs is the Agents tab's generic key line, when no row legend
+// owns it (footer.rs workspace_pairs). The Activity legend and the usage
+// chart's keys join with their owners.
+func (a *boardApp) workspacePairs(width int) []keyHint {
+	bindings := a.bindings()
+	pane, shown := a.focusedPane()
+	replies := shown && pane == PaneReplies
+	type entry struct {
+		event  string
+		action *Action
+	}
+	var entries []entry
+	for _, event := range sortedEvents(bindings) {
+		action := bindings[event]
+		switch {
+		case event == "click" || event == "double-click", helpOnly(action),
+			uiIs(action, "ScrollUp", "ScrollDown") && (replies || a.isFramed()),
+			action.UI != nil && (!footerHint(action) || uiIs(action, "KeepReply")),
+			uiIs(action, "Agents", "Activity", "First", "Last", "PageUp", "PageDown", "ScrollTop", "ScrollBottom", "ScrollPageUp", "ScrollPageDown", "OpenWeb"),
+			// The Digest estimate's unit hit joins with its painter.
+			uiIs(action, "SavingsUnit"),
+			// Keeping a recent reply joins with kept replies.
+			uiIs(action, "KeepMessage"),
+			!a.rowAllows(action):
+			continue
+		}
+		entries = append(entries, entry{event, action})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		rank := func(e entry) uint8 {
+			if width < 80 && uiIs(e.action, "RunCommand") {
+				return 255
+			}
+			return actionOrder(e.action)
+		}
+		return rank(entries[i]) < rank(entries[j])
+	})
+	var hints, tail []keyHint
+	if replies {
+		tail = append(tail, keyHint{"Esc", "back"})
+	}
+	if a.workspace.Query != "" {
+		tail = append(tail, keyHint{"Esc", "clear filter"})
+	}
+	seen := map[string]bool{}
+	var help *keyHint
+	quit := false
+	for _, e := range entries {
+		if seen[e.action.Text] {
+			continue
+		}
+		seen[e.action.Text] = true
+		hint := keyHint{keyLabel(e.event), a.hintWord(e.action)}
+		switch {
+		case uiIs(e.action, "Help"):
+			help = &hint
+			tail = append(tail, hint)
+		case uiIs(e.action, "Quit"):
+			tail = append(tail, hint)
+		default:
+			hints = append(hints, hint)
+		}
+	}
+	for _, action := range bindings {
+		quit = quit || uiIs(action, "Quit")
+	}
+	if !quit {
+		tail = append(tail, keyHint{"Ctrl-C", "quit"})
+	}
+	if clistyle.DisplayWidth(hintText(tail)) > width {
+		if help != nil && clistyle.DisplayWidth(hintText([]keyHint{*help})) <= width {
+			return []keyHint{*help}
+		}
+		return nil
+	}
+	return fitHints(hints, tail, width)
+}
+
+// footerHint: the member tab keys live on their tab strip.
+func footerHint(action *Action) bool { return !uiIs(action, "PaneTalk", "PaneMeasure") }
