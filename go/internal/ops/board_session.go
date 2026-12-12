@@ -233,6 +233,7 @@ func (b *BoardSession) Draw(width, height uint16) *tui.Buffer {
 	}
 	b.app.renderFrame(buffer)
 	b.app.unreadDrawn()
+	b.app.advanceKeptJump()
 	return buffer
 }
 

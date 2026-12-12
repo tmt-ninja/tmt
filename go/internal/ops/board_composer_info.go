@@ -84,6 +84,10 @@ func (a *boardApp) composerInfo(projection *composerProjection, checklist bool) 
 		info.unread = &count
 	}
 	talk := a.input == nil || a.input.compose == composeTalk
+	info.keepReply = projection.keepReply
+	if a.keepReplyCapable() && (a.input == nil || a.input.compose == composeTalk && !hasShellPrefix(a.input.text.String())) {
+		info.keepReplyKey = a.composerKeepReplyKey()
+	}
 	if projection.text != nil {
 		if a.input != nil && a.input.compose == composeTalk && projection.focused {
 			selection := projection.text.Selection()

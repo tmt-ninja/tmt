@@ -198,8 +198,7 @@ func (a *boardApp) submitTalk() {
 		a.say("Message including quotes exceeds 1 MiB; nothing sent. Draft retained.")
 		return
 	}
-	if input.keepReply && chat {
-		// Keeping replies needs the kept-replies capability read.
+	if input.keepReply && chat && !a.keepReplyCapable() {
 		a.say("Kept replies require a newer Core; unmark keep reply before sending. Draft retained.")
 		return
 	}

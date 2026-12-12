@@ -255,6 +255,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		gap = 1
 	}
 	content := tui.NewRect(area.X, w.y, area.Width, satSub16(available, input+gap))
+	if selected.Kind == TargetMember {
+		content = a.paintKeptReplies(buffer, content, selected.Identity, retained == nil)
+	}
 	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
 	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
 	if admitted {

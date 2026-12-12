@@ -106,6 +106,10 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	if line := unreadLine(a.unreadTarget(target), look, a.glyphs()); line != nil {
 		unread = *line
 	}
+	if a.kept.owns(target.Identity) && len(a.kept.items) > 0 {
+		status.Spans = append(status.Spans, tui.StyledSpan(" · ", look.role(clistyle.RoleDim)),
+			tui.StyledSpan(clistyle.MarkKeepReply.Glyph(a.glyphs())+" "+itoa(len(a.kept.items))+" kept", look.role(clistyle.RoleWaiting)))
+	}
 	name = singleLine(name)
 	scopeName := "COMMON POOL"
 	if squad != nil {

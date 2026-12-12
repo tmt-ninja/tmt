@@ -516,8 +516,7 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 			uiIs(action, "Agents", "Activity", "First", "Last", "PageUp", "PageDown", "ScrollTop", "ScrollBottom", "ScrollPageUp", "ScrollPageDown", "OpenWeb"),
 			// The Digest estimate's unit hit joins with its painter.
 			uiIs(action, "SavingsUnit"),
-			// Keeping a recent reply joins with kept replies.
-			uiIs(action, "KeepMessage"),
+			uiIs(action, "KeepMessage") && !a.keepMessageCapable(),
 			!a.rowAllows(action):
 			continue
 		}
