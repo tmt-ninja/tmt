@@ -237,6 +237,12 @@ export const text = {
   },
   /** A Colab link on a registered remote: another space, so only its alias names it (#7354). */
   remotePageChip: (alias: string) => `${alias} · Work page`,
+  /** A citation chip's target this browser cannot open (#7542). */
+  replyReference: {
+    deletedBlock: 'Deleted block',
+    blockUnavailable: 'Block unavailable',
+    pageUnavailable: 'Page unavailable',
+  },
   pageLink: {
     close: 'Close',
     external: 'Open this link in a new tab?',
@@ -1031,7 +1037,6 @@ export const text = {
     thisPage: (title: string) => `${title} (this page)`,
     subpages: (count: number) => (count === 1 ? '1 sub-page' : `${count} sub-pages`),
   },
-  chatUnsent: 'Your Chat message was not sent.',
   /** Sections are progress (#6619). */
   sections: {
     count: (done: number, total: number) => `${done}/${total}`,
@@ -1822,6 +1827,7 @@ export const text = {
   discussion: 'Discussion',
   chat: 'Chat',
   chatUnread: 'Unread',
+  chatUnconfirmed: (count: number) => `${count} unconfirmed`,
   more: 'More',
   managePage: 'Manage page',
   aboutPage: 'About this page',

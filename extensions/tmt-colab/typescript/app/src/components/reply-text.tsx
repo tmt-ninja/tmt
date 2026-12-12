@@ -5,6 +5,7 @@ import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
 import {
   citedTopicPages,
+  citesPageToken,
   projectReplyBlockReferences,
   ReplyBlockReferenceContext,
   ReplyPageReferenceContext,
@@ -34,7 +35,7 @@ export function BlockReferenceChip({
   const jump = {
     'data-block-reference': blockId,
     'data-state': state,
-    disabled: state === 'deleted',
+    disabled: state !== 'live',
     'aria-label': state === 'live' ? `${pageId ? 'Open' : 'Jump to'} ${label}` : undefined,
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
       if (!event.isTrusted || state !== 'live') return;
@@ -76,6 +77,21 @@ export function PageReferenceChip({
   reference: ReplyPageReference;
   scope: ReplyPageScope;
 }) {
+  // A page the owner's list does not hold is named, never opened (#7542).
+  if (reference.state === 'unavailable')
+    return (
+      <button
+        type="button"
+        className="reply-block-reference"
+        data-page-reference={reference.pageId}
+        data-state="unavailable"
+        disabled
+      >
+        <span className="reply-reference-label" title={reference.label}>
+          {reference.label}
+        </span>
+      </button>
+    );
   return (
     <PageLink
       href={scope.hrefForPage(reference.pageId)}
@@ -123,16 +139,31 @@ export function useCitedTopicPages(value: string, scope?: ReplyBlockScope) {
   const read = scope?.readOtherTopics;
   const pageId = scope?.pageId;
   useEffect(() => {
-    if (read && pageId && value.length <= MAX_SOURCE && value.includes('colab://block/')) {
+    if (read && pageId && value.length <= MAX_SOURCE && value.includes('colab://')) {
       read(citedTopicPages(value, pageId));
     }
   }, [value, read, pageId]);
+}
+
+/** A cited page token reads the owner's page list once, so a page opened directly names it. */
+function useCitedPages(value: string, scope?: ReplyPageScope) {
+  const read = scope?.readCatalogue;
+  useEffect(() => {
+    if (
+      read &&
+      value.length <= MAX_SOURCE &&
+      value.includes('colab://page/') &&
+      citesPageToken(value)
+    )
+      read();
+  }, [value, read]);
 }
 
 export function useBlockReferenceText(value: string) {
   const scope = useContext(ReplyBlockReferenceContext);
   useCitedTopicPages(value, scope);
   const pageScope = useContext(ReplyPageReferenceContext);
+  useCitedPages(value, pageScope);
   const outside = useContext(OutsideLinkContext);
   const projected = useMemo(
     () =>

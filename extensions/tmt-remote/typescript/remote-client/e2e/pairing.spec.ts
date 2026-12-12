@@ -1718,8 +1718,8 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
               opacity: style.opacity,
               overflow: document.documentElement.scrollWidth > innerWidth,
               // Playwright restores the input caret with an empty style attribute. Shells
-              // publish their measured bar and pill geometry. A legacy host header also reserves
-              // the pill's width. Every declaration must belong to that contract.
+              // publish their measured bar, its top row and pill geometry. A legacy host header
+              // also reserves the pill's width. Every declaration must belong to that contract.
               inline: Array.from(
                 document.querySelectorAll('[style]:not([style=""]), style'),
               ).filter((node) => {
@@ -1737,6 +1737,15 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                   const value = node.style.getPropertyValue(property).trim();
                   if (property === '--tmt-ui-shell-bar-height')
                     return !bar?.offsetHeight || value !== `${bar.offsetHeight}px`;
+                  // The bar less its notices rows (#7544).
+                  if (property === '--tmt-ui-shell-topbar-height') {
+                    let notices = 0;
+                    for (const row of bar?.querySelectorAll<HTMLElement>(
+                      ':scope > .tmt-ui-shell-notices',
+                    ) ?? [])
+                      notices += row.offsetHeight;
+                    return !bar?.offsetHeight || value !== `${bar.offsetHeight - notices}px`;
+                  }
                   if (property === '--tmt-ui-shell-pill-top')
                     return !pillBox?.width || !barBox || value !== `${pillBox.top - barBox.top}px`;
                   if (property === '--tmt-ui-shell-pill-inline-end') {

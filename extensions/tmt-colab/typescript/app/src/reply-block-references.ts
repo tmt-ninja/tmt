@@ -11,7 +11,9 @@ export interface ReplyBlockReference {
   blockId: string;
   pageId?: string;
   label: string;
-  state: 'live' | 'deleted';
+  /** `unavailable`: another page's block this browser read and did not find, or a page it may not
+   * read (#7542). */
+  state: 'live' | 'deleted' | 'unavailable';
 }
 
 export interface ReplyBlockScope {
@@ -19,8 +21,11 @@ export interface ReplyBlockScope {
   blocks: ReadonlyMap<string, BlockRecord>;
   rowIds?: ReadonlySet<string>;
   hrefForBlock?(id: string): string;
-  /** The same owner-only catalogue used by the page's other-page picker. */
+  /** Other pages' live blocks (topics by their code) from the same owner-only catalogue as the
+   * page's other-page picker (#7542: every non-row block, not only topics). */
   otherTopics?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** The other pages whose read finished: a block they lack is unavailable, not still loading. */
+  settledPages?: ReadonlySet<string>;
   readOtherTopics?(ids: readonly string[]): void;
   openOtherTopic?(page: string, block: string): void;
   localBlocks?: false;
@@ -34,6 +39,8 @@ export interface ReplyPageReference {
   pageId: string;
   label: string;
   icon?: string;
+  /** A page token the owner's page list does not hold (#7542): shown, never opened. */
+  state?: 'unavailable';
 }
 
 /** A Colab page link on a remote this browser registered (#7354): another space, so it is named
@@ -48,6 +55,10 @@ export interface ReplyPageScope {
   /** The pages a citation may name, by full ID: the list the space home last loaded, and the open
    * page. Any other ID stays the text its author wrote. */
   pages: ReadonlyMap<string, { title: string; icon?: string }>;
+  /** The owner's page list from the gated catalogue, read on demand (#7542), so a page opened
+   * directly still names the pages its citations cite. Absent until read. */
+  catalogue?: ReadonlyMap<string, string>;
+  readCatalogue?(): void;
   hrefForPage(id: string): string;
   /** The remotes this browser registered in Remote, alias by door origin: untrusted display data. */
   remotes?: ReadonlyMap<string, string>;
@@ -59,25 +70,52 @@ export interface ReplyPageScope {
 export const ReplyPageReferenceContext = createContext<ReplyPageScope | undefined>(undefined);
 
 const MAX_REFERENCES = 16;
-const REFERENCE =
-  /(?<!\S)(?:colab:\/\/block\/[a-f0-9-]{36}\/[a-f0-9-]{36}|colab:\/\/page\/[a-f0-9-]{36}|https?:\/\/[^\s<>]+?)(?=$|\s|[.,;!?](?=$|\s))/gu;
-const TOKEN = /^colab:\/\/block\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/u;
+const ID = '[a-f0-9-]{36}';
+/** A block (`colab://block/PAGE/BLOCK`, or `colab://page/PAGE#block-BLOCK` as agents write it) or
+ * a page (`colab://page/PAGE`). */
+const COLAB = `colab://(?:block/${ID}/${ID}|page/${ID}(?:#block-${ID})?)`;
+/**
+ * A citation in reply text (#7542): a Markdown link to a token, `[label](colab://…)`; a bare token
+ * that no URL character or link label `[` touches, so CJK text, brackets and punctuation may; or
+ * an http(s) link between spaces. A bare token ends at a space, a closing bracket or punctuation, ASCII or CJK.
+ */
+const REFERENCE = new RegExp(
+  String.raw`\[([^[\]\n]{1,200})\]\((${COLAB})\)` +
+    String.raw`|(?<![\w/.:#%[-])(${COLAB})(?=$|[\s)\]）」』】，。、；：！？]|[.,;:!?](?=$|[\s)\]）」』】]))` +
+    String.raw`|(?<!\S)(https?://[^\s<>]+?)(?=$|\s|[.,;!?](?=$|\s))`,
+  'gu',
+);
+const TOKEN =
+  /^colab:\/\/(?:block\/([a-f0-9-]{36})\/|page\/([a-f0-9-]{36})#block-)([a-f0-9-]{36})$/u;
 const PAGE_TOKEN = /^colab:\/\/page\/([a-f0-9-]{36})$/u;
+/** The cited target of a match, and the label a Markdown link gave it. */
+const target = (match: RegExpMatchArray) => ({
+  value: match[2] ?? match[3] ?? match[4] ?? match[0],
+  authored: match[1],
+});
+const tokenParts = (value: string) => {
+  const token = TOKEN.exec(value);
+  return token ? { pageId: (token[1] ?? token[2])!, blockId: token[3]! } : undefined;
+};
 const URL_BLOCK = /(?:[#?&]anchor=)block-([a-f0-9-]{36})$/u;
 
-/** Cross-page block citations name topics through the existing admitted owner-page source.
+/** Cross-page block citations name blocks through the existing admitted owner-page source.
  * Wait for catalogue membership before opening a page, serialize reads, and bind them to the
- * active page. Unknown, inaccessible and non-topic targets remain literal. */
+ * active page. A target still loading stays literal; one a finished read lacks is unavailable
+ * (#7542). The same list names cited pages on a page opened directly. */
 export function useCrossPageTopics(source: MentionPages | undefined, page: string) {
   const [active, setActive] = useState<{
     source: MentionPages;
     page: string;
     read(ids: readonly string[]): void;
+    list(): void;
   }>();
   const [result, setResult] = useState<{
     source: MentionPages;
     page: string;
     topics: Map<string, ReadonlyMap<string, string>>;
+    settled: Set<string>;
+    catalogue?: ReadonlyMap<string, string>;
   }>();
 
   useEffect(() => {
@@ -85,7 +123,25 @@ export function useCrossPageTopics(source: MentionPages | undefined, page: strin
     const life = new AbortController();
     const started = new Set<string>();
     const topics = new Map<string, ReadonlyMap<string, string>>();
-    let allowed: Promise<ReadonlySet<string>> | undefined;
+    const settled = new Set<string>();
+    let catalogue: ReadonlyMap<string, string> | undefined;
+    const publish = () =>
+      setResult({
+        source,
+        page,
+        topics: new Map(topics),
+        settled: new Set(settled),
+        ...(catalogue ? { catalogue } : {}),
+      });
+    let allowed: Promise<ReadonlyMap<string, string>> | undefined;
+    const listed = () =>
+      (allowed ??= source
+        .list(AbortSignal.any([life.signal, AbortSignal.timeout(PAGE_READ_MS)]))
+        .then((pages) => {
+          catalogue = new Map(pages.map((entry) => [entry.id, entry.title]));
+          if (!life.signal.aborted) publish();
+          return catalogue;
+        }));
     let queue = Promise.resolve();
     const read = (ids: readonly string[]) => {
       for (const id of ids) {
@@ -95,10 +151,12 @@ export function useCrossPageTopics(source: MentionPages | undefined, page: strin
         queue = queue
           .then(async () => {
             if (life.signal.aborted) return;
-            allowed ??= source
-              .list(AbortSignal.any([life.signal, AbortSignal.timeout(PAGE_READ_MS)]))
-              .then((pages) => new Set(pages.map((entry) => entry.id)));
-            if (!(await allowed).has(id) || life.signal.aborted) return;
+            if (!(await listed()).has(id)) {
+              if (life.signal.aborted) return;
+              settled.add(id);
+              publish();
+              return;
+            }
             const blocks = await source.blocks(
               id,
               AbortSignal.any([life.signal, AbortSignal.timeout(PAGE_READ_MS)]),
@@ -106,43 +164,63 @@ export function useCrossPageTopics(source: MentionPages | undefined, page: strin
             if (life.signal.aborted) return;
             const labels = new Map<string, string>();
             for (const block of blocks) {
-              if (!isTopic(block)) continue;
+              if (block.deleted || block.type === 'row') continue;
               const code = block.props.code;
               labels.set(
                 block.id,
-                validTopicCode(code) ? topicLabel(code, block.text) : blockLabel(block),
+                isTopic(block) && validTopicCode(code)
+                  ? topicLabel(code, block.text)
+                  : blockLabel(block),
               );
             }
             topics.set(id, labels);
-            setResult({ source, page, topics: new Map(topics) });
+            settled.add(id);
+            publish();
           })
           .catch(() => {});
       }
     };
-    setActive({ source, page, read });
+    const list = () => void listed().catch(() => {});
+    setActive({ source, page, read, list });
     return () => life.abort();
   }, [source, page]);
 
+  const current = result?.source === source && result?.page === page ? result : undefined;
+  const live = active?.source === source && active?.page === page ? active : undefined;
   return {
-    readOtherTopics: active?.source === source && active?.page === page ? active.read : undefined,
-    otherTopics: result?.source === source && result?.page === page ? result.topics : undefined,
+    readOtherTopics: live?.read,
+    readCatalogue: live?.list,
+    otherTopics: current?.topics,
+    settledPages: current?.settled,
+    catalogue: current?.catalogue,
   };
 }
 
 export function crossTopicPage(value: string, current: string): string | undefined {
-  const token = TOKEN.exec(value);
-  if (token && token[1] !== current && validMarkValue('block', `${token[1]}/${token[2]}`))
-    return token[1];
+  const token = tokenParts(value);
+  if (
+    token &&
+    token.pageId !== current &&
+    validMarkValue('block', `${token.pageId}/${token.blockId}`)
+  )
+    return token.pageId;
 }
 
 export function citedTopicPages(value: string, current: string): string[] {
   const pages = new Set<string>();
   for (const match of value.matchAll(REFERENCE)) {
-    const page = crossTopicPage(match[0], current);
+    const page = crossTopicPage(target(match).value, current);
     if (page) pages.add(page);
     if (pages.size === MAX_REFERENCES) break;
   }
   return [...pages];
+}
+
+/** Whether a text cites a page by its token, so the owner's page list is worth reading. */
+export function citesPageToken(value: string): boolean {
+  for (const match of value.matchAll(REFERENCE))
+    if (PAGE_TOKEN.test(target(match).value)) return true;
+  return false;
 }
 
 /** A block's short name: a heading's text, else its first 40 characters, else its type. */
@@ -159,20 +237,23 @@ export function blockReference(
   value: string,
   scope: ReplyBlockScope,
 ): ReplyBlockReference | undefined {
-  const token = TOKEN.exec(value);
-  const blockId = token?.[2] ?? URL_BLOCK.exec(value)?.[1];
-  const pageId = token?.[1] ?? scope.pageId;
+  const token = tokenParts(value);
+  const blockId = token?.blockId ?? URL_BLOCK.exec(value)?.[1];
+  const pageId = token?.pageId ?? scope.pageId;
   if (!blockId || !validMarkValue('block', `${pageId}/${blockId}`)) return;
   if (pageId !== scope.pageId) {
     const label = scope.otherTopics?.get(pageId)?.get(blockId);
-    return label === undefined ? undefined : { pageId, blockId, label, state: 'live' };
+    if (label !== undefined) return { pageId, blockId, label, state: 'live' };
+    return scope.settledPages?.has(pageId)
+      ? { pageId, blockId, label: text.replyReference.blockUnavailable, state: 'unavailable' }
+      : undefined;
   }
   if (scope.localBlocks === false || (!token && value !== scope.hrefForBlock?.(blockId))) return;
   const block = scope.blocks.get(blockId);
   if (scope.rowIds?.has(blockId) || block?.type === 'row') return;
   return block && !block.deleted
     ? { blockId, label: blockLabel(block), state: 'live' }
-    : { blockId, label: 'Deleted block', state: 'deleted' };
+    : { blockId, label: text.replyReference.deletedBlock, state: 'deleted' };
 }
 
 /**
@@ -215,9 +296,15 @@ export function pageReference(
   scope: ReplyPageScope,
 ): ReplyPageReference | undefined {
   const pageId = citedPageId(value, scope);
-  const page = pageId === undefined ? undefined : scope.pages.get(pageId);
-  if (!page) return;
-  return { pageId: pageId!, label: page.title, ...(page.icon ? { icon: page.icon } : {}) };
+  if (pageId === undefined) return;
+  const page = scope.pages.get(pageId);
+  if (page) return { pageId, label: page.title, ...(page.icon ? { icon: page.icon } : {}) };
+  const listed = scope.catalogue?.get(pageId);
+  if (listed !== undefined) return { pageId, label: listed || text.unknownPageTitle };
+  // Only a token is cited by its full ID; a link the list cannot name stays the text it was.
+  return scope.catalogue && PAGE_TOKEN.test(value)
+    ? { pageId, label: text.replyReference.pageUnavailable, state: 'unavailable' }
+    : undefined;
 }
 
 type Citation =
@@ -229,9 +316,10 @@ type Citation =
 function citationRanges(value: string, blocks?: ReplyBlockScope, pages?: ReplyPageScope) {
   const references = new Set<string>();
   return [...value.matchAll(REFERENCE)].flatMap((match) => {
-    const block = blocks && blockReference(match[0], blocks);
-    const page = !block && pages ? pageReference(match[0], pages) : undefined;
-    const remote = !block && !page && pages ? remoteReference(match[0], pages) : undefined;
+    const { value: cited, authored } = target(match);
+    const block = blocks && blockReference(cited, blocks);
+    const page = !block && pages ? pageReference(cited, pages) : undefined;
+    const remote = !block && !page && pages ? remoteReference(cited, pages) : undefined;
     const citation: Citation | undefined = block
       ? {
           kind: 'block',
@@ -247,7 +335,11 @@ function citationRanges(value: string, blocks?: ReplyBlockScope, pages?: ReplyPa
     if (!citation || (!references.has(citation.key) && references.size === MAX_REFERENCES))
       return [];
     references.add(citation.key);
-    return [{ citation, start: match.index, end: match.index + match[0].length }];
+    // In a sentence, a citation reads as its target's name; one this browser cannot name keeps the
+    // label its author gave it.
+    const unavailable = (block ?? page)?.state === 'unavailable';
+    const inPlace = unavailable && authored ? authored : citation.label;
+    return [{ citation, inPlace, start: match.index, end: match.index + match[0].length }];
   });
 }
 
@@ -269,19 +361,24 @@ export function projectReplyBlockReferences(
   const inline = (nodes: readonly Inline[], inPlace = false): Inline[] =>
     nodes.flatMap((node): Inline[] => {
       if (node.kind === 'strong' || node.kind === 'emphasis') {
-        const children = inline(node.children, inPlace);
+        // Emphasis beside other text is inside a sentence: its citation reads in place (#7542).
+        const children = inline(node.children, inPlace || nodes.length > 1);
         return children.length ? [{ ...node, children }] : [];
       }
       if (node.kind !== 'text') return [node];
       let bare = '';
       let labelled = '';
       let last = 0;
-      for (const { citation, start, end } of citationRanges(node.value, scope, pageScope)) {
+      for (const { citation, inPlace: name, start, end } of citationRanges(
+        node.value,
+        scope,
+        pageScope,
+      )) {
         if (!cited.has(citation.key) && cited.size === MAX_REFERENCES) continue;
         cited.set(citation.key, citation);
         const before = node.value.slice(last, start);
         bare += before;
-        labelled += before + citation.label;
+        labelled += before + name;
         last = end;
       }
       if (!last) return [node];

@@ -4,7 +4,7 @@ import { chatRegion, commentsClose, commentsRegion } from './comments-region.js'
 /** The rail's Comments action (#7026): its name carries the open-thread count and, while a thread has news,
  * the word that says so (`Comments (2) · New`). */
 export const COMMENTS_NAME = /^Comments(?: \(\d+\))?(?: · .*)?$/;
-export const CHAT_NAME = /^Chat(?: · Unread)?$/;
+export const CHAT_NAME = /^Chat(?: · \d+ unconfirmed)?(?: · Unread)?$/;
 export function commentsAction(host: Page | Locator) {
   return host.locator('.tmt-side-rail').getByRole('button', { name: COMMENTS_NAME });
 }

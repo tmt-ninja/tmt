@@ -24,7 +24,33 @@ export interface PendingMessageStore {
     destination?: DiscussionRef | ThreadAnchor,
   ): Promise<string | undefined>;
   clear(key: string): Promise<void>;
+  /** The send ended unrecorded: its copy is an unconfirmed message now. */
+  settle(key: string): void;
+  /** A retry records the same copy again. */
+  resume(key: string): void;
 }
+
+/**
+ * The recovery copies of sends this tab is still recording, and of sends it recorded (#7544). A
+ * copy read back while its send is live, or after its send recorded, is no unconfirmed message;
+ * one whose send ended unrecorded, or one an earlier tab left, is.
+ */
+const recording = new Set<string>();
+const recorded = new Set<string>();
+const watchers = new Set<() => void>();
+let revision = 0;
+const touched = () => {
+  revision += 1;
+  for (const watch of watchers) watch();
+};
+export const sendCopies = {
+  unconfirmed: (key: string) => !recording.has(key) && !recorded.has(key),
+  subscribe(watch: () => void) {
+    watchers.add(watch);
+    return () => void watchers.delete(watch);
+  },
+  revision: () => revision,
+};
 export const PendingMessageContext = createContext<PendingMessageStore | undefined>(undefined);
 
 export function pendingMessageStore(store: DraftStore, page: string): PendingMessageStore {
@@ -32,10 +58,27 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
     async retain(kind, edit, destination) {
       const key = `unconfirmed:${kind}:${crypto.randomUUID()}`;
       const draft = kind === 'comment' && destination ? { ...edit, destination } : edit;
-      return (await store.apply(page, new Map([[key, draft]]))) ? key : undefined;
+      recording.add(key);
+      touched();
+      const kept = await store.apply(page, new Map([[key, draft]])).catch(() => false);
+      if (kept) return key;
+      recording.delete(key);
+      touched();
+      return undefined;
     },
     async clear(key) {
+      recording.delete(key);
+      recorded.add(key);
+      touched();
       await store.apply(page, new Map([[key, null]]));
+    },
+    settle(key) {
+      recording.delete(key);
+      touched();
+    },
+    resume(key) {
+      recording.add(key);
+      touched();
     },
   };
 }

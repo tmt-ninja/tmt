@@ -553,6 +553,7 @@ it('publishes physical shell and pill geometry while it resizes and clears it on
   let height = 0;
   Object.defineProperty(bar, 'offsetHeight', { get: () => height });
   const barHeight = '--tmt-ui-shell-bar-height';
+  const topBarHeight = '--tmt-ui-shell-topbar-height';
   const pillTop = '--tmt-ui-shell-pill-top';
   const pillEnd = '--tmt-ui-shell-pill-inline-end';
   const shell = mountShell(root, { rail: { main: [], bottom: [] } });
@@ -565,12 +566,23 @@ it('publishes physical shell and pill geometry while it resizes and clears it on
     height = 56;
     observer.resize();
     expect(root.style.getPropertyValue(barHeight)).toBe('56px');
+    expect(root.style.getPropertyValue(topBarHeight)).toBe('56px');
     expect(root.style.getPropertyValue(pillTop)).toBe('12px');
     expect(root.style.getPropertyValue(pillEnd)).toBe('128px');
     height = 80;
     open.getBoundingClientRect = () => new DOMRect(44, 64, 144, 32);
     observers.get(open)!.resize();
     expect(root.style.getPropertyValue(barHeight)).toBe('80px');
+    expect(root.style.getPropertyValue(topBarHeight)).toBe('80px');
+    // A module's notices row grows the bar, never its top row (#7544).
+    const notices = document.createElement('div');
+    notices.className = 'tmt-ui-shell-notices';
+    Object.defineProperty(notices, 'offsetHeight', { get: () => 44 });
+    bar.append(notices);
+    height = 124;
+    observer.resize();
+    expect(root.style.getPropertyValue(barHeight)).toBe('124px');
+    expect(root.style.getPropertyValue(topBarHeight)).toBe('80px');
     expect(root.style.getPropertyValue(pillTop)).toBe('24px');
     expect(root.style.getPropertyValue(pillEnd)).toBe('160px');
   } finally {
@@ -578,6 +590,6 @@ it('publishes physical shell and pill geometry while it resizes and clears it on
     vi.unstubAllGlobals();
   }
   expect(observer.disconnect).toHaveBeenCalledOnce();
-  for (const property of [barHeight, pillTop, pillEnd])
+  for (const property of [barHeight, topBarHeight, pillTop, pillEnd])
     expect(root.style.getPropertyValue(property)).toBe('');
 });

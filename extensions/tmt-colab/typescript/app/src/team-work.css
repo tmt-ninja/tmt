@@ -136,9 +136,20 @@
   flex: none;
   white-space: nowrap;
 }
-/* On a Work page, My team keeps the blocks' column: their inset and their comment lane. */
+/* On a Work page, My team keeps the blocks' column: their inset and their comment lane. It sits one
+   block gap (blocks.css) above a plain first block, as blocks sit apart (#7543). */
 .structured-page-stage > .team-work-mine {
   margin-inline: var(--colab-block-inset) var(--colab-lane);
+  margin-block-end: 14px;
+}
+/* A first block in a topic has its surface reaching TOPIC_INSET (12px, structured-page.tsx) above
+   it. Two topics' surfaces stand a heading's 32px gap (blocks.css) less two insets apart, 8px; My
+   team keeps that space above the surface with a heading's gap less one inset (#7543). */
+.structured-page-stage:has(
+    .tmt-block-doc-body > .structured-topic-surfaces:first-child + [data-topic]
+  )
+  > .team-work-mine {
+  margin-block-end: calc(32px - 12px);
 }
 /* The cards, the caption and the tree stand apart, as on the rest of Work home. */
 .team-work[data-team-tree] {

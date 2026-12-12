@@ -64,6 +64,7 @@ import {
   BrowserIconAction,
   BrowserNotice,
   BrowserNotifications,
+  BrowserShellNotice,
   BusyMark,
   HostedShell,
 } from '@tmt/browser-ui/react';
@@ -245,7 +246,7 @@ import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
 import { CHAT_DRAFT, SavedDrafts, listedDrafts, unconfirmedDrafts } from './saved-drafts.js';
-import { PendingMessageContext, pendingMessageStore } from './draft-store.js';
+import { PendingMessageContext, pendingMessageStore, sendCopies } from './draft-store.js';
 import type { ComposerRecovery } from './components/message-composer-edit.js';
 import { isChatThread, threadNumbers } from './thread-records.js';
 import { PageSizeSection, usePageSize } from './page-size.js';
@@ -271,6 +272,7 @@ function PageFloatingActions({
   panel,
   toggle,
   chatUnread,
+  chatProblems,
   chatButton,
   toggleChat,
   comments,
@@ -299,6 +301,8 @@ function PageFloatingActions({
   panel: PageHeaderAction | null;
   toggle(): void;
   chatUnread: boolean;
+  /** Unconfirmed and failed Chat sends (#7544). */
+  chatProblems: number;
   chatButton: Ref<HTMLButtonElement>;
   toggleChat(): void;
   /** The open threads; absent while the page's threads are still being verified: a place held, not a false 0. */
@@ -326,9 +330,16 @@ function PageFloatingActions({
   const items: BrowserSideRailItem[] = [
     {
       id: 'chat',
-      label: chatUnread ? `${text.chat} · ${text.chatUnread}` : text.chat,
+      label: [
+        text.chat,
+        chatProblems ? text.chatUnconfirmed(chatProblems) : '',
+        chatUnread ? text.chatUnread : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
       shortLabel: text.chat,
       icon: <MessageCircle />,
+      ...(chatProblems ? { count: chatProblems } : {}),
       attention: chatUnread,
       controls: panelId,
       expanded: panel === 'chat',
@@ -3066,7 +3077,18 @@ function OpenPage({
     },
     [snapshot.id, showTemplateToast],
   );
-  const { otherTopics, readOtherTopics } = useCrossPageTopics(atPages, snapshot.id);
+  const { otherTopics, readOtherTopics, settledPages, catalogue, readCatalogue } =
+    useCrossPageTopics(atPages, snapshot.id);
+  // A copy this tab is still recording is no unconfirmed message; read again as sends settle.
+  useSyncExternalStore(sendCopies.subscribe, sendCopies.revision);
+  const unconfirmedComments =
+    draftsReady && panel !== 'comments' ? unconfirmedDrafts(drafts.current, 'comment') : [];
+  // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
+  // keeps its copy in the store, not in the page's drafts, so it counts once.
+  const chatProblems = Math.max(
+    draftsReady ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
+    chatUnsent ? 1 : 0,
+  );
   const replyBlockScope = useMemo(() => {
     const localBlocks = view.pageType === 'blocks' && view.blocks;
     if (!localBlocks && !readOtherTopics) return undefined;
@@ -3082,6 +3104,7 @@ function OpenPage({
           }
         : { localBlocks: false as const }),
       otherTopics,
+      settledPages,
       readOtherTopics,
       openOtherTopic: (page: string, block: string) =>
         routing.open(`/pages/${page}`, `block-${block}`),
@@ -3093,6 +3116,7 @@ function OpenPage({
     view.blocks,
     blockDeepLink,
     otherTopics,
+    settledPages,
     readOtherTopics,
     routing,
   ]);
@@ -3129,6 +3153,8 @@ function OpenPage({
     });
     return {
       pages,
+      catalogue,
+      readCatalogue,
       hrefForPage: (id: string) => shortLocation(id, inShell()),
       remotes: registeredRemotes,
       openOutside: (href: string, trigger: HTMLElement) =>
@@ -3146,6 +3172,8 @@ function OpenPage({
     view.icon,
     registeredRemotes,
     requestPageLink,
+    catalogue,
+    readCatalogue,
   ]);
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
@@ -4163,71 +4191,49 @@ function OpenPage({
               {text.anchorMissing}
             </p>
           )}
-          {/* A first comment that failed after its window closed is said here, never only on the
-              quote: Open shows that window with the failed row, its draft and Retry (#5816). */}
-          {(unsentAnnotations.length > 0 ||
-            (chatUnsent && panel !== 'chat') ||
-            (draftsReady &&
-              ((panel !== 'chat' && unconfirmedDrafts(drafts.current, 'chat').length > 0) ||
-                (panel !== 'comments' &&
-                  unconfirmedDrafts(drafts.current, 'comment').length > 0)))) && (
-            <ul className="page-unsent" role="alert">
-              {(['chat', 'comment'] as const).flatMap((kind) =>
-                panel === (kind === 'chat' ? 'chat' : 'comments')
-                  ? []
-                  : unconfirmedDrafts(drafts.current, kind).map((item) => (
-                      <li key={item.key}>
-                        <X aria-hidden="true" className="page-unsent-mark" />
-                        <span>
-                          {text.messageInterrupted} {quoteExcerpt(item.text)}
-                        </span>
-                        <BrowserAction
-                          type="button"
-                          variant="text"
-                          label={text.annotationUnsentOpen}
-                          onActivate={(event) => {
-                            if (!event.isTrusted) return;
-                            if (kind === 'chat') openChat();
-                            else show('comments');
-                          }}
-                        />
-                      </li>
-                    )),
-              )}
-              {/* A Chat message that failed after Chat closed is said the same way (#5870). */}
-              {chatUnsent && panel !== 'chat' && (
-                <li key="chat">
-                  <X aria-hidden="true" className="page-unsent-mark" />
-                  <span>{text.chatUnsent}</span>
-                  <BrowserAction
-                    type="button"
-                    variant="text"
-                    label={text.annotationUnsentOpen}
-                    onActivate={(event) => {
-                      if (event.isTrusted) openChat();
-                    }}
-                  />
-                </li>
-              )}
-              {unsentAnnotations.map((item) => (
-                <li key={item.key}>
-                  <X aria-hidden="true" className="page-unsent-mark" />
-                  <span>
-                    {text.annotationUnsent(
-                      quoteExcerpt(anchorQuote(item.selector)?.exact ?? text.block),
-                    )}
-                  </span>
-                  <BrowserAction
-                    type="button"
-                    variant="text"
-                    label={text.annotationUnsentOpen}
-                    onActivate={(event) => {
-                      if (event.isTrusted) openUnsent(item.key);
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
+          {/* A first comment that failed after its window closed is said in the shell's notices
+              row, never only on the quote: Open shows that window with the failed row, its draft
+              and Retry (#5816). Chat's unconfirmed and failed sends stay in Chat, counted on its
+              button (#7544). */}
+          {(unsentAnnotations.length > 0 || unconfirmedComments.length > 0) && (
+            <BrowserShellNotice>
+              <ul className="page-unsent" role="alert">
+                {unconfirmedComments.map((item) => (
+                  <li key={item.key}>
+                    <X aria-hidden="true" className="page-unsent-mark" />
+                    <span>
+                      {text.messageInterrupted} {quoteExcerpt(item.text)}
+                    </span>
+                    <BrowserAction
+                      type="button"
+                      variant="text"
+                      label={text.annotationUnsentOpen}
+                      onActivate={(event) => {
+                        if (event.isTrusted) show('comments');
+                      }}
+                    />
+                  </li>
+                ))}
+                {unsentAnnotations.map((item) => (
+                  <li key={item.key}>
+                    <X aria-hidden="true" className="page-unsent-mark" />
+                    <span>
+                      {text.annotationUnsent(
+                        quoteExcerpt(anchorQuote(item.selector)?.exact ?? text.block),
+                      )}
+                    </span>
+                    <BrowserAction
+                      type="button"
+                      variant="text"
+                      label={text.annotationUnsentOpen}
+                      onActivate={(event) => {
+                        if (event.isTrusted) openUnsent(item.key);
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </BrowserShellNotice>
           )}
           {!design && view.pageType !== 'blocks' && hasHtmlOutline && (
             <div
@@ -4557,6 +4563,7 @@ function OpenPage({
           else toggleSelectionMode.current();
         }}
         chatUnread={notifications.chatUnread}
+        chatProblems={chatProblems}
         chatButton={floatingChat}
         toggleChat={toggleChat}
         comments={openThreads}

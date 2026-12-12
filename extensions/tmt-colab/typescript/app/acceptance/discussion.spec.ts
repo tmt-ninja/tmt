@@ -6,6 +6,7 @@ import {
   commentsRegion,
 } from '../test/comments-region.js';
 import {
+  chatAction,
   pageAction,
   selectThread,
   selectDiscussion,
@@ -87,6 +88,29 @@ async function windowInComments(page: Page) {
   ).toHaveCount(1);
   await expect(chatRegion(page)).toHaveCount(0);
 }
+
+/** #7544 review captures at both widths and themes, only when a capture directory is named. */
+async function captureStates(page: Page, name: string) {
+  const directory = process.env.COLAB_7544_CAPTURE_DIR;
+  if (!directory) return;
+  mkdirSync(directory, { recursive: true });
+  const size = page.viewportSize();
+  for (const width of [1440, 390])
+    for (const theme of ['light', 'dark'] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      // A theme change runs colour transitions: shoot the settled state.
+      await page.evaluate(() =>
+        Promise.all(document.getAnimations().map((animation) => animation.finished)),
+      );
+      await page.screenshot({ path: path.join(directory, `7544-${name}-${width}-${theme}.png`) });
+    }
+  if (size) await page.setViewportSize(size);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+}
+
 test('a same-request annotation reply recovers from a visible transient read failure without another send', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -1448,6 +1472,12 @@ test('interrupted Chat send remains visible after reload', async () => {
     await expect(panel.getByText(body, { exact: true })).toBeVisible();
     await expect.poll(() => composerText(input)).toBe(newer);
     await page.reload();
+    // #7544: the earlier visit's copy belongs to Chat, counted on its button, never on the page.
+    const chatButton = chatAction(page);
+    await expect(chatButton).toHaveAccessibleName('Chat · 1 unconfirmed', { timeout: 15_000 });
+    await expect(chatButton.locator('.tmt-side-rail-count')).toHaveText('1');
+    await expect(page.locator('.page-unsent')).toHaveCount(0);
+    await captureStates(page, 'chat-unconfirmed-count');
     await openChat(page);
     await expect(page.getByTestId('chat-panel')).toContainText(body, { timeout: 15_000 });
     await expect(page.getByTestId('chat-panel')).toContainText(text.messageInterrupted);
@@ -1501,10 +1531,33 @@ test('interrupted anchored comment remains visible after reload', async () => {
     await expect(dialog).toContainText(body);
     await page.reload();
     await expect(page.locator('body')).toContainText(body, { timeout: 15_000 });
-    await expect(page.locator('.page-unsent[role="alert"]')).toContainText(text.messageInterrupted);
+    // #7544: a comment's unconfirmed copy is named in the shell's notices row, not in the page.
+    await expect(page.locator('.tmt-ui-shell-notices > .page-unsent[role="alert"]')).toContainText(
+      text.messageInterrupted,
+    );
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+    await captureStates(page, 'comment-unconfirmed-notice');
+    // The notices row never stretches the page's head row: on a phone the title keeps its place
+    // beside the icon, as it does without a notice (#7544).
+    const phoneHeadRow = async () => {
+      const size = page.viewportSize()!;
+      await page.setViewportSize({ width: 390, height: 900 });
+      // The shell republishes its bar geometry from a resize observer, before the next frame.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+      const height = await page
+        .locator('.page-title-row')
+        .evaluate((row) => row.getBoundingClientRect().height);
+      await page.setViewportSize(size);
+      return height;
+    };
+    const headWithNotice = await phoneHeadRow();
     await (await pageAction(page, 'Comments')).click();
     await page.getByRole('button', { name: text.messageInterruptedRestore, exact: true }).click();
     await expect(page.getByRole('button', { name: text.messageInterruptedRestore })).toHaveCount(0);
+    await expect(page.locator('.page-unsent')).toHaveCount(0);
+    expect(await phoneHeadRow(), 'the head row ignores the notices row').toBe(headWithNotice);
     const heldBeforeRestore = held;
     await (await pageAction(page, 'Comments')).click();
     await mode.click();

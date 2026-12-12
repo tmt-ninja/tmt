@@ -24,7 +24,9 @@ import { gzipSync } from 'node:zlib';
 // #7415: the shell's notices row, moved from Colab, 27,604 to 27,608.
 // #7522: the rail's deeper branches, a branch's filter field, and a parent row's actions and reveal
 // on its own line, 27,608 to 27,671 (GUI lead approval on #7522).
-const approvedGzipBytes = 27_671;
+// #7544: a page's head row matches the bar's top row, never its notices row, 27,671 to 27,672
+// (GUI lead approval on #7544).
+const approvedGzipBytes = 27_672;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */

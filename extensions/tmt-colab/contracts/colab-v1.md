@@ -3036,7 +3036,7 @@ was (#6725): Escape closes the comment's window first and leaves the mode only o
 so picking another HTML element needs no toggle each time. Each mode projection clears the
 renderer's completed-selection gesture marker; the parent remains the sole mode owner.
 Source replacement reprojects mode; page changes reset it. Readers have no toggle. Toggling never prepares or sends an Ask.
-Escape consumes one level: a nested menu or mention list, then the active window or drawer (Chat closes even during a send, keeping its draft and the send, and a failure before recording after closing is named in the page alert row whose Open action reopens Chat with its failed row, draft and files; Discussion closes without losing its draft, while an in-flight send or status change holds the panel), then the anchored window (draft retained; a pending send keeps running; a failure before recording after closing, whether a first comment or reply, is named in a page alert row whose Open action restores that same window with its failed row, draft and files), then selection mode. A failed first comment also reopens on the same quote. Editing a failed row, deliberately clearing its text and closing releases the retained failure and alert; Send's automatically cleared field never discards it. The frame sends only `type:"colab.render.key",renderId,key` with the closed key set `Escape|@`, a current-render cosmetic notification to the same parent ladder; it grants no write authority. A separate seven-key `K` branch carries only `type`, `renderId`, `key`, and boolean `ctrlKey`, `metaKey`, `altKey`, `shiftKey`; the parent requires the current ready frame, exact keys and platform modifier with Alt/Shift false, and may only open its inert quick switcher. This key request cannot choose a page, navigate, close another overlay or send; selection requires a trusted parent action. Page-link requests have only the bounded activation/confirmation exception above. Outside the composer, the C editing/IME/repeat/modifier guards apply to Escape too. The bottom-right toggle stays at its content inset; horizontally overlapping anchored windows fit above its reserved strip instead of moving it into the header.
+Escape consumes one level: a nested menu or mention list, then the active window or drawer (Chat closes even during a send, keeping its draft and the send, and a failure before recording after closing stays in Chat, counted with Chat's unconfirmed messages on its rail button, and reopening Chat shows its failed row, draft and files (#7544); Discussion closes without losing its draft, while an in-flight send or status change holds the panel), then the anchored window (draft retained; a pending send keeps running; a failure before recording after closing, whether a first comment or reply, is named in the shell's notices row, whose Open action restores that same window with its failed row, draft and files), then selection mode. A failed first comment also reopens on the same quote. Editing a failed row, deliberately clearing its text and closing releases the retained failure and alert; Send's automatically cleared field never discards it. The frame sends only `type:"colab.render.key",renderId,key` with the closed key set `Escape|@`, a current-render cosmetic notification to the same parent ladder; it grants no write authority. A separate seven-key `K` branch carries only `type`, `renderId`, `key`, and boolean `ctrlKey`, `metaKey`, `altKey`, `shiftKey`; the parent requires the current ready frame, exact keys and platform modifier with Alt/Shift false, and may only open its inert quick switcher. This key request cannot choose a page, navigate, close another overlay or send; selection requires a trusted parent action. Page-link requests have only the bounded activation/confirmation exception above. Outside the composer, the C editing/IME/repeat/modifier guards apply to Escape too. The bottom-right toggle stays at its content inset; horizontally overlapping anchored windows fit above its reserved strip instead of moving it into the header.
 Alt+Enter still explicitly requests the annotation view with exactly
 `type:"colab.render.annotate",renderId`; it cannot send. A trusted parent action captures
 the quote. Page-wide comments have null anchors.
@@ -4855,7 +4855,10 @@ publication. If retention fails, the composer keeps the text and says drafts are
 second explicit Send can publish without a recovery copy. The browser warns before leaving while
 retention is pending or failed. With a retained copy, a reload can show the text as unconfirmed
 with the existing possible-delivery warning. A verified discussion record clears that recovery
-entry. Restoring text to Chat, a
+entry. A copy is unconfirmed only once its send ended unrecorded or when an earlier visit left it,
+never while this tab still records it (#7544). Chat lists its unconfirmed copies and counts them,
+with a failed send, on its rail button; Comments lists its own, and with Comments closed the shell's
+notices row names them. The page body never does. Restoring text to Chat, a
 comment quote, or a live thread is an explicit local action and never republishes it. The signed
 writer and exact-envelope recovery rules are unchanged.
 
@@ -5068,14 +5071,20 @@ Opening that link uses ordinary page admission and the existing block anchor to 
 to and briefly highlight its live target. A Chat or comment draft can represent either
 the bare token or the same-page deep link as a block chip while retaining plain text
 for send, drafts and CLI read output. In Chat and annotation history, the trusted parent
-projects up to 16 distinct canonical same-page references in human or agent Markdown
-text into `{blockId,label,state}`. Code and formatted links retain literal text, as
-do cross-page, malformed and over-budget references. HTML pages and table rows do not
-participate. The
-current visible structured projection supplies the heading text, the first 40
-characters of other block text, or the block type. Never use a title supplied by a
-reply. An absent block resolves to a muted, inert Deleted block chip and becomes live
-again if restored. A live reference is an input to the panel's local jump behavior,
+projects up to 16 distinct references in human or agent Markdown text into
+`{blockId,label,state}` (#7542). It reads the bare token, the
+`colab://page/PAGE_UUID#block-BLOCK_UUID` spelling and a Markdown link to either,
+`[label](colab://…)`, where CJK text, brackets and punctuation, ASCII or CJK, may touch a
+token; a token inside emphasis reads in place. Code, formatted links to other targets,
+malformed IDs and over-budget references retain literal text. HTML pages and table rows do
+not participate. The current visible structured projection supplies the heading text, the
+first 40 characters of other block text, or the block type; another page's live non-row
+block is named from the owner-only page catalogue, a topic by its code. Never use a title
+supplied by a reply. An absent block resolves to a muted, inert Deleted block chip and
+becomes live again if restored. Another page's block that a finished catalogue read lacks,
+and a page token the owner's page list does not hold, resolve to inert Block unavailable and
+Page unavailable chips; in a sentence such a citation keeps its author's link label. A
+target whose read has not finished stays literal. A live reference is an input to the panel's local jump behavior,
 which must recheck the current block; reference parsing never authorizes navigation,
 a write, or sending data into the author-code iframe.
 
