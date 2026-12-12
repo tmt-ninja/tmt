@@ -46,6 +46,7 @@
     "typescript/scripts/ci-failure-watch.mjs": 1,
     "typescript/scripts/lint-config.mjs": 1,
     "typescript/scripts/pr-rc-selftest.mjs": 2,
+    "typescript/test/fixtures/native-release/skills/tmt/SKILL.md": 4,
     "typescript/test/fixtures/release-cut-history.json": 22,
     "typescript/test/tooling/ci-failure-watch.test.ts": 17,
     "typescript/test/tooling/ci-gate-time.test.ts": 1,
@@ -60,5 +61,8 @@
     "typescript/test/tooling/release-declaration.test.ts": 1,
     "typescript/test/tooling/release-draft-assets.test.ts": 3,
     "typescript/test/tooling/release-index.test.ts": 3
+  },
+  "notes": {
+    "typescript/test/fixtures/native-release/skills/tmt/SKILL.md": "A recorded copy of the alpha.771 release skill, byte-for-byte; it is deleted with the native arm."
   }
 }

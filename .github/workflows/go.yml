@@ -1886,6 +1886,8 @@ jobs:
                   "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
                   # Tests that tolerate a Go-only field on the frozen native oracle read the arm.
                   "--env", f"TMT_PARITY_ARM={runtime}",
+                  # The image's native tmt is the release go/test/parity/native-release.pins names.
+                  "--env", f"TMT_TEST_NATIVE_RELEASE={int(runtime == 'native')}",
                   # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                   "--env", "TMT_PERFORMANCE_BASELINE=1",
                   "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",

@@ -1,10 +1,12 @@
 """Name the native TypeScript legs' inputs, and reuse a green receipt for them.
 
-The native arm of a TypeScript parity leg runs the native CLI from main's
-sources; nothing under go/ reaches it. Its inputs are every tracked path outside
-go/ and .github/workflows/ (the test image copies the whole tree), the two jobs
-that build and run the legs (with the case selection list), the shard weights
-and this script. `key` hashes them.
+The native arm of a TypeScript parity leg runs the pinned published tmt release
+beside native fixtures built from main's sources; of go/, only the pins file,
+the script that fetches the release and go/VERSION (the suites read the CLI
+version) reach it. Its inputs are every tracked path outside go/ and
+.github/workflows/ (the test image copies the whole tree), those three go/
+files, the two jobs that build and run the legs (with the case selection list),
+the shard weights and this script. `key` hashes them.
 
 `check` proves the key's reach on scratch trees built from HEAD: one changed
 file under each named input changes it, and a go/-only change does not.
@@ -31,6 +33,8 @@ CLI_VERSION = "go/VERSION"
 WEIGHTS = "go/scripts/typescript-parity-weights.json"
 SCRIPT = "go/scripts/typescript-native-legs.py"
 EXCLUDED = ("go/", ".github/workflows/")
+# The test image fetches the native arm's tmt with these (typescript/test/e2e/Dockerfile).
+PINNED = ("go/test/parity/native-release.pins", "go/scripts/native-release-oracle.sh")
 VERSION = b"typescript-native-legs/v1\0"
 
 
@@ -67,7 +71,7 @@ def key(tree="HEAD"):
         raise ValueError("empty tree")
     for entry in entries:
         path = entry.split(b"\t", 1)[1].decode()
-        if not path.startswith(EXCLUDED):
+        if not path.startswith(EXCLUDED) or path in PINNED:
             digest.update(entry + b"\0")
     for name, data in (
         ("go.yml jobs", workflow_inputs(tree).encode()),
@@ -123,6 +127,7 @@ def check():
             "    needs: typescript-parity-image\n    runs-on: ubuntu-latest\n    timeout-minutes: 61\n")),
         ("the shard weights", WEIGHTS, append),
         ("the CLI version", CLI_VERSION, append),
+        *(("the pinned release", path, append) for path in PINNED),
     ]
     must_keep = [
         ("a go/-only change", first_file("go/internal/"), append),
