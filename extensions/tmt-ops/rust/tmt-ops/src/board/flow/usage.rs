@@ -96,7 +96,7 @@ impl Columns {
 }
 
 #[derive(Default)]
-struct Group {
+struct ProviderBurn {
     label: Option<String>,
     short: Option<f64>,
     left: Option<f64>,
@@ -120,7 +120,7 @@ pub(super) struct Usage {
     partial: bool,
     leaders: Vec<String>,
     trends: BTreeMap<String, Trend>,
-    groups: Vec<Group>,
+    groups: Vec<ProviderBurn>,
 }
 
 impl Usage {
@@ -136,7 +136,7 @@ impl Usage {
             return;
         };
         let roster = &snapshot.roster;
-        let mut grouped = BTreeMap::<String, Group>::new();
+        let mut grouped = BTreeMap::<String, ProviderBurn>::new();
         let mut coverage = [false; 12];
         let several = app
             .limits
@@ -214,6 +214,12 @@ impl Usage {
             g.forecast = label;
             g.outlook = Some(role);
         }
+        crate::board::pulse::update_palette(
+            app,
+            grouped
+                .keys()
+                .map(|key| key.split('.').next().unwrap_or_default()),
+        );
         let previous = std::mem::take(&mut self.groups);
         self.groups = grouped
             .into_iter()
@@ -453,10 +459,10 @@ impl Usage {
         for (i, g) in self.groups.iter().skip(first).take(3).enumerate() {
             let row = y + 1 + i as u16;
             let driver = g.id.split('.').next().unwrap_or_default();
-            let hue = ink(pulse::color(driver));
+            let hue = ink(app.flow.palette.borrow().color(driver));
             let name = g
                 .label
-                .as_deref()
+                .clone()
                 .unwrap_or_else(|| pulse::provider_label(driver));
             let title = if name_width >= 13 && g.members > 0 {
                 format!("{} ×{}", name, g.members)
@@ -664,7 +670,7 @@ impl Usage {
                 ink(hue),
             );
             if cols.driver > 0 {
-                buf.set_string(driver, row, fit(driver_label, cols.driver - 1), ink(hue));
+                buf.set_string(driver, row, fit(&driver_label, cols.driver - 1), ink(hue));
             }
             buf.set_string(left, row, "▰".repeat(n), ink(hue));
             let rect = Rect::new(left, row, n as u16, 1);

@@ -49,43 +49,67 @@ pub(super) fn dashboard(app: &App) -> bool {
 }
 
 const AFTERGLOW: Duration = Duration::from_secs(6);
-const HARNESSES: [(&str, &str, Role); 5] = [
-    ("claude", "Claude", Role::Waiting),
-    ("codex", "Codex", Role::Working),
-    ("gemini", "Gemini", Role::Accent),
-    ("agy", "Agy", Role::Review),
-    ("pi", "Pi", Role::Link),
+const COLORS: [Role; 5] = [
+    Role::Waiting,
+    Role::Working,
+    Role::Accent,
+    Role::Review,
+    Role::Link,
 ];
 
-pub(super) fn color(driver: &str) -> Role {
-    HARNESSES
-        .iter()
-        .find(|entry| entry.0 == driver)
-        .map_or(Role::Text, |entry| entry.2)
+// Keep the slots of visible providers stable as the roster changes. Ops
+// consumes the workspace's inventory and never needs a compiled driver list.
+#[derive(Default)]
+pub(super) struct Palette([Option<String>; COLORS.len()]);
+impl Palette {
+    fn update(&mut self, mut names: std::collections::BTreeSet<&str>) {
+        for slot in &mut self.0 {
+            if let Some(id) = slot
+                && !names.remove(id.as_str())
+            {
+                *slot = None;
+            }
+        }
+        for (slot, id) in self.0.iter_mut().filter(|v| v.is_none()).zip(names) {
+            *slot = Some(id.to_owned());
+        }
+    }
+    pub fn color(&self, id: &str) -> Role {
+        self.0
+            .iter()
+            .position(|slot| slot.as_deref() == Some(id))
+            .map_or(Role::Text, |i| COLORS[i])
+    }
+}
+
+pub(super) fn update_palette<'a>(app: &'a App, observed: impl Iterator<Item = &'a str>) {
+    let roster = app.references.agents.keys().map(|id| driver(app, id));
+    app.flow.palette.borrow_mut().update(
+        observed
+            .chain(roster)
+            .filter(|id| super::limits::Provider::from_driver(id).is_some())
+            .collect(),
+    );
 }
 
 pub(super) fn harness(app: &App, id: &str) -> Role {
     if !dashboard(app) {
         return Role::Text;
     }
-    color(driver(app, id))
+    app.flow.palette.borrow().color(driver(app, id))
 }
 
-pub(super) fn harness_label(app: &App, id: &str) -> &'static str {
-    let driver = driver(app, id);
-    HARNESSES
-        .iter()
-        .find(|entry| entry.0 == driver)
-        .map_or(if driver.is_empty() { "—" } else { "Other" }, |entry| {
-            entry.1
-        })
+pub(super) fn harness_label(app: &App, id: &str) -> String {
+    let id = driver(app, id);
+    if id.is_empty() {
+        "—".into()
+    } else {
+        provider_label(id)
+    }
 }
 
-pub(super) fn provider_label(id: &str) -> &str {
-    HARNESSES
-        .iter()
-        .find(|h| h.0 == id)
-        .map_or(if id.is_empty() { "Unknown" } else { id }, |h| h.1)
+pub(super) fn provider_label(id: &str) -> String {
+    super::limits::Provider::from_driver(id).map_or_else(|| "Unknown".into(), |p| p.label())
 }
 
 fn driver<'a>(app: &'a App, id: &str) -> &'a str {
@@ -102,9 +126,14 @@ fn driver<'a>(app: &'a App, id: &str) -> &'a str {
 
 pub(super) fn legend(app: &App, buf: &mut Buffer, x: u16, y: u16) {
     let mut col = x;
-    for (_, label, role) in HARNESSES.into_iter().chain([("", "Other", Role::Text)]) {
-        buf.set_string(col, y, format!("◆ {label}"), app.look().role(role));
-        col += label.len() as u16 + 4;
+    let palette = app.flow.palette.borrow();
+    for (id, role) in palette.0.iter().zip(COLORS) {
+        let Some(id) = id else {
+            continue;
+        };
+        let label = provider_label(id);
+        buf.set_stringn(col, y, format!("◆ {label}"), 9, app.look().role(role));
+        col += label.len().min(7) as u16 + 4;
     }
 }
 
@@ -629,11 +658,18 @@ mod tests {
     }
     #[test]
     fn palettes_and_pulses_are_per_member() {
-        for (i, (name, _, role)) in HARNESSES.iter().enumerate() {
-            assert_eq!(color(name), *role);
-            assert!(!HARNESSES[..i].iter().any(|h| h.2 == *role));
+        let mut palette = Palette::default();
+        let ids = ["a", "b", "c", "d", "e", "f"];
+        palette.update(ids.into_iter().collect());
+        for (i, name) in ids[..5].iter().enumerate() {
+            assert_eq!(palette.color(name), COLORS[i]);
+            assert!(!COLORS[..i].contains(&COLORS[i]));
         }
-        assert_eq!(color("custom"), Role::Text);
+        assert_eq!(palette.color("f"), Role::Text);
+        palette.update(ids[1..].iter().copied().collect());
+        assert_eq!(palette.color("f"), COLORS[0]);
+        assert_eq!(palette.color("b"), COLORS[1]);
+        assert_eq!(palette.color("custom"), Role::Text);
         let mut app = crate::board::app::workspace::tests::board();
         app.glyphs = Glyphs::Unicode;
         let at = Instant::now();

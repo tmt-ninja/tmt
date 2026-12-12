@@ -4797,8 +4797,10 @@ impl App {
     fn flow_tab(&mut self, tab: usize) -> Effect {
         self.invalidate_frame_geometry();
         let burn = std::mem::take(&mut self.flow.burn);
+        let palette = std::mem::take(&mut self.flow.palette);
         self.flow = Default::default();
         self.flow.burn = burn;
+        self.flow.palette = palette;
         match tab {
             0 => self.workspace_action(crate::action::OpsUiAction::Agents),
             1 => self.workspace_action(crate::action::OpsUiAction::Activity),

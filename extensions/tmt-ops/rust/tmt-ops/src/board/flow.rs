@@ -71,6 +71,7 @@ impl Window {
 #[derive(Default)]
 pub(super) struct State {
     pub burn: Burn,
+    pub palette: RefCell<super::pulse::Palette>,
     pub heat: heat::Heat,
     pub chart: RefCell<Vec<super::pulse::ChartBar>>,
     pub counters: RefCell<Vec<counter::Number>>,

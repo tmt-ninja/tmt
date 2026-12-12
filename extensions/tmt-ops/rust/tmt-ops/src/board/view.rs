@@ -305,6 +305,10 @@ pub(in crate::board) fn render_frame(
             app.member_links.borrow_mut().finish_frame();
             return;
         }
+        // Compact workspaces omit the instruments that normally refresh the palette.
+        if super::pulse::dashboard(app) && !instruments(app, frame.area()) {
+            super::pulse::update_palette(app, std::iter::empty());
+        }
         if matches!(
             app.shell.tab,
             super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
