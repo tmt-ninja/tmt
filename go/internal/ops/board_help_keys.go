@@ -98,6 +98,15 @@ func (a *boardApp) chooseSetting(index int) {
 			if a.openMemberForm(destinationSettings) {
 				a.loadMemberForm()
 			}
+		case label == "Bindings · "+hostActionKey+" presets":
+			a.openSettingsJob(nil, true)
+		case label == "Theme":
+			a.openThemePicker()
+		case strings.HasPrefix(label, "Squad settings: "):
+			if squad := a.workspaceSquad(); squad != nil {
+				name := squad.Name
+				a.openSettingsJob(&name, false)
+			}
 		default:
 			a.say(strings.TrimSuffix(label, "…") + " opens with its own surface; not available in this build yet.")
 		}
