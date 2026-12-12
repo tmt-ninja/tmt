@@ -1,0 +1,11 @@
+{
+  "decision": "approved",
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "都發佈出去吧 (direct user turn to mkt-agy conversation 3301450d-adca-493b-943b-a4ffb1cc312f at 2026-12-12T13:57:23+09:00; OGP card 'Approve as-is' and summary Option A answered on Colab page d535a817 / W-323 at 2026-12-12T10:53+09:00; keyNumber direction '應該要比較每塊美金能拿到的API等值吧？' on d535a817 at 2026-12-12T10:54+09:00)",
+  "pageId": "f7221595-d4d4-4bb0-a6b1-e27f1af6399d",
+  "pageRevision": "v1:2816410d18ccfe3a398d5e8b7e76490a3fba28d60b5380d1ca10b577f96a1d8d",
+  "sourceSha256": "3011e8ac4703b9780e548c31a63af3d098548e81fd49cdc1a431eea7ba77d174",
+  "approvedAt": "2026-12-12T04:58:58.085Z",
+  "artifactSha256": "6e508da5614426cb6de8a586147a802e44be9344a2e7d0bfc851bf2a0e59cbcb"
+}

@@ -1,0 +1,12 @@
+{
+  "slug": "what-one-percent-buys-two-reset-weeks",
+  "title": "What 1% buys across two reset weeks",
+  "date": "2026-12-12",
+  "language": "en",
+  "summary": "Two more weeks on our 11-week tracker: Claude Ultra rebounded to ~$34 per 1% on both sides of a manual reset, while Codex Pro Lite held $5.30–$5.54 until paid credits kicked in.",
+  "tags": ["usage", "workflow"],
+  "keyNumber": {
+    "value": "$68 vs $21",
+    "label": "API value per $1 spent (Ultra vs Pro Lite, 4 wks/mo)"
+  }
+}
