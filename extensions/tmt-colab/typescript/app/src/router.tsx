@@ -2904,6 +2904,8 @@ function OpenPage({
   const [htmlCanvasWidth, setHtmlCanvasWidth] = useState(0);
   const [htmlStripFits, setHtmlStripFits] = useState(false);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
+  // The title eases between outline lanes only once the first lane is set (#7519).
+  const [pinSettled, setPinSettled] = useState(false);
   // Measured before the first paint: the outline opens pinned or in its strip, never moving there.
   useLayoutEffect(() => {
     const node = workspace.current;
@@ -2913,7 +2915,16 @@ function OpenPage({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
-    return () => observer.disconnect();
+    // Reading the width styles the title in the strip's lane before the measured lane lands. The
+    // title's transition starts a frame after that first lane has been drawn, so the correction is
+    // instant and only later outline changes animate.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPinSettled(true));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [embedded]);
   useLayoutEffect(() => {
     const canvas = host.current?.parentElement;
@@ -4112,7 +4123,7 @@ function OpenPage({
           <p>{text.warning}</p>
         </section>
       </BrowserDrawer>
-      <div className="workspace" ref={workspace}>
+      <div className="workspace" ref={workspace} data-pin-settled={pinSettled ? '' : undefined}>
         {workControls && (
           <>
             <MobileWorkTitle
@@ -4298,135 +4309,147 @@ function OpenPage({
             <span className="html-shell-column" data-shell-content-column="padded" aria-hidden />
           )}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
-          {view.pageType === 'blocks' && view.blocks && (
+          {/* A page of blocks draws its layout, the outline's place and the block column, from its
+              first paint, and its blocks when they are read: the title's column comes from this
+              layout, so the title never slides into place as the page loads (#7519, #7408). */}
+          {view.pageType === 'blocks' && (
             <div
               className="structured-layout"
               data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}
             >
-              <Suspense fallback={null}>
-                <PageOutline
-                  headings={outlineHeadings}
-                  locate={locateStructuredHeading}
-                  sections={pageSections}
-                  sectionCounts={outlineExtraCounts}
-                  collapsedRail={railCollapsed}
-                  inlinePinFits={structuredPinFits}
-                  waiting={waitingQuestions.size}
-                />
-                <div
-                  className="structured-page-stage"
-                  data-shell-content-column={!embedded || undefined}
-                  ref={structuredStage}
-                  onKeyDownCapture={(event) => {
-                    if (
-                      event.key !== 'Tab' ||
-                      event.shiftKey ||
-                      !annotationControl ||
-                      !blockQuote.current
-                    )
-                      return;
-                    const button =
-                      selectionLayer.current?.querySelector<HTMLButtonElement>('button');
-                    if (button) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      button.focus();
-                    }
-                  }}
-                >
-                  {view.team && (
-                    <PageMyTeam
-                      transport={transport}
-                      space={space}
-                      pageId={snapshot.id}
-                      work={view.work}
-                    />
-                  )}
-                  <LazyStructuredPage
-                    key={snapshot.id}
+              <PageOutline
+                /* Until the blocks are drawn the outline holds its place empty, so it never lists
+                   sections beside a column that is still blank. */
+                headings={drawnBlocks ? outlineHeadings : []}
+                locate={locateStructuredHeading}
+                sections={pageSections}
+                sectionCounts={outlineExtraCounts}
+                collapsedRail={railCollapsed}
+                inlinePinFits={structuredPinFits}
+                waiting={waitingQuestions.size}
+              />
+              <div
+                className="structured-page-stage"
+                data-shell-content-column={!embedded || undefined}
+                ref={structuredStage}
+                onKeyDownCapture={(event) => {
+                  if (
+                    event.key !== 'Tab' ||
+                    event.shiftKey ||
+                    !annotationControl ||
+                    !blockQuote.current
+                  )
+                    return;
+                  const button = selectionLayer.current?.querySelector<HTMLButtonElement>('button');
+                  if (button) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    button.focus();
+                  }
+                }}
+              >
+                {view.team && (
+                  <PageMyTeam
+                    transport={transport}
+                    space={space}
                     pageId={snapshot.id}
-                    blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
-                    onDrawn={setDrawnBlocks}
-                    onSettle={setBlockSettler}
-                    blocks={view.blocks}
-                    todoNumbers={view.todoNumbers}
-                    seq={view.seq}
-                    sections={sectionsById}
-                    annotations={blockAnchors}
-                    onOpenAnnotation={(id) => {
-                      const thread = latest.current.threads?.find(
-                        (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
-                      );
-                      if (thread) openReferenced.current(thread.ref, { revealInPage: false });
-                    }}
-                    diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
-                    diagramTellBlocked={ownerBusy}
-                    onTellDiagram={
-                      pageAgentSendAvailable
-                        ? (id, report, trigger) => {
-                            const block = trigger.closest<HTMLElement>('[data-block-id]');
-                            if (block?.dataset.blockId !== id) return;
-                            blockQuote.current = null;
-                            if (!selectBlock(undefined, block, block.getBoundingClientRect()))
-                              return;
-                            if (currentSelector.current)
-                              wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                            annotate(report);
-                          }
-                        : undefined
-                    }
-                    onAnnotateBlock={
-                      canSelect
-                        ? (value, block, whole) => {
-                            blockQuote.current = null;
-                            if (!selectBlock(value, block, block.getBoundingClientRect())) return;
-                            if (whole && currentSelector.current)
-                              wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                            annotate();
-                          }
-                        : undefined
-                    }
-                    binding={liveError || archived ? undefined : snapshot.binding}
-                    held={recoveryRequired && !archived}
-                    workSource={workSource}
-                    mentionPages={atPages}
-                    blockPageHref={(page, block) =>
-                      `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
-                    }
-                    onCopyBlockLink={embedded ? undefined : copyBlockLink}
-                    onCopyTopicReference={embedded ? undefined : copyTopicReference}
-                    pageViewSource={pageViewSource}
-                    mountMockup={mountMockup}
-                    imageSource={imageSource}
-                    onDownloadFile={(id) => attachmentDownload.request(id)}
-                    questionPage={{
-                      title: view.title || snapshot.title,
-                      questions: view.questions,
-                      threads: view.threads,
-                      discussionPending: view.discussionPending,
-                      creator: view.creator,
-                      creationRecipient: view.creationRecipient,
-                      originalAuthor: view.originalAuthor,
-                      asks: view.asks,
-                      discussion: snapshot.binding?.discussion,
-                      ask: snapshot.binding?.ask,
-                      blocked: !!(liveError || archived),
-                      metadata:
-                        snapshot.binding && !liveError && !archived
-                          ? { view, binding: snapshot.binding }
-                          : undefined,
-                    }}
-                    references={referenceLinks.references}
-                    onLink={(href, newTab) => {
-                      if (referenceLinks.authored(href, newTab)) return;
-                      requestPageLink(
-                        { type: 'colab.render.link', renderId: crypto.randomUUID(), href, newTab },
-                        true,
-                      );
-                    }}
+                    work={view.work}
                   />
-                </div>
-              </Suspense>
+                )}
+                {view.blocks && (
+                  <Suspense fallback={null}>
+                    <LazyStructuredPage
+                      key={snapshot.id}
+                      pageId={snapshot.id}
+                      blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
+                      onDrawn={setDrawnBlocks}
+                      onSettle={setBlockSettler}
+                      blocks={view.blocks}
+                      todoNumbers={view.todoNumbers}
+                      seq={view.seq}
+                      sections={sectionsById}
+                      annotations={blockAnchors}
+                      onOpenAnnotation={(id) => {
+                        const thread = latest.current.threads?.find(
+                          (value) =>
+                            `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
+                        );
+                        if (thread) openReferenced.current(thread.ref, { revealInPage: false });
+                      }}
+                      diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
+                      diagramTellBlocked={ownerBusy}
+                      onTellDiagram={
+                        pageAgentSendAvailable
+                          ? (id, report, trigger) => {
+                              const block = trigger.closest<HTMLElement>('[data-block-id]');
+                              if (block?.dataset.blockId !== id) return;
+                              blockQuote.current = null;
+                              if (!selectBlock(undefined, block, block.getBoundingClientRect()))
+                                return;
+                              if (currentSelector.current)
+                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                              annotate(report);
+                            }
+                          : undefined
+                      }
+                      onAnnotateBlock={
+                        canSelect
+                          ? (value, block, whole) => {
+                              blockQuote.current = null;
+                              if (!selectBlock(value, block, block.getBoundingClientRect())) return;
+                              if (whole && currentSelector.current)
+                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                              annotate();
+                            }
+                          : undefined
+                      }
+                      binding={liveError || archived ? undefined : snapshot.binding}
+                      held={recoveryRequired && !archived}
+                      workSource={workSource}
+                      mentionPages={atPages}
+                      blockPageHref={(page, block) =>
+                        `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
+                      }
+                      onCopyBlockLink={embedded ? undefined : copyBlockLink}
+                      onCopyTopicReference={embedded ? undefined : copyTopicReference}
+                      pageViewSource={pageViewSource}
+                      mountMockup={mountMockup}
+                      imageSource={imageSource}
+                      onDownloadFile={(id) => attachmentDownload.request(id)}
+                      questionPage={{
+                        title: view.title || snapshot.title,
+                        questions: view.questions,
+                        threads: view.threads,
+                        discussionPending: view.discussionPending,
+                        creator: view.creator,
+                        creationRecipient: view.creationRecipient,
+                        originalAuthor: view.originalAuthor,
+                        asks: view.asks,
+                        discussion: snapshot.binding?.discussion,
+                        ask: snapshot.binding?.ask,
+                        blocked: !!(liveError || archived),
+                        metadata:
+                          snapshot.binding && !liveError && !archived
+                            ? { view, binding: snapshot.binding }
+                            : undefined,
+                      }}
+                      references={referenceLinks.references}
+                      onLink={(href, newTab) => {
+                        if (referenceLinks.authored(href, newTab)) return;
+                        requestPageLink(
+                          {
+                            type: 'colab.render.link',
+                            renderId: crypto.randomUUID(),
+                            href,
+                            newTab,
+                          },
+                          true,
+                        );
+                      }}
+                    />
+                  </Suspense>
+                )}
+              </div>
             </div>
           )}
           {editLockLayer.layer}

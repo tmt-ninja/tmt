@@ -304,15 +304,18 @@ export function PageOutline({
   }, [headings, locate, strip, inlinePinned]);
   // A page of blocks shows its outline from its first heading (#6951), so the outline's place beside
   // the column is never empty. A page with no heading has no sections, yet keeps that place: the
-  // strip's lane, or the column open or closed as the reader last left it, so its block column
-  // starts where it does on every other page. HTML pages and the reader overlay their outline and
-  // show it from three headings, so only a page of blocks reaches this.
+  // pinned panel's or the strip's lane, or the column open or closed as the reader last left it, so
+  // its block column starts where it does on every other page. A page whose blocks are still being
+  // read holds the same place, so its title never moves when they arrive (#7519). HTML pages and
+  // the reader overlay their outline and show it from three headings, so only a page of blocks
+  // reaches this.
   if (!headings.length)
     return (
       <div
         className="page-outline"
         data-placeholder=""
-        data-strip={strip ? '' : undefined}
+        data-inline-pinned={inlinePinned ? '' : undefined}
+        data-strip={strip && !inlinePinned ? '' : undefined}
         data-closed={!strip && !expanded ? '' : undefined}
         aria-hidden="true"
       />
