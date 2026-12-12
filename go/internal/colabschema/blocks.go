@@ -706,3 +706,6 @@ func validTopicCode(value any) bool {
 func topicDigits(id string) string {
 	return strings.ToUpper(strings.ReplaceAll(id, "-", ""))
 }
+
+// RichBlock reports a block type whose text may carry marks.
+func RichBlock(kind string) bool { return blockTypes[kind].rich }

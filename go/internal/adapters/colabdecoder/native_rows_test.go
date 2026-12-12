@@ -1,0 +1,91 @@
+package colabdecoder
+
+import (
+	"bytes"
+
+	"encoding/base64"
+	"encoding/json"
+	"github.com/reearth/ygo/crdt"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestNativeDecoderRows runs each frame the native child answered through
+// the Go child's decode command: the same verdict, byte-identical merged
+// bytes and the same projection. testdata/native-rows-v1.json records the
+// native outcomes; see its source line.
+func TestNativeDecoderRows(t *testing.T) {
+	raw, err := os.ReadFile("testdata/native-rows-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Rows []struct {
+			Name, Frame, Merged string
+			OK                  bool
+			Projection          json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(raw, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	if len(corpus.Rows) == 0 {
+		t.Fatal("missing native rows")
+	}
+	for _, row := range corpus.Rows {
+		t.Run(row.Name, func(t *testing.T) {
+			request, err := readRequest(strings.NewReader(row.Frame))
+			if err != nil {
+				t.Fatalf("frame refused: %v", err)
+			}
+			reply, err := execute(request, false)
+			if !row.OK {
+				if err == nil {
+					t.Fatalf("native refused this frame; Go replied %s", reply)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("native admitted this frame; Go refused: %v", err)
+			}
+			got, err := decodeProjectionJSON(reply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := got.(map[string]any)
+			native, _ := base64.RawURLEncoding.DecodeString(row.Merged)
+			mine, _ := base64.RawURLEncoding.DecodeString(fields["merged"].(string))
+			if !bytes.Equal(mine, native) && !sameUpdate(t, mine, native) {
+				t.Errorf("merged bytes differ:\n go     %x\n native %x", mine, native)
+			}
+			want, err := decodeProjectionJSON(row.Projection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, b := appendJSON(nil, fields["projection"]), appendJSON(nil, want); !bytes.Equal(a, b) {
+				t.Errorf("projection differs:\n go     %s\n native %s", a, b)
+			}
+		})
+	}
+}
+
+// sameUpdate accepts only what the native encoder leaves to hash order: the
+// keys of an Any map and the clients of a delete set. Both sides are written
+// in the canonical order and must then be byte-identical.
+func sameUpdate(t *testing.T, mine, native []byte) bool {
+	t.Helper()
+	ordered, err := crdt.MergeUpdatesV1(native)
+	if err != nil {
+		t.Fatalf("native update does not decode: %v", err)
+	}
+	canonical, err := canonicalUpdate(ordered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(mine, canonical) {
+		return false
+	}
+	t.Logf("native bytes differ only in hash order")
+	return true
+}

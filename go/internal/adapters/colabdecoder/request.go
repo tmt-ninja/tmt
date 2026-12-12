@@ -20,29 +20,13 @@ const (
 var ErrInvalidInput = errors.New("invalid Colab decoder input")
 
 type Request struct {
-	Namespace     string
-	Baseline      []byte
-	Updates       [][]byte
-	Records       jsontext.Value
-	MergeOnly     bool
-	Rebuild       bool
-	InputHash     [32]byte
-	MemoryLimited bool
-}
-
-// ReadChildRequest installs the resource boundary before reading stdin. Only
-// the decoder child calls it: the memory limits apply to the whole process.
-func ReadChildRequest(input io.Reader) (Request, error) {
-	limited, err := limitChildMemory()
-	if err != nil {
-		return Request{}, err
-	}
-	result, err := readRequest(input)
-	if err != nil {
-		return Request{}, err
-	}
-	result.MemoryLimited = limited
-	return result, nil
+	Namespace string
+	Baseline  []byte
+	Updates   [][]byte
+	Records   jsontext.Value
+	MergeOnly bool
+	Rebuild   bool
+	InputHash [32]byte
 }
 
 func readRequest(input io.Reader) (Request, error) {
@@ -87,7 +71,8 @@ func readRequest(input io.Reader) (Request, error) {
 		case "rebuild":
 			request.Rebuild, err = readBool(d)
 		default:
-			return Request{}, ErrInvalidInput
+			// The native wire batch ignores members it does not name.
+			_, err = d.ReadValue()
 		}
 		if err != nil {
 			return Request{}, err
