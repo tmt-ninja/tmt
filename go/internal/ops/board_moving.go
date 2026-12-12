@@ -22,6 +22,9 @@ type boardMoving struct {
 	// applying: its membership operation is on the lane; awaitingRoster:
 	// it applied and the landing waits for the roster to show it.
 	applying, awaitingRoster bool
+	// stays names the squads the agent stays in when the move only leaves
+	// its source.
+	stays *string
 }
 
 func sameRoom(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }

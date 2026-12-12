@@ -33,6 +33,13 @@ func (c *boardConfirm) dialog() tui.Dialog {
 	return tui.Dialog{Title: c.title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter, Hints: hints, Buttons: confirmButtons(c.action, c.destructive)}
 }
 
+// confirmReviewed opens on its action, for a reviewed change the person asked
+// for: Enter applies and Esc cancels (confirm.rs confirm_reviewed).
+func (a *boardApp) confirmReviewed(title string, lines []string, action string, choose func(a *boardApp)) {
+	a.confirmWith(title, lines, action, false, choose)
+	a.confirm.state.Focus = tui.Focus{Kind: tui.FocusButtons, Index: 0}
+}
+
 func (a *boardApp) confirmWith(title string, lines []string, action string, destructive bool, choose func(a *boardApp)) {
 	a.menu = nil
 	a.confirm = &boardConfirm{title: title, lines: lines, action: action, destructive: destructive, choose: choose,
