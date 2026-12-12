@@ -80,6 +80,14 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !left(event, tui.MouseDown) {
 		return
 	}
+	if !a.loading {
+		for _, hit := range a.hits {
+			if hit.kind == hitQuota && hit.area.Contains(at) {
+				a.openQuotaDetails()
+				return
+			}
+		}
+	}
 	// The hovered squad's idle-alert cell opens its editor.
 	if a.idleAlertHover != nil && a.idleHoverArea != nil && a.idleHoverArea.Contains(at) {
 		room := *a.idleAlertHover
@@ -163,6 +171,9 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 	if a.form != nil && a.form.shown && a.form.close != nil {
 		a.closeMemberEvent(nil, &event)
 		return true
+	}
+	if a.quotaDetails != nil {
+		return a.quotaDetailsMouse(event)
 	}
 	if a.newMember != nil && a.newMember.shown {
 		a.newMemberMouse(event)
