@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"sort"
 	"strings"
 
@@ -481,4 +482,80 @@ func paintTerminalRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, sour
 func (a *boardApp) typingSelectedTerminal() bool {
 	_, row := a.selectedTerminal()
 	return row != nil && a.terminals.typing != nil && *a.terminals.typing == row.id
+}
+
+// all is every listed row with its member, members in id order.
+func (m *memberTerminals) all() []struct {
+	identity string
+	row      *terminalRow
+} {
+	var rows []struct {
+		identity string
+		row      *terminalRow
+	}
+	ids := make([]string, 0, len(m.members))
+	for id := range m.members {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		for index := range m.members[id].rows {
+			rows = append(rows, struct {
+				identity string
+				row      *terminalRow
+			}{id, &m.members[id].rows[index]})
+		}
+	}
+	return rows
+}
+
+// terminalLabel is "member > name" for a listed terminal that has not ended.
+func (a *boardApp) terminalLabel(terminal string) (string, bool) {
+	identity, row := a.terminals.find(terminal)
+	if row == nil || row.ended {
+		return "", false
+	}
+	member, ok := a.references.agents[identity]
+	if !ok {
+		return "", false
+	}
+	return sanitize(member.name) + " > " + sanitize(row.title()), true
+}
+
+// syncTerminalLinks copies live terminal labels into the held inventory, so
+// a transcript names each tmt/terminal/<id> (mentions.rs).
+func (a *boardApp) syncTerminalLinks() {
+	links := map[string]terminalLink{}
+	ended := map[string]bool{}
+	for _, entry := range a.terminals.all() {
+		if label, ok := a.terminalLabel(entry.row.id); ok {
+			links[entry.row.id] = terminalLink{identity: entry.identity, label: label}
+		}
+		if entry.row.ended {
+			ended[entry.row.id] = true
+		}
+	}
+	if !maps.Equal(links, a.references.terminals) || !maps.Equal(ended, a.references.endedTerminals) {
+		a.references.terminals, a.references.endedTerminals = links, ended
+		a.references.generation++
+	}
+}
+
+// terminalCandidateID prefixes a member terminal mention candidate; its fold
+// is labelled `member > name`.
+const terminalCandidateID = "terminal:"
+
+// terminalCandidates is one candidate per live member terminal.
+func (a *boardApp) terminalCandidates() []tui.Candidate {
+	if !a.messageField() {
+		return nil
+	}
+	var candidates []tui.Candidate
+	for _, entry := range a.terminals.all() {
+		if label, ok := a.terminalLabel(entry.row.id); ok {
+			candidates = append(candidates, tui.Candidate{ID: terminalCandidateID + entry.row.id, Kind: "terminal", Label: label,
+				Insertion: terminalReference + entry.row.id})
+		}
+	}
+	return candidates
 }

@@ -21,6 +21,9 @@ type boardInventory struct {
 	// ones the board saw end (mentions.rs sync_terminal_links).
 	terminals      map[string]terminalLink
 	endedTerminals map[string]bool
+	// generation changes with every replacement, so transcripts that
+	// resolved names against it render again.
+	generation uint64
 }
 
 type inventoryAgent struct {
