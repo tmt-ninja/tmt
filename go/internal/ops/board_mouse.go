@@ -80,6 +80,12 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !left(event, tui.MouseDown) {
 		return
 	}
+	// The driver chip opens the Terminal keys menu and reads the keys again.
+	if area := a.driverChipArea; area != nil && area.Contains(at) && a.driverKeys != nil {
+		a.openDriverKeys(*area)
+		a.readDriverKeys()
+		return
+	}
 	if !a.loading {
 		for _, hit := range a.hits {
 			if hit.kind == hitQuota && hit.area.Contains(at) {
@@ -164,6 +170,19 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 
 // overlayMouse: a shown dialog takes every press.
 func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
+	if menu := a.menu; menu != nil {
+		var outer *tui.Rect
+		if menu.surface != nil && menu.surface.state != nil {
+			outer = menu.surface.state.outer()
+		}
+		// An outside press closes the menu and lands beneath it.
+		if left(event, tui.MouseDown) && (outer == nil || !outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+			a.menu = nil
+		} else {
+			a.menuMouse(event)
+			return true
+		}
+	}
 	if a.confirm != nil {
 		a.confirmEvent(nil, &event)
 		return true

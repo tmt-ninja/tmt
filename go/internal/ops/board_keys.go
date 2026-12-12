@@ -188,6 +188,9 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	esc := key.Code.Kind == tui.KeyEsc
 	switch {
+	case a.menu != nil && a.menu.anchor != nil:
+		a.menuKey(key)
+		return true
 	case a.confirm != nil:
 		a.confirmEvent(&key, nil)
 		return true
@@ -237,6 +240,10 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		return true
 	case a.recovery != nil && a.recovery.active:
 		a.recoveryEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
+	case a.menu != nil:
+		// A menu opened from Help's rows takes the keys until it closes.
+		a.menuKey(key)
 		return true
 	case a.help != nil:
 		// The lowest overlay: dialogs opened from its rows take keys first.
