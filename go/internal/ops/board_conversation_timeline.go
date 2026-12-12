@@ -739,6 +739,7 @@ const (
 	legacyCapture
 	legacyReply
 	legacyRecent
+	legacyTerminalSend
 )
 
 type legacyEntry struct {
@@ -752,6 +753,7 @@ type legacyEntry struct {
 	item      recentItem
 	anchor    string
 	index     int
+	terminal  terminalSend
 }
 
 func (e legacyEntry) time() uint64 {
@@ -765,6 +767,8 @@ func (e legacyEntry) time() uint64 {
 			return e.capture.endedMS
 		}
 		return 0
+	case legacyTerminalSend:
+		return e.terminal.atMS
 	case legacyReply:
 		if e.placement != nil {
 			return e.placement[0]
@@ -806,6 +810,9 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 		}
 	}
 	var events []legacyEntry
+	for _, send := range s.terminal.sends {
+		events = append(events, legacyEntry{kind: legacyTerminalSend, terminal: send})
+	}
 	for _, send := range s.restoredSends() {
 		if !inputs[send.request] {
 			events = append(events, legacyEntry{kind: legacyInput, send: send})
@@ -840,6 +847,10 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	}
 	var seen []convReply
 	for _, reply := range candidates {
+		// A terminal send's request shows as its card, never as a plain question.
+		if reply.key != nil && reply.key.kind == exchangeQuestion && s.terminal.send(reply.key.request) != nil {
+			continue
+		}
 		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind != exchangeReply && inputs[reply.key.request])
 		if linked || slices.ContainsFunc(seen, func(held convReply) bool { return sameReplySource(held, reply) }) {
 			continue
@@ -976,6 +987,8 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		}
 	case legacyLocal:
 		s.timelineLocal(paint, event.local)
+	case legacyTerminalSend:
+		s.timelineTerminalSend(paint, event.terminal)
 	case legacyCapture:
 		capture := event.capture
 		paint.header(exchangeSender{name: context.name}, context.reader, entryStamp("in turn", &capture.endedMS), false, 0, "captured request "+event.request)
