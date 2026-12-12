@@ -351,7 +351,7 @@ func (a *boardApp) selectedHost() string {
 }
 
 func (a *boardApp) stripEnabled() bool {
-	return !a.loading && !a.modal && a.input == nil && !a.searching
+	return !a.loading && !a.modalOpen() && a.input == nil && !a.searching
 }
 
 func (a *boardApp) rowScope() OpsKeyScope {

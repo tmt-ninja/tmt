@@ -115,6 +115,10 @@ func (a *boardApp) openIdleAlert(room *string) {
 	a.idleJob(nil)
 }
 
+// modalOpen is modal_open: an overlay or the action menu owns input, and
+// draws its own key hints.
+func (a *boardApp) modalOpen() bool { return a.overlayOpen() || a.menu != nil }
+
 // overlayOpen: a dialog or panel owns input (modal_open without the menu).
 func (a *boardApp) overlayOpen() bool {
 	return a.modal || a.confirm != nil || a.help != nil || a.settings != nil || a.themePicker != nil || a.quotaDetails != nil ||
