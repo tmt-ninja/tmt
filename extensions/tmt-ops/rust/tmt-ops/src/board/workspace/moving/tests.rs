@@ -543,3 +543,126 @@ pub(in crate::board) fn nesting_scene(scene: &str, look: crate::look::Look) -> A
     }
     app
 }
+
+/// `worker` in both infra and product, selected in product (#7534).
+fn multi_squad_board() -> App {
+    let mut app = app();
+    let roster = &mut app
+        .view
+        .as_mut()
+        .unwrap()
+        .home
+        .as_mut()
+        .unwrap()
+        .workspace
+        .roster;
+    for squad in &mut roster.squads {
+        if squad.room_id == INFRA {
+            squad.members = vec![MEMBER.into()];
+        }
+    }
+    app.workspace.expanded.insert(INFRA.into());
+    app.workspace.selected = Some(worker());
+    app.workspace_reconcile();
+    app
+}
+
+pub(in crate::board) const MULTI_SQUAD_SCENES: &[&str] = &[
+    "agents-multi-squad",
+    "agents-move-leave-review",
+    "agents-move-left",
+];
+
+pub(in crate::board) fn multi_squad_scene(scene: &str, look: crate::look::Look) -> App {
+    let mut app = multi_squad_board();
+    let view = app.view.as_mut().unwrap();
+    view.look = look;
+    view.home.as_mut().unwrap().workspace.squad_looks.clear();
+    if scene == "agents-multi-squad" {
+        return app;
+    }
+    press(&mut app, KeyCode::Char('m'));
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Enter);
+    if scene == "agents-move-left" {
+        lines(&app, 160);
+        press(&mut app, KeyCode::Enter);
+        app.finished_workspace(Ok(crate::membership::Outcome {
+            document: json!({}),
+            complete: true,
+        }));
+        for squad in &mut app
+            .view
+            .as_mut()
+            .unwrap()
+            .home
+            .as_mut()
+            .unwrap()
+            .workspace
+            .roster
+            .squads
+        {
+            if squad.room_id == ROOM {
+                squad.members.retain(|id| id != MEMBER);
+            }
+        }
+        app.workspace_reconcile();
+    }
+    app
+}
+
+#[test]
+fn an_agent_in_two_squads_is_marked_and_moving_into_the_other_only_leaves_the_source() {
+    let mut app = multi_squad_board();
+    let text = lines(&app, 160).join("\n");
+    assert_eq!(text.matches("worker ×2").count(), 2, "{text}");
+    assert!(
+        text.contains("worker is in 2 squads: infra, product"),
+        "{text}"
+    );
+    assert_eq!(press(&mut app, KeyCode::Char('m')), Effect::None);
+    assert_eq!(press(&mut app, KeyCode::Up), Effect::None);
+    assert_eq!(app.moving.as_ref().unwrap().target.as_deref(), Some(INFRA));
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Effect::None,
+        "a review first"
+    );
+    let confirm = app.confirm.as_ref().expect("the leave review");
+    assert_eq!(confirm.title(), "Move worker");
+    assert_eq!(
+        confirm.lines(),
+        [
+            "worker is already in infra.",
+            "Moving it there removes it from product.",
+            "It keeps running; its infra place and history stay."
+        ]
+    );
+    // Only a painted action applies.
+    lines(&app, 160);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        applied(Operation::Remove {
+            room: room(ROOM, "product", 2),
+            member: MEMBER.into(),
+        }),
+        "Enter leaves the source through Remove, never assign + leave"
+    );
+    app.finished_workspace(Ok(crate::membership::Outcome {
+        document: json!({}),
+        complete: true,
+    }));
+    assert!(app.moving.is_none());
+    assert_eq!(
+        app.shown_notice(),
+        Some("worker left product; it stays in infra.")
+    );
+
+    // Esc on the review keeps the agent lifted and changes nothing.
+    let mut app = multi_squad_board();
+    press(&mut app, KeyCode::Char('m'));
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(press(&mut app, KeyCode::Esc), Effect::None);
+    assert!(app.confirm.is_none() && app.moving.as_ref().is_some_and(|moving| moving.lifted()));
+}

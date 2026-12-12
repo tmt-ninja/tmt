@@ -24,6 +24,8 @@ pub(in crate::board) struct Moving {
     pub target: Option<String>,
     phase: Phase,
     order: Option<Order>,
+    /// The squads the agent stays in when this move only removes its source membership.
+    stays: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +322,7 @@ impl App {
             target: room_id,
             phase: Phase::Lifted,
             order,
+            stays: None,
         });
         self.invalidate_frame_geometry();
         Effect::None
@@ -328,6 +331,10 @@ impl App {
     /// While a membership is lifted, ↑↓ choose, Enter applies and Esc cancels; every other key
     /// is ignored so no other action runs on a half-chosen move.
     pub(in crate::board) fn moving_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        // The leave review owns its keys while the agent stays lifted under it.
+        if self.confirm.is_some() {
+            return None;
+        }
         let moving = self.moving.as_ref()?;
         if !moving.lifted() {
             if moving.phase == Phase::AwaitingRoster
@@ -538,6 +545,31 @@ impl App {
                     },
                     None => None,
                 };
+                // Already in the destination: the move only leaves the source, after a
+                // review. (A future "also join" choice belongs beside this one.)
+                if let Some(source) = &source
+                    && self.workspace_snapshot().is_some_and(|snapshot| {
+                        snapshot.roster.squads.iter().any(|squad| {
+                            squad.room_id == destination.id
+                                && squad.members.contains(&moving.member)
+                        })
+                    })
+                {
+                    let (member, from) = (
+                        crate::board::notes::single_line(&moving.name),
+                        crate::board::notes::single_line(&source.name),
+                    );
+                    return self.confirm_reviewed(
+                        format!("Move {member}"),
+                        vec![
+                            format!("{member} is already in {name}."),
+                            format!("Moving it there removes it from {from}."),
+                            format!("It keeps running; its {name} place and history stay."),
+                        ],
+                        format!("Leave {from}"),
+                        crate::board::app::Choice::LeaveSource,
+                    );
+                }
                 Operation::Assign {
                     move_member: source.is_some(),
                     source,
@@ -549,6 +581,24 @@ impl App {
                 let Some(source) = room(source) else {
                     return self.say("The source squad is no longer observed; refresh first.");
                 };
+                // Common pool leaves only the source; the agent's other squads stay.
+                let others: Vec<String> = self
+                    .workspace_snapshot()
+                    .map(|snapshot| {
+                        snapshot
+                            .roster
+                            .squads
+                            .iter()
+                            .filter(|squad| {
+                                squad.room_id != source.id && squad.members.contains(&moving.member)
+                            })
+                            .map(|squad| squad.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !others.is_empty() {
+                    self.moving.as_mut().expect("lifted").stays = Some(others.join(", "));
+                }
                 Operation::Remove {
                     room: source,
                     member: moving.member.clone(),
@@ -569,6 +619,35 @@ impl App {
                 OpsWorkspace::complete_for_placement(&snapshot.roster, room)
                     && order.same_members(&OpsWorkspace::placement_members(&snapshot.roster, room))
             })
+    }
+
+    /// Leaves the lifted agent's source squad: the reviewed move into a squad it is
+    /// already in, through the same Remove the forms use (#7534).
+    pub(in crate::board) fn leave_source(&mut self) -> Effect {
+        let Some(moving) = self.moving.clone().filter(|moving| moving.lifted()) else {
+            return Effect::None;
+        };
+        let rows = self.workspace_rows();
+        let stays = moving.target_name(&rows);
+        let Some(source) = moving
+            .source
+            .as_deref()
+            .and_then(|id| super::manage::room(self, id))
+        else {
+            return self.say("The source squad is no longer observed; refresh first.");
+        };
+        let moving = self.moving.as_mut().expect("lifted");
+        moving.phase = Phase::Applying;
+        moving.order = None;
+        moving.stays = Some(stays);
+        let member = moving.member.clone();
+        self.invalidate_frame_geometry();
+        Effect::Act(Request::WorkspaceOperation(
+            super::manage::Change::Membership(Operation::Remove {
+                room: source,
+                member,
+            }),
+        ))
     }
 
     pub(in crate::board) fn finish_membership_move(
@@ -592,6 +671,16 @@ impl App {
             );
             self.moving = Some(moving);
         } else {
+            // Leaving the source keeps the agent selected in the squad it stays in.
+            if moving.stays.is_some()
+                && let Some(room) = &moving.target
+                && outcome.as_ref().is_ok_and(|outcome| outcome.complete)
+            {
+                self.workspace.selected = Some(OpsTarget::Member {
+                    room_id: Some(room.clone()),
+                    identity_id: moving.member.clone(),
+                });
+            }
             let message = self.finished_move(moving, outcome);
             self.set_notice(Some(message), false);
         }
@@ -665,6 +754,18 @@ impl App {
             }
         };
         match outcome {
+            Ok(outcome) if outcome.complete && moving.stays.is_some() => {
+                let source = moving
+                    .source
+                    .as_deref()
+                    .and_then(|room| super::manage::room(self, room))
+                    .map_or_else(|| "its squad".to_owned(), |room| room.name);
+                format!(
+                    "{} left {source}; it stays in {}.",
+                    moving.name,
+                    moving.stays.as_deref().unwrap_or_default()
+                )
+            }
             Ok(outcome) if outcome.complete => format!("Moved {} to {name}.", moving.name),
             Ok(outcome) => format!(
                 "Partially applied or unknown: {}. Nothing is retried automatically.",

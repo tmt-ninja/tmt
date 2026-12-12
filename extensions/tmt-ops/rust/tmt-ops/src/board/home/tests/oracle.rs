@@ -746,6 +746,39 @@ fn settings_menu_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// An agent in two squads (#7534): the ×2 mark with the footer line, the leave review of a
+/// move into the other squad, and the notice once it left.
+fn multi_squad_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        crate::board::workspace::moving::tests::MULTI_SQUAD_SCENES,
+        |_| grid(&[160, 100, 60], &[36]),
+        |scene, look, _, _| crate::board::workspace::moving::tests::multi_squad_scene(scene, look),
+        |_, _| {},
+    )
+}
+
+#[test]
+#[ignore = "exports only the multi-squad scenes to HOME_ORACLE_OUT; never records fixtures"]
+fn dump_multi_squad_oracle() {
+    let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
+    let captured = crate::status::with_now_ms(NOW, || {
+        let mut styles = Styles::default();
+        let frames = multi_squad_frames(&mut styles);
+        let styles = styles
+            .0
+            .into_iter()
+            .map(|(text, id)| (id, text))
+            .collect::<BTreeMap<_, _>>();
+        json!({"styles": styles, "frames": frames})
+    });
+    fs::write(
+        path,
+        serde_json::to_string_pretty(&captured).unwrap() + "\n",
+    )
+    .unwrap();
+}
+
 fn settings_providers_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
         styles,
@@ -2327,6 +2360,7 @@ macro_rules! oracle_groups {
         $group!(7, 36, terminal_send_frames($styles));
         $group!(7, 16, settings_providers_frames($styles));
         $group!(7, 32, colab_picker_frames($styles));
+        $group!(7, 36, multi_squad_frames($styles));
     };
 }
 

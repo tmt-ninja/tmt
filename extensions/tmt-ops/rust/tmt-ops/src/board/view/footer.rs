@@ -191,6 +191,38 @@ fn hint_text(hints: &[Hint]) -> String {
         .collect::<Vec<_>>()
         .join("  ")
 }
+/// "worker is in 2 squads: infra, product" for a selected agent in more than one squad.
+pub(in crate::board) fn multi_squad_note(app: &App) -> Option<String> {
+    let crate::board::workspace::OpsTarget::Member { identity_id, .. } =
+        app.workspace.selected.as_ref()?
+    else {
+        return None;
+    };
+    let snapshot = app.workspace_snapshot()?;
+    let mut squads: Vec<&str> = snapshot
+        .roster
+        .squads
+        .iter()
+        .filter(|squad| squad.members.contains(identity_id))
+        .map(|squad| squad.name.as_str())
+        .collect();
+    if squads.len() < 2 {
+        return None;
+    }
+    squads.sort_unstable();
+    let name = snapshot.roster.members.get(identity_id)?.name.as_str();
+    Some(format!(
+        "{} is in {} squads: {}",
+        crate::board::notes::single_line(name),
+        squads.len(),
+        squads
+            .iter()
+            .map(|squad| crate::board::notes::single_line(squad))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
 /// Text projection of the Agents key line for tests that do not paint key roles.
 #[cfg(test)]
 pub(in crate::board) fn agents_hints(app: &App, width: usize) -> Option<String> {
@@ -873,6 +905,32 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         .map_or(last_row, |text| {
             crate::board::notice::paint_links(frame, app, last_row, text)
         });
+    // An agent in several squads says where it is, before the row's keys (#7534).
+    let hint_area = match multi_squad_note(app).filter(|_| {
+        app.shell.tab == crate::board::shell::OpsTab::Agents
+            && app.shown_notice().is_none()
+            && app.error.is_none()
+            && app.input.is_none()
+            && !app.searching
+            && !app.modal_open()
+            && app.moving.is_none()
+    }) {
+        Some(note) => {
+            let note = format!(" {note}  ");
+            let width = (note.width() as u16).min(hint_area.width);
+            strip::paint_left(
+                frame.buffer_mut(),
+                Rect { width, ..hint_area },
+                Line::styled(note, look.role(Role::Muted)),
+            );
+            Rect {
+                x: hint_area.x + width,
+                width: hint_area.width - width,
+                ..hint_area
+            }
+        }
+        None => hint_area,
+    };
     if app.right_tab == crate::board::shell::RightTab::Checklist
         && app.focused() == crate::config::Pane::Replies
         && app.notes_overlay.is_some()

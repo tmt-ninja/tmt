@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -143,7 +144,9 @@ type treeRowPaint struct {
 	inConversation    bool
 	openHint          *tui.Line
 	workHint          *tui.Line
-	query             string
+	// squads counts the agent's squads; more than one marks the name ×N (#7534).
+	squads int
+	query  string
 }
 
 type paintedRow struct {
@@ -248,6 +251,9 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			}
 			nameWidth := max(int(cell.Width)-(1+clistyle.DisplayWidth(branch)+lead+labelRoom), 0)
 			name := singleLine(row.source.Title)
+			if member && row.squads > 1 {
+				name += " ×" + strconv.Itoa(row.squads)
+			}
 			if hint := row.openHint; hint != nil {
 				available := max(nameWidth-(hint.Width()+1), 0)
 				first := 0

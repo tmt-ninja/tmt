@@ -1030,6 +1030,15 @@ fn tree(
                     unread: app.unread_target(&row.target).total > 0,
                     in_conversation,
                     open_hint: app.member_open_hint(&row.target),
+                    squads: match &row.target {
+                        OpsTarget::Member { identity_id, .. } => snapshot
+                            .roster
+                            .squads
+                            .iter()
+                            .filter(|squad| squad.members.contains(identity_id))
+                            .count(),
+                        _ => 0,
+                    },
                     work_hint: (|| {
                         let OpsTarget::Member { identity_id, .. } = &row.target else {
                             return None;

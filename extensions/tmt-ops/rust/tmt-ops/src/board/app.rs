@@ -396,6 +396,8 @@ pub enum Effect {
 /// What a menu entry does: run a binding, or reply to one open request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
+    /// A reviewed move into a squad the lifted agent is already in: leave its source (#7534).
+    LeaveSource,
     DriverKeys(ratatui::layout::Rect),
     EditDriverKey(&'static str),
     SetupDriverKeys,
@@ -3660,6 +3662,7 @@ impl App {
                 Effect::None
             }
             Choice::Panels => self.open_panels(),
+            Choice::LeaveSource => self.leave_source(),
             Choice::MemberLabel {
                 expected,
                 member,
