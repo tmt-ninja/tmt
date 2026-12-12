@@ -612,6 +612,8 @@ func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
 // whose schema Go sources define, by exact source path: each names its
 // database and the test that checks that schema. No pattern exemptions.
 var separateSQLiteStores = map[string]string{
+	"go/internal/adapters/storage/colabstore/schema.go":     "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
+	"go/internal/adapters/storage/colabstore/schema.sql":    "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
 	"go/internal/adapters/storage/digesthistory/history.go": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
