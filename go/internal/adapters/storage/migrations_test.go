@@ -616,6 +616,8 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
+
+	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 }
 
 func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {

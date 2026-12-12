@@ -7,10 +7,9 @@ import (
 	"strings"
 )
 
-// The canonical asset is pinned by the Rust and browser Remote implementations.
-// Keep the Go bytes identical when refreshing the embedded assets.
+// This is the BIP39 English list from the native Remote asset. Its exact bytes
+// are pinned by TestRemoteFingerprintMatchesCanonicalWordListAndBrowserVectors.
 //
-//go:generate cp ../../../extensions/tmt-remote/rust/tmt-remote/assets/bip39-english.txt bip39-english.txt
 //go:embed bip39-english.txt
 var fingerprintList string
 
