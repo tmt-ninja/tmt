@@ -945,6 +945,8 @@ pub(super) struct WorkspaceStartup {
 
 #[derive(Default)]
 pub struct App {
+    pub(super) pulse_only: bool,
+    pub(super) pulse_data: bool,
     pub(super) selected_request: super::refresh::SelectedRequest,
     pub(super) buttons: super::buttons::State,
     pub(super) pane_resize: super::pane_resize::State,

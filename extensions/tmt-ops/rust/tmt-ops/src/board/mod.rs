@@ -69,6 +69,7 @@ mod pane_resize;
 mod panels_picker;
 mod peek;
 mod picker_surface;
+mod pulse;
 mod rate;
 mod recent_responses;
 mod recovery;
@@ -1097,6 +1098,7 @@ fn session(
     // A pending reload defers selection work until its snapshot publishes.
     app.selected_request = refresh::SelectedRequest::Ready(None);
     let mut refreshed = Instant::now();
+    let mut next_pulse = Instant::now();
     let mut dirty = true;
     let mut display_invalidated = false;
     let mut marks = view::time_marks(app, crate::status::now_ms());
@@ -1321,6 +1323,15 @@ fn session(
         {
             work_read();
         }
+        // Decorative ticks replay the last clean frame. Only content changes
+        // rebuild the view, its hit maps and its post-paint work.
+        let animated = pulse::active(app);
+        if animated && !dirty && !display_invalidated && Instant::now() >= next_pulse {
+            app.pulse_only = true;
+            draw(app, false)?;
+            app.pulse_only = false;
+            next_pulse = Instant::now() + pulse::FRAME;
+        }
         if dirty {
             observe_navigation(
                 app,
@@ -1328,6 +1339,8 @@ fn session(
                 |_| Some("Paint"),
                 |app, ()| draw(app, std::mem::take(&mut display_invalidated)),
             )?;
+            app.pulse_data = false;
+            next_pulse = Instant::now() + pulse::FRAME;
             // The frame just recorded the screen's area: a zoom or resize asks for it now, not
             // on the next wake.
             app.terminal.fit_window();
@@ -1364,6 +1377,9 @@ fn session(
         let interval = reload_interval(app);
         let mut wait =
             view::spinner_wait(app, Instant::now()).map_or(INPUT_WAIT, |wait| wait.min(INPUT_WAIT));
+        if animated {
+            wait = wait.min(next_pulse.saturating_duration_since(Instant::now()));
+        }
         if let Some(motion) = view::feedback_wait(app, crate::status::now_ms()) {
             wait = wait.min(motion);
         }
@@ -1484,6 +1500,7 @@ fn session(
                                 revision += 1;
                                 app.selected_request = refresh::SelectedRequest::Ready(None);
                             }
+                            app.pulse_data = true;
                             app.apply(*snapshot);
                             app.standalone.refresh_due = true;
                             dirty = true;
@@ -1498,6 +1515,7 @@ fn session(
                         enrichment,
                     }) => {
                         if !cancellation.cancelled() && app.apply_enriched(&squad, enrichment) {
+                            app.pulse_data = true;
                             dirty = true;
                         }
                         Effect::None
@@ -1542,6 +1560,7 @@ fn session(
                                 == Some(refresh::SelectedRead::Orchestration(read.clone()))
                         {
                             let held = app.orchestration.selected_pair_is_held();
+                            app.pulse_data = true;
                             app.orchestration.apply(read, observation);
                             if !held && app.orchestration.selected_pair_is_held() {
                                 app.set_notice(
@@ -1698,7 +1717,9 @@ fn session(
                     }
                     Ok(BoardEvent::History { cancellation, read }) => {
                         if !cancellation.cancelled() {
-                            dirty |= app.apply_history(read, Instant::now());
+                            let changed = app.apply_history(read, Instant::now());
+                            app.pulse_data |= changed;
+                            dirty |= changed;
                         }
                         Effect::None
                     }
@@ -1709,16 +1730,20 @@ fn session(
                     }) => {
                         if !cancellation.cancelled() {
                             let now = Instant::now();
-                            dirty |= app.sample_home(input.as_ref().map_err(|_| ()), now);
+                            let mut changed = app.sample_home(input.as_ref().map_err(|_| ()), now);
                             if let Some(snapshot) = limits {
-                                dirty |= app.set_limits(snapshot);
+                                changed |= app.set_limits(snapshot);
                             }
+                            app.pulse_data |= changed;
+                            dirty |= changed;
                         }
                         Effect::None
                     }
                     Ok(BoardEvent::HomeUsageChanged { cancellation, rows }) => {
                         if !cancellation.cancelled() {
-                            dirty |= app.sample_home_changed(&rows, Instant::now());
+                            let changed = app.sample_home_changed(&rows, Instant::now());
+                            app.pulse_data |= changed;
+                            dirty |= changed;
                         }
                         Effect::None
                     }
@@ -2612,6 +2637,7 @@ pub fn run(
     if let Some(task) = app.offline_resume_start() {
         lane.submit(lane::Job::OfflineResume(task));
     }
+    let mut pulse = pulse::Animator::default();
     let result = session(
         &mut app,
         &stop,
@@ -2654,9 +2680,13 @@ pub fn run(
         view_state.as_mut(),
         |app, display_invalidated| {
             terminal::present(&mut screen, display_invalidated, |frame| {
+                if app.pulse_only && pulse.replay(frame.buffer_mut()) {
+                    return;
+                }
                 // The vertical board bands, including its body, occupy the full width.
                 view::prepare(app, frame.area());
                 view::render(frame, app);
+                pulse.capture(frame.buffer_mut(), app);
                 if links.enabled() {
                     links.set(app.member_links.borrow().web_spans());
                 }
