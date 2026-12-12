@@ -8,6 +8,7 @@ import {
 } from '../test/comments-region.js';
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
+import { servePageRuntime } from './page-runtime.js';
 import { capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
@@ -3589,10 +3590,12 @@ for (const width of [1440, 390])
       await page
         .context()
         .route('https://github.com/**', (route) => route.fulfill({ body: 'GitHub fixture' }));
+      await servePageRuntime(page);
       await page.goto('/');
       await run(page, 'mount', {
         structured: true,
         ticketReferences: 'owner',
+        attachments: true,
         projects: { names: ['Colab'], current: ['Colab'] },
       });
       const stage = page.locator('.structured-page-stage');
@@ -3623,14 +3626,37 @@ for (const width of [1440, 390])
         await link.click();
         const title = link === colab ? 'W-182 · Release checklist' : 'Release checklist';
         const drawer = page.getByRole('dialog', { name: title, exact: true });
-        const frame = drawer.frameLocator('iframe');
-        await expect(frame.getByText('Overview')).toBeInViewport();
-        await expect(frame.getByText('Verify the rollout.')).toBeInViewport();
+        const blocks = drawer.locator('.colab-ticket-blocks');
+        await expect(blocks.getByText('Overview')).toBeInViewport();
+        await expect(blocks.getByText('Verify the rollout.')).toBeInViewport();
+        await expect(blocks.locator('.structured-topic-chip')).toHaveText('T-0000');
+        await expect(blocks.locator('.structured-topic-surface')).toBeVisible();
+        await expect(blocks.locator('.structured-section-count')).toHaveText('1/1');
+        const todo = blocks.getByRole('checkbox', { name: 'Check all regions' });
+        await expect(todo).toHaveJSProperty('readOnly', true);
+        await expect(todo).toBeChecked();
+        await todo.click();
+        await expect(todo).toBeChecked();
+        await blocks.getByText('Verify the rollout.').click();
+        await expect(
+          blocks.locator('[contenteditable=true], [data-slot="block-handle"]'),
+        ).toHaveCount(0);
+        const mockup = blocks.locator('.tmt-block-mockup-frame iframe');
+        await expect(mockup).toHaveAttribute('sandbox', 'allow-scripts');
+        await expect(mockup.contentFrame().getByText('Deployment')).toBeVisible();
+        await expect(mockup.contentFrame().locator('html')).toHaveAttribute(
+          'data-colab-scheme',
+          colorScheme,
+        );
+        const image = blocks.getByRole('img', { name: 'Rollout by region' });
+        await expect(image).toHaveJSProperty('naturalWidth', 600);
         const surface = await drawer.evaluate(
           (element) => getComputedStyle(element).backgroundColor,
         );
-        await expect(frame.locator('html')).toHaveAttribute('data-colab-scheme', colorScheme);
-        await expect(frame.locator('html')).toHaveCSS('background-color', surface);
+        await expect(blocks).toHaveCSS('background-color', surface);
+        expect(await drawer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+          true,
+        );
         expect(
           await drawer.evaluate(
             (element) => getComputedStyle(element, '::backdrop').backdropFilter,
@@ -3643,7 +3669,7 @@ for (const width of [1440, 390])
           });
         expect(page.url()).toBe(initial);
         expect(await drawer.boundingBox()).toMatchObject(
-          width === 390 ? { x: 0, width: 390 } : { width: 430 },
+          width === 390 ? { x: 0, width: 390, height: 594 } : { width: 430 },
         );
         await drawer.getByRole('button', { name: `Close ${title}`, exact: true }).click();
         await expect(drawer).toHaveCount(0);
@@ -3666,7 +3692,72 @@ for (const width of [1440, 390])
       await expect(editorPopup).toHaveURL('https://github.com/tmt-ninja/tmt/issues/6745');
       await editorPopup.close();
       await expect(editor).toContainText('#6745');
-      expect((await run(page, 'proof')).actions).not.toContain('ticket fixture block write');
+      const { actions } = await run(page, 'proof');
+      expect(actions).not.toContain('ticket fixture block write');
+      expect(actions.filter((action: string) => action === 'close ticket')).toHaveLength(2);
+      await run(page, 'navigateTicket');
+      const topic = stage.locator('.structured-topic-chip');
+      await expect(topic.locator('.tmt-ui-chip-label')).toHaveText('T-0000');
+      await expect(
+        topic.getByRole('button', { name: 'Copy reference for T-0000', exact: true }),
+      ).toBeVisible();
+      await expect(
+        stage.frameLocator('.tmt-block-mockup-frame iframe').getByText('Deployment'),
+      ).toBeVisible();
+      await expect(stage.getByRole('img', { name: 'Rollout by region' })).toHaveJSProperty(
+        'naturalWidth',
+        600,
+      );
+      await page.screenshot({
+        path: capturePath(`ticket-route-${width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
+    });
+
+for (const width of [1440, 390])
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`HTML ticket preview preserves the page frame at ${width} ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto('/');
+      await run(page, 'mount', {
+        structured: true,
+        ticketReferences: 'owner',
+        ticketHtml: true,
+        projects: { names: ['Colab'], current: ['Colab'] },
+      });
+      await page
+        .locator('.structured-page-stage')
+        .getByRole('link', { name: 'W-182', exact: true })
+        .click();
+      const drawer = page.getByRole('dialog', { name: 'W-182 · Release checklist', exact: true });
+      const frame = drawer.frameLocator('iframe');
+      await expect(drawer.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+      await expect(frame.getByText('Verify the rollout.')).toBeInViewport();
+      await expect(frame.locator('article')).toHaveCSS('border-left-width', '4px');
+      await page.screenshot({
+        path: capturePath(`ticket-html-${width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await run(page, 'navigateTicket');
+      const article = page.frameLocator('iframe').locator('article');
+      await expect(article).toHaveCSS('border-left-width', '4px');
+      await expect(article.getByText('Verify the rollout.')).toBeInViewport();
+      // Layout can be available before the frame has painted its first content.
+      await article.evaluate(async (node) => {
+        await node.ownerDocument.fonts.ready;
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+      });
+      await page.screenshot({
+        path: capturePath(`ticket-html-route-${width}-${colorScheme}.png`),
+        animations: 'disabled',
+      });
     });
 
 for (const width of [1440, 390])

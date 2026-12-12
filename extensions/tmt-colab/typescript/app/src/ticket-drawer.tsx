@@ -1,29 +1,51 @@
 import './ticket-drawer.css';
 import { BrowserDrawer, BrowserIconAction } from '@tmt/browser-ui/react';
 import { ExternalLink } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { renderBlocks } from './blocks-html.js';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { BlockTree } from './block-tree.js';
+import { blockRecords } from './block-projection.js';
+import { usePageLinks } from './page-link-bar.js';
+import type { PageRouting } from './page-routing.js';
+import { verifiedQuestionStates } from './question-registry.js';
+import { liveSections } from './section-view.js';
+import { topicCodes } from './topics.js';
+import { useBlockSources, useMockupMount } from './use-page-renderer.js';
 import type { DesignSystemSource } from './design-system.js';
 import { mountRenderer } from './renderer.js';
-import type { PageSnapshot, PageTransport } from './transport.js';
+import type { PageSnapshot, PageTransport, PageView } from './transport.js';
 import { ticketPageByPrefix, type TicketTarget } from './use-ticket-links.js';
 
+const StructuredPage = lazy(() =>
+  import('./structured-page.js').then(({ StructuredPage }) => ({ default: StructuredPage })),
+);
+
+type TargetPage = PageSnapshot &
+  Pick<PageView, 'ownerOnlyContent' | 'ownerOnlyWorkBundle' | 'workFacts'>;
+interface PreviewContext {
+  transport: PageTransport;
+  routing: PageRouting;
+  base(): string;
+  space?: string;
+  designSystem?: DesignSystemSource;
+}
+
 export function TicketDrawer({
+  space,
+  routing,
+  base,
   target,
   transport,
   current,
   designSystem,
   onDismiss,
   focusFallback,
-}: {
+}: PreviewContext & {
   target: TicketTarget;
-  transport: PageTransport;
-  current: PageSnapshot;
-  designSystem?: DesignSystemSource;
+  current: TargetPage;
   onDismiss(): void;
   focusFallback(): HTMLElement | null;
 }) {
-  const [loaded, setLoaded] = useState<PageSnapshot | 'unavailable'>();
+  const [loaded, setLoaded] = useState<TargetPage | 'unavailable'>();
   const page = target.kind === 'colab' ? target.page : undefined;
   const prefix = target.kind === 'colab' ? target.prefix : undefined;
   const [matched, setMatched] = useState<string>();
@@ -100,10 +122,113 @@ export function TicketDrawer({
         <p role="status">This page could not be opened.</p>
       ) : !view ? (
         <p role="status">Loading page…</p>
+      ) : view.pageType === 'blocks' ? (
+        <Suspense fallback={<p role="status">Loading page…</p>}>
+          <TicketBlocks
+            snapshot={view}
+            transport={transport}
+            routing={routing}
+            space={space}
+            base={base}
+            designSystem={designSystem}
+          />
+        </Suspense>
       ) : (
         <TicketPageContent snapshot={view} designSystem={designSystem} />
       )}
     </BrowserDrawer>
+  );
+}
+
+function TicketBlocks({
+  snapshot,
+  transport,
+  routing,
+  space,
+  base,
+  designSystem,
+}: PreviewContext & { snapshot: TargetPage }) {
+  const host = useRef<HTMLDivElement>(null);
+  const binding = useRef(snapshot.binding);
+  binding.current = snapshot.binding;
+  const sources = useBlockSources(transport, space, routing, binding, snapshot);
+  const links = usePageLinks({
+    base,
+    space,
+    navigate: routing.open,
+    inset: () => 0,
+    pageSurface: () => host.current?.parentElement ?? null,
+  });
+  const mountMockup = useMockupMount(designSystem, links.request);
+  const { tree, codes } = useMemo(() => {
+    const { records } = blockRecords(snapshot.blocks ?? {});
+    return { tree: new BlockTree(records), codes: topicCodes(records) };
+  }, [snapshot.blocks]);
+  const sections = useMemo(() => {
+    const waiting = new Set(
+      verifiedQuestionStates(snapshot)
+        ?.filter((q) => q.state === 'open')
+        .map((q) => q.id),
+    );
+    return new Map(
+      liveSections(tree.flat(), snapshot.workFacts?.sections, waiting).map((section) => [
+        section.id,
+        section,
+      ]),
+    );
+  }, [tree, snapshot]);
+  return (
+    <div
+      ref={host}
+      className="colab-ticket-blocks canvas-structured"
+      onClick={(event) => {
+        // Local mentions are fragment anchors. Keep them in this document, off the opener's URL.
+        const href = (event.target as Element)
+          .closest('a[data-slot="block-mention"]')
+          ?.getAttribute('href');
+        if (!href?.startsWith('#block-')) return;
+        event.preventDefault();
+        if (event.metaKey || event.ctrlKey || event.shiftKey) {
+          window.open(
+            routing.pageHref(snapshot.id, { anchor: href.slice(1) }),
+            '_blank',
+            'noopener,noreferrer',
+          );
+          return;
+        }
+        event.currentTarget
+          .querySelector(`[data-block-id="${CSS.escape(href.slice(7))}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+      }}
+    >
+      <StructuredPage
+        readonly
+        tree={tree}
+        sections={sections}
+        topicCodes={codes}
+        todoNumbers={snapshot.todoNumbers}
+        mountMockup={mountMockup}
+        {...sources}
+        imageSource={{
+          binding: snapshot.binding?.files?.attachments,
+          descriptors: snapshot.attachments ?? [],
+          ready: snapshot.attachmentsReady ?? !snapshot.discussionPending,
+        }}
+        blockPageHref={(page, block) => routing.pageHref(page, { anchor: 'block-' + block })}
+        onLink={(href, newTab) => {
+          links.request(
+            {
+              type: 'colab.render.link',
+              renderId: crypto.randomUUID(),
+              href,
+              newTab,
+            },
+            true,
+          );
+        }}
+      />
+      {links.bar}
+    </div>
   );
 }
 
@@ -116,12 +241,8 @@ function TicketPageContent({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const structured = snapshot.pageType === 'blocks';
-  // Paint the drawer's surface in the frame so its scheme measurement follows the viewer.
-  const source = structured
-    ? renderBlocks(snapshot.blocks, 'reader') +
-      '<style>:root{background:var(--tmt-ui-surface-sheet)}body{background:transparent;width:auto;margin-inline:16px}</style>'
-    : snapshot.source;
+  const source = snapshot.source;
+  const ready = snapshot.attachmentsReady ?? !snapshot.discussionPending;
   const images = snapshot.binding?.files?.attachments;
   const descriptors = snapshot.attachments;
   const layout = snapshot.layout;
@@ -135,7 +256,7 @@ function TicketPageContent({
       fitContent: true,
       layout,
       designSystem,
-      images: { binding: images, descriptors: descriptors ?? [] },
+      images: { binding: images, descriptors: descriptors ?? [], ready },
       onState: (state) => {
         if (!controller.signal.aborted) setState(state === 'ready' ? 'ready' : 'failed');
       },
@@ -148,18 +269,13 @@ function TicketPageContent({
       },
     );
     return () => controller.abort();
-  }, [source, shell, layout, designSystem, images, descriptors]);
+  }, [source, shell, layout, designSystem, images, descriptors, ready]);
 
   return (
     <>
       {shell || state === 'failed' ? <p role="status">This page could not be previewed.</p> : null}
       {!shell && state === 'loading' ? <p role="status">Loading page…</p> : null}
-      <div
-        className="colab-ticket-frame"
-        data-structured={structured && state === 'ready' ? '' : undefined}
-        ref={host}
-        hidden={shell || state === 'failed'}
-      />
+      <div className="colab-ticket-frame" ref={host} hidden={shell || state === 'failed'} />
     </>
   );
 }

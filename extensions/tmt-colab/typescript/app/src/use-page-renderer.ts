@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { gatePageViewSource, watchPageView } from './page-view-source.js';
+import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js';
+import type { PageRouting } from './page-routing.js';
+import type { MountMockup } from './structured-page.js';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ImageDownload } from './image-download.js';
 import { followedSystem, type DesignSystemSource } from './design-system.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
@@ -6,7 +10,7 @@ import type { OutlineSnapshot, PageScheme, RenderState, SelectionRect } from './
 import type { QuoteSelector } from './thread-records.js';
 import type { DocumentImageInput } from './document-images.js';
 import { toolbarInset } from './toolbar-inset.js';
-import type { PageSnapshot, PageView } from './transport.js';
+import type { PageSnapshot, PageTransport, PageView } from './transport.js';
 
 type RendererOptions = Parameters<typeof mountRenderer>[2];
 
@@ -329,4 +333,71 @@ export function usePageRenderer({
   }, [renderSource, renderer]);
 
   return { resolved, anchorsChecked, pageScheme, missingAnchor, outline };
+}
+
+export function useMockupMount(
+  designSystems: DesignSystemSource | undefined,
+  requestPageLink: NonNullable<RendererOptions['onLink']>,
+) {
+  // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
+  // page (#6005): never in the parent's DOM.
+  return useCallback<MountMockup>(
+    (frameHost, source, signal, theme, onReady, fit, onFitWidth, onEscape) =>
+      mountRenderer(frameHost, source, {
+        signal,
+        fitContent: true,
+        // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
+        inlinePreview: true,
+        // The stage's Auto turns on and off in the open frame (`setFit`), so the width it fits in
+        // is always reported back.
+        mockupFit: fit === true,
+        ...(onFitWidth ? { onFitWidth } : {}),
+        theme,
+        onState: () => onReady?.(),
+        onLink: requestPageLink,
+        // Escape in a full-screen mockup's frame leaves full screen (#7449).
+        ...(onEscape
+          ? {
+              onKey: (key) => {
+                if (key === 'Escape') onEscape();
+              },
+            }
+          : {}),
+        designSystem: {
+          release: async (system, lock) => designSystems?.release(system, lock),
+          draft: async (system) => {
+            if (!designSystems) throw new Error('No design systems here.');
+            return designSystems.draft(system);
+          },
+          watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
+        },
+      }),
+    [designSystems, requestPageLink],
+  );
+}
+
+// Both the route and the preview must check the displayed document's own live writer proof.
+export function useBlockSources(
+  transport: PageTransport,
+  space: string | undefined,
+  routing: PageRouting,
+  binding: RefObject<PageSnapshot['binding']>,
+  view: Pick<PageView, 'ownerOnlyContent' | 'ownerOnlyWorkBundle'>,
+) {
+  const pageViewSource = useMemo(() => {
+    if (!transport.management || view.ownerOnlyContent !== true) return undefined;
+    const admitted = () => binding.current?.ownerOnlyContent?.() === true;
+    return gatePageViewSource(
+      (publish, failed) =>
+        watchPageView(transport, space, publish, failed, (id) => routing.pageHref(id)),
+      admitted,
+    );
+  }, [transport, space, routing, binding, view.ownerOnlyContent]);
+  const workSource = useMemo(() => {
+    if (!transport.management || view.ownerOnlyWorkBundle !== true) return undefined;
+    const admitted = () => binding.current?.ownerOnlyWorkBundle?.() === true;
+    const source = workBundleSource(transport, space, (id) => routing.pageHref(id));
+    return gateWorkBundleSource(source, admitted);
+  }, [transport, space, routing, binding, view.ownerOnlyWorkBundle]);
+  return { pageViewSource, workSource };
 }

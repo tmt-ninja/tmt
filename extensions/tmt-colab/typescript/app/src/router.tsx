@@ -31,8 +31,6 @@ import {
   StructuredRevertDialog,
 } from './structured-conversion-dialog.js';
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
-import { gatePageViewSource, watchPageView } from './page-view-source.js';
-import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageHierarchy } from './page-hierarchy.js';
@@ -209,7 +207,7 @@ import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js
 import { ColdPageList } from './home-cold.js';
 import { PageListError, PageListLoading } from '@tmt/browser-ui/data-table';
 import '@tmt/browser-ui/ui.css';
-import { getTheme, subscribeTheme, type Theme } from './theme.js';
+import { getTheme, subscribeTheme } from './theme.js';
 import { ManagePage } from './manage-page.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
@@ -262,7 +260,7 @@ import { mayContainWorkNumber } from './ticket-links.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
 import { useTaskCheckbox } from './use-task-checkbox.js';
-import { usePageRenderer } from './use-page-renderer.js';
+import { usePageRenderer, useMockupMount, useBlockSources } from './use-page-renderer.js';
 
 /** The control belongs to trusted chrome; only mode is projected into author content. */
 /** The page's tools in the shell's side rail (#7026): Chat, Comments, Selection and Tidy to-dos, in
@@ -2701,71 +2699,14 @@ function OpenPage({
       viewBinding,
     ],
   );
-  // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
-  // page (#6005): never in the parent's DOM.
-  const mountMockup = useCallback(
-    (
-      frameHost: HTMLElement,
-      source: string,
-      signal: AbortSignal,
-      theme?: Theme,
-      onReady?: () => void,
-      fit?: boolean,
-      onFitWidth?: (width: number) => void,
-      onEscape?: () => void,
-    ) =>
-      mountRenderer(frameHost, source, {
-        signal,
-        fitContent: true,
-        // A mockup's frame carries no page markers: it uses its stage's whole width (#7244).
-        inlinePreview: true,
-        // The stage's Auto turns on and off in the open frame (`setFit`), so the width it fits in
-        // is always reported back.
-        mockupFit: fit === true,
-        ...(onFitWidth ? { onFitWidth } : {}),
-        theme,
-        onState: () => onReady?.(),
-        onLink: requestPageLink,
-        // Escape in a full-screen mockup's frame leaves full screen (#7449).
-        ...(onEscape
-          ? {
-              onKey: (key) => {
-                if (key === 'Escape') onEscape();
-              },
-            }
-          : {}),
-        designSystem: {
-          release: async (system, lock) => designSystems?.release(system, lock),
-          draft: async (system) => {
-            if (!designSystems) throw new Error('No design systems here.');
-            return designSystems.draft(system);
-          },
-          watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
-        },
-      }),
-    [designSystems, requestPageLink],
-  );
-  const pageViewSource = useMemo(() => {
-    if (!transport.management || view.ownerOnlyContent !== true) return undefined;
-    const admitted = () => binding.current?.ownerOnlyContent?.() === true;
-    return gatePageViewSource(
-      (publish, failed) =>
-        watchPageView(transport, space, publish, failed, (id) => routing.pageHref(id)),
-      admitted,
-    );
-  }, [transport, space, routing, view.ownerOnlyContent]);
+  const mountMockup = useMockupMount(designSystems, requestPageLink);
+  const { pageViewSource, workSource } = useBlockSources(transport, space, routing, binding, view);
   // The @ picker's other pages (#6208): the same gated page list, and one page opened on choice.
   const atPages = useMemo(() => {
     if (!pageViewSource) return undefined;
     const admitted = () => binding.current?.ownerOnlyContent?.() === true;
     return mentionPages(pageViewSource, (id, signal) => transport.page(id, signal), admitted);
   }, [pageViewSource, transport]);
-  const workSource = useMemo(() => {
-    if (!transport.management || view.ownerOnlyWorkBundle !== true) return undefined;
-    const admitted = () => binding.current?.ownerOnlyWorkBundle?.() === true;
-    const source = workBundleSource(transport, space, (id) => routing.pageHref(id));
-    return gateWorkBundleSource(source, admitted);
-  }, [transport, space, routing, view.ownerOnlyWorkBundle]);
   const taskCheckbox = useTaskCheckbox(view, snapshot.binding);
   const {
     resolved: frameResolved,
@@ -4788,6 +4729,9 @@ function OpenPage({
         <TicketDrawer
           key={activeReference.href}
           target={activeReference}
+          space={space}
+          routing={routing}
+          base={referenceBase}
           transport={transport}
           current={{ ...snapshot, ...view }}
           designSystem={designSystems}
