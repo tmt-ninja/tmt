@@ -47,7 +47,7 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 		if !strings.Contains(diagnostic, "decoder rejected") {
 			t.Fatalf("race child diagnostic = %q", diagnostic)
 		}
-	} else if !strings.Contains(diagnostic, "out of memory") || strings.Contains(diagnostic, "decoder rejected") {
+	} else if !endedAtDataLimit(diagnostic) {
 		t.Fatalf("over-budget child did not end at its data limit: %.400q", diagnostic)
 	}
 
@@ -74,4 +74,23 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 	if after := openDescriptors(t); after != descriptors {
 		t.Fatalf("descriptors leaked: %d before, %d after", descriptors, after)
 	}
+}
+
+// endedAtDataLimit reports a child whose whole diagnostic is one of the Go
+// runtime's allocation-failure fatals. The runtime throws "out of memory"
+// from the heap and "cannot allocate memory" from persistentalloc, depending
+// on which allocation meets RLIMIT_DATA first. That it is the first line also
+// proves the child installed the limit before it read the input: a child
+// without it writes "memory limit unavailable" or "decoder memory limit
+// failed" before anything else.
+func endedAtDataLimit(diagnostic string) bool {
+	for _, fatal := range []string{
+		"fatal error: runtime: out of memory\n",
+		"fatal error: runtime: cannot allocate memory\n",
+	} {
+		if strings.HasPrefix(diagnostic, fatal) {
+			return true
+		}
+	}
+	return false
 }
