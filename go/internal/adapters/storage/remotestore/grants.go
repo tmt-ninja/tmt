@@ -88,7 +88,11 @@ func appendPairAudit(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant
 
 // Grant reads one complete persisted grant through the existing serve lease.
 func (s *Store) Grant(ctx context.Context, client string) (remoteprotocol.Grant, bool, error) {
-	return readGrant(s.db.QueryRowContext(ctx, "SELECT "+grantColumns+" FROM grants WHERE client_id=?1", client))
+	grant, exists, err := readGrant(s.db.QueryRowContext(ctx, "SELECT "+grantColumns+" FROM grants WHERE client_id=?1", client))
+	if err != nil {
+		return grant, false, remoteprotocol.StateUnavailable(err)
+	}
+	return grant, exists, nil
 }
 
 // HasLiveBrowserGrant is the read-only automatic pairing cancellation fence.
