@@ -165,7 +165,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		}
 		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
 	}
-	if a.tab != TabAgents || a.isFramed() || a.modal || a.input != nil || a.searching {
+	if a.tab != TabAgents || a.isFramed() || a.modalOpen() || a.input != nil || a.searching {
 		return nil, nil, false
 	}
 	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {
@@ -304,7 +304,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		line = tui.StyledLine("↑↓ move · ⏎ done · Esc clear", a.role(clistyle.RoleText))
 	case a.err != nil:
 		line = tui.StyledLine(*a.err, a.role(clistyle.RoleBlocked))
-	case a.modal:
+	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
 	default:
