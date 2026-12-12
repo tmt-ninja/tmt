@@ -219,6 +219,15 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 	if a.quotaDetails != nil {
 		return a.quotaDetailsMouse(event)
 	}
+	if p := a.themePicker; p != nil {
+		// A dialog closes on an outside press and takes it.
+		if outer := p.ui.outer(); left(event, tui.MouseDown) && outer != nil && !outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			a.look, a.themePicker = p.opening, nil
+			return true
+		}
+		a.themePickerEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if o := a.settings; o != nil {
 		state := o.ui
 		if o.editing != nil && o.prompt != nil {
