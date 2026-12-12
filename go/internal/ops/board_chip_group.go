@@ -61,7 +61,7 @@ type chipHit struct {
 // paintChips paints controls; owned marks the open overlay's own controls,
 // which stay live while it is up and every other control is inert.
 func (a *boardApp) paintChips(buffer *tui.Buffer, area tui.Rect, groups []chipGroup, idle tui.Style, owned ...bool) []chipHit {
-	active := !a.modal && !a.searching
+	active := !a.modalOpen() && !a.searching
 	if len(owned) > 0 && owned[0] {
 		active = true
 	}

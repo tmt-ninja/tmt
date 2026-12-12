@@ -101,20 +101,40 @@ func (a *boardApp) openThemePicker() {
 				a.notice = &boardNotice{text: err.Message, failed: true}
 				return
 			}
-			theme, _, err := config.Theme(squad)
+			picker, err := newThemePicker(config, squad, a.look)
 			if err != nil {
 				a.notice = &boardNotice{text: err.Message, failed: true}
 				return
 			}
-			var rows []tui.ListRow
-			for _, base := range themeBases {
-				rows = append(rows, tui.ListRow{ID: base.name})
-			}
-			picker := &themePicker{config: config, squad: squad, ui: newPickerState(rows), opening: a.look}
-			picker.ui.list.Select(themeBaseName(theme))
-			a.themePicker, a.help = picker, nil
+			a.openPicker(picker)
 		}
 	})
+}
+
+// newThemePicker is Picker::open: the squad's base selected at the
+// all-boards scope.
+func newThemePicker(config *Config, squad string, opening Look) (*themePicker, *SquadError) {
+	theme, _, err := config.Theme(squad)
+	if err != nil {
+		return nil, err
+	}
+	var rows []tui.ListRow
+	for _, base := range themeBases {
+		rows = append(rows, tui.ListRow{ID: base.name})
+	}
+	picker := &themePicker{config: config, squad: squad, ui: newPickerState(rows), opening: opening}
+	picker.ui.list.Select(themeBaseName(theme))
+	if _, err := picker.preview(); err != nil {
+		return nil, err
+	}
+	return picker, nil
+}
+
+// openPicker shows the picker over a preview of the live board.
+func (a *boardApp) openPicker(picker *themePicker) {
+	theme, _ := picker.preview()
+	a.themePicker, a.help = picker, nil
+	a.look.Theme = theme
 }
 
 // themePickerEvent is Picker::input and the app's Theme arm.

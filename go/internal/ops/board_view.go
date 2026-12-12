@@ -170,13 +170,13 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderSettings(buffer, body)
 	a.renderThemePicker(buffer, body)
 	a.renderWorkspaceForm(buffer, body)
-	if a.modal {
+	if a.modalOpen() {
 		a.look.selectedWords(buffer, nil, a.tinted)
 	} else {
 		a.look.selectedWords(buffer, a.ink, a.tinted)
 	}
 	// The hovered idle-alert cell reads as a control.
-	if area := a.idleHoverArea; area != nil && !a.modal {
+	if area := a.idleHoverArea; area != nil && !a.modalOpen() {
 		for y := area.Y; y < area.Bottom(); y++ {
 			for x := area.X; x < area.Right(); x++ {
 				if cell := buffer.At(x, y); cell != nil {
