@@ -145,9 +145,9 @@ impl Usage {
         };
         let column = (w / 5).min(36);
         for (i, (title, value, role)) in [
-            (format!("{mark}TOK  /  60s"), total, Role::Working),
-            ("AGENTS  /  60s".into(), active, Role::Accent),
-            (third.into(), metric, Role::Link),
+            (format!("{mark}TOK  /  60s"), total, Role::Link),
+            ("AGENTS  /  60s".into(), active, Role::Text),
+            (third.into(), metric, Role::Review),
         ]
         .into_iter()
         .enumerate()
@@ -184,6 +184,19 @@ impl Usage {
                     }
                 }
             }
+        }
+        crate::board::pulse::legend(app, buf, x, y + 4);
+        if let Some(t) = self
+            .leaders
+            .iter()
+            .filter_map(|id| app.agents_live.last_burn(id))
+            .max()
+            && t.elapsed() < Duration::from_secs(6)
+        {
+            app.flow
+                .meters
+                .borrow_mut()
+                .push((Rect::new(x, y + 1, column as u16, 3), t));
         }
         let at = x + (3 * column) as u16;
         let width = w - 3 * column;
@@ -246,27 +259,29 @@ impl Usage {
             };
             let row = y + 1 + i as u16;
             let n = self.meter(id, bar).unwrap_or_default();
+            let hue = crate::board::pulse::harness(app, id);
             buf.set_stringn(
                 at,
                 row,
                 fit(&single_line(&m.name), name_width),
                 name_width,
-                ink(Role::Text),
+                ink(hue),
             );
             let left = at + name_width as u16 + 1;
-            buf.set_string(left, row, "▰".repeat(n), ink(Role::Working));
+            buf.set_string(left, row, "▰".repeat(n), ink(hue));
+            crate::board::pulse::member_bar(app, buf, Rect::new(left, row, n as u16, 1), id, false);
             buf.set_string(left + n as u16, row, "╌".repeat(bar - n), ink(Role::Dim));
             if trend > 0
                 && let Some(spark) = self.trends.get(id)
             {
-                buf.set_string(left + bar as u16 + 1, row, spark, ink(Role::Link));
+                buf.set_string(left + bar as u16 + 1, row, spark, ink(hue));
             }
             buf.set_stringn(
                 left + (bar + trend) as u16,
                 row,
                 format!("{:>9}", self.label(id)),
                 9,
-                ink(Role::Working),
+                ink(hue),
             );
         }
     }

@@ -4821,6 +4821,15 @@ impl App {
             return match key.code {
                 KeyCode::Char('1') => self.flow_tab(0),
                 KeyCode::Char('2') => self.flow_tab(1),
+                KeyCode::Char('h' | 'H') => {
+                    self.flow.history = !self.flow.history;
+                    self.flow.page.set(0);
+                    Effect::None
+                }
+                KeyCode::Left | KeyCode::Right => {
+                    self.flow.turn(key.code == KeyCode::Right);
+                    Effect::None
+                }
                 KeyCode::Esc => self.flow_tab(3),
                 KeyCode::Char('q') => Effect::Quit,
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Effect::Quit,

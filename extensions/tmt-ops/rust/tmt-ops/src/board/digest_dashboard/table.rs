@@ -254,6 +254,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                 use ds::Component;
                 use tmt_tui::components::design_system as ds;
                 let mut state = None;
+                let mut meter = None;
                 super::paint_grid(frame, app, cell, |grid| {
                     let row_ids = metrics::identities(row, &rows);
                     let reading = metrics::tokens(report, &row_ids);
@@ -268,6 +269,9 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                         x += width + 1;
                         if slot.width != *width {
                             continue;
+                        }
+                        if matches!(field, Field::Activity) {
+                            meter = Some(slot);
                         }
                         if selected && matches!(field, Field::Activity) {
                             app.selection_ink_regions.borrow_mut().push(slot);
@@ -419,6 +423,15 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                                     spans: vec![ds::TextSpan {
                                         text,
                                         role: ds::Token(match field {
+                                            Field::Agent | Field::Tokens if !selected => match &row
+                                                .target
+                                            {
+                                                crate::board::workspace::OpsTarget::Member {
+                                                    identity_id,
+                                                    ..
+                                                } => crate::board::pulse::harness(app, identity_id),
+                                                _ => Role::Text,
+                                            },
                                             Field::Saved => Role::Working,
                                             Field::Held => Role::Waiting,
                                             _ => Role::Text,
@@ -440,6 +453,18 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
                         selection_underlay(grid, cell.width);
                     }
                 });
+                if let Some(slot) = meter
+                    && let crate::board::workspace::OpsTarget::Member { identity_id, .. } =
+                        &row.target
+                {
+                    crate::board::pulse::member_bar(
+                        app,
+                        frame.buffer_mut(),
+                        slot,
+                        identity_id,
+                        selected,
+                    );
+                }
                 if let Some((slot, primary, task)) = state {
                     crate::board::workspace::columns::record_activity_geometry(
                         app, row, slot, primary, task,

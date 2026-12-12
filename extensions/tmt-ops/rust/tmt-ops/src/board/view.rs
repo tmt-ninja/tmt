@@ -99,6 +99,7 @@ pub fn render(frame: &mut Frame, app: &App) {
     } else {
         super::home::limits_of(app, frame.area().width, app.look())
     };
+    app.flow.meters.borrow_mut().clear();
     render_frame(frame, app, home_usage, home_limits);
     // In a member's frame its program has the caret; a hidden one is moved after the draw by
     // the board loop.
@@ -124,7 +125,7 @@ pub(super) fn prepare(app: &mut App, area: Rect) {
 }
 
 /// The workspace body band of a frame of this size.
-fn instruments(app: &App, area: Rect) -> bool {
+pub(super) fn instruments(app: &App, area: Rect) -> bool {
     area.width >= 100
         && area.height >= 35
         && super::pulse::dashboard(app)
@@ -162,7 +163,7 @@ fn workspace_bands(area: Rect, instruments: bool) -> [Rect; 7] {
     let shell_gap = u16::from(area.height >= 24);
     // Hidden squads live in the Agents list and the scope on the tab strip,
     // so the workspace has no boundary band.
-    Layout::vertical([
+    let mut bands: [Rect; 7] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(0),
         Constraint::Length(1),
@@ -171,7 +172,12 @@ fn workspace_bands(area: Rect, instruments: bool) -> [Rect; 7] {
         Constraint::Min(1),
         Constraint::Length(1),
     ])
-    .areas(area)
+    .areas(area);
+    if instruments {
+        bands[4].y = bands[3].y;
+        bands[3].y = bands[4].bottom();
+    }
+    bands
 }
 
 /// The x of the divider between the body's two columns, when the tab draws two.

@@ -505,7 +505,12 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                     ),
                 );
             };
-            header(frame, rect, &label, Role::Text);
+            header(
+                frame,
+                rect,
+                &label,
+                crate::board::pulse::harness(app, &member.identity_id),
+            );
             state.hits.borrow_mut().push((
                 rect,
                 Control::MatrixCell(r, column, Some(Header::Recipient)),
@@ -527,7 +532,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 rect,
                 Line::styled(
                     fit(&label, usize::from(gutter), Align::Left),
-                    look.selected(focused && ri == r, look.role(Role::Text)),
+                    look.selected(
+                        focused && ri == r,
+                        look.role(crate::board::pulse::harness(app, &member.identity_id)),
+                    ),
                 ),
             );
             state

@@ -2,9 +2,67 @@
 //! net growth between consecutive reads, never a replay of the first sample.
 use super::{app::App, notes::single_line, usage_report::model::Traffic, view::fit};
 use ratatui::{Frame, layout::Rect, style::Modifier};
-use std::{cell::RefCell, collections::BTreeMap, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    time::{Duration, Instant},
+};
 use tmt_cli_style::Role;
 mod usage;
+
+const LIVE: Duration = Duration::from_secs(120);
+const INTRO: Duration = Duration::from_secs(30);
+
+// Sparse one-second samples. Store only positive net changes, never one
+// record per message. Instant bounds retention even if the host clock jumps.
+#[derive(Default)]
+struct Window {
+    bins: VecDeque<(Instant, u64)>,
+    total: u128,
+}
+impl Window {
+    fn add(&mut self, now: Instant, n: u64) {
+        self.total += u128::from(n);
+        if let Some((at, value)) = self.bins.back_mut()
+            && now.duration_since(*at) < Duration::from_secs(1)
+        {
+            *value = value.saturating_add(n);
+        } else {
+            self.bins.push_back((now, n));
+        }
+    }
+    fn spark(&self, now: Instant) -> String {
+        let mut bins = [None; 24];
+        for &(t, n) in &self.bins {
+            let i = (now.duration_since(t).as_secs() / 5) as usize;
+            if i < bins.len() {
+                let slot = &mut bins[23 - i];
+                *slot = Some(slot.unwrap_or(0u64).saturating_add(n));
+            }
+        }
+        let scale = super::spark_row::scale(bins.into_iter()).unwrap_or(1);
+        bins.into_iter()
+            .map(|n| {
+                if n == Some(0) {
+                    "╌"
+                } else {
+                    super::spark_row::glyph(n, scale)
+                }
+            })
+            .collect()
+    }
+
+    fn trim(&mut self, now: Instant) -> bool {
+        while self
+            .bins
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) >= LIVE)
+        {
+            self.total -= u128::from(self.bins.pop_front().unwrap().1);
+        }
+        !self.bins.is_empty()
+    }
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -13,7 +71,13 @@ pub(super) struct State {
     traffic: Option<Traffic>,
     failed: bool,
     increases: BTreeMap<usize, u64>,
-    recent: BTreeMap<(std::sync::Arc<str>, std::sync::Arc<str>), Instant>,
+    recent: BTreeMap<(std::sync::Arc<str>, std::sync::Arc<str>), Window>,
+    first: Option<Instant>,
+    observed: Window,
+    pub history: bool,
+    pub page: Cell<usize>,
+    pages: Cell<usize>,
+    pub meters: RefCell<Vec<(Rect, Instant)>>,
     sampled: Option<Instant>,
     pub flights: RefCell<Vec<Flight>>,
     pub currents: RefCell<Vec<Current>>,
@@ -32,9 +96,6 @@ pub(super) fn instruments(frame: &mut Frame, app: &App, area: Rect) {
     usage.refresh(app, Instant::now());
     usage.paint(frame.buffer_mut(), app, area, None);
 }
-pub(super) fn power(app: &App) -> u128 {
-    app.flow.usage.borrow().total
-}
 
 #[derive(Clone)]
 pub(super) struct Flight {
@@ -44,17 +105,34 @@ pub(super) struct Flight {
 }
 
 impl State {
+    pub fn turn(&self, next: bool) {
+        let page = self.page.get();
+        self.page.set(if next {
+            (page + 1).min(self.pages.get().saturating_sub(1))
+        } else {
+            page.saturating_sub(1)
+        });
+    }
+
+    fn range(&self, len: usize, cap: usize) -> std::ops::Range<usize> {
+        let pages = len.div_ceil(cap).max(1);
+        self.pages.set(pages);
+        let page = self.page.get().min(pages - 1);
+        self.page.set(page);
+        page * cap..((page + 1) * cap).min(len)
+    }
+
     pub fn apply(&mut self, result: Result<Traffic, String>, now: Instant) {
         self.increases.clear();
         self.flights.borrow_mut().clear();
         self.currents.borrow_mut().clear();
+        self.observed.trim(now);
+        self.recent.retain(|_, w| w.trim(now));
         let Ok(next) = result else {
             self.failed = true;
-            self.recent.clear();
             return;
         };
-        self.recent
-            .retain(|_, at| now.duration_since(*at).as_secs() < 8);
+        self.first.get_or_insert(now);
         if !self.failed
             && let Some(old) = &self.traffic
             && next.observed_at_ms > old.observed_at_ms
@@ -66,10 +144,20 @@ impl State {
                     let gain = f.count.saturating_sub(old.count(a, b).unwrap_or_default());
                     if gain > 0 {
                         self.increases.insert(i, gain);
-                        self.recent.insert((a.clone(), b.clone()), now);
+                        self.recent
+                            .entry((a.clone(), b.clone()))
+                            .or_default()
+                            .add(now, gain);
                     }
                 }
             }
+            self.observed.add(
+                now,
+                self.increases
+                    .values()
+                    .copied()
+                    .fold(0u64, u64::saturating_add),
+            );
         }
         self.failed = false;
         self.traffic = Some(next);
@@ -97,7 +185,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let ink = |r| look.role(r);
     let strong = |r| ink(r).add_modifier(Modifier::BOLD);
     if footer.height > 0 {
-        buf.set_stringn(footer.x,footer.y," 1 Agents   2 Activity   Esc Back   q Quit    › Volume / 1h    ● New traffic    ▰ TOK / 60s    ━ Messages / 1h    ~ Partial    · Unknown",footer.width as usize,ink(Role::Muted));
+        buf.set_stringn(footer.x,footer.y," H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / 60s   ━ Messages / 1h   ~ Partial",footer.width as usize,ink(Role::Muted));
     }
     if area.height < 1 || area.width == 0 {
         return;
@@ -106,13 +194,37 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let y = area.y;
     let w = area.width;
     let mut usage = state.usage.borrow_mut();
-    usage.refresh(app, Instant::now());
+    let now = Instant::now();
+    usage.refresh(app, now);
+    let preview = state
+        .first
+        .map(|t| INTRO.saturating_sub(now.duration_since(t)))
+        .unwrap_or_default();
+    let intro = !state.history && !preview.is_zero();
+    let live = !state.history && !intro;
+    let mode = if state.history {
+        "HISTORY 1h".to_owned()
+    } else if intro {
+        format!("1h → LIVE in {}s", preview.as_millis().div_ceil(1000))
+    } else {
+        "LIVE 2m".to_owned()
+    };
     let messages = state
         .traffic
         .as_ref()
         .filter(|_| !state.failed)
         .map(|t| t.flows().iter().map(|f| u128::from(f.count)).sum::<u128>());
     let top = usage.paint(buf, app, area, messages);
+    if top == 5 && w >= 106 {
+        let at = area.right() - 48;
+        let label = if state.observed.bins.is_empty() {
+            "OBS  ·  24 × 5s".to_string()
+        } else {
+            format!("OBS +{}  /  24 × 5s", compact(state.observed.total))
+        };
+        buf.set_stringn(at, y + 4, label, 23, ink(Role::Muted));
+        buf.set_string(at + 24, y + 4, state.observed.spark(now), ink(Role::Link));
+    }
     let y = y + top;
     let area = Rect::new(x, y, w, area.height - top);
     let Some(data) = &state.traffic else {
@@ -161,7 +273,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
     let status = if state.failed {
         "STALE · retrying"
     } else {
-        "1h · talk + reply"
+        "1h"
     };
     let stamp = data.observed_at_ms / 1000;
     let extra = if unknown > 0 {
@@ -170,7 +282,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         String::new()
     };
     let header = format!(
-        " {status}   ╱   {total} messages{extra}   ╱   {} routes   ╱   {} senders → {} receivers   ╱   {:02}:{:02}:{:02} UTC",
+        " {mode}   ╱   {status} · {total} messages{extra} · {} routes   ╱   {} senders → {} receivers   ╱   {:02}:{:02}:{:02} UTC",
         edges.len(),
         sent.len(),
         received.len(),
@@ -189,7 +301,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             Role::Accent
         }),
     );
-    if area.height < 3 {
+    if area.height < 4 {
         return;
     }
     if edges.is_empty() {
@@ -210,15 +322,38 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         state
             .recent
             .get(&(edge.sender.clone()?, edge.recipient.clone()?))
-            .copied()
     };
-    edges.sort_by_cached_key(|&(i, _, _, count)| {
-        std::cmp::Reverse((
-            recent(i),
-            state.increases.get(&i).copied().unwrap_or_default(),
-            count,
-        ))
-    });
+    if live {
+        sent.clear();
+        received.clear();
+        for &(i, a, b, _) in &edges {
+            if let Some(active) = recent(i) {
+                *sent.entry(a).or_default() += active.total;
+                *received.entry(b).or_default() += active.total;
+            }
+        }
+    }
+    // Rank the small live set independently. Long-term volume remains
+    // available in the table even after the last route has faded.
+    edges.sort_by_key(|e| std::cmp::Reverse(e.3));
+    let mut eligible = Vec::new();
+    for &(i, a, b, n) in &edges {
+        let window = if state.history { None } else { recent(i) };
+        if live && window.is_none() {
+            continue;
+        }
+        let count = if live {
+            window.map_or(0, |w| w.total.min(u128::from(u64::MAX)) as u64)
+        } else {
+            n
+        };
+        eligible.push((i, a, b, count));
+    }
+    if !state.history {
+        eligible.sort_by_cached_key(|&(i, _, _, _)| {
+            std::cmp::Reverse(recent(i).map(|w| (w.bins.back().map(|b| b.0), w.total)))
+        });
+    }
     let wide = w >= 108;
     let side = if wide {
         (w / 4).min(38)
@@ -236,22 +371,23 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         let cap = usize::from((rows / 2).clamp(2, 14));
         let mut left = Vec::new();
         let mut right = Vec::new();
-        let mut shown = Vec::new();
-        for &(i, a, b, n) in &edges {
-            if (left.len() >= cap && !left.contains(&a))
-                || (right.len() >= cap && !right.contains(&b))
-            {
-                continue;
-            }
+        let shown = &eligible[state.range(eligible.len(), cap)];
+        if shown.is_empty() {
+            buf.set_stringn(
+                x,
+                y + 2,
+                " No new traffic observed  ·  H for history",
+                usize::from(w),
+                ink(Role::Muted),
+            );
+            usage.ranking(buf, app, Rect::new(x, y + 4, w, rows - 1));
+        }
+        for &(_, a, b, _) in shown {
             if !left.contains(&a) {
                 left.push(a);
             }
             if !right.contains(&b) {
                 right.push(b);
-            }
-            shown.push((i, a, b, n));
-            if shown.len() >= cap * 2 {
-                break;
             }
         }
         left.sort_by_key(|id| std::cmp::Reverse(sent[id]));
@@ -262,14 +398,21 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         let start = x + side;
         let end = area.right() - side - 1;
         let axis = format!(
-            " {}/{} routes   › volume / 1h   ● new ",
+            " {}/{} routes  ‹ {}/{} › ",
             shown.len(),
-            edges.len()
+            eligible.len(),
+            state.page.get() + 1,
+            state.pages.get()
         );
         let label_width = usize::from(end - start);
         let mid = start + ((label_width.saturating_sub(axis.chars().count())) / 2) as u16;
-        buf.set_stringn(mid, y + 2, axis, usize::from(end - mid), ink(Role::Muted));
+        if !shown.is_empty() {
+            buf.set_stringn(mid, y + 2, axis, usize::from(end - mid), ink(Role::Muted));
+        }
         for (out, nodes) in [(true, &left), (false, &right)] {
+            if nodes.is_empty() {
+                continue;
+            }
             let col = if out { x } else { end + 1 };
             let label = if out { "SENDER" } else { "RECEIVER" };
             let offset = if out { 0 } else { 2 };
@@ -287,15 +430,20 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             buf.set_string(
                 col + offset + side - 9,
                 y + 2,
-                if out { "   SENT" } else { "     IN" },
+                match (live, out) {
+                    (true, true) => " OUT 2m",
+                    (true, false) => "  IN 2m",
+                    (false, true) => " OUT 1h",
+                    (false, false) => "  IN 1h",
+                },
                 strong(Role::Text),
             );
             for (j, &id) in nodes.iter().enumerate() {
                 let count = if out { sent[id] } else { received[id] };
-                let role = if out { Role::Link } else { Role::Working };
+                let role = super::pulse::harness(app, id);
                 let label = fit(&name(id), width);
                 let ty = pos(j, nodes.len());
-                buf.set_stringn(col + offset, ty, label, width, strong(Role::Text));
+                buf.set_stringn(col + offset, ty, label, width, strong(role));
                 let mut at = col + offset + width as u16;
                 if wide {
                     let tok = usage.label(id);
@@ -305,7 +453,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                         format!("{tok:>8}"),
                         8,
                         if usage.meter(id, 1) == Some(1) {
-                            strong(Role::Working)
+                            strong(role)
                         } else {
                             ink(Role::Muted)
                         },
@@ -334,7 +482,14 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                     let left = col + offset;
                     if wide {
                         if let Some(n) = usage.meter(id, length) {
-                            buf.set_string(left, ty + 1, "▰".repeat(n), ink(Role::Working));
+                            buf.set_string(left, ty + 1, "▰".repeat(n), ink(role));
+                            super::pulse::member_bar(
+                                app,
+                                buf,
+                                Rect::new(left, ty + 1, n as u16, 1),
+                                id,
+                                false,
+                            );
                             buf.set_string(
                                 left + n as u16,
                                 ty + 1,
@@ -346,7 +501,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                         }
                     }
                     let right = if wide { left + length as u16 + 1 } else { left };
-                    buf.set_string(right, ty + 1, "━".repeat(len), ink(Role::Link));
+                    buf.set_string(right, ty + 1, "━".repeat(len), ink(role));
                     buf.set_string(
                         right + len as u16,
                         ty + 1,
@@ -358,25 +513,19 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
         }
         // Two by four dots per terminal cell. Intersecting paths share dots.
         let span = usize::from(end - start);
-        let peak = shown.iter().map(|e| e.3).max().unwrap_or(1);
         for &(i, a, b, n) in shown.iter().rev() {
             let from = pos(left.iter().position(|v| *v == a).unwrap(), left.len());
             let to = pos(right.iter().position(|v| *v == b).unwrap(), right.len());
             let gain = state.increases.get(&i).copied().unwrap_or_default();
-            let role = if gain > 0 {
-                Role::Accent
-            } else if let Some(at) = recent(i) {
-                if at.elapsed().as_secs() < 3 {
-                    Role::Working
-                } else {
-                    Role::Link
-                }
-            } else if n == peak {
-                Role::Working
-            } else if n > peak / 4 {
-                Role::Link
-            } else {
+            let active = recent(i);
+            let age = active
+                .and_then(|w| w.bins.back())
+                .map(|(t, _)| now.duration_since(*t).as_secs());
+            let fading = live && age.is_some_and(|s| s >= 90);
+            let role = if fading {
                 Role::Dim
+            } else {
+                super::pulse::harness(app, a)
             };
             let mut path = Vec::new();
             let steps = (span * 2).max(usize::from(from.abs_diff(to)) * 6);
@@ -417,6 +566,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
                 });
             }
             if !path.is_empty()
+                && !fading
                 && let Some(at) = state.sampled
             {
                 currents.push(Current {
@@ -428,16 +578,36 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             }
         }
     }
-    edges.sort_by_key(|e| std::cmp::Reverse(e.3));
+    let compact_layout = table <= y + 3;
+    if compact_layout {
+        edges = eligible;
+    }
+    let limit = usize::from(bottom.saturating_sub(1)).max(1);
+    let range = if compact_layout {
+        state.range(edges.len(), limit)
+    } else {
+        0..limit.min(edges.len())
+    };
+    let peak = edges.iter().map(|e| e.3).max().unwrap_or(1);
     buf.set_stringn(
         x,
         table,
-        " HOT ROUTES   /   messages in the last hour",
+        if compact_layout {
+            format!(
+                " {} · {}/{} · {} routes",
+                mode,
+                state.page.get() + 1,
+                state.pages.get(),
+                edges.len()
+            )
+        } else {
+            " HOT ROUTES   /   messages in the last hour".to_owned()
+        },
         usize::from(w),
         strong(Role::Accent),
     );
     let bar = usize::from(w / 3);
-    for (j, &(i, a, b, n)) in edges.iter().take((bottom - 1) as usize).enumerate() {
+    for (j, &(i, a, b, n)) in edges[range].iter().enumerate() {
         let ty = table + 1 + j as u16;
         let gain = state
             .increases
@@ -448,13 +618,8 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect, footer: Rect) {
             buf.set_stringn(x, ty, route, w as usize, ink(Role::Text));
             continue;
         }
-        let len = (u128::from(n) * bar as u128).div_ceil(u128::from(edges[0].3)) as usize;
-        buf.set_string(
-            x,
-            ty,
-            "▰".repeat(len),
-            ink(if j == 0 { Role::Working } else { Role::Link }),
-        );
+        let len = (u128::from(n) * bar as u128).div_ceil(u128::from(peak)) as usize;
+        buf.set_string(x, ty, "▰".repeat(len), ink(super::pulse::harness(app, a)));
         buf.set_string(x + len as u16, ty, "╌".repeat(bar - len), ink(Role::Dim));
         buf.set_stringn(x + bar as u16, ty, route, w as usize - bar, ink(Role::Text));
     }
@@ -493,6 +658,49 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn dense_samples_bound_storage_and_idle_routes_expire() {
+        let now = Instant::now();
+        let mut w = Window::default();
+        for ms in 0..240_000 {
+            let t = now + Duration::from_millis(ms);
+            w.trim(t);
+            w.add(t, 1);
+            assert!(w.bins.len() <= 120);
+        }
+        assert_eq!(w.total, 120_000);
+        assert_eq!(
+            w.spark(now + Duration::from_millis(239_999)),
+            "█".repeat(24)
+        );
+        assert!(!w.trim(now + Duration::from_secs(360)));
+        assert_eq!(w.total, 0);
+        assert_eq!(w.spark(now + Duration::from_secs(360)), "·".repeat(24));
+        let mut state = State::default();
+        state.apply(Ok(traffic(1, 4)), now);
+        assert!(state.observed.bins.is_empty());
+        state.apply(Ok(traffic(2, 9)), now);
+        assert_eq!(state.observed.total, 5);
+        state.apply(Ok(traffic(3, 9)), now + LIVE);
+        assert!(state.recent.is_empty());
+        assert_eq!(state.observed.total, 0);
+        assert!(state.observed.spark(now + LIVE).ends_with("╌"));
+    }
+
+    #[test]
+    fn all_routes_are_reachable_and_pages_clamp_after_expiry() {
+        let state = State::default();
+        let mut rows = Vec::new();
+        for _ in 0..10 {
+            rows.extend(state.range(97, 10));
+            state.turn(true);
+        }
+        assert_eq!(rows, (0..97).collect::<Vec<_>>());
+        assert_eq!(state.range(2, 10), 0..2);
+        assert_eq!(state.range(0, 10), 0..0);
+        assert_eq!(state.page.get(), 0);
+    }
+
+    #[test]
     fn net_growth_only_and_reset_after_failure() {
         let mut state = State::default();
         let now = Instant::now();
@@ -503,6 +711,43 @@ mod tests {
         state.apply(Err("offline".into()), now);
         state.apply(Ok(traffic(6, 70)), now);
         assert!(state.increases.is_empty());
+    }
+    #[test]
+    fn live_graph_fades_then_retires_routes_but_history_keeps_them() {
+        let mut app = crate::board::app::workspace::tests::board();
+        app.flow.open = true;
+        let now = Instant::now();
+        let draw = |app: &mut App| {
+            let mut term = Terminal::new(TestBackend::new(120, 35)).unwrap();
+            term.draw(|f| {
+                crate::board::view::prepare(app, f.area());
+                crate::board::view::render(f, app);
+            })
+            .unwrap();
+            term.backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        app.flow.apply(Ok(traffic(1, 30)), now - LIVE);
+        app.flow
+            .apply(Ok(traffic(2, 37)), now - Duration::from_secs(91));
+        let screen = draw(&mut app);
+        assert!(screen.contains("LIVE 2m") && screen.contains("1/1 routes"));
+        assert!(app.flow.currents.borrow().is_empty());
+        app.flow.apply(Ok(traffic(3, 38)), now);
+        draw(&mut app);
+        assert_eq!(app.flow.currents.borrow()[0].volume, 8);
+        app.flow.apply(Ok(traffic(4, 38)), now + LIVE);
+        let screen = draw(&mut app);
+        assert!(screen.contains("No new traffic observed") && screen.contains("HOT ROUTES"));
+        assert!(app.flow.currents.borrow().is_empty());
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        app.key(KeyEvent::new(KeyCode::Char('H'), KeyModifiers::NONE));
+        assert!(draw(&mut app).contains("HISTORY 1h"));
+        assert_eq!(app.flow.currents.borrow().len(), 6);
     }
     #[test]
     fn keyboard_and_frame_replay_on_the_opt_in_board() {

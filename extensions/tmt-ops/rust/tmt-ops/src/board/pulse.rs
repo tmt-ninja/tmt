@@ -1,7 +1,7 @@
 //! Cached motion encodes measured volume. Only new observations launch packets.
 use super::{app::App, shell::OpsTab};
 use crate::look::Look;
-use ratatui::{buffer::Buffer, style::Modifier};
+use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
 use std::{
     sync::OnceLock,
     time::{Duration, Instant},
@@ -48,6 +48,74 @@ pub(super) fn dashboard(app: &App) -> bool {
     enabled() && app.glyphs == Glyphs::Unicode
 }
 
+const AFTERGLOW: Duration = Duration::from_secs(6);
+const HARNESSES: [(&str, &str, Role); 5] = [
+    ("claude", "Claude", Role::Waiting),
+    ("codex", "Codex", Role::Working),
+    ("gemini", "Gemini", Role::Accent),
+    ("agy", "Agy", Role::Review),
+    ("pi", "Pi", Role::Link),
+];
+
+fn color(driver: &str) -> Role {
+    HARNESSES
+        .iter()
+        .find(|entry| entry.0 == driver)
+        .map_or(Role::Text, |entry| entry.2)
+}
+
+pub(super) fn harness(app: &App, id: &str) -> Role {
+    if !dashboard(app) {
+        return Role::Text;
+    }
+    let Some(agent) = app.references.agents.get(id) else {
+        return Role::Text;
+    };
+    color(
+        agent
+            .runtime
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| agent.parameters["resume"]["driver"].as_str())
+            .unwrap_or_default(),
+    )
+}
+
+pub(super) fn legend(app: &App, buf: &mut Buffer, x: u16, y: u16) {
+    let mut col = x;
+    for (_, label, role) in HARNESSES.into_iter().chain([("", "Other", Role::Text)]) {
+        buf.set_string(col, y, format!("◆ {label}"), app.look().role(role));
+        col += label.len() as u16 + 5;
+    }
+}
+
+// Only register cells belonging to the named agent, on a content frame.
+// A positive consumption delta starts a pulse. A historical bar alone cannot.
+pub(super) fn member_bar(app: &App, buf: &mut Buffer, rect: Rect, id: &str, selected: bool) {
+    if !dashboard(app) || selected || rect.is_empty() {
+        return;
+    }
+    let color = app.look().role(harness(app, id)).fg;
+    if let Some(fg) = color {
+        for x in rect.x..rect.right() {
+            let cell = &mut buf[(x, rect.y)];
+            if filled(cell.symbol()) {
+                cell.fg = fg;
+            }
+        }
+    }
+    if let Some(t) = app
+        .agents_live
+        .last_burn(id)
+        .filter(|t| t.elapsed() < AFTERGLOW)
+    {
+        app.flow.meters.borrow_mut().push((rect, t));
+    }
+}
+fn filled(s: &str) -> bool {
+    matches!(s, "▰" | "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█" | "▀")
+}
+
 #[derive(Default)]
 pub(super) struct Animator {
     base: Option<Buffer>,
@@ -60,9 +128,9 @@ pub(super) struct Animator {
     flights: Vec<super::flow::Flight>,
     currents: Vec<super::flow::Current>,
     epoch: Option<Instant>,
-    meters: Vec<(usize, usize)>,
-    power: u128,
-    matrix: Vec<(usize, usize, u64)>,
+    meters: Vec<(Rect, Instant)>,
+    rail_y: usize,
+    matrix: Vec<(usize, usize, u64, Instant)>,
 }
 
 impl Animator {
@@ -110,6 +178,11 @@ impl Animator {
                 self.burst = Some((now, 1200 - 70 * u128::from(gain.ilog2().min(12))));
             }
         }
+        self.rail_y = if super::view::instruments(app, buf.area) {
+            7
+        } else {
+            2
+        };
         self.rail(buf);
         self.currents.clear();
         self.meters.clear();
@@ -145,14 +218,7 @@ impl Animator {
                 .and_then(|b| b.placement.columns())
                 .map_or(area.right(), |(list, _)| list.right())
         };
-        self.power = if self.flow || area.y >= 8 {
-            super::flow::power(app)
-        } else {
-            0
-        };
-        if self.power > 0 || !self.currents.is_empty() {
-            self.collect_meters(buf, right);
-        }
+        self.meters.clone_from(&app.flow.meters.borrow());
         if !self.flow && app.shell.tab == OpsTab::Activity {
             self.collect_matrix(app, buf);
         }
@@ -179,6 +245,8 @@ impl Animator {
             return;
         };
         let members = route_matrix::members(app, snapshot);
+        let epoch_ms = crate::status::now_ms();
+        let now = Instant::now();
         for (area, control) in state.hits.borrow().iter() {
             let Control::MatrixCell(i, j, None) = *control else {
                 continue;
@@ -192,6 +260,14 @@ impl Animator {
             if pair.count == 0 || area.is_empty() {
                 continue;
             }
+            let Some(age) = pair
+                .last_at_ms
+                .and_then(|time| epoch_ms.checked_sub(time))
+                .map(Duration::from_millis)
+                .filter(|age| *age < AFTERGLOW)
+            else {
+                continue;
+            };
             let row = area.intersection(buf.area);
             if row.is_empty() {
                 continue;
@@ -203,43 +279,8 @@ impl Animator {
                     start + at,
                     cells.len() - at,
                     1200 - 100 * u64::from(pair.count.ilog2().min(8)),
+                    now + (AFTERGLOW - age),
                 ));
-            }
-        }
-    }
-
-    // Only inspect the data columns on a content paint. Never scan conversation
-    // text during replay, or animate the gaps of an empty meter.
-    fn collect_meters(&mut self, buf: &Buffer, right: u16) {
-        let w = usize::from(buf.area.width);
-        if w == 0 {
-            return;
-        }
-        for (y, row) in buf.content.chunks_exact(w).enumerate().skip(3) {
-            let header = y < 7 && w >= 88 && buf.area.height >= 27;
-            let end = if header { w } else { usize::from(right).min(w) };
-            let mut i = 0;
-            let meter = |x: usize| {
-                matches!(
-                    row[x].symbol(),
-                    "▰" | "▁" | "▂" | "▃" | "▄" | "▅" | "▆" | "▇" | "█"
-                ) || (header && row[x].symbol() == "▀")
-            };
-            while i < end {
-                if !meter(i) {
-                    i += 1;
-                    continue;
-                }
-                let start = i;
-                while i < end && meter(i) {
-                    i += 1;
-                }
-                if i - start >= 2 || header {
-                    self.meters.push((y * w + start, i - start));
-                    if self.meters.len() >= 192 {
-                        return;
-                    }
-                }
             }
         }
     }
@@ -249,7 +290,7 @@ impl Animator {
         if w < 40 || buf.area.height < 24 {
             return;
         }
-        let row = &mut buf.content[2 * w..3 * w];
+        let row = &mut buf.content[self.rail_y.max(2) * w..(self.rail_y.max(2) + 1) * w];
         let width = self.tokens.len() + 12;
         let Some(x) = row
             .windows(width)
@@ -340,31 +381,34 @@ impl Animator {
             .duration_since(*self.epoch.get_or_insert(now))
             .as_millis() as u64;
         let accent = self.look.role(Role::Accent).add_modifier(Modifier::BOLD);
-        let working = self.look.role(Role::Working).add_modifier(Modifier::BOLD);
+
         // A moving highlight on the filled portion only. The numerical value
         // and the end of the bar remain stable between samples.
-        let w = usize::from(buf.area.width).max(1);
-        let tempo = 2200 - 70 * u64::from(self.power.max(1).ilog2().min(20));
-        for &(start, len) in &self.meters {
-            let y = start / w;
-            if y < 7 && w >= 88 && buf.area.height >= 27 && start % w < 3 * (w / 5).min(36) {
-                let x = start % w;
-                let phase = ((elapsed % tempo) * ((w + 12) as u64) / tempo) as usize;
-                for j in 0..len {
-                    let dx = phase.abs_diff(x + j + y - 3);
-                    if dx < 6 {
-                        buf.content[start + j].set_style(if dx < 2 { bright } else { accent });
+        self.meters.retain(|&(rect, at)| {
+            let age = now.duration_since(at);
+            if age >= AFTERGLOW {
+                return false;
+            }
+            // Three sweeps decelerate as the last measured activity ages.
+            let t = age.as_secs_f64() / AFTERGLOW.as_secs_f64();
+            let phase = (3.0 * t * (2.0 - t)).fract();
+            let head = (phase * f64::from(rect.width + 3)) as u16;
+            for y in rect.y..rect.bottom() {
+                for j in head.saturating_sub(2)..(head + 1).min(rect.width) {
+                    let cell = &mut buf[(rect.x + j, y)];
+                    if filled(cell.symbol()) {
+                        if j == head && t < 0.7 {
+                            cell.set_style(bright);
+                        } else {
+                            cell.modifier.insert(Modifier::BOLD);
+                        }
                     }
                 }
-                continue;
             }
-            let period = tempo + 500 / (len as u64);
-            let head = (((elapsed + 137 * y as u64) % period) * (len + 3) as u64 / period) as usize;
-            for j in head.saturating_sub(2)..(head + 1).min(len) {
-                buf.content[start + j].set_style(if j == head { bright } else { accent });
-            }
-        }
-        for &(start, len, period) in &self.matrix {
+            true
+        });
+        self.matrix.retain(|entry| entry.3 > now);
+        for &(start, len, period, _) in &self.matrix {
             let phase =
                 (((elapsed + start as u64 * 13) % period) * (len + 2) as u64 / period) as usize;
             for j in phase.saturating_sub(2)..(phase + 1).min(len) {
@@ -378,7 +422,7 @@ impl Animator {
                 }
             }
         }
-        // Chevrons show the one-hour aggregate, not live deliveries. Their
+        // Chevrons show the selected window's volume, not deliveries. Their
         // spacing and velocity both encode traffic, independently of frame rate.
         self.currents.retain(|c| {
             if now.duration_since(c.at) >= Duration::from_secs(5) {
@@ -392,15 +436,9 @@ impl Animator {
             for k in 0..n {
                 let head = (phase + len * k / n) % len;
                 for j in head.saturating_sub(5 + level as usize)..head {
-                    buf[c.path[j]].set_style(if j + 2 >= head {
-                        working
-                    } else {
-                        self.look.role(Role::Link)
-                    });
+                    buf[c.path[j]].modifier.insert(Modifier::BOLD);
                 }
-                buf[c.path[head]]
-                    .set_char('›')
-                    .set_style(if level >= 3 { bright } else { accent });
+                buf[c.path[head]].set_char('›').set_style(bright);
             }
             true
         });
@@ -411,7 +449,7 @@ impl Animator {
                 self.burst = None;
             } else {
                 let x = (w as u128 * elapsed / duration) as usize;
-                for (i, c) in buf.content[2 * w..3 * w]
+                for (i, c) in buf.content[self.rail_y.max(2) * w..(self.rail_y.max(2) + 1) * w]
                     .iter_mut()
                     .enumerate()
                     .take(x + 1)
@@ -515,6 +553,36 @@ mod tests {
         assert!(!fx.running());
     }
     #[test]
+    fn palettes_and_pulses_are_per_member() {
+        for (i, (name, _, role)) in HARNESSES.iter().enumerate() {
+            assert_eq!(color(name), *role);
+            assert!(!HARNESSES[..i].iter().any(|h| h.2 == *role));
+        }
+        assert_eq!(color("custom"), Role::Text);
+        let mut app = crate::board::app::workspace::tests::board();
+        app.glyphs = Glyphs::Unicode;
+        let at = Instant::now();
+        app.agents_live.observe_burn(
+            [("busy".into(), Some(true)), ("idle".into(), Some(false))].into(),
+            at,
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 12, 2));
+        for (y, id) in ["busy", "idle"].into_iter().enumerate() {
+            buf.set_string(0, y as u16, "▰".repeat(12), app.look().role(Role::Text));
+            member_bar(&app, &mut buf, Rect::new(0, y as u16, 12, 1), id, false);
+        }
+        let mut fx = Animator::default();
+        fx.meters.clone_from(&app.flow.meters.borrow());
+        assert_eq!(fx.meters.len(), usize::from(enabled()));
+        let old = buf.clone();
+        fx.paint(&mut buf, at + Duration::from_millis(200));
+        assert_eq!(old.content[12..], buf.content[12..]);
+        assert_eq!(old != buf, enabled());
+        fx.paint(&mut buf, at + AFTERGLOW);
+        assert!(!fx.running());
+    }
+
+    #[test]
     fn instruments_fit_both_workspaces() {
         use ratatui::{Terminal, backend::TestBackend};
         for tab in [OpsTab::Agents, OpsTab::Activity] {
@@ -537,12 +605,23 @@ mod tests {
                 let headline = buf
                     .content
                     .chunks(w as usize)
-                    .nth(3)
+                    .nth(2)
                     .unwrap()
                     .iter()
                     .map(|c| c.symbol())
                     .collect::<String>();
                 assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 100);
+                if enabled() && w >= 100 {
+                    let rail = buf
+                        .content
+                        .chunks(w as usize)
+                        .nth(7)
+                        .unwrap()
+                        .iter()
+                        .map(|c| c.symbol())
+                        .collect::<String>();
+                    assert!(rail.contains("TOK / 5m"));
+                }
                 if w == 120 {
                     for row in buf.content.chunks(w as usize).take(15) {
                         println!("{}", row.iter().map(|c| c.symbol()).collect::<String>());
