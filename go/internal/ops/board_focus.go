@@ -209,6 +209,27 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
 		contentY = min(area.Y+1, area.Bottom())
 	}
+	if a.rightTab == RightTalk && a.input == nil && selected.Kind == TargetMember && len(snapshot.memberForms(selected.Identity)) > 0 {
+		// An open provider form takes the conversation's place.
+		lines := a.formLines(snapshot, selected.Identity, raw, area.Width)
+		a.conversation.active = nil
+		label := a.providerAnswerHint()
+		if label != "" && satSub16(area.Bottom(), contentY) < 2 {
+			label = ""
+		}
+		if label != "" {
+			hit := tui.NewRect(area.X+1, contentY, min(uint16(clistyle.DisplayWidth(label)), satSub16(area.Width, 1)), 1)
+			if !hit.IsEmpty() {
+				if !a.modalOpen() {
+					a.providerAnswer.actionHit = &hit
+				}
+				tui.PaintLeft(buffer, hit, tui.StyledLine(label, look.role(clistyle.RoleLink)))
+			}
+			contentY++
+		}
+		a.showLines(buffer, PaneReplies, tui.NewRect(area.X, contentY, area.Width, satSub16(area.Bottom(), contentY)), lines)
+		return
+	}
 	plain := row != nil && row.Get("plainProgram") != nil
 	projection := a.composerProjection()
 	admitted := retained == nil && !plain && projection != nil && (projection.key != nil) && a.composerStart() != ""

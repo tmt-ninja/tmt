@@ -71,6 +71,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.overlayMouse(event) {
 		return
 	}
+	if a.providerAnswerMouse(event) {
+		return
+	}
 	if a.panelMouse(event) {
 		return
 	}
@@ -219,6 +222,15 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 			a.syncTalkRunCard()
 		} else {
 			a.standaloneEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+			return true
+		}
+	}
+	if s := &a.providerAnswer; s.shown() {
+		// An outside press closes the dialog and lands beneath it.
+		if left(event, tui.MouseDown) && !s.hits.Outer.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			s.close()
+		} else {
+			a.providerAnswerEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 			return true
 		}
 	}

@@ -311,6 +311,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				a.err = &err.Message
 				return
 			}
+			a.applyProviderForms(view)
 			a.err, a.view = nil, view
 			a.snapshotApplied()
 			a.leadsDue = true
@@ -353,6 +354,9 @@ func loadBoardView(core *Core) (*boardView, *SquadError) {
 		return nil, err
 	}
 	view := &boardView{home: home, homeRate: rates}
+	if home != nil {
+		home.workspace.Forms, home.workspace.FormsRead = readProviderForms(core)
+	}
 	if listedErr != nil {
 		message := listedErr.Message
 		view.references = &boardInventory{agents: map[string]inventoryAgent{}, err: &message}

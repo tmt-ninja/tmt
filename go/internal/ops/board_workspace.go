@@ -287,6 +287,12 @@ type OpsWorkspaceSnapshot struct {
 	Hosts           map[string]map[OpsKeyScope]WorkspaceKeys
 	Sections        map[OpsTarget]map[OpsKeyScope]WorkspaceKeys
 	ConfigPath      string
+	// Forms are the provider forms open on members; FormsRead is false when
+	// the read failed or Core lacks it, FormsStale when they are the last ones
+	// read before that.
+	Forms      []providerForm
+	FormsRead  bool
+	FormsStale bool
 }
 
 // configure derives counts and the configured keys per scope and host.

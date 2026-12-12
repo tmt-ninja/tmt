@@ -197,6 +197,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.providerAnswer.shown():
+		a.providerAnswerEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.terminalKeys != nil:
 		a.terminalKeysEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
@@ -318,6 +321,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if !a.modalOpen() && a.selectionKey(key) {
+		return
+	}
+	if !a.modalOpen() && a.providerAnswerKey(key) {
 		return
 	}
 	a.workspaceKey(key)
