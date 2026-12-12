@@ -22,6 +22,8 @@ func (a *boardApp) paste(text string) {
 				c.fields[1] = tui.NewEditor("")
 			}
 		}
+	case a.recovery != nil && a.recovery.active:
+		a.recoveryEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.modal:

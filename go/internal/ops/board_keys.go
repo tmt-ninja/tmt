@@ -235,6 +235,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.form != nil && a.form.shown:
 		a.workspaceFormKey(key)
 		return true
+	case a.recovery != nil && a.recovery.active:
+		a.recoveryEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.help != nil:
 		// The lowest overlay: dialogs opened from its rows take keys first.
 		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
@@ -360,6 +363,8 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openIdleAlert(nil)
 	case "QuotaDetails":
 		a.openQuotaDetails()
+	case "WorkspaceSnapshots":
+		a.openRecovery()
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":
