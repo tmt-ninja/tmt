@@ -45,7 +45,10 @@ type boardApp struct {
 	asciiGlyphs bool
 	// keyboardEnhanced: the terminal reports Shift+Enter (App.keyboard_enhanced).
 	keyboardEnhanced bool
-	look             Look
+	// composer keeps unsent messages; inputViewport is the painted editor.
+	composer      composerState
+	inputViewport *tui.Rect
+	look          Look
 	// terminal is the member frame's stream state.
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.

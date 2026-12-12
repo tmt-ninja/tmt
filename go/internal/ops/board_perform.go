@@ -25,7 +25,10 @@ func (a *boardApp) perform(action *Action) {
 		a.say("Refreshing…")
 		a.refreshWanted, a.work.explicit = true, true
 		return
-	case "talk", "reply", "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "run", "notes":
+	case "talk", "reply":
+		a.composeMessage()
+		return
+	case "annotate", "update-status", "home-message", "home-write", "home-pick", "view-reply", "ask-lead", "run", "notes":
 		a.say(action.Verb + " opens with the conversation surfaces; not available in this build yet.")
 		return
 	case "theme":

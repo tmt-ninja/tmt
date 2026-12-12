@@ -85,7 +85,13 @@ func (a *boardApp) composerProjection() *composerProjection {
 	if !ok {
 		return nil
 	}
-	return &composerProjection{recipient: name, hasKey: a.view.meID != nil}
+	projection := &composerProjection{recipient: name, hasKey: a.view.meID != nil}
+	if id, _ := Str(row.Get("id")); a.view.meID != nil {
+		if draft, kept := a.composer.drafts[draftKey{sender: *a.view.meID, recipient: id}]; kept {
+			projection.text = &draft.text
+		}
+	}
+	return projection
 }
 
 // composerStart is the key that starts a message.
@@ -239,6 +245,9 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 			selected = projection.text.Selection()
 		}
 		layout.Paint(buffer, editor, skip, selected, base, base.WithModifier(tui.ModifierReversed))
+		a.inputViewport = &editor
+	} else {
+		a.inputViewport = &editor
 	}
 	a.composerInfo(projection, checklist).paint(buffer, band, a.look)
 	if label != "" {
