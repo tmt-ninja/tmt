@@ -47,6 +47,10 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   23–30 October 2026 (2.9× tokens per line, 3.9× lead fixes, 1.0× dollars per
   1,000 lines) in the same palette.
   SHA-256: `3a504e07330556580e3d3b76d51788c1f6264bbe85424453233645476f5c74f5`.
+  `when-should-you-wake-an-agent.png` is the owner-selected dot plot (B) of
+  1,364 messages, 1,005 deliveries and 126 estimated wake-ups avoided in 24 hours,
+  rendered from the article's Colab proposal using the journal mark and palette.
+  SHA-256: `1c8ac89af8ff836796b5b7095bf9acf6ce1ba39815d359318916483500eae4e7`.
   `small-prs-and-agent-reviewers.png` charts that article's before/after ratios for
   17–30 October against 1–15 November 2026 (reviews per ticket 1.30 → 1.02, CI runs
   per ticket 1.44 → 1.23, reviews per 1,000 lines 1.84 → 1.29) under the headline Ben
