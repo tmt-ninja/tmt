@@ -200,6 +200,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.pastePreviewShown():
 		a.pastePreviewEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.unreadOverlay != nil && a.help == nil:
+		a.unreadOverlayEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberKey(key)
 		return true
@@ -390,6 +393,10 @@ func (a *boardApp) workspaceAction(name string) {
 		a.openQuotaDetails()
 	case "WorkspaceSnapshots":
 		a.openRecovery()
+	case "Unread":
+		a.workspaceUnread()
+	case "MarkRead":
+		a.markReadSelected()
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":

@@ -219,7 +219,7 @@ func (i composerInfo) hints(words bool, gap string, look Look) tui.Line {
 
 // paint draws the line on area's last row; it returns the unread chip's
 // rectangle when something is unread.
-func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look) *tui.Rect {
+func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look, hover bool) *tui.Rect {
 	if area.IsEmpty() || area.Height < 2 {
 		return nil
 	}
@@ -261,6 +261,12 @@ func (i composerInfo) paint(buffer *tui.Buffer, area tui.Rect, look Look) *tui.R
 		}
 	}
 	tui.PaintLeft(buffer, leftArea, left)
+	if unread != nil && hover && i.focused {
+		style := tui.ScreenChip(look.Theme, tui.ChipKindSecondary, tui.ChipStateHot, look.Depth)
+		for x := unread.X; x < unread.Right(); x++ {
+			buffer.At(x, unread.Y).SetStyle(style)
+		}
+	}
 	tui.PaintLeft(buffer, tui.NewRect(line.Right()-rightWidth, line.Y, rightWidth, 1), right)
 	return unread
 }

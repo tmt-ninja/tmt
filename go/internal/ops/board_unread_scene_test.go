@@ -88,6 +88,8 @@ func unreadScene(t *testing.T, app *boardApp, scene string) {
 		app.focus = 1
 	}
 	switch scene {
+	case "unread-chip-hover":
+		app.composerUnreadHover = true
 	case "unread-idle":
 		snapshot := &app.view.home.workspace
 		snapshot.Roster.Members[sceneMember].State = ptr("idle")

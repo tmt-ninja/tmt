@@ -229,20 +229,72 @@ func (a *boardApp) unreadPage() *unreadPage {
 	return a.leads.unreadFor(*a.view.meID)
 }
 
-// unreadCount is member's unread answers. Local marks and the overlay's
-// older pages join with their features.
+// unreadCount is member's unread answers: the head page, older ones the
+// open overlay holds, and local marks.
 func (a *boardApp) unreadCount(member string) unreadCount {
-	page := a.unreadPage()
-	if page == nil {
+	if a.view == nil || a.view.meID == nil {
 		return unreadCount{}
 	}
-	return page.count(member)
+	actor := *a.view.meID
+	page := a.unreadPage()
+	var count unreadCount
+	if page != nil {
+		count = page.count(member)
+		if a.unreadOverlay != nil {
+			count.add(a.unreadOverlay.additionalCount(page, member))
+		}
+	}
+	if !a.unread.local.hasMarks(actor) {
+		return count
+	}
+	known := map[string]unreadAnswer{}
+	var all []unreadAnswer
+	all = append(all, a.unread.local.answers(actor, member)...)
+	if a.unreadOverlay != nil {
+		all = append(all, a.unreadOverlay.answers(actor, member)...)
+	}
+	if page != nil {
+		all = append(all, page.answers(member)...)
+	}
+	for _, answer := range all {
+		entry, ok := known[answer.request]
+		if !ok || answer.revision > entry.revision || answer.revision == entry.revision && answer.acknowledged {
+			known[answer.request] = answer
+		}
+	}
+	count.total = 0
+	for _, answer := range known {
+		if a.answerUnread(actor, answer) {
+			count.total++
+		}
+	}
+	return count
+}
+
+// unreadPending: something is unread for the viewer.
+func (a *boardApp) unreadPending() bool {
+	if a.view == nil || a.view.meID == nil {
+		return false
+	}
+	if a.unread.local.hasMarks(*a.view.meID) {
+		return true
+	}
+	if page := a.unreadPage(); page != nil {
+		for _, answers := range page.replies {
+			for _, answer := range answers {
+				if !answer.acknowledged {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // unreadTarget is a row's unread answers: a member's, or a squad's or the
 // pool's members' together.
 func (a *boardApp) unreadTarget(target OpsTarget) unreadCount {
-	if a.unreadPage() == nil {
+	if a.unreadPage() == nil && (a.view == nil || a.view.meID == nil || !a.unread.local.hasMarks(*a.view.meID)) {
 		return unreadCount{}
 	}
 	snapshot := a.snapshot()
@@ -280,17 +332,63 @@ func (a *boardApp) unreadTarget(target OpsTarget) unreadCount {
 	return unreadCount{}
 }
 
+// markRead freezes the member's known keys read; a walk takes older
+// Core-unread ones.
+func (a *boardApp) markRead(member string) bool {
+	if a.view == nil || a.view.meID == nil {
+		return false
+	}
+	actor := *a.view.meID
+	answers := map[string]unreadAnswer{}
+	for _, answer := range a.unread.local.answers(actor, member) {
+		answers[answer.request] = answer
+	}
+	var before any
+	if page := a.unreadPage(); page != nil {
+		before = page.nextBefore
+		for _, answer := range page.answers(member) {
+			held, ok := answers[answer.request]
+			if (!answer.acknowledged || ok) && (!ok || answer.revision >= held.revision) {
+				answers[answer.request] = answer
+			}
+		}
+	}
+	active := len(answers) > 0 || before != nil
+	var list []unreadAnswer
+	for _, request := range slices.Sorted(maps.Keys(answers)) {
+		list = append(list, answers[request])
+	}
+	a.explicitAnswersRead(actor, list)
+	if before != nil {
+		a.unread.writer.markMember(actor, member, before)
+	}
+	return active
+}
+
+func (a *boardApp) markReadSelected() {
+	if member := a.selectedMember(); member == nil || !a.markRead(member.Identity) {
+		a.say("Nothing unread here.")
+	}
+}
+
 // unreadIdentities are the members with unread answers on the head page.
 func (a *boardApp) unreadIdentities() map[string]bool {
-	page := a.unreadPage()
 	identities := map[string]bool{}
-	if page == nil {
+	if a.view == nil || a.view.meID == nil {
 		return identities
+	}
+	page := a.unreadPage()
+	if page == nil {
+		page = &unreadPage{}
 	}
 	for member := range page.replies {
 		if page.count(member).total > 0 {
 			identities[member] = true
 		}
+	}
+	// Local marks add their members beside Core's head page.
+	for _, member := range a.unread.local.members(*a.view.meID) {
+		identities[member] = true
 	}
 	return identities
 }
@@ -326,14 +424,27 @@ func (s *leadsState) acknowledged(completed ackCompleted) {
 func (a *boardApp) finishedUnread(completed *ackCompleted, failure string) {
 	if completed != nil {
 		a.leads.acknowledged(*completed)
+		if o := a.unreadOverlay; o != nil && a.view != nil && a.view.meID != nil && *a.view.meID == completed.actor {
+			o.acknowledged(*completed)
+		}
+		if err := a.unread.local.completed(*completed); err != nil {
+			a.say(err.Error())
+		}
 	}
-	if page := a.unreadPage(); page != nil {
-		a.unread.writer.observed(page)
-	}
+	a.unreadObserved()
 	if held := a.unread.writer.failure(); held != "" {
 		failure = held
 	}
 	if failure != "" {
 		a.notice = &boardNotice{text: "Unread update failed: " + failure + " " + a.unread.writer.recovery(), failed: true}
+	}
+}
+
+// unreadObserved settles writer failures and local marks against the held
+// page.
+func (a *boardApp) unreadObserved() {
+	if page := a.unreadPage(); page != nil {
+		a.unread.writer.observed(page)
+		a.unread.local.observe(page)
 	}
 }
