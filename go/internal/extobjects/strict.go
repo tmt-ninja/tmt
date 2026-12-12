@@ -43,6 +43,7 @@ type node struct {
 	items   []*node
 	text    string
 	lone    bool
+	span    int // bytes of the value as it was received
 }
 
 type member struct {
@@ -66,7 +67,7 @@ func strictValue(body []byte, limit int) (*node, error) {
 	}
 	decoder := jsontext.NewDecoder(bytes.NewReader(body),
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	root, err := parseNode(decoder)
+	root, err := parseNode(decoder, body)
 	if err != nil {
 		return nil, ErrSyntax
 	}
@@ -84,13 +85,15 @@ func strictValue(body []byte, limit int) (*node, error) {
 	return root, nil
 }
 
-func parseNode(decoder *jsontext.Decoder) (*node, error) {
+func parseNode(decoder *jsontext.Decoder, body []byte) (*node, error) {
 	switch decoder.PeekKind() {
 	case '{':
+		start := valueStart(body, decoder.InputOffset())
 		if _, err := decoder.ReadToken(); err != nil {
 			return nil, err
 		}
 		object := &node{kind: '{'}
+		defer func() { object.span = int(decoder.InputOffset()) - start }()
 		for decoder.PeekKind() != '}' {
 			raw, err := decoder.ReadValue()
 			if err != nil {
@@ -100,7 +103,7 @@ func parseNode(decoder *jsontext.Decoder) (*node, error) {
 			if err != nil {
 				return nil, err
 			}
-			value, err := parseNode(decoder)
+			value, err := parseNode(decoder, body)
 			if err != nil {
 				return nil, err
 			}
@@ -109,12 +112,14 @@ func parseNode(decoder *jsontext.Decoder) (*node, error) {
 		_, err := decoder.ReadToken()
 		return object, err
 	case '[':
+		start := valueStart(body, decoder.InputOffset())
 		if _, err := decoder.ReadToken(); err != nil {
 			return nil, err
 		}
 		array := &node{kind: '['}
+		defer func() { array.span = int(decoder.InputOffset()) - start }()
 		for decoder.PeekKind() != ']' {
-			value, err := parseNode(decoder)
+			value, err := parseNode(decoder, body)
 			if err != nil {
 				return nil, err
 			}
@@ -130,11 +135,21 @@ func parseNode(decoder *jsontext.Decoder) (*node, error) {
 	switch kind := raw.Kind(); kind {
 	case '"':
 		text, lone, err := unquote(raw)
-		return &node{kind: '"', text: text, lone: lone}, err
+		return &node{kind: '"', text: text, lone: lone, span: len(raw)}, err
 	case 'n', 't', 'f', '0':
-		return &node{kind: byte(kind), text: string(raw)}, nil
+		return &node{kind: byte(kind), text: string(raw), span: len(raw)}, nil
 	}
 	return nil, errors.New("unexpected JSON value")
+}
+
+// valueStart is the offset of the next value's first byte after offset,
+// past whitespace and the separators before it.
+func valueStart(body []byte, offset int64) int {
+	i := int(offset)
+	for i < len(body) && strings.IndexByte(" \t\r\n:,", body[i]) >= 0 {
+		i++
+	}
+	return i
 }
 
 // unquote decodes a JSON string the decoder already checked. Its only

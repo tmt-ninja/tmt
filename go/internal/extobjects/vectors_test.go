@@ -11,13 +11,19 @@ import (
 
 // vectors are the native crate's decode and encode outcomes (testdata
 // provenance in its source field).
-type vectors struct {
+type section struct {
 	Seeds []struct {
-		Name string `json:"name"`
-		Body string `json:"body"`
+		Name   string          `json:"name"`
+		Body   string          `json:"body"`
+		Expect json.RawMessage `json:"expect"`
 	} `json:"seeds"`
 	Mutations [][]json.RawMessage `json:"mutations"`
-	Codec     []struct {
+}
+
+type vectors struct {
+	Frames section `json:"frames"`
+	Sync   section `json:"sync"`
+	Codec  []struct {
 		Name   string          `json:"name"`
 		Body   string          `json:"body"`
 		Expect json.RawMessage `json:"expect"`
@@ -46,12 +52,24 @@ func readVectors(t *testing.T) vectors {
 
 // outcome is Decode then Encode as the vectors spell it: "ok", the canonical
 // text, or the error class.
-func outcome(body []byte) (string, string) {
-	frame, err := Decode(body)
-	if err != nil {
-		return err.(ErrorClass).Name(), ""
+func outcome(body []byte, sync bool) (string, string) {
+	var encoded []byte
+	var err error
+	if sync {
+		var frame *SyncFrame
+		if frame, err = DecodeSync(body); err == nil {
+			encoded, err = EncodeSync(frame)
+		} else {
+			return err.(ErrorClass).Name(), ""
+		}
+	} else {
+		var frame Frame
+		if frame, err = Decode(body); err == nil {
+			encoded, err = Encode(frame)
+		} else {
+			return err.(ErrorClass).Name(), ""
+		}
 	}
-	encoded, err := Encode(frame)
 	if err != nil {
 		return "encode " + err.Error(), ""
 	}
@@ -61,9 +79,9 @@ func outcome(body []byte) (string, string) {
 	return "canonical", string(encoded[4:])
 }
 
-func checkOutcome(t *testing.T, name string, body []byte, expect json.RawMessage) {
+func checkOutcome(t *testing.T, name string, body []byte, expect json.RawMessage, sync bool) {
 	t.Helper()
-	got, canonical := outcome(body)
+	got, canonical := outcome(body, sync)
 	var want string
 	if err := json.Unmarshal(expect, &want); err != nil {
 		var c struct{ Canonical string }
@@ -81,24 +99,41 @@ func checkOutcome(t *testing.T, name string, body []byte, expect json.RawMessage
 }
 
 func TestNativeFrameSeedsAndMutations(t *testing.T) {
-	v := readVectors(t)
+	checkSection(t, readVectors(t).Frames, false)
+}
+
+func TestNativeSyncSeedsAndMutations(t *testing.T) {
+	checkSection(t, readVectors(t).Sync, true)
+}
+
+func checkSection(t *testing.T, v section, sync bool) {
 	seeds := make([]*node, len(v.Seeds))
 	for i, seed := range v.Seeds {
-		checkOutcome(t, seed.Name, []byte(seed.Body), json.RawMessage(`"ok"`))
-		root, err := strictValue([]byte(seed.Body), FrameBytes)
+		checkOutcome(t, seed.Name, []byte(seed.Body), seed.Expect, sync)
+		root, err := strictValue([]byte(seed.Body), V3FrameBytes)
 		if err != nil {
 			t.Fatalf("seed %s: %v", seed.Name, err)
 		}
 		seeds[i] = root
 	}
 	for _, row := range v.Mutations {
+		if len(row) == 6 {
+			// An intended divergence: the native verdict stays recorded, and
+			// Go's is asserted (row[5].go).
+			var d struct{ Go, Decision string }
+			json.Unmarshal(row[5], &d)
+			if d.Go == "" || d.Decision == "" {
+				t.Fatalf("divergence row without a Go verdict and decision: %s", row[5])
+			}
+			row = append(row[:4:4], json.RawMessage(strconv.Quote(d.Go)))
+		}
 		var seed int
 		var path, op string
 		json.Unmarshal(row[0], &seed)
 		json.Unmarshal(row[1], &path)
 		json.Unmarshal(row[2], &op)
 		body := mutate(t, seeds[seed], path, op, row[3])
-		checkOutcome(t, v.Seeds[seed].Name+": "+op+" "+path+" "+string(row[3]), body, row[4])
+		checkOutcome(t, v.Seeds[seed].Name+": "+op+" "+path+" "+string(row[3]), body, row[4], sync)
 	}
 	t.Logf("%d seeds, %d mutations", len(v.Seeds), len(v.Mutations))
 }
@@ -110,7 +145,7 @@ func TestNativeStrictAdmissionAndBounds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkOutcome(t, row.Name, body, row.Expect)
+		checkOutcome(t, row.Name, body, row.Expect, false)
 	}
 	for _, row := range v.Lengths {
 		var prefix [4]byte
@@ -224,7 +259,7 @@ func serialize(n *node) string {
 	case '{':
 		parts := make([]string, len(n.members))
 		for i, m := range n.members {
-			parts[i] = strconv.Quote(m.name) + ":" + serialize(m.val)
+			parts[i] = string(appendSerdeString(nil, m.name)) + ":" + serialize(m.val)
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	case '[':

@@ -1,0 +1,1513 @@
+{
+  "source": "Native tmt-extension-objects carrier handshake (accept_head; negotiate, negotiate_http, negotiate_sync against scripted acceptors over a Unix socket pair), from scratchpad generator objgen/src/bin/handshake.rs. accept rows: the head and bytes after it, the outcome (ok <version> or the fault) and the reply bytes written. initiate rows: the scripted reply per offered version (described by name in the Go test), the versions offered in order and the outcome.",
+  "accept": [
+    {
+      "name": "channel \"1\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 1",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"2\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"3\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 3\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 3",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-channel: 3\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"4\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 4\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 4",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-channel: 4\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"5\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 5\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 5",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-channel: 5\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"6\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 6\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake unsupported-version",
+      "reply": "HTTP/1.1 426 Upgrade Required\r\ntmt-object-channel-error: unsupported-version\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\nContent-Length: 0\r\n\r\n"
+    },
+    {
+      "name": "channel \"255\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 255\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake unsupported-version",
+      "reply": "HTTP/1.1 426 Upgrade Required\r\ntmt-object-channel-error: unsupported-version\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\nContent-Length: 0\r\n\r\n"
+    },
+    {
+      "name": "channel \"256\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 256\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "channel \"0\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 0\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "channel \"01\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 01\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "channel \"+3\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: +3\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "channel \"3 \"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 3 \r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 3",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-channel: 3\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "channel \"x\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: x\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "channel \"\"",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: \r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "pipelined",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "x",
+      "outcome": "handshake pipelined",
+      "reply": ""
+    },
+    {
+      "name": "lf lines",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\nHost: localhost:7\nConnection: Upgrade\nUpgrade: tmt-object-channel-v1\nContent-Length: 0\ntmt-mount: colab\ntmt-object-channel: 2\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "leading empty line",
+      "head": "\r\nGET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "drop line 0",
+      "head": "Host: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 0",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nGET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 1",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:host",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 1",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 1 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHOST: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 1 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: LOCALHOST:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:host",
+      "reply": ""
+    },
+    {
+      "name": "line 1 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost : localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 1 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost:localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 1 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost:\tlocalhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 1 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7 \t\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 1 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost:  localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 1 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost:\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:host",
+      "reply": ""
+    },
+    {
+      "name": "line 1 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7x\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:host",
+      "reply": ""
+    },
+    {
+      "name": "line 1 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7, x\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:host",
+      "reply": ""
+    },
+    {
+      "name": "line 1 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7é\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:host",
+      "reply": ""
+    },
+    {
+      "name": "line 1 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\u0001\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 1 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\n x\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 2",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:connection",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 2",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 2 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nCONNECTION: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: UPGRADE\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection : Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 2 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection:Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection:\tUpgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade \t\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection:  Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 2 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection:\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:connection",
+      "reply": ""
+    },
+    {
+      "name": "line 2 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgradex\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:connection",
+      "reply": ""
+    },
+    {
+      "name": "line 2 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade, x\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:connection",
+      "reply": ""
+    },
+    {
+      "name": "line 2 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgradeé\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:connection",
+      "reply": ""
+    },
+    {
+      "name": "line 2 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\u0001\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 2 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\n x\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 3",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 3",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 3 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUPGRADE: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 3 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: TMT-OBJECT-CHANNEL-V1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "line 3 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade : tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 3 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade:tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 3 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade:\ttmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 3 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1 \t\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 3 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade:  tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 3 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade:\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "line 3 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1x\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "line 3 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1, x\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "line 3 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1é\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:upgrade",
+      "reply": ""
+    },
+    {
+      "name": "line 3 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\u0001\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 3 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\n x\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 4",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:content-length",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 4",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 4 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nCONTENT-LENGTH: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length : 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 4 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length:0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length:\t0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0 \t\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length:  0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 4 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length:\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:content-length",
+      "reply": ""
+    },
+    {
+      "name": "line 4 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0x\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:content-length",
+      "reply": ""
+    },
+    {
+      "name": "line 4 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0, x\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:content-length",
+      "reply": ""
+    },
+    {
+      "name": "line 4 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0é\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:content-length",
+      "reply": ""
+    },
+    {
+      "name": "line 4 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\u0001\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 4 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\n x\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 5",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 5",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 5 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\nTMT-MOUNT: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 5 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: COLAB\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "line 5 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount : colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 5 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount:colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 5 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount:\tcolab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 5 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab \t\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 5 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount:  colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 5 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount:\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "line 5 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colabx\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "line 5 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab, x\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "line 5 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colabé\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-mount",
+      "reply": ""
+    },
+    {
+      "name": "line 5 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\u0001\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 5 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\n x\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 6",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 6",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 6 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\nTMT-OBJECT-CHANNEL: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel : 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 6 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel:2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel:\t2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2 \t\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel:  2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 6 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel:\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "line 6 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2x\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "line 6 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2, x\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "line 6 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2é\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "reply": ""
+    },
+    {
+      "name": "line 6 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\u0001\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 6 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\n x\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "drop line 7",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake missing:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "repeat line 7",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake duplicate-header",
+      "reply": ""
+    },
+    {
+      "name": "line 7 upper name",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\nTMT-OBJECT-GENERATION: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 7 upper value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7F3C1A52-9D4E-4B86-8A21-5C0E9B7D3F14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "line 7 space before colon",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation : 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 7 no space",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation:7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 7 tab",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation:\t7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 7 trailing blanks",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14 \t\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 7 two spaces",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation:  7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "ok 2",
+      "reply": "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n"
+    },
+    {
+      "name": "line 7 empty value",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation:\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "line 7 value suffix",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14x\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "line 7 comma list",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14, x\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "line 7 high byte",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14é\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "line 7 control",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\u0001\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "line 7 folded",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n x\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "unknown header",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nX-Other: 1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake unknown-header",
+      "reply": ""
+    },
+    {
+      "name": "request line post",
+      "head": "POST /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake method",
+      "reply": ""
+    },
+    {
+      "name": "request line lower get",
+      "head": "get /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake method",
+      "reply": ""
+    },
+    {
+      "name": "request line query",
+      "head": "GET /.tmt/remote/object-channel-v1?x HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake path",
+      "reply": ""
+    },
+    {
+      "name": "request line trailing slash",
+      "head": "GET /.tmt/remote/object-channel-v1/ HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake path",
+      "reply": ""
+    },
+    {
+      "name": "request line http 1.0",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.0\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake version",
+      "reply": ""
+    },
+    {
+      "name": "request line http 2",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/2.0\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "request line two spaces",
+      "head": "GET  /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "request line absolute",
+      "head": "GET http://x/.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake path",
+      "reply": ""
+    },
+    {
+      "name": "request line no version",
+      "head": "GET /.tmt/remote/object-channel-v1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "request line high byte path",
+      "head": "GET /.tmt/remote/object-channel-v1é HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake path",
+      "reply": ""
+    },
+    {
+      "name": "33 headers",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nx-0: 1\r\nx-1: 1\r\nx-2: 1\r\nx-3: 1\r\nx-4: 1\r\nx-5: 1\r\nx-6: 1\r\nx-7: 1\r\nx-8: 1\r\nx-9: 1\r\nx-10: 1\r\nx-11: 1\r\nx-12: 1\r\nx-13: 1\r\nx-14: 1\r\nx-15: 1\r\nx-16: 1\r\nx-17: 1\r\nx-18: 1\r\nx-19: 1\r\nx-20: 1\r\nx-21: 1\r\nx-22: 1\r\nx-23: 1\r\nx-24: 1\r\nx-25: 1\r\nx-26: 1\r\nx-27: 1\r\nx-28: 1\r\nx-29: 1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "8 KiB",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\nx: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-4b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake head",
+      "reply": ""
+    },
+    {
+      "name": "generation upper",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7F3C1A52-9D4E-4B86-8A21-5C0E9B7D3F14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    },
+    {
+      "name": "generation v1",
+      "head": "GET /.tmt/remote/object-channel-v1 HTTP/1.1\r\nHost: localhost:7\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\nContent-Length: 0\r\ntmt-mount: colab\r\ntmt-object-channel: 2\r\ntmt-object-generation: 7f3c1a52-9d4e-1b86-8a21-5c0e9b7d3f14\r\n\r\n",
+      "rest": "",
+      "outcome": "handshake bad-value:tmt-object-generation",
+      "reply": ""
+    }
+  ],
+  "initiate": [
+    {
+      "script": "echo version",
+      "entry": "negotiate",
+      "outcome": "ok 2",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "echo version",
+      "entry": "http",
+      "outcome": "ok 5",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "echo version",
+      "entry": "sync",
+      "outcome": "ok 4",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "select 3",
+      "entry": "negotiate",
+      "outcome": "ok 2",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "select 3",
+      "entry": "http",
+      "outcome": "handshake unsupported-version",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "select 3",
+      "entry": "sync",
+      "outcome": "ok 3",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "select 1",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "select 1",
+      "entry": "http",
+      "outcome": "handshake unsupported-version",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "select 1",
+      "entry": "sync",
+      "outcome": "ok 1",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "select above offer",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "select above offer",
+      "entry": "http",
+      "outcome": "ok 5",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "select above offer",
+      "entry": "sync",
+      "outcome": "handshake bad-value:tmt-object-channel",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "refuse above 3",
+      "entry": "negotiate",
+      "outcome": "ok 2",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "refuse above 3",
+      "entry": "http",
+      "outcome": "ok 2",
+      "offered": [
+        "5",
+        "2"
+      ]
+    },
+    {
+      "script": "refuse above 3",
+      "entry": "sync",
+      "outcome": "ok 3",
+      "offered": [
+        "4",
+        "3"
+      ]
+    },
+    {
+      "script": "refuse all",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "refuse all",
+      "entry": "http",
+      "outcome": "handshake status",
+      "offered": [
+        "5",
+        "2"
+      ]
+    },
+    {
+      "script": "refuse all",
+      "entry": "sync",
+      "outcome": "handshake unsupported-version",
+      "offered": [
+        "4",
+        "3"
+      ]
+    },
+    {
+      "script": "refuse other generation",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "refuse other generation",
+      "entry": "http",
+      "outcome": "handshake generation",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "refuse other generation",
+      "entry": "sync",
+      "outcome": "handshake generation",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "refuse with body",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "refuse with body",
+      "entry": "http",
+      "outcome": "handshake status",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "refuse with body",
+      "entry": "sync",
+      "outcome": "handshake status",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "refuse missing length",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "refuse missing length",
+      "entry": "http",
+      "outcome": "handshake missing:content-length",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "refuse missing length",
+      "entry": "sync",
+      "outcome": "handshake missing:content-length",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "other generation",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "other generation",
+      "entry": "http",
+      "outcome": "handshake generation",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "other generation",
+      "entry": "sync",
+      "outcome": "handshake generation",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "legacy reply to v3",
+      "entry": "negotiate",
+      "outcome": "ok 2",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "legacy reply to v3",
+      "entry": "http",
+      "outcome": "handshake missing:tmt-object-channel",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "legacy reply to v3",
+      "entry": "sync",
+      "outcome": "handshake missing:tmt-object-channel",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "status 200",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "status 200",
+      "entry": "http",
+      "outcome": "handshake status",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "status 200",
+      "entry": "sync",
+      "outcome": "handshake status",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "reason changed",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "reason changed",
+      "entry": "http",
+      "outcome": "handshake status",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "reason changed",
+      "entry": "sync",
+      "outcome": "handshake status",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "no reason",
+      "entry": "negotiate",
+      "outcome": "handshake status",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "no reason",
+      "entry": "http",
+      "outcome": "handshake status",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "no reason",
+      "entry": "sync",
+      "outcome": "handshake status",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "http 1.0",
+      "entry": "negotiate",
+      "outcome": "handshake version",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "http 1.0",
+      "entry": "http",
+      "outcome": "handshake version",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "http 1.0",
+      "entry": "sync",
+      "outcome": "handshake version",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "connection upper",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "connection upper",
+      "entry": "http",
+      "outcome": "ok 5",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "connection upper",
+      "entry": "sync",
+      "outcome": "ok 4",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "upgrade upper",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "upgrade upper",
+      "entry": "http",
+      "outcome": "handshake bad-value:upgrade",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "upgrade upper",
+      "entry": "sync",
+      "outcome": "handshake bad-value:upgrade",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "extra header",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "extra header",
+      "entry": "http",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "extra header",
+      "entry": "sync",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "frame after reply",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "frame after reply",
+      "entry": "http",
+      "outcome": "ok 5",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "frame after reply",
+      "entry": "sync",
+      "outcome": "ok 4",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "garbage",
+      "entry": "negotiate",
+      "outcome": "handshake head",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "garbage",
+      "entry": "http",
+      "outcome": "handshake head",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "garbage",
+      "entry": "sync",
+      "outcome": "handshake head",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "closed",
+      "entry": "negotiate",
+      "outcome": "truncated",
+      "offered": [
+        "2",
+        "1"
+      ]
+    },
+    {
+      "script": "closed",
+      "entry": "http",
+      "outcome": "truncated",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "closed",
+      "entry": "sync",
+      "outcome": "truncated",
+      "offered": [
+        "4"
+      ]
+    },
+    {
+      "script": "lf reply",
+      "entry": "negotiate",
+      "outcome": "handshake unknown-header",
+      "offered": [
+        "2"
+      ]
+    },
+    {
+      "script": "lf reply",
+      "entry": "http",
+      "outcome": "ok 5",
+      "offered": [
+        "5"
+      ]
+    },
+    {
+      "script": "lf reply",
+      "entry": "sync",
+      "outcome": "ok 4",
+      "offered": [
+        "4"
+      ]
+    }
+  ]
+}
