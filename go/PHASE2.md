@@ -74,10 +74,12 @@ Nothing below is on `poc/go` yet; each needs one green run in Phase 2.
 
 ## Per-area parity lists
 
-Areas follow the native owner (AGENTS.md table). The TypeScript allowlist is the
-`typescript-parity` case list in `.github/workflows/go.yml`. A case is "on Go" when it is
-listed there and passes on both the native and the Go arm. Counts are approximate: an
-`it.each` row counts once.
+After the CLI switch (#7594), both TypeScript suites in `go.yml` run the Go CLI.
+`native` means process tests. The image collects expanded Vitest cases before
+sharding whole files. The gate checks each file/title occurrence and both mixed
+SQLite witnesses against the same run. Add scenarios to the suites directly.
+The six unavailable or disabled native cases are checked in `go/scripts/typescript-cases.mjs`.
+The area estimates below are historical.
 
 - **Core**: storage, `run`/`talk`/`reply`/`result`/`x`/`inbox`, binding and resume, hooks,
   channels, Digest, drivers, extensions, install/setup/upgrade/uninstall, `api`, `orch`,
