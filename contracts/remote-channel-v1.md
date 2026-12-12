@@ -2256,6 +2256,11 @@ re-encodes to the same text. Structure faults (unknown or missing member, wrong 
 origin kind, context kind, disclosure class or result tag) and value faults (a spelling, range or association outside its grammar) are distinct
 classes. Encoding applies the same checks, in the canonical member order shown.
 
+**Sync frames.** On carrier versions 3 and 4 a frame whose `kind` starts with `sync-` is a sync request, result or
+interest notice. The same admission rules apply, with a body of at most 397,312 bytes. Every variant tag (`kind`, `method`,
+`shape`, `mode`, `result`, `notice`) is exactly its string; a number or any other spelling is a structure fault. A variant
+without members, such as the `changed` notice, carries no member other than its tag. Nullable members are always present.
+
 **Legacy carrier handshake.** Remote opens the channel on an extension's owner-only `door.sock` with one HTTP/1.1 request and the
 extension answers with one reply; nothing else is sent before the reply. This is not RFC 6455 and not the extension's
 browser routes.

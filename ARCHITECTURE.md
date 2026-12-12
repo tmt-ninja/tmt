@@ -212,7 +212,8 @@ Behavior: [channel contract](contracts/remote-channel-v1.md); structure:
 - **Core.** Core distrusts Remote. Remote calls only public Core JSON through the absolute
   `TMT_EXECUTABLE`/`tmt-invoke`.
 - **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
-  private Remote state.
+  private Remote state. Its Go port is `go/internal/extobjects` and, for the carrier,
+  `go/internal/extobjects/carrier`; neither imports a product package.
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
   Its tab reports bounded, redacted recovery observations to the local door.
   Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
