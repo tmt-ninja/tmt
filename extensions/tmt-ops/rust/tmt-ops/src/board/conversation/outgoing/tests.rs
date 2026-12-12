@@ -133,6 +133,69 @@ fn finish(app: &mut App, completed: Completed) {
 }
 
 #[test]
+fn talk_only_blocks_the_same_recipient_and_settles_each_draft_by_ticket() {
+    let mut app = fixture();
+    let choose = |app: &mut App, member: &str| {
+        app.selected = app
+            .rows()
+            .iter()
+            .position(|(_, row)| row["id"] == member)
+            .unwrap();
+    };
+    choose(&mut app, "auth-fix");
+    app.in_flight = 1; // An unrelated worker job.
+    let (first, _) = begin(&mut app, "first draft");
+    app.paste("held duplicate");
+    assert_eq!(
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Effect::None
+    );
+    assert_eq!(app.input.as_ref().unwrap().text.as_str(), "held duplicate");
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    choose(&mut app, "docs");
+    let (second, _) = begin(&mut app, "second draft");
+    assert_ne!(first.key.1, second.key.1);
+
+    // Resolve the other member first. Refusal restores that draft while the first
+    // remains pending, and a later acceptance cannot remove the newer first draft.
+    finish(
+        &mut app,
+        Completed {
+            ticket: Some(second),
+            outcome: Err(SquadError::new("TEST", "refused")),
+            what: "Message".into(),
+            to: "docs".into(),
+        },
+    );
+    assert_eq!(app.input.as_ref().unwrap().text.as_str(), "second draft");
+    assert!(app.outgoing_pending_to("auth-fix"));
+    assert!(!app.outgoing_pending_to("docs"));
+    finish(
+        &mut app,
+        Completed {
+            ticket: Some(first),
+            outcome: Ok(Accepted {
+                request: "accepted".into(),
+                disposition: Disposition::Queued,
+                message_state: None,
+                can_send_now: false,
+                working: false,
+                passthrough: false,
+                fallback: None,
+                warning: None,
+            }),
+            what: "Message".into(),
+            to: "auth-fix".into(),
+        },
+    );
+    assert!(!app.outgoing_pending_to("auth-fix"));
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    choose(&mut app, "auth-fix");
+    app.perform(&crate::action::Action::parse("talk").unwrap());
+    assert_eq!(app.input.as_ref().unwrap().text.as_str(), "held duplicate");
+}
+
+#[test]
 fn row_context_reaches_the_worker_and_outgoing_ticket_exactly_once() {
     for action in ["talk", "annotate lead", "annotate member"] {
         let mut app = fixture();

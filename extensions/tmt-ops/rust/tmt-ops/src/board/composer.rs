@@ -122,7 +122,7 @@ impl Draft {
 #[derive(Default)]
 pub(super) struct State {
     drafts: BTreeMap<DraftKey, Draft>,
-    pending: Option<(DraftKey, Draft)>,
+    pending: BTreeMap<u64, (DraftKey, Draft)>,
     pub send_hit: RefCell<Option<SendHit>>,
     /// The painted `● N unread` count and the recipient it counts; clicking marks that conversation read.
     pub unread_hit: RefCell<Option<SendHit>>,
@@ -149,7 +149,7 @@ impl State {
         for draft in self
             .drafts
             .values_mut()
-            .chain(self.pending.iter_mut().map(|(_, draft)| draft))
+            .chain(self.pending.values_mut().map(|(_, draft)| draft))
         {
             changed |= paste::relabel(&mut draft.text, &draft.inline_quotes, path, label);
         }
@@ -435,14 +435,29 @@ impl App {
         }
     }
 
-    pub(super) fn sending_draft(&mut self, input: &Input) {
-        self.composer.pending = input
-            .draft_key
-            .clone()
-            .map(|key| (key, Draft::from_input(input)));
+    pub(super) fn sending_draft_for(&mut self, sequence: u64, input: &Input) {
+        if let Some(key) = input.draft_key.clone() {
+            self.composer
+                .pending
+                .insert(sequence, (key, Draft::from_input(input)));
+        }
     }
+
+    #[cfg(test)]
+    fn sending_draft(&mut self, input: &Input) {
+        self.sending_draft_for(0, input);
+    }
+
+    #[cfg(test)]
     pub(super) fn finish_draft(&mut self, success: bool) {
-        if let Some((key, sent)) = self.composer.pending.take() {
+        assert!(self.composer.pending.len() <= 1);
+        if let Some(sequence) = self.composer.pending.keys().next().copied() {
+            self.finish_draft_for(sequence, success);
+        }
+    }
+
+    pub(super) fn finish_draft_for(&mut self, sequence: u64, success: bool) {
+        if let Some((key, sent)) = self.composer.pending.remove(&sequence) {
             if success {
                 if self.composer.drafts.get(&key) == Some(&sent) {
                     self.composer.drafts.remove(&key);

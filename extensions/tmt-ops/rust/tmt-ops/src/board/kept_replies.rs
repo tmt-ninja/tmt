@@ -1007,15 +1007,27 @@ pub(in crate::board) mod tests {
                 app.loading_since = None;
                 app.selected_request = crate::board::refresh::SelectedRequest::Unmanaged;
                 app.focus_composer();
-                for msg in [
+                for (index, msg) in [
                     "Can you confirm the 64-entry cap?",
                     "Also check the 100-column layout.",
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     if let Some(input) = app.input.as_mut() {
                         input.text = msg.into();
                     }
-                    let _ = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    let crate::board::app::Effect::Act(_) =
+                        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+                    else {
+                        panic!("expected send for the kept-replies scene");
+                    };
                     app.finish_draft(true);
+                    if index == 0 {
+                        app.conversation
+                            .borrow_mut()
+                            .set_outgoing_request("req-kept-scene-first");
+                    }
                 }
                 let _ = app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
                 app.kept_replies.clear_for_switch(Some(member_id.clone()));

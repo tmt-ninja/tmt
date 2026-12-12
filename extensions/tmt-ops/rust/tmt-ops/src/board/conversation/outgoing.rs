@@ -732,8 +732,20 @@ impl App {
         ))
     }
 
+    pub(in crate::board) fn outgoing_pending_to(&self, recipient: &str) -> bool {
+        self.conversation
+            .borrow()
+            .sessions
+            .iter()
+            .any(|((_, id), session)| {
+                id == recipient && session.outgoing.iter().any(Entry::pending)
+            })
+    }
+
     pub(in crate::board) fn begin_outgoing(&mut self, input: &Input, text: &str) {
-        self.begin_outgoing_for(input, text, None);
+        if let Some(sequence) = self.begin_outgoing_for(input, text, None) {
+            self.sending_draft_for(sequence, input);
+        }
     }
 
     pub(in crate::board) fn begin_outgoing_for(
@@ -741,18 +753,16 @@ impl App {
         input: &Input,
         text: &str,
         run: Option<u64>,
-    ) {
+    ) -> Option<u64> {
         if !matches!(
             input.compose,
             crate::board::app::Compose::Talk { .. }
                 | crate::board::app::Compose::AskLead { .. }
                 | crate::board::app::Compose::Annotate { .. }
         ) {
-            return;
+            return None;
         }
-        let Some(key) = input.draft_key.clone() else {
-            return;
-        };
+        let key = input.draft_key.clone()?;
         let text = text.to_owned();
         let incoming = input
             .target()
@@ -800,7 +810,9 @@ impl App {
         session.set_follow(true);
         session.change = super::Change::Current;
         session.refresh_outgoing();
+        let sequence = ticket.sequence;
         state.pending_send = Some(ticket);
+        Some(sequence)
     }
 
     pub(in crate::board) fn outgoing_ticket(&mut self, request: &Request) -> Option<Ticket> {
@@ -891,7 +903,7 @@ impl App {
             self.standalone.result_sent(run, &notice, delivered);
             self.sync_talk_run_card();
         } else {
-            self.finish_draft(completed.accepted());
+            self.finish_draft_for(ticket.sequence, completed.accepted());
         }
         self.set_notice(Some(notice), false);
         let ticket = completed.ticket.unwrap();

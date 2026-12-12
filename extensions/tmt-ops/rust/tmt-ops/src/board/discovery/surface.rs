@@ -187,8 +187,6 @@ impl Controller {
                 notes.push("Find an agent you have already started in a pane. Scan first, review a candidate, then choose a name or existing identity.".into());
                 notes.push("Nothing is bound until you confirm. Scanning does not install or start programs, extensions or hooks.".into());
                 notes.push("Discovery supports tmux and approved Herdr drivers. Check the scan for any unavailable sources.".into());
-                notes.push("tmux guide: https://github.com/pj-tmt/tmt/blob/main/site/src/chapters/drv-tmux.mdx".into());
-                notes.push("Runtime and optional setup guide: https://github.com/pj-tmt/tmt/blob/main/site/src/chapters/drivers.mdx".into());
             }
             Screen::Candidates => {
                 if let Some(scan) = &self.observation {

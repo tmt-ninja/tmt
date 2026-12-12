@@ -88,10 +88,21 @@ impl Status {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::board) struct Reference {
+    pub todo: bool,
     pub number: String,
     pub title: String,
     pub status: Status,
     pub target: OpenTarget,
+}
+
+impl Reference {
+    pub fn token(&self) -> String {
+        if self.number.starts_with("colab://") {
+            self.number.clone()
+        } else {
+            format!("tmt/colab/{}", self.number)
+        }
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -116,12 +127,47 @@ impl References {
         {
             return;
         }
+        self.insert(
+            number.to_ascii_uppercase(),
+            title,
+            status,
+            page,
+            block,
+            block.is_some(),
+        );
+    }
+
+    fn add_anchor(
+        &mut self,
+        title: &str,
+        status: Status,
+        page: &str,
+        block: Option<&str>,
+        todo: bool,
+    ) {
+        let id = match block {
+            Some(block) => format!("colab://block/{page}/{block}"),
+            None => format!("colab://page/{page}"),
+        };
+        self.insert(id, title, status, page, block, todo);
+    }
+
+    fn insert(
+        &mut self,
+        id: String,
+        title: &str,
+        status: Status,
+        page: &str,
+        block: Option<&str>,
+        todo: bool,
+    ) {
         self.0
-            .entry(number.to_ascii_uppercase())
+            .entry(id.clone())
             .and_modify(|entry| *entry = None)
             .or_insert_with(|| {
                 Some(Reference {
-                    number: number.to_ascii_uppercase(),
+                    todo,
+                    number: id,
                     title: title.to_owned(),
                     status,
                     target: OpenTarget {
@@ -133,6 +179,10 @@ impl References {
     }
 
     pub fn get(&self, number: &str) -> Option<&Reference> {
+        if number.starts_with("colab://") {
+            return self.0.get(number)?.as_ref();
+        }
+        let number = number.strip_prefix("tmt/colab/").unwrap_or(number);
         if number.len() > 26 {
             return None;
         }
@@ -262,6 +312,14 @@ fn text(value: &Value, max_bytes: usize) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn valid_anchor(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 impl Snapshot {
     pub(in crate::board) fn decode(value: &Value) -> Result<Self, String> {
         let pages = value["pages"]
@@ -310,6 +368,22 @@ impl Snapshot {
                         key: id.into(),
                     });
                 }
+            } else {
+                references.add_anchor(&title, status, id, None, false);
+            }
+            if let Some(sections) = summary["sections"].as_array()
+                && summary["sectionsOmitted"] != true
+                && sections.len() <= 64
+            {
+                for section in sections {
+                    if let (Some(block), Some(title)) = (
+                        section["id"].as_str().filter(|block| valid_anchor(block)),
+                        text(&section["title"], 256),
+                    ) {
+                        let status = Status::decode(&section["state"]).unwrap_or(Status::Unchecked);
+                        references.add_anchor(&title, status, id, Some(block), false);
+                    }
+                }
             }
             let todos = summary["todos"].as_array();
             if summary["todosOmitted"] == true || todos.is_some_and(|todos| todos.len() > MAX_TODOS)
@@ -317,11 +391,10 @@ impl Snapshot {
                 continue;
             }
             for todo in todos.into_iter().flatten() {
-                let (Some(block), Some(number), Some(checked)) = (
+                let (Some(block), Some(checked)) = (
                     todo["id"]
                         .as_str()
                         .filter(|id| !id.is_empty() && id.len() <= 128 && single_line(id) == *id),
-                    text(&todo["number"], 64),
                     todo["checked"].as_bool(),
                 ) else {
                     continue;
@@ -335,11 +408,17 @@ impl Snapshot {
                         _ => Status::Discussing,
                     }
                 };
+                let number = text(&todo["number"], 64);
                 if canonical_identity(block) {
                     let todo_title = text(&todo["text"], 256).unwrap_or_else(|| title.clone());
-                    references.add(&number, &todo_title, status, id, Some(block));
+                    if let Some(number) = &number {
+                        references.add(number, &todo_title, status, id, Some(block));
+                    } else {
+                        references.add_anchor(&todo_title, status, id, Some(block), true);
+                    }
                 }
-                if let Some(owner) = text(&todo["assignee"], 128)
+                if let Some(number) = number
+                    && let Some(owner) = text(&todo["assignee"], 128)
                     && todo["assignee"] == owner
                     && status != Status::Done
                 {

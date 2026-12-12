@@ -537,11 +537,7 @@ Discovery supports tmux and approved Herdr drivers. For a Herdr approval
 gap, the scan suggests `tmt driver install herdr`. An observed host agent name
 is display only. Binding reports the host’s naming outcome when available.
 Runtime hints and recorded state do not prove readiness. Binding does not
-install or start a runtime, extension or hook. See the [tmux
-guide](https://github.com/pj-tmt/tmt/blob/main/site/src/chapters/drv-tmux.mdx)
-and [runtime/setup
-guide](https://github.com/pj-tmt/tmt/blob/main/site/src/chapters/drivers.mdx)
-for prerequisites.
+install or start a runtime, extension or hook.
 
 Confirmation identifies one exact pane/socket, identity choice and lifetime.
 Cancel, rescan, changed selection or resize revokes it; enlarge a clipped

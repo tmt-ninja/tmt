@@ -1792,16 +1792,6 @@ fn session(
                         app.in_flight = app.in_flight.saturating_sub(1);
                         dirty = true;
                         let jumped = jump && outcome.is_ok();
-                        if sends
-                            && !matches!(
-                                &outcome,
-                                Ok(ActionOutcome::Send(_)
-                                    | ActionOutcome::SendNow(_)
-                                    | ActionOutcome::Held(_))
-                            )
-                        {
-                            app.finish_draft(outcome.is_ok());
-                        }
                         match outcome {
                             Ok(ActionOutcome::CronPreview(outcome)) => {
                                 let (task, result) = *outcome;

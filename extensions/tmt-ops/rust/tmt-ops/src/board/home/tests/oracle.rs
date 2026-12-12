@@ -1455,6 +1455,16 @@ fn checklist_reference_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+fn colab_picker_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &["colab-page-picker", "colab-todo-picker"],
+        |_| grid(&[160, 100, 80, 60], &[36]),
+        crate::board::conversation_checklist::tests::overlay::reference_case,
+        |_, _| {},
+    )
+}
+
 #[test]
 fn checklist_reference_scene_rows_show_the_actual_interactions() {
     let frames = checklist_reference_frames(&mut Styles::default());
@@ -1468,11 +1478,9 @@ fn checklist_reference_scene_rows_show_the_actual_interactions() {
         };
         let expected: &[&str] = match frame["state"].as_str().unwrap() {
             "notes-reference-completion" => &[
-                "#Check release notes (a72c)",
-                "#Verify package (d041)",
                 "TUI-12 Terminal resize",
-                "TUI-13 Check narrow pane",
-                "Work & Checklist · # ·",
+                "Resize details",
+                "Colab · # pages and sections",
             ],
             "work-reference-menu" => &[
                 "Please review #TUI-13 Check narrow pane.",
@@ -2318,6 +2326,7 @@ macro_rules! oracle_groups {
         $group!(7, 4, bands_in_column_188_frames($styles));
         $group!(7, 36, terminal_send_frames($styles));
         $group!(7, 16, settings_providers_frames($styles));
+        $group!(7, 32, colab_picker_frames($styles));
     };
 }
 

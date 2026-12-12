@@ -441,7 +441,7 @@ optional layer caption, which ellipsizes first and disappears only when no name
 cell fits.
 For destination/selection, exec Resume wins. On cold start, `ui --tab` wins over
 global `board.startup_tab` (default `last`), then an explicit startup squad, then
-the retained hint. Fixed choices are `agents` and `digest`; the flag
+the retained hint. Fixed choices are `agents` and `activity`; the flag
 also accepts `1` and `2`, and the retired `overview` opens Agents. An explicit destination keeps compatible expansion
 hints without restoring a selection from another destination. Invalid authored
 startup preferences are ignored with a notice; the original bytes are retained.

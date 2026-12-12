@@ -711,6 +711,7 @@ fn checklist_references(text: &str) -> Vec<SourceReference> {
 struct WorkMatch<'a> {
     range: std::ops::Range<usize>,
     reference: &'a super::work_references::Reference,
+    spelling: String,
 }
 
 fn work_references<'a>(
@@ -718,8 +719,14 @@ fn work_references<'a>(
     work: &'a super::work_references::References,
 ) -> Vec<WorkMatch<'a>> {
     let mut covered = 0;
-    text.match_indices('#')
-        .filter_map(|(start, _)| {
+    let mut starts: Vec<_> = ["#", "tmt/colab/", "colab://"]
+        .into_iter()
+        .flat_map(|prefix| text.match_indices(prefix))
+        .collect();
+    starts.sort_unstable_by_key(|(start, _)| *start);
+    starts
+        .into_iter()
+        .filter_map(|(start, prefix)| {
             if start < covered
                 || text[..start].chars().next_back().is_some_and(|ch| {
                     ch.is_alphanumeric() || matches!(ch, '#' | '_' | '-' | '/' | '\\')
@@ -727,13 +734,27 @@ fn work_references<'a>(
             {
                 return None;
             }
-            let suffix = &text[start + 1..];
+            let suffix = &text[start + prefix.len()..];
             let length = suffix
                 .bytes()
-                .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                .take_while(|byte| {
+                    byte.is_ascii_alphanumeric()
+                        || matches!(byte, b'-' | b'_')
+                        || (prefix == "colab://" && *byte == b'/')
+                })
                 .count();
-            let reference = work.get(&suffix[..length])?;
-            let end = start + 1 + length;
+            let end = start + prefix.len() + length;
+            let id = if prefix == "colab://" {
+                &text[start..end]
+            } else {
+                &suffix[..length]
+            };
+            let reference = work.get(id)?;
+            let spelling = if prefix == "#" {
+                format!("#{}", reference.number)
+            } else {
+                reference.token()
+            };
             // A locally sent body already has this caption. Its source range
             // belongs to the link as well, so the title is painted only once.
             covered = text[end..]
@@ -744,6 +765,7 @@ fn work_references<'a>(
             Some(WorkMatch {
                 range: start..covered,
                 reference,
+                spelling,
             })
         })
         .collect()
@@ -793,10 +815,8 @@ pub(super) fn expand_work_references(
     });
     let mut length = text.len();
     for found in &references {
-        length = length - found.range.len()
-            + found.reference.number.len()
-            + found.reference.title.len()
-            + 4;
+        length =
+            length - found.range.len() + found.spelling.len() + found.reference.title.len() + 3;
         if length > limit {
             return None;
         }
@@ -805,8 +825,7 @@ pub(super) fn expand_work_references(
     let mut at = 0;
     for found in references {
         expanded.push_str(&text[at..found.range.start]);
-        expanded.push('#');
-        expanded.push_str(&found.reference.number);
+        expanded.push_str(&found.spelling);
         expanded.push_str(" (");
         expanded.push_str(&found.reference.title);
         expanded.push(')');
@@ -848,8 +867,16 @@ fn project<'a>(
                 let reference = found.reference;
                 SourceReference {
                     range: found.range,
-                    label: format!("#{} {}", reference.number, reference.title),
-                    target: super::member_links::Target::Work(reference.number.clone()),
+                    label: if reference.number.starts_with("colab://") {
+                        reference.title.clone()
+                    } else {
+                        format!("{} {}", found.spelling, reference.title)
+                    },
+                    target: super::member_links::Target::Work(if found.spelling.starts_with('#') {
+                        reference.number.clone()
+                    } else {
+                        found.spelling
+                    }),
                 }
             }));
         }

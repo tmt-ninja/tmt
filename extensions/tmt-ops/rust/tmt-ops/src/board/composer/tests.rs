@@ -204,7 +204,7 @@ fn unrelated_action_feedback_does_not_clear_a_pending_message() {
     let input = app.input.take().unwrap();
     app.sending_draft(&input);
     app.finished(Ok("Configuration saved".into()));
-    assert!(app.composer.pending.is_some());
+    assert!(!app.composer.pending.is_empty());
     assert!(app.composer.has_drafts());
     app.finish_draft(false);
     open(&mut app, "auth-fix");
@@ -1324,13 +1324,18 @@ fn literal_chat_chips_keep_text_and_survive_failed_send_without_source_identity(
     );
     assert!(app.input.as_ref().unwrap().exact_quotes().next().is_none());
     let submitted = app.input.as_ref().unwrap().clone();
-    let sent = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(matches!(sent, Effect::Act(Request::Chat { text, name, .. })
+    let Effect::Act(request) = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)) else {
+        panic!("expected Talk send");
+    };
+    assert!(matches!(&request, Request::Chat { text, name, .. }
         if name == "auth-fix" && text == "my comment\n> \"first second\"\n\n"));
-    app.sending_draft(&submitted);
-    app.input.as_mut().unwrap().text.clear();
-    app.input.as_mut().unwrap().inline_quotes.clear();
-    app.finish_draft(false);
+    let ticket = app.outgoing_ticket(&request).expect("outgoing send ticket");
+    app.finished_send(crate::board::conversation::outgoing::Completed {
+        ticket: Some(ticket),
+        outcome: Err(crate::core::SquadError::new("TEST", "refused")),
+        what: "Message".into(),
+        to: "auth-fix".into(),
+    });
     assert_eq!(
         app.input.as_ref().unwrap().inline_quotes,
         submitted.inline_quotes
