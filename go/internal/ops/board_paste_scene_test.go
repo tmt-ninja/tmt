@@ -321,3 +321,27 @@ func fenceCase(t *testing.T, scene string, look Look, width, height uint16) *boa
 	}
 	return app
 }
+
+// commandCase is member_links/popover.rs capture_case for command-popover
+// and command-forms.
+func commandCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	if scene == "command-forms" {
+		return commandReaderCase(t, look, "Run `！ pwd`.\n\n~~~bash\nprintf first\nprintf second\n~~~\n\n```console\n$ ls -l\n! output\n$ whoami\n```")
+	}
+	app := commandReaderCase(t, look, "Please run `! printf '%s' 'hello from the terminal'`.")
+	terminal := func(n int, busy bool, program *string) listedTerminal {
+		return listedTerminal{id: "term_" + strings.Repeat(itoa(n), 32), socket: map[bool]string{false: "/tmp/oracle-inert-terminal.sock", true: "/tmp/oracle-inert-busy.sock"}[busy],
+			busy: busy, createdMS: uint64(n), shell: ptr("sh"), program: program}
+	}
+	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{terminal(1, false, nil), terminal(2, true, ptr("build"))}}, 0)
+	drawSized(app, width, height)
+	for _, hit := range app.links.hits {
+		if hit.target.kind == linkCommand {
+			app.commandPopover(*hit.target.command, hit.area)
+			drawSized(app, width, height)
+			return app
+		}
+	}
+	t.Fatal("the command is painted")
+	return nil
+}

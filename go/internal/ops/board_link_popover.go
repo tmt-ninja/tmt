@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -176,6 +178,12 @@ func (a *boardApp) showDestination(target linkTarget, anchor tui.Rect) {
 		text, title, kind, id = target.value, "Full link", choiceLinkCopy, "link-copy:"+target.value
 	case linkFile:
 		text, title, kind, id = target.value, "Full path", choiceFileCopy, "file-copy:"+target.value
+	case linkCommand:
+		if target.command == nil {
+			return
+		}
+		a.links.popoverCommand = target.command
+		text, title, kind, id = target.command.text, "Full command", choiceCommandCopy, "command-copy:"+target.command.text
 	default:
 		return
 	}
@@ -209,6 +217,10 @@ func (a *boardApp) destinationFullMenu() (linkTarget, tui.Rect, bool) {
 		return linkTarget{kind: linkURL, value: strings.TrimPrefix(first.id, "link-copy:")}, *menu.anchor, true
 	case choiceFileCopy:
 		return linkTarget{kind: linkFile, value: strings.TrimPrefix(first.id, "file-copy:")}, *menu.anchor, true
+	case choiceCommandCopy:
+		if command := a.links.popoverCommand; command != nil && command.text == strings.TrimPrefix(first.id, "command-copy:") {
+			return linkTarget{kind: linkCommand, command: command}, *menu.anchor, true
+		}
 	}
 	return linkTarget{}, tui.Rect{}, false
 }
@@ -245,6 +257,10 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		a.copyJob(strings.TrimPrefix(id, "link-copy:"), copyDestination)
 	case strings.HasPrefix(id, "file-copy:"):
 		a.copyJob(strings.TrimPrefix(id, "file-copy:"), copyDestination)
+	case strings.HasPrefix(id, "command-copy:"):
+		a.copyJob(strings.TrimPrefix(id, "command-copy:"), copyDestination)
+	case id == "command-show" && a.links.popoverCommand != nil:
+		a.showDestination(linkTarget{kind: linkCommand, command: a.links.popoverCommand}, a.links.popoverAnchor)
 	case strings.HasPrefix(id, "link-show:"):
 		a.showDestination(linkTarget{kind: linkURL, value: strings.TrimPrefix(id, "link-show:")}, a.links.popoverAnchor)
 	case strings.HasPrefix(id, "file-show:"):
@@ -253,4 +269,80 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		return false
 	}
 	return true
+}
+
+// memberLinkTarget is identity's membership a link acts on: the selected
+// one, else a shown row's, else its first (member_links.rs
+// member_link_target). Never Common pool by invention.
+func (a *boardApp) memberLinkTarget(identity string) *OpsTarget {
+	snapshot := a.snapshot()
+	if _, known := a.references.agents[identity]; a.references.err != nil || !known || snapshot == nil || !snapshot.Roster.complete() {
+		return nil
+	}
+	same := func(target OpsTarget) bool {
+		return target.Kind == TargetMember && target.Identity == identity && snapshot.Roster.contains(target)
+	}
+	if selected := a.workspace.Selected; selected != nil && same(*selected) {
+		target := *selected
+		return &target
+	}
+	for _, row := range a.rows() {
+		if same(row.Target) {
+			target := row.Target
+			return &target
+		}
+	}
+	for _, target := range sortedTargets(snapshot.Rows) {
+		if same(target) {
+			return &target
+		}
+	}
+	return nil
+}
+
+// commandPopover names a transcript command, then offers Run, Copy and
+// Show full (member_links/command_popover.rs).
+func (a *boardApp) commandPopover(command shownCommand, anchor tui.Rect) {
+	var target *OpsTarget
+	if owner := a.terminalsOwner(); owner != nil {
+		target = a.memberLinkTarget(*owner)
+	}
+	var entries []boardMenuEntry
+	for _, line := range strings.Split(command.shown, "\n") {
+		for _, chunk := range textChunks(line, popoverLine) {
+			entries = append(entries, boardMenuEntry{label: chunk, kind: choiceHeading})
+		}
+	}
+	header := len(entries)
+	run := boardMenuEntry{label: "Run…", kind: choiceUnavailable, id: "unavailable:Run needs a member and one visible command line; copy it instead."}
+	if target != nil && ptyprotocol.ValidCommand(command.text) {
+		run.kind, run.id = choiceAction, "command-form:"+command.text
+	}
+	entries = append(entries, run,
+		boardMenuEntry{key: "y", label: "Copy command", kind: choiceCommandCopy, id: "command-copy:" + command.text},
+		boardMenuEntry{label: "Show full", kind: choiceCommandShow, id: "command-show"})
+	if menuArea(a.screen, anchor, uint16(min(len(entries)+4, 0xffff))) == nil {
+		a.say("Not enough room beside this command; resize to open its actions.")
+		return
+	}
+	a.links.popoverAnchor, a.links.popoverCommand = anchor, &command
+	a.menu = &boardMenu{title: "Command", entries: entries, selected: header, anchor: &anchor}
+}
+
+// sortedTargets is rows' targets in OpsTarget order.
+func sortedTargets(rows map[OpsTarget]*Object) []OpsTarget {
+	targets := make([]OpsTarget, 0, len(rows))
+	for target := range rows {
+		targets = append(targets, target)
+	}
+	slices.SortFunc(targets, func(a, b OpsTarget) int {
+		switch {
+		case a.less(b):
+			return -1
+		case b.less(a):
+			return 1
+		}
+		return 0
+	})
+	return targets
 }

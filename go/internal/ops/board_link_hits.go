@@ -47,6 +47,8 @@ type linkState struct {
 	// checklist; popoverAnchor is where its popover hangs.
 	linkNote      *string
 	popoverAnchor tui.Rect
+	// popoverCommand is the command the open popover or full view holds.
+	popoverCommand *shownCommand
 }
 
 func (s *linkState) beginFrame() { s.hits = nil }
