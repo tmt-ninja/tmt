@@ -229,8 +229,7 @@ for (const width of [1440, 390])
           return {
             decoration: style.textDecorationLine,
             background: style.backgroundColor,
-            border: style.borderTopColor,
-            colour: style.color,
+            ring: [style.outlineStyle, style.outlineWidth, style.outlineColor],
           };
         });
       await page.mouse.move(0, 0);
@@ -245,9 +244,13 @@ for (const width of [1440, 390])
       await more.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(moreAction(page)).toBeFocused();
-      expect((await look()).border).toBe(rgb(tokens.browser.color.focus[theme]));
+      expect((await look()).ring).toEqual([
+        'solid',
+        tokens.browser.metric['focus-width'],
+        rgb(tokens.browser.color.focus[theme]),
+      ]);
       await more.evaluate((node) => (node as HTMLButtonElement).blur());
-      expect((await look()).border).toBe(rest.border);
+      expect((await look()).ring).toEqual(rest.ring);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );

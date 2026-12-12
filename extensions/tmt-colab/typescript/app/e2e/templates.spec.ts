@@ -133,9 +133,11 @@ test('Save as template names the page, refuses a taken name with a suggestion, a
   const title = page.locator('.page-mobile-title h1');
   await expect(title).toBeVisible();
   expect((await title.boundingBox())!.width).toBeGreaterThan(0);
-  const bounds = (await moreAction(page).boundingBox())!;
-  // More retains its phone hit area with the pending dot.
-  await page.mouse.click(bounds.x + bounds.width / 2 - 16, bounds.y + bounds.height / 2);
+  // Hit the same off-centre point after the phone rail settles and the dialog releases input.
+  const more = moreAction(page);
+  await more.click({ trial: true });
+  const bounds = (await more.boundingBox())!;
+  await more.click({ position: { x: bounds.width / 2 - 16, y: bounds.height / 2 } });
   await page.getByRole('menuitem', { name: 'Needs you (1)', exact: true }).click();
   await expect(page.locator('.needs-you-header-menu')).toBeVisible();
   await page.keyboard.press('Escape');
