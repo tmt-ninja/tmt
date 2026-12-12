@@ -242,6 +242,9 @@ func (a *boardApp) destinationChoice(entry boardMenuEntry) bool {
 		return true
 	}
 	switch {
+	case strings.HasPrefix(id, "command-form:"):
+		identity, command, _ := strings.Cut(strings.TrimPrefix(id, "command-form:"), "\n")
+		a.commandForm(identity, command)
 	case strings.HasPrefix(id, "work-open:"):
 		a.say("Opening Work pages is not available in this build yet; copy the reference instead.")
 	case strings.HasPrefix(id, "unavailable:"):
@@ -321,7 +324,7 @@ func (a *boardApp) commandPopover(command shownCommand, anchor tui.Rect) {
 	header := len(entries)
 	run := boardMenuEntry{label: "Run…", kind: choiceUnavailable, id: "unavailable:Run needs a member and one visible command line; copy it instead."}
 	if target != nil && ptyprotocol.ValidCommand(command.text) {
-		run.kind, run.id = choiceAction, "command-form:"+command.text
+		run.kind, run.id = choiceAction, "command-form:"+target.Identity+"\n"+command.text
 	}
 	entries = append(entries, run,
 		boardMenuEntry{key: "y", label: "Copy command", kind: choiceCommandCopy, id: "command-copy:" + command.text},
@@ -350,4 +353,24 @@ func sortedTargets(rows map[OpsTarget]*Object) []OpsTarget {
 		return 0
 	})
 	return targets
+}
+
+// commandForm opens the Run form prefilled with a transcript command for
+// its member (command_popover.rs command_form).
+func (a *boardApp) commandForm(identity, command string) {
+	target := a.memberLinkTarget(identity)
+	if target == nil || !ptyprotocol.ValidCommand(command) {
+		a.say("This member changed or is unavailable; reopen the command menu.")
+		return
+	}
+	label := identity
+	if agent, ok := a.references.agents[identity]; ok {
+		label = agent.name
+	}
+	var room *string
+	if target.HasRoom {
+		held := target.Room
+		room = &held
+	}
+	a.openPrefilledRun(runMember{identity: identity, room: room, label: label}, command, nil)
 }
