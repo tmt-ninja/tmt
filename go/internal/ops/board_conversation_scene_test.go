@@ -202,7 +202,7 @@ func timelineIncident() *Object {
 }
 
 // timelineSetup is conversation/timeline/tests.rs setup without a live send.
-func timelineSetup(t *testing.T, look Look, document *Object) *boardApp {
+func timelineSetup(t *testing.T, look Look, document *Object, live bool) *boardApp {
 	app := sceneBoard(t, look)
 	app.view.me = ptr("Ben")
 	app.view.home.workspace.SquadLooks = nil
@@ -214,6 +214,13 @@ func timelineSetup(t *testing.T, look Look, document *Object) *boardApp {
 	app.references.agents[timelineOther] = inventoryAgent{name: "core-1", canonical: "core-1"}
 	app.focus = 1
 	drawTimeline(app)
+	if live {
+		ticket := beginSend(t, app, timelineQuestion, nowMS())
+		result := delivered("person")
+		app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: result}, what: "Message", to: "tmt-infra-lead"})
+		app.key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeyEsc}})
+		drawTimeline(app)
+	}
 	owner := app.conversationFinals()
 	if owner == nil {
 		t.Fatal("the painted conversation has an owner")
@@ -266,10 +273,7 @@ func timelineCase(t *testing.T, scene string, look Look) *boardApp {
 		document.Set("entries", entries()[1:])
 		entry(0).Set("acknowledgements", []any{})
 	}
-	if scene == "timeline-incident-live" {
-		t.Fatal("the live incident joins with Talk sends")
-	}
-	app := timelineSetup(t, look, document)
+	app := timelineSetup(t, look, document, scene == "timeline-incident-live")
 	if scene == "timeline-page-start" {
 		for _, session := range app.conversation.sessions {
 			session.sent, session.stale = nil, true
@@ -309,7 +313,7 @@ func applyTimeline(t *testing.T, app *boardApp, document *Object) {
 
 // jumpCase is conversation/timeline/tests.rs jump_capture.
 func jumpCase(t *testing.T, scene string, look Look) *boardApp {
-	app := timelineSetup(t, look, jumpDocument(8))
+	app := timelineSetup(t, look, jumpDocument(8), false)
 	drawTimeline(app)
 	app.scrollPane(PaneReplies, scrollStep{top: true})
 	if scene == "jump-latest-new" {
