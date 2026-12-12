@@ -512,17 +512,19 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	if !newTurn {
 		// Auto-flush can retain the invocation counter. Only a complete match
 		// after Stop starts a new turn. Tool completions can repeat old text.
-		if previous == nil || previous.Turn != nil {
-			return true, nil
-		}
-		if previous.State == "idle" && event.Prompt != nil {
+		if event.Prompt != nil {
+			if previous == nil || previous.Turn != nil || previous.State != "idle" {
+				return false, nil
+			}
 			request, err := oldestMatchingPassthroughPrompt(r.records, binding.IdentityID, *event.Prompt, now)
 			if err != nil {
 				return false, err
 			}
-			newTurn = request != ""
-		}
-		if !newTurn && previous.State != "waiting" {
+			if request == "" {
+				return false, nil
+			}
+			newTurn = true
+		} else if previous == nil || previous.Turn != nil || previous.State != "waiting" {
 			return true, nil
 		}
 	}

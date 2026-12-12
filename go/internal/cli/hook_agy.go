@@ -1280,6 +1280,12 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
+		if err == nil && !admitted && event.QueuedInput != nil {
+			// A tool callback may repeat lastUserInput. Preserve its ordinary
+			// activity and context checks without admitting that text.
+			observation.Prompt = nil
+			admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
+		}
 		return err
 	})
 	if err == nil && admitted {
