@@ -75,6 +75,8 @@ type app struct {
 	clock Clock
 	// ui is internal/ops/run's board session; nil leaves ui unported.
 	ui UI
+	// argv is the command line, program first, which a board reload runs again.
+	argv []string
 }
 
 // UI runs the interactive board on the process terminal and returns the
@@ -87,7 +89,7 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 	if len(argv) > 1 && argv[1] == hookPrefix {
 		return notPorted(streams, "hook protocol")
 	}
-	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock, ui: ui}
+	a := &app{streams: streams, json: slices.Contains(argv[1:], "--json"), clock: clock, ui: ui, argv: argv}
 	routed := bareIsList(argv)
 	bare := len(routed) != len(argv)
 	root := Grammar(Version)
