@@ -8,7 +8,11 @@ use std::{
 };
 use tmt_cli_style::{Glyphs, Role};
 
-pub(super) const FRAME: Duration = Duration::from_millis(66);
+const FLIGHT: Duration = Duration::from_millis(600);
+
+pub(super) fn frame(app: &App) -> Duration {
+    Duration::from_millis(if app.flow.open { 33 } else { 66 })
+}
 
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -111,7 +115,7 @@ impl Animator {
                     .flights
                     .borrow()
                     .iter()
-                    .filter(|f| now.duration_since(f.at) < Duration::from_millis(1500))
+                    .filter(|f| now.duration_since(f.at) < FLIGHT)
                     .cloned(),
             );
         }
@@ -241,11 +245,14 @@ impl Animator {
             }
         }
         self.flights.retain(|f| {
-            let age = now.duration_since(f.at).as_millis();
-            if age >= 1500 {
+            let age = now.duration_since(f.at);
+            if age >= FLIGHT {
                 return false;
             }
-            let head = (age * f.path.len() as u128 / 1500) as usize;
+            // Leave the packet at its destination for the last frame.
+            let head = ((age.as_millis() * f.path.len() as u128 / (FLIGHT.as_millis() - 33))
+                as usize)
+                .min(f.path.len() - 1);
             let trail = 4 + f.count.ilog2().min(8) as usize;
             for (j, &p) in f
                 .path
@@ -280,6 +287,22 @@ impl Animator {
 mod tests {
     use super::*;
     use ratatui::layout::Rect;
+    #[test]
+    fn flight_arrives_then_stops_without_another_read() {
+        let mut fx = Animator::default();
+        let start = Instant::now();
+        fx.flights.push(crate::board::flow::Flight {
+            at: start,
+            path: (0..100).map(|x| (x, 0)).collect(),
+            count: 1,
+        });
+        for (ms, position) in [(0, Some(0)), (285, Some(50)), (580, Some(99)), (600, None)] {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 100, 1));
+            fx.paint(&mut buf, start + Duration::from_millis(ms));
+            assert_eq!(buf.content.iter().position(|c| c.symbol() == "●"), position);
+            assert_eq!(fx.running(), position.is_some());
+        }
+    }
     #[test]
     fn quiet_samples_do_not_animate() {
         let mut fx = Animator::default();

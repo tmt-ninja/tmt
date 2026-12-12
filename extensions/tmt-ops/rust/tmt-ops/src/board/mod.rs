@@ -1334,7 +1334,7 @@ fn session(
             app.pulse_only = true;
             draw(app, false)?;
             app.pulse_only = false;
-            next_pulse = Instant::now() + pulse::FRAME;
+            next_pulse = Instant::now() + pulse::frame(app);
         }
         if dirty {
             observe_navigation(
@@ -1345,7 +1345,7 @@ fn session(
             )?;
             app.pulse_data = false;
             app.pulse_sample = false;
-            next_pulse = Instant::now() + pulse::FRAME;
+            next_pulse = Instant::now() + pulse::frame(app);
             // The frame just recorded the screen's area: a zoom or resize asks for it now, not
             // on the next wake.
             app.terminal.fit_window();

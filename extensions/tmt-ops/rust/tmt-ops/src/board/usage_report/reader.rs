@@ -12,7 +12,7 @@ use std::{
         Arc, Mutex,
         mpsc::{self, RecvTimeoutError},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How the reader paces itself.
@@ -84,6 +84,29 @@ fn read(core: &Core, request: &Request, deadline: Duration) -> Result<Report, St
     super::acquire::read(core, request, deadline)
 }
 
+// Wait after completion. A slow Core read gets at least four times its
+// duration to recover, and the reader never queues overlapping samples.
+fn flow_wait(changed: bool, elapsed: Duration) -> Duration {
+    Duration::from_millis(if changed { 650 } else { 1000 }).max(elapsed.saturating_mul(4))
+}
+
+#[cfg(test)]
+#[test]
+fn flow_sampling_backs_off_under_load() {
+    assert_eq!(
+        flow_wait(true, Duration::from_millis(20)),
+        Duration::from_millis(650)
+    );
+    assert_eq!(
+        flow_wait(false, Duration::from_millis(20)),
+        Duration::from_secs(1)
+    );
+    assert_eq!(
+        flow_wait(true, Duration::from_millis(400)),
+        Duration::from_millis(1600)
+    );
+}
+
 impl Reader {
     /// Delivers each finished read to `deliver`, which returns `false` once
     /// nothing is listening. A read whose window was changed meanwhile is dropped.
@@ -112,6 +135,7 @@ impl Reader {
         };
         let thread = std::thread::spawn(move || {
             let mut wait = timing.every;
+            let mut last_volume = None;
             'read: loop {
                 let (request, cancellation) = {
                     let demand = demand.lock().expect("reader demand");
@@ -136,6 +160,7 @@ impl Reader {
                     }
                 }
                 if request.flow_only {
+                    let start = Instant::now();
                     let result = core
                         .cancellable(cancellation.clone())
                         .json_within(
@@ -147,7 +172,17 @@ impl Reader {
                     if cancellation.cancelled() {
                         continue;
                     }
-                    wait = Duration::from_secs(if result.is_ok() { 2 } else { 10 });
+                    wait = match &result {
+                        Ok(traffic) => {
+                            let volume = traffic
+                                .flows()
+                                .iter()
+                                .map(|f| u128::from(f.count))
+                                .sum::<u128>();
+                            flow_wait(last_volume.replace(volume) != Some(volume), start.elapsed())
+                        }
+                        Err(_) => Duration::from_secs(10),
+                    };
                     if !deliver_flow(result) {
                         return;
                     }
@@ -199,6 +234,7 @@ impl Reader {
                     Err(RecvTimeoutError::Disconnected) => return,
                     Ok(Signal::Stop) => return,
                     Ok(Signal::Changed) => {
+                        last_volume = None;
                         wait = timing.every;
                     }
                 }
