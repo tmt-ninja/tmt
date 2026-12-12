@@ -82,6 +82,56 @@ func TestAgyQueuedUsageUsesCanonicalSessionWithoutMessageText(t *testing.T) {
 	}
 }
 
+func TestAgyStopLinkedSettings(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	user, provider := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", provider)
+	settings := filepath.Join(user, ".gemini", "config", "hooks.json")
+	target := filepath.Join(t.TempDir(), "hooks.json")
+	stop := StopCapture{Session: "linked-settings"}
+	transcript := filepath.Join(provider, "brain", agySessionLocator(stop.Session))
+	for _, file := range []string{settings, transcript} {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, settings); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(transcript, `{"step_index":356,"type":"USER_INPUT","source":"USER_EXPLICIT"}
+{"step_index":366,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"answer"}
+`)
+	check := func(observer, consent bool) {
+		t.Helper()
+		if HasSetupStopObserver() != observer || StopUsageConsented(root) != consent {
+			t.Fatalf("observer=%t consent=%t", HasSetupStopObserver(), StopUsageConsented(root))
+		}
+		got, err := ResolveStopFinal(t.Context(), root, stop)
+		var want *core.HookFinalText
+		if consent {
+			want = &core.HookFinalText{Text: "answer", OriginalBytes: 6}
+		}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("final=%+v want=%+v err=%v", got, want, err)
+		}
+	}
+	check(false, false) // dangling
+	write(target, `{"tmt":{"Stop":[]}}`)
+	check(false, false)
+	write(target, `{"tmt":{"Stop":[{"type":"command","command":"'/private/example/tmt' __hook agy","timeout":3}]}}`)
+	for _, allow := range []bool{true, false} {
+		write(filepath.Join(root.Dir, "setup-record.json"), `{"version":1,"hooks":[{"driver":"agy","settings":`+strconv.Quote(settings)+`,"launcher":"/private/example/tmt","usage":`+strconv.FormatBool(allow)+`}]}`)
+		check(true, allow)
+	}
+}
+
 func TestAgyStopFinalFallbackUsesOnlyConsentedScopedTranscript(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
 	homedir, provider := t.TempDir(), t.TempDir()

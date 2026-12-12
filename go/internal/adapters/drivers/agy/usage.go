@@ -144,8 +144,10 @@ func agyUsageRoot(root home.Root) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	config := filepath.Join(homeDir, ".gemini", "config")
-	if !ownedAgyStop(config) || !usage.SettingsAllowed(root, "agy", filepath.Join(config, "hooks.json")) {
+	// Check the opened hook target as setup does, but look up consent
+	// under the configured path even when hooks.json is a link.
+	settings := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
+	if !hasSetupAgyObserverAt(settings, "Stop") || !usage.SettingsAllowed(root, "agy", settings) {
 		return "", false
 	}
 	appData := invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR")
@@ -213,7 +215,10 @@ func hasSetupAgyObserver(event string) bool {
 	if err != nil {
 		return false
 	}
-	path := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
+	return hasSetupAgyObserverAt(filepath.Join(homeDir, ".gemini", "config", "hooks.json"), event)
+}
+
+func hasSetupAgyObserverAt(path, event string) bool {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false
@@ -225,10 +230,6 @@ func hasSetupAgyObserver(event string) bool {
 		return err == nil && ownedAgyHookAt(target, event, true)
 	}
 	return ownedAgyHookAt(path, event, false)
-}
-
-func ownedAgyStop(dir string) bool {
-	return ownedAgyHookAt(filepath.Join(dir, "hooks.json"), "Stop", false)
 }
 
 func ownedAgyHookAt(path, event string, requireOwner bool) bool {
