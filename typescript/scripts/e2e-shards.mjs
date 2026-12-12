@@ -10,13 +10,15 @@ export function loadShardWeights(text = readFileSync(WEIGHTS, 'utf8')) {
   const weights = JSON.parse(text);
   const positive = (value) => Number.isFinite(value) && value > 0;
   if (
-    !positive(weights.adapterTestsSeconds) ||
+    weights.adapterTestsSeconds !== 0 ||
     !positive(weights.defaultSeconds) ||
     typeof weights.files !== 'object' ||
     weights.files === null ||
     !Object.values(weights.files).every(positive)
   ) {
-    throw new Error('The E2E shard weights must be positive numbers.');
+    throw new Error(
+      'E2E file weights must be positive numbers and the disabled adapter reserve must be zero.'
+    );
   }
   return weights;
 }
@@ -51,10 +53,7 @@ export function splitWeightedFiles(files, count, seconds, startLoads = []) {
   return shards.map((shard) => ({ files: shard.files.sort(), seconds: shard.load }));
 }
 
-/**
- * The E2E split: shard 1 also runs the pinned adapter environment slice, so its
- * compile and execution count as starting load.
- */
+/** CI disables the Rust adapter slice on all three workers. */
 export function splitE2eFiles(files, count, weights = loadShardWeights()) {
   return splitWeightedFiles(files, count, (file) => weights.files[file] ?? weights.defaultSeconds, [
     weights.adapterTestsSeconds,

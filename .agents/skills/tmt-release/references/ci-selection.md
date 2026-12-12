@@ -139,8 +139,8 @@ reference collector and name validation as the archive proof. These checks do no
 select additional packaging rehearsals or replace matching-host archive verification.
 
 `Docker E2E` gates shards from `typescript/scripts/e2e-shards.mjs` and committed
-`test/e2e/shard-weights.json`: full scope requires both (shard 1 also runs the pinned
-adapter environment slice), component scope requires shard 1 when its `scopedChecks.e2eFiles`
+`test/e2e/shard-weights.json`: full scope requires all three shards. CI disables the Rust
+adapter slice on all three, so it has no reserved time. Component scope requires shard 1 when its `scopedChecks.e2eFiles`
 names files and neither for an explicit empty list (the job skips on an empty file list, which
 the harness would read as every file), and no native selection requires neither.
 A component scope applies only when every native path it changes matches a map rule; an
