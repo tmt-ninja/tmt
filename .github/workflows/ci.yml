@@ -644,6 +644,7 @@ jobs:
           cargo build --locked -p tmt-test-support --example recording-cli-fixture
           cargo build --locked --release -p tmt-driver-herdr --bins
       - name: Reopen private Colab stores across Go and Rust
+        if: needs.changes.outputs.native_scope == 'full'
         env:
           CGO_ENABLED: '0'
           TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/rust/target/debug/examples/colab_store_peer
