@@ -125,6 +125,22 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.saveMemberLabel(strings.TrimPrefix(id, "label:"))
 	case id == "edit-labels":
 		a.openLabelEditor()
+	case id == "label-new":
+		a.newLabelDefinition()
+	case strings.HasPrefix(id, "label-field:"):
+		a.editLabelField(strings.TrimPrefix(id, "label-field:"))
+	case strings.HasPrefix(id, "label-color:"):
+		if a.labelDraft != nil {
+			a.labelDraft.value.Color = strings.TrimPrefix(id, "label-color:")
+			a.labelDraftMenu()
+		}
+	case id == "label-save" && a.labelDraft != nil:
+		a.saveLabelDefinition()
+	case strings.HasPrefix(id, "label-move:") && a.labelDraft != nil:
+		index, _ := strconv.Atoi(strings.TrimPrefix(id, "label-move:"))
+		a.moveLabelDefinition(index)
+	case id == "label-delete" && a.labelDraft != nil:
+		a.deleteLabelDefinition()
 	case strings.HasPrefix(id, "label-definition:"):
 		a.openLabelDefinition(strings.TrimPrefix(id, "label-definition:"))
 	default:
