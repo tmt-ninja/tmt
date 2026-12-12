@@ -76,6 +76,16 @@ func TestExternalDispatchTimingMatchesNative(t *testing.T) {
 				}
 			}
 			for i, arm := range arms {
+				want := []string{"snapshot", "snapshot"}
+				if !scenario.enrolled {
+					if arm.name == "Rust" {
+						want = append(want, "snapshot")
+					}
+					want = append(want, "prompt")
+				}
+				if !slices.Equal(worlds[i].sequence, want) {
+					t.Errorf("%s driver operations = %v, want %v", arm.name, worlds[i].sequence, want)
+				}
 				slices.Sort(times[i])
 				t.Logf("%s: median=%s samples=%v driver=%v", arm.name, times[i][len(times[i])/2], times[i], worlds[i].sequence)
 			}
