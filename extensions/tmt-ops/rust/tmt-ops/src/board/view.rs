@@ -126,7 +126,7 @@ pub(super) fn prepare(app: &mut App, area: Rect) {
 
 /// The workspace body band of a frame of this size.
 pub(super) fn instruments(app: &App, area: Rect) -> bool {
-    area.width >= 100
+    area.width >= 88
         && area.height >= 35
         && super::pulse::dashboard(app)
         && !app.flow.open

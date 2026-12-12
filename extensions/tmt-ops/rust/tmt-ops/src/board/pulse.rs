@@ -68,17 +68,29 @@ pub(super) fn harness(app: &App, id: &str) -> Role {
     if !dashboard(app) {
         return Role::Text;
     }
+    color(driver(app, id))
+}
+
+pub(super) fn harness_label(app: &App, id: &str) -> &'static str {
+    let driver = driver(app, id);
+    HARNESSES
+        .iter()
+        .find(|entry| entry.0 == driver)
+        .map_or(if driver.is_empty() { "—" } else { "Other" }, |entry| {
+            entry.1
+        })
+}
+
+fn driver<'a>(app: &'a App, id: &str) -> &'a str {
     let Some(agent) = app.references.agents.get(id) else {
-        return Role::Text;
+        return "";
     };
-    color(
-        agent
-            .runtime
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| agent.parameters["resume"]["driver"].as_str())
-            .unwrap_or_default(),
-    )
+    agent
+        .runtime
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .or_else(|| agent.parameters["resume"]["driver"].as_str())
+        .unwrap_or_default()
 }
 
 pub(super) fn legend(app: &App, buf: &mut Buffer, x: u16, y: u16) {
@@ -592,7 +604,14 @@ mod tests {
             );
             app.shell.tab = tab;
             app.glyphs = Glyphs::Unicode;
-            for (w, h) in [(82, 24), (120, 35), (210, 52)] {
+            for (w, h) in [
+                (82, 24),
+                (88, 35),
+                (104, 40),
+                (120, 35),
+                (210, 52),
+                (240, 48),
+            ] {
                 let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
                 let mut fx = Animator::default();
                 term.draw(|f| {
@@ -610,8 +629,9 @@ mod tests {
                     .iter()
                     .map(|c| c.symbol())
                     .collect::<String>();
-                assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 100);
-                if enabled() && w >= 100 {
+                assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 88);
+                if enabled() && w >= 88 {
+                    assert!(headline.contains("BURN / 60s"));
                     let rail = buf
                         .content
                         .chunks(w as usize)
