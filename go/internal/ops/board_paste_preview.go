@@ -86,7 +86,8 @@ func (a *boardApp) requestPastePreview(key draftKey, id uint64, source tui.ByteR
 		return
 	}
 	text := input.text.String()[source.Start:source.End]
-	a.composer.pastePreview = &pastePreview{key: key, id: id, text: tui.NewEditor(text), source: text}
+	_, quote := input.inlineQuotes[id]
+	a.composer.pastePreview = &pastePreview{key: key, id: id, text: tui.NewEditor(text), source: text, quote: quote}
 }
 
 // previewPasteAtCursor opens the preview of the fold at the caret.

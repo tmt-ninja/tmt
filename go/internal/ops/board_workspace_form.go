@@ -26,6 +26,8 @@ type boardInput struct {
 	draftKey *draftKey
 	// keepReply asks Core to keep the reply to this message.
 	keepReply bool
+	// inlineQuotes is each quote fold's provenance.
+	inlineQuotes map[uint64]quoteSource
 }
 
 type inputCompose int
