@@ -108,3 +108,24 @@ func TestTheLabelEditorRecolorsMovesAndDeletesADefinition(t *testing.T) {
 		t.Fatalf("deleted ops.toml = %s notice %+v", raw, app.notice)
 	}
 }
+
+func TestMovingIntoASquadTheAgentIsInReviewsThenOnlyLeavesTheSource(t *testing.T) {
+	app := multiSquadCase(t, "agents-move-leave-review", boardLooks()[0].look)
+	if app.confirm == nil || app.confirm.title != "Move worker" || app.moving == nil || app.moving.applying {
+		t.Fatalf("review %+v moving %+v", app.confirm, app.moving)
+	}
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	if app.confirm != nil || app.moving == nil || app.moving.applying {
+		t.Fatal("Esc closes the review and keeps the agent lifted")
+	}
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36)))
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	if jobs := app.TakeJobs(); len(jobs) != 1 || jobs[0].Progress() != "Applying workspace operation…" || !app.moving.applying || *app.moving.stays != "infra" {
+		t.Fatalf("Enter leaves product on the lane: %d jobs, moving %+v", len(jobs), app.moving)
+	}
+	app.finishedMembershipMove(Outcome{Document: Obj(), Complete: true}, nil)
+	if app.notice == nil || app.notice.text != "worker left product; it stays in infra." || app.workspace.Selected.Room != "77777777-7777-4777-8777-777777777777" {
+		t.Fatalf("notice %+v selected %+v", app.notice, app.workspace.Selected)
+	}
+}
