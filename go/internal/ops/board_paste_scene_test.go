@@ -339,6 +339,11 @@ func commandCase(t *testing.T, scene string, look Look, width, height uint16) *b
 		if hit.target.kind == linkCommand {
 			app.commandPopover(*hit.target.command, hit.area)
 			drawSized(app, width, height)
+			if scene == "command-prefilled" {
+				pressKey(app, tui.KeyEnter, 0)
+				resolveRunTarget(t, app)
+				drawSized(app, width, height)
+			}
 			return app
 		}
 	}
