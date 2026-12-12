@@ -15,7 +15,16 @@ import (
 // `ls`: one list of members in the board's order (status.rs). Text is
 // rendered from the JSON document, so the two cannot disagree.
 
-func nowMS() uint64 { return uint64(time.Now().UnixMilli()) }
+// nowMS is the wall clock; oracle scenes freeze it (status.rs with_now_ms).
+func nowMS() uint64 {
+	if frozenNowMS != 0 {
+		return frozenNowMS
+	}
+	return uint64(time.Now().UnixMilli())
+}
+
+// frozenNowMS, when set by a test, is what nowMS reads.
+var frozenNowMS uint64
 
 func compareRank(a, b Rank) int {
 	switch {

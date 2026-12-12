@@ -161,3 +161,40 @@ func (a *boardApp) paintViewport(buffer *tui.Buffer, pane Pane, area tui.Rect, c
 	}
 	return offset, viewport
 }
+
+// scrollStep is how far a scroll moves: lines, pages (a screen less a line
+// of context), or to either end.
+type scrollStep struct {
+	lines, pages int
+	top, bottom  bool
+}
+
+// scrollBy moves a pane; before it was drawn only its position is kept.
+func (a *boardApp) scrollBy(pane Pane, step scrollStep) {
+	drawn, ok := a.scrollFrame.drawn[pane]
+	limit := int(^uint(0) >> 1)
+	if ok {
+		limit = max(drawn.content-drawn.viewport, 0)
+	}
+	current := a.scrollOffset(pane)
+	next := current
+	switch {
+	case step.top:
+		next = 0
+	case step.bottom:
+		next = limit
+	case step.pages != 0:
+		next = max(current+step.pages*a.pageLines(pane), 0)
+	default:
+		next = max(current+step.lines, 0)
+	}
+	a.scrolls[pane] = min(next, limit)
+}
+
+// pageLines is a page of the pane: its last viewport less a line of context.
+func (a *boardApp) pageLines(pane Pane) int {
+	if drawn, ok := a.scrollFrame.drawn[pane]; ok {
+		return max(drawn.viewport-1, 1)
+	}
+	return 1
+}
