@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"errors"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -57,6 +58,56 @@ func enqueueHookFlushTestEvent(t *testing.T, queue *storage.HookQueue, event cor
 	}
 }
 
+func TestAgyPendingFinalID(t *testing.T) {
+	const original core.HookEventID = "12345678-9abc-4def-8fed-cba987654321"
+	for _, want := range []agyFinalAnchor{{0, 101}, {40, 1700}, {999999, 1800}} {
+		id, ok := agyFinalID(original, &want)
+		if ok == nil || !core.ValidUUID(string(id)) || id[14] != '8' || id[12] != original[12] || id[19:] != original[19:] {
+			t.Fatalf("bad marker %q", id)
+		}
+		if want.step == 40 && id != "a6790100-028c-86a4-8fed-cba987654321" {
+			t.Fatalf("wire layout %s", id)
+		}
+		if round, got := agyFinalID(id, nil); round != id || got == nil || *got != want {
+			t.Fatalf("decode %s = %+v", id, got)
+		}
+	}
+	for _, id := range []core.HookEventID{original, "", "a6790100-028c-46a4-8fed-cba987654321", "a6790200-028c-86a4-8fed-cba987654321", "a6790100-028c-86a4-cfed-cba987654321", "a67901f4-240c-86a4-8fed-cba987654321", "a6790100-028c-8064-8fed-cba987654321", "a6790100-028c-8709-8fed-cba987654321", "a6790100-028c-86a4-8fed-cba98765432z"} {
+		if _, got := agyFinalID(id, nil); got != nil {
+			t.Fatalf("accepted foreign marker %q", id)
+		}
+	}
+}
+
+func TestLegacyAgyStopQueuePayload(t *testing.T) {
+	// Freeze the event from before pending-final support, including a nil
+	// response with usage enabled. It must not schedule a transcript read.
+	const payload = `{"version":1,"id":"11111111-1111-4111-8111-111111111111",
+	"capture":{"identity":"22222222-2222-4222-8222-222222222222","binding":"fixture",
+	"binding_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	"batch":"33333333-3333-4333-8333-333333333333","provisional":false,"provider":"agy",
+	"session":"fixture-session","pid":1,"start":"fixture-start","turn":null,"continuation":false,
+	"model":null,"interrupted":false,"response":null,"now_ms":1,"admitted":"committed"},
+	"diagnostic_fence":null,"follow_up":{"usage":true,"transcript":null,"learning":null}}`
+	var event core.HookCaptureEvent
+	if err := json.Unmarshal([]byte(payload), &event, json.RejectUnknownMembers(true)); err != nil || !event.Valid() {
+		t.Fatalf("legacy Stop: %+v %v", event, err)
+	}
+	root, queue := hookFlushFixture(t)
+	enqueueHookFlushTestEvent(t, queue, event)
+	var calls int
+	err := (application{}).drainHookCaptures(t.Context(), root, nil, hookDrainReserve, func(_ context.Context, got core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+		calls++
+		if got.ID != event.ID || got.Capture == nil || got.Capture.Response != nil || got.Capture.Admitted != core.HookCaptureCommitted || !got.FollowUp.Usage {
+			t.Fatalf("legacy Stop changed: %+v", got)
+		}
+		return core.HookCaptureReceipt{EventID: got.ID}, nil
+	})
+	if err != nil || calls != 1 {
+		t.Fatalf("legacy Stop committed %d times: %v", calls, err)
+	}
+}
+
 func TestHookFlusherResumesCommittedReceiptAndReleasesEmptyClaim(t *testing.T) {
 	root, queue := hookFlushFixture(t)
 	ctx := t.Context()
@@ -95,7 +146,7 @@ func TestHookFlusherResumesCommittedReceiptAndReleasesEmptyClaim(t *testing.T) {
 		t.Fatalf("claim = %t, %v", acquired, err)
 	}
 	defer claim.Close()
-	if err := flushClaimedHookQueue(ctx, queue, claim, store, nil); err != nil {
+	if err := flushClaimedHookQueue(ctx, root, queue, claim, store, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entry, err := queue.Next(ctx); err != nil || entry != nil {

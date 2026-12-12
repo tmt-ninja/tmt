@@ -1098,15 +1098,33 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 			input.FollowUp = core.HookCaptureFollowUp{Usage: true, Transcript: stop.Transcript}
 			// Native observe_turn reads a missing final only after proving
 			// the current session. Recheck the selection after provider I/O.
+			var transcript agy.StopTranscript
 			if input.Final == nil {
-				input.Final, err = agy.ResolveStopFinal(ctx, root, stop)
+				transcript, err = agy.ReadStopTranscript(ctx, root, stop, nil)
+				input.Final = transcript.Final
 				if err != nil {
 					return
 				}
 			}
+			initial := prepared.Capture
 			prepared, err = capture.PrepareHookCapture(ctx, input)
 			if err != nil || prepared == nil {
 				return
+			}
+			if transcript.InputStep != nil && canAwaitAgyFinal(*prepared) {
+				c := prepared.Capture
+				if initial == nil || initial.Batch == nil || *initial.Batch != *c.Batch {
+					return
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					return
+				}
+				var marker *agyFinalAnchor
+				prepared.ID, marker = agyFinalID(prepared.ID, &agyFinalAnchor{*transcript.InputStep, min(deadline.UnixMilli()-int64(c.NowMs), (hookBudget - hookParentReserve).Milliseconds())})
+				if marker == nil {
+					return
+				}
 			}
 		}
 	}
@@ -1266,6 +1284,9 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		Target: target, Owner: owner, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
 		Prompt: event.Prompt, ObservedAtMs: hookNowMs(),
 	}
+	if event.Invocation > 1 {
+		observation.Prompt = event.QueuedInput
+	}
 	if event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
 		if setting, err := configuredUserNameResolver(root)(); err == nil {
 			if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
@@ -1277,6 +1298,12 @@ func commitAgyPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
+		if err == nil && !admitted && event.QueuedInput != nil {
+			// A tool callback may repeat lastUserInput. Preserve its ordinary
+			// activity and context checks without admitting that text.
+			observation.Prompt = nil
+			admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
+		}
 		return err
 	})
 	if err == nil && admitted {

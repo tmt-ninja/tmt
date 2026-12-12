@@ -493,7 +493,7 @@ func (r bindingRows) writeAgyActivity(identity core.IdentityID, state *agyActivi
 }
 
 func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
-	if event.Invocation == 0 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
+	if event.Invocation == 0 || event.Prompt != nil && (*event.Prompt == "" ||
 		len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
 		return false, nil
 	}
@@ -503,15 +503,31 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	if err != nil || state == nil {
 		return false, err
 	}
-	// Native Activity::observe rejects clock rollback. A later invocation
-	// is ToolFinished and can only take a matching uncorrelated Waiting turn
-	// to Working. An exact no-op retains authority to render prompt context.
 	now, previous := event.ObservedAtMs, state.previous
-	if previous != nil && now < previous.LastActivityMs ||
-		event.Invocation > 1 && (previous == nil || previous.Turn != nil || previous.State != "waiting") {
+	if previous != nil && now < previous.LastActivityMs {
 		return true, nil
 	}
 	binding := event.Target.Binding
+	newTurn := event.Invocation == 1
+	if !newTurn {
+		// Auto-flush can retain the invocation counter. Only a complete match
+		// after Stop starts a new turn. Tool completions can repeat old text.
+		if event.Prompt != nil {
+			if previous == nil || previous.Turn != nil || previous.State != "idle" {
+				return false, nil
+			}
+			request, err := oldestMatchingPassthroughPrompt(r.records, binding.IdentityID, *event.Prompt, now)
+			if err != nil {
+				return false, err
+			}
+			if request == "" {
+				return false, nil
+			}
+			newTurn = true
+		} else if previous == nil || previous.Turn != nil || previous.State != "waiting" {
+			return true, nil
+		}
+	}
 	changed, err := r.writeAgyActivity(binding.IdentityID, state, launchActivity{
 		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
 		State: "working", SinceMs: now, LastActivityMs: now,
@@ -519,7 +535,7 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 	if err != nil {
 		return false, err
 	}
-	if changed && event.Invocation == 1 {
+	if changed && newTurn {
 		err = recordPromptBoundary(r.records, promptBoundary{
 			binding: binding, driver: agyDriver, runtime: event.Runtime, session: event.Session, now: now,
 		}, event.Prompt, event.KeepOwner)

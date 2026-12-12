@@ -643,6 +643,33 @@ sandbox settings from profiles to decide launch permissions. User roots and
 options stay intact. Remote connections, utilities and enrolled channels keep
 their connection modes. TMT does not edit provider configuration.
 
+Antigravity does not fold queued text into the running turn. A queued request
+waits for its own matching PreInvocation. After Stop, an idle session can
+start that turn even with a later invocation number if the complete normalized
+input matches a pending delivery. Repeated tool input during the previous turn
+cannot bind it. The previous Stop cannot answer it. With no matching start the
+delivery expires only after the 600-second binding window.
+
+BeforeDigest cannot settle an empty Antigravity turn before Stop. If Stop
+has no final, the consented transcript fallback reads one bounded tail.
+An admitted batch still missing its final at an indexed USER_INPUT records
+a pending Stop. The flusher, snapshot drain or direct fallback makes one
+follow-up read scoped to that input and batch. A later input fences off its
+own answer. Only a completed read at the matching input can settle empty.
+An exhausted drain leaves the event pending. The two-second hook budget
+reserves 200 ms for the parent and 100 ms for commit. The last 100 ms of
+the remaining time is for the read. A detached worker resuming an overdue
+event reads immediately with that same 100 ms bound.
+
+The queue JSON stays unchanged. Ordinary event IDs remain UUIDv4. A pending
+Antigravity final uses UUIDv8, in hexadecimal `a67901ss-sssr-8ddd-vrrr-rrrrrrrrrrrr`.
+The tag `a67901` identifies layout 1. The five `s` digits hold USER_INPUT
+step 0–999999. The three `d` digits hold 101–1800 ms of remaining work from
+the event timestamp, including commit. The high two bits of `v` are binary
+10 (RFC variant). Its low two bits and the sixteen `r` digits retain 66 random
+bits. Invalid or unrecognized IDs supply no anchor. The ID grants no capture
+authority. Frozen native readers handle this as an ordinary empty Stop.
+
 Codex binds a delivered request to its matching UserPromptSubmit. A Stop for
 that session and turn can store the final message as the reply. A queued
 request waits for its own turn. An empty Stop supplies no answer. A managed Codex

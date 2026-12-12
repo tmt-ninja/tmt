@@ -225,7 +225,7 @@ func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
 		{"unnamed first", `"invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"`, 1, "gemini-2.5-pro-high", ""},
 		{"empty prompt", `"invocationNum":1,"lastUserInput":""`, 1, "", ""},
 		{"whitespace retained", `"invocationNum":1,"lastUserInput":" "`, 1, "", " "},
-		{"later tool completion", `"invocationNum":2,"lastUserInput":"ignored","modelName":"gemini-2.5-pro"`, 2, "gemini-2.5-pro", ""},
+		{"later tool completion", `"invocationNum":2,"lastUserInput":"candidate","modelName":"gemini-2.5-pro"`, 2, "gemini-2.5-pro", "candidate"},
 		{"null optional fields", `"invocationNum":1,"fullyIdle":null,"terminationReason":null,"lastUserInput":null`, 1, "", ""},
 		{"zero", `"invocationNum":0`, 0, "", ""},
 		{"session start", `"hookEventName":"SessionStart","invocationNum":1`, 0, "", ""},
@@ -248,7 +248,9 @@ func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
 			if tc.model != "" {
 				want.Model = &tc.model
 			}
-			if tc.prompt != "" {
+			if tc.invocation > 1 && tc.prompt != "" {
+				want.QueuedInput = &tc.prompt
+			} else if tc.prompt != "" {
 				want.Prompt = &tc.prompt
 			}
 			if ok != (tc.invocation > 0) || !reflect.DeepEqual(got, want) {

@@ -133,6 +133,24 @@ func requireCaptureSchema(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// CurrentAgyFinal checks the prepared selection before reopening a provider
+// transcript. CommitCapture repeats the batch check in its write transaction.
+func CurrentAgyFinal(ctx context.Context, root home.Root, c *core.HookPendingCapture) (bool, error) {
+	if c == nil || c.Provider != string(agyDriver) || c.Batch == nil || c.Provisional {
+		return false, nil
+	}
+	var current bool
+	err := withCallerSessionRead(ctx, root, "pending agy final", func(r records) error {
+		batch, err := openCaptureBatch(r, c)
+		if err != nil {
+			return err
+		}
+		current, err = currentCapture(r, c, batch)
+		return err
+	})
+	return current, err
+}
+
 // PrepareHookCapture mirrors native hook_queue/capture.rs::prepare: read the
 // exact binding and session, preceding activity, and current batch in one
 // zero-wait snapshot. Neither a batch nor a receipt is written until commit.

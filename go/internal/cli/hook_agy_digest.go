@@ -596,12 +596,15 @@ func (app application) captureAgyBeforeDigest(ctx context.Context, root home.Roo
 		if err != nil {
 			return nil
 		}
-		if final != nil {
-			stop.Final = final
-			event, err = prepareAgyStopCapture(ctx, store, evidence, stop, observedAtMs)
-			if err != nil || event == nil {
-				return nil
-			}
+		// BeforeDigest may precede the final transcript write. Only the
+		// ordinary Stop owns an empty result and its pending-final window.
+		if final == nil {
+			return nil
+		}
+		stop.Final = final
+		event, err = prepareAgyStopCapture(ctx, store, evidence, stop, observedAtMs)
+		if err != nil || event == nil {
+			return nil
 		}
 	}
 	if _, err := app.publishPreparedProviderCapture(ctx, root, store, *event); err != nil {

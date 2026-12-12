@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -2873,6 +2874,21 @@ func TestManagedAgyCapturedRequestRoutesMatchNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"capture talk", "capture dispatch", "capture send-now", "capture send-now refused", "capture talk unhooked"})
 }
 
+// Go owns the delayed transcript and queued-input regressions after the Rust freeze.
+func TestManagedAgyLateAndQueuedReplies(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	binary, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	for _, route := range []string{"stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched"} {
+		t.Run(route, func(t *testing.T) {
+			managedAgyLaunch(t, ctx, world, binary, flavor.EnvHome, hookLaunchEnv, fake, "capture "+route)
+		})
+	}
+}
+
 func TestManagedAgyAwaitingDigestMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"digest awaiting discovered", "digest awaiting scoped", "digest running", "digest running refused"})
 }
@@ -4605,7 +4621,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	}
 	var request core.RequestID
 	switch route {
-	case "talk":
+	case "talk", "stop-before-flush", "stop-past-budget", "stop-empty", "queued-preinvocation", "queued-later", "queued-unmatched":
 		run("", "talk", "Member", message, "--detach", "--json")
 		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=?", worker).Scan(&request); err != nil {
 			t.Fatal(err)
@@ -4644,6 +4660,142 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	if err := db.QueryRowContext(ctx, "SELECT state,prompt_text,records_reply FROM request_passthrough WHERE request_id=?", request).
 		Scan(&bound, &prompt, &recordsReply); err != nil || bound != "bound" || prompt != paste || !recordsReply {
 		t.Fatalf("%s reply capture = %q, %q, %v, %v", route, bound, prompt, recordsReply, err)
+	}
+	if strings.HasPrefix(route, "stop-") {
+		// Hold the real queue claim until Stop returns without its late step.
+		// The previous turn's answer must never substitute for this one.
+		logs := filepath.Join(private, "agy-home", "brain", "agy-fixture-session", ".system_generated", "logs")
+		if err := os.MkdirAll(logs, 0700); err != nil {
+			t.Fatal(err)
+		}
+		prior := `{"type":"PLANNER_RESPONSE","source":"MODEL","content":"Old final."}` + "\n" + `{"step_index":40,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Captured request route"}` + "\n"
+		if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior), 0600); err != nil {
+			t.Fatal(err)
+		}
+		queue, err := storage.OpenHookQueue(ctx, root, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer queue.Close()
+		claim, ok, err := queue.TryClaim(ctx)
+		if err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		defer claim.Close()
+		if got := callback(route); got != "{}" {
+			t.Fatalf("Stop: %q", got)
+		}
+		entry, err := queue.Next(ctx)
+		if err != nil || entry == nil || entry.Event.Capture == nil || entry.Event.Capture.Response != nil {
+			t.Fatalf("missing pending final or captured older answer: %+v %v", entry, err)
+		}
+		_, anchor := agyFinalID(entry.Event.ID, nil)
+		if anchor == nil || anchor.step != 40 {
+			t.Fatalf("missing input anchor: %s", entry.Event.ID)
+		}
+		if err := claim.Close(); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", filepath.Join(private, "home"))
+		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", filepath.Join(private, "agy-home"))
+		// Replay from the real Stop timestamp on a virtual clock. SQLite and
+		// transcript I/O must not spend simulated hook time under instrumentation.
+		stop := time.UnixMilli(int64(entry.Event.Capture.NowMs))
+		if route == "stop-past-budget" {
+			// A snapshot drain with less than the commit reserve must leave
+			// the event available to the worker and the request still bound.
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(stop))
+				short, cancel := context.WithTimeout(t.Context(), hookCommitReserve/2)
+				defer cancel()
+				err = (application{}).drainHookCapturesBeforeSnapshot(short, root, store)
+			})
+			if !errors.Is(err, errHookCapturesRemain) {
+				t.Fatalf("short drain: %v", err)
+			}
+			pending, err := queue.NextUncommitted(ctx, nil)
+			if err != nil || pending == nil || pending.Event.ID != entry.Event.ID {
+				t.Fatalf("lost pending Stop: %+v %v", pending, err)
+			}
+			var status string
+			if err := db.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", request).Scan(&status); err != nil || status != "bound" {
+				t.Fatalf("premature settlement: %q %v", status, err)
+			}
+		}
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Until(stop))
+			// The provider appends after the proposed 250 ms cutoff.
+			if route != "stop-empty" {
+				time.AfterFunc(300*time.Millisecond, func() {
+					if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior+`{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`+"\n"), 0600); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			if err := runHookFlushDatabase(t.Context(), root); err != nil {
+				t.Fatal(err)
+			}
+			want := time.Duration(anchor.workMs)*time.Millisecond - hookCommitReserve - hookDrainReserve
+			if elapsed := time.Since(stop); elapsed != want {
+				t.Fatalf("flush at %v, want final read at %v", elapsed, want)
+			}
+		})
+		waitPrivateHookCaptures(t, ctx, root)
+		var state, body string
+		if err := db.QueryRowContext(ctx, `SELECT p.state,COALESCE(r.body,'') FROM request_passthrough p LEFT JOIN request_responses r USING(request_id) WHERE p.request_id=?`, request).Scan(&state, &body); err != nil {
+			t.Fatal(err)
+		}
+		if route == "stop-empty" {
+			if state != "no_answer" || body != "" {
+				t.Fatalf("empty final: %q %q", state, body)
+			}
+		} else if state != "answered" || body != "Late final." {
+			t.Fatalf("late final: %q %q", state, body)
+		}
+		return state
+	}
+	if strings.HasPrefix(route, "queued-") {
+		// req_2645a17c arrives while the initial prompt is already running.
+		run("", "talk", "Member", "Queued request route", "--detach", "--json")
+		queued := read("queued-input")
+		var next core.RequestID
+		if err := db.QueryRowContext(ctx, "SELECT request_id FROM request_attempts WHERE recipient_identity_id=? AND request_id<>?", worker, request).Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		check := func(want string) {
+			t.Helper()
+			var state, text string
+			if err := db.QueryRowContext(ctx, "SELECT state,prompt_text FROM request_passthrough WHERE request_id=?", next).Scan(&state, &text); err != nil || state != want || text != queued {
+				t.Fatalf("queued capture: %q %q want %q %q: %v", state, text, want, queued, err)
+			}
+		}
+		check("pending")
+		// The same text reported by a tool invocation before Stop cannot bind.
+		callback("queued-later")
+		check("pending")
+		if got := callback("digest-idle-final"); got != "{}" {
+			t.Fatalf("first Stop: %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		check("pending")
+		if first, err := service.Result(ctx, request); err != nil || first.Final == nil || first.Final.Body != "Captured Digest answer." {
+			t.Fatalf("first reply: %+v %v", first, err)
+		}
+		callback(route)
+		if route == "queued-unmatched" {
+			check("pending")
+			return "unmatched"
+		}
+		check("bound")
+		if got := callback("queued-final"); got != "{}" {
+			t.Fatalf("second Stop: %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		check("answered")
+		if second, err := service.Result(ctx, next); err != nil || second.Final == nil || second.Final.Body != "Second reply." {
+			t.Fatalf("queued reply: %+v %v", second, err)
+		}
+		return "answered"
 	}
 	if route == "send-now refused" {
 		inbox := core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}
@@ -4857,6 +5009,19 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(logs) == 0, err
 	})
+	if scenario == "digest running transcript tool-only" {
+		// The frozen native implementation already committed an empty
+		// receipt at BeforeDigest. Go leaves this to ordinary Stop.
+		if executable != os.Getenv("TMT_GO_PARITY_NATIVE") {
+			if got := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'"); got != "0" {
+				t.Fatalf("BeforeDigest committed empty: %s", got)
+			}
+		}
+		if got := callback("stop-empty"); got != "{}" {
+			t.Fatalf("ordinary Stop: %q", got)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+	}
 	finals, receipts := wantRunningFinal, "1"
 	if awaiting {
 		finals, receipts = "[]", "0"

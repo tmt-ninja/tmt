@@ -261,22 +261,27 @@ func DecodeStartup(input []byte) (Startup, bool) {
 
 // PreInvocation identifies a first turn start or a later tool completion.
 type PreInvocation struct {
-	Session    string
-	Invocation uint64
-	Model      *string
-	Prompt     *string
+	Session     string
+	Invocation  uint64
+	Model       *string
+	Prompt      *string
+	QueuedInput *string
 }
 
 // DecodePreInvocation follows native decode_prompt and decode_prompt_text.
-// Only the first invocation carries a nonempty prompt.
+// A later lastUserInput is only a candidate until storage proves a queued match.
 func DecodePreInvocation(input []byte) (PreInvocation, bool) {
 	event := decodeMainPayload(input)
 	if event == nil || !event.isPreInvocation() {
 		return PreInvocation{}, false
 	}
 	invocation := PreInvocation{Session: event.conversationID, Invocation: *event.invocation, Model: concreteModel(event.modelName)}
-	if invocation.Invocation == 1 && event.userInput != nil && *event.userInput != "" {
-		invocation.Prompt = event.userInput
+	if event.userInput != nil && *event.userInput != "" {
+		if invocation.Invocation == 1 {
+			invocation.Prompt = event.userInput
+		} else if len(*event.userInput) <= 64*1024 {
+			invocation.QueuedInput = event.userInput
+		}
 	}
 	return invocation, true
 }
