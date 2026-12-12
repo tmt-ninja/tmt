@@ -1,0 +1,216 @@
+package colabobjects
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	client "github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
+)
+
+type scenario struct {
+	Name                                         string
+	EditBeforeProof, Replace, InterruptAfterList bool
+	Events                                       []string
+}
+type page struct {
+	client.Cut
+	events                   []string
+	edit, interrupt, crashed bool
+	old, newID               string
+}
+
+func (p *page) ReadKey(ctx context.Context, id string, ref model.AttachmentSelector) (client.Asset, client.Check, error) {
+	for _, d := range p.Listed {
+		if d.AttachmentID != ref.AttachmentID {
+			continue
+		}
+		secret := [32]byte{8}
+		if d.Epoch == "2" {
+			secret[0]++
+		}
+		return client.Asset{Context: d.Context(), Secret: secret, Public: model.SigningPublicKey(p.Writer.SigningSeed)}, func(ctx context.Context) error {
+			if id != p.Writer.Context.Page || ref.ContentRevision != p.Writer.Revision {
+				return client.ErrDenied
+			}
+			return ctx.Err()
+		}, nil
+	}
+	return client.Asset{}, nil, client.ErrDenied
+}
+func (p *page) Repair(ctx context.Context, id, revision string, digest [32]byte, old, newID string, short bool) error {
+	if p.Writer.Revision != revision || digest != p.Writer.SourceDigest {
+		return client.ErrStale
+	}
+	if old != p.old || newID != p.Listed[0].AttachmentID {
+		return client.ErrInvalid
+	}
+	p.newID = newID
+	return ctx.Err()
+}
+func (p *page) Capture(ctx context.Context, id string) (client.Cut, error) {
+	if p.crashed {
+		return client.Cut{}, client.ErrUnavailable
+	}
+	if id != p.Writer.Context.Page {
+		return client.Cut{}, client.ErrDenied
+	}
+	return p.Cut, ctx.Err()
+}
+func (p *page) advance(event string) {
+	p.events = append(p.events, event)
+	p.Writer.Revision = fmt.Sprintf("v1:%064x", len(p.events)+1)
+}
+func (p *page) PublishProof(ctx context.Context, proof model.AttachmentPublication) error {
+	if p.edit {
+		p.Writer.Revision = fmt.Sprintf("v1:%064x", 100)
+	}
+	if p.Writer.Revision != proof.BaseRevision {
+		return client.ErrStale
+	}
+	if proof.Validate() != nil {
+		return client.ErrInvalid
+	}
+	p.Proofs = append(p.Proofs, client.Proof{Sequence: uint64(len(p.Proofs) + 1), Publication: proof})
+	p.advance("proof")
+	return nil
+}
+func (p *page) PublishList(ctx context.Context, id, revision string, digest [32]byte, change model.DocumentAttachmentChange) error {
+	if revision != p.Writer.Revision || digest != p.Writer.SourceDigest {
+		return client.ErrStale
+	}
+	if len(p.Proofs) == 0 || p.Proofs[len(p.Proofs)-1].Publication.Matches(change.Set[0]) != nil {
+		return client.ErrDenied
+	}
+	listed, err := change.Apply(p.Listed)
+	if err != nil {
+		return err
+	}
+	p.Listed = listed
+	if len(change.Remove) > 0 {
+		p.advance("swap")
+	} else {
+		p.advance("list")
+	}
+	p.crashed = p.interrupt
+	return nil
+}
+
+func TestAttach(t *testing.T) {
+	body, err := os.ReadFile("testdata/attach.json")
+	check(t, err)
+	var rows []scenario
+	check(t, json.Unmarshal(body, &rows))
+	if len(rows) != 3 {
+		t.Fatal("missing attach oracle")
+	}
+	for _, row := range rows {
+		t.Run(row.Name, func(t *testing.T) {
+			c, _ := paired(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+			check(t, err)
+			slots, err := client.OpenSlots(layout)
+			check(t, err)
+			p := &page{edit: row.EditBeforeProof}
+			p.Writer = client.Writer{Revision: fmt.Sprintf("v1:%064x", 1), SourceDigest: sha256.Sum256([]byte("page")), SigningSeed: [32]byte{7}, Secret: [32]byte{8},
+				Context: model.ObjectContext{Space: "4kph3kmtxo7dinlvoixpw642ozfibd2w", Page: "00000000-0000-4000-8000-000000000002", AuthorDevice: "00000000-0000-4000-8000-000000000012", Kind: "asset", Namespace: "content", StreamSeq: "0", Epoch: "1", MembershipRevision: "2"}}
+			src := bytes.Repeat([]byte("example"), 10000)
+			expected := sha256.Sum256(src)
+			stage := func(old string) string {
+				id, err := slots.Stage(p.Writer.Context.Page, "private label.txt", old, src, 123)
+				check(t, err)
+				return id
+			}
+			id := stage("")
+			if result, err := slots.Cancel(ctx, id, nil, p, 123); err != nil || result != "cancelled" {
+				t.Fatalf("cancel %s: %v", result, err)
+			}
+			if result, err := slots.Cancel(ctx, id, nil, p, 123); err != nil || result != "absent" {
+				t.Fatalf("cancel retry %s: %v", result, err)
+			}
+			id = stage("")
+			answer, err := slots.Attach(ctx, id, &expected, p, c)
+			if row.EditBeforeProof {
+				if !errors.Is(err, client.ErrStale) {
+					t.Fatalf("expected stale, got %v", err)
+				}
+				if _, err = os.Lstat(filepath.Join(layout.Directory, "attach-slots", id)); !os.IsNotExist(err) {
+					t.Fatal("stale slot retained")
+				}
+			} else {
+				check(t, err)
+				if row.Replace {
+					p.old = answer.Descriptor.AttachmentID
+					p.Writer.Context.Epoch = "2"
+					p.Writer.Secret[0]++
+					p.interrupt = row.InterruptAfterList
+					_, err = slots.Rekey(ctx, c, p, p.Writer.Context.Page, 124)
+					if !errors.Is(err, client.ErrUnavailable) || !p.crashed {
+						t.Fatalf("swap not interrupted: %v", err)
+					}
+					if len(p.Listed) != 1 || p.Listed[0].AttachmentID == p.old || p.Listed[0].Epoch != "2" {
+						t.Fatal("non-atomic swap")
+					}
+					pending, err := slots.Pending()
+					check(t, err)
+					if len(pending) != 1 || pending[0].State != "sealed" {
+						t.Fatal("lost repair slot")
+					}
+					id = pending[0].Slot
+					if result, err := slots.Cancel(ctx, id, nil, p, 125); err != nil || result != "pendingRepair" {
+						t.Fatalf("cancel swap %s: %v", result, err)
+					}
+					p.crashed = false
+				}
+				// Reopen the slot and withhold the channel entirely. Recovery must
+				// recognize a committed swap, even when finish never reached disk.
+				slots, err = client.OpenSlots(layout)
+				check(t, err)
+				if row.Replace {
+					check(t, slots.Sweep(ctx, nil, p, 100000000))
+					more, err := slots.Rekey(ctx, nil, p, p.Writer.Context.Page, 100000001)
+					check(t, err)
+					if more || p.newID != p.Listed[0].AttachmentID {
+						t.Fatal("mapping not repaired")
+					}
+					pending, err := slots.Pending()
+					check(t, err)
+					if len(pending) != 0 {
+						t.Fatal("repair did not release slot")
+					}
+				}
+				retry, err := slots.Attach(ctx, id, nil, p, nil)
+				check(t, err)
+				if result, err := slots.Cancel(ctx, id, nil, p, 126); err != nil || result != "alreadyPublished" {
+					t.Fatalf("cancel published %s: %v", result, err)
+				}
+				if len(p.Listed) != 1 || p.Listed[0] != retry.Descriptor || retry.Revision != p.Writer.Revision {
+					t.Fatal("retry changed answer")
+				}
+				if !row.Replace && retry != answer {
+					t.Fatal("duplicate attachment")
+				}
+				for _, file := range []string{"source", "object"} {
+					if _, err = os.Lstat(filepath.Join(layout.Directory, "attach-slots", id, file)); !os.IsNotExist(err) {
+						t.Fatal("finished slot retained", file)
+					}
+				}
+			}
+			if !slices.Equal(p.events, row.Events) {
+				t.Fatalf("commits %v, want %v", p.events, row.Events)
+			}
+		})
+	}
+}

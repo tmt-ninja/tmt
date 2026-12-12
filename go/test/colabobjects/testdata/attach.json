@@ -1,0 +1,5 @@
+[
+  {"name":"a_whole_attach_uploads_once_publishes_the_proof_then_the_list_and_a_retry_changes_nothing","events":["proof","list"]},
+  {"name":"a_page_edited_after_commit_and_before_the_proof_is_stale_terminal_and_never_publishes","editBeforeProof":true,"events":[]},
+  {"name":"a_crash_after_the_swap_before_finishing_the_slot_recovers_without_another_upload","replace":true,"interruptAfterList":true,"events":["proof","list","proof","swap"]}
+]
