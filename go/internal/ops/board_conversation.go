@@ -95,6 +95,7 @@ type renderedTranscript struct {
 	look            Look
 	glyphs          clistyle.Glyphs
 	identities      *boardInventory
+	generation      uint64
 	work            workReferences
 	mapped          mdMapped
 	anchorText      string
@@ -407,7 +408,7 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	changed := s.stale || rendered == nil || rendered.width != width || rendered.look != look || rendered.glyphs != glyphs ||
-		rendered.identities != inventory || !sameWork(rendered.work, work)
+		rendered.identities != inventory || rendered.generation != inventory.generation || !sameWork(rendered.work, work)
 	if !changed {
 		return false
 	}
@@ -418,7 +419,7 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		transcript.mapped.sources[index] = index
 	}
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
-	transcript.anchorSources = anchorSources
+	transcript.anchorSources, transcript.generation = anchorSources, inventory.generation
 	s.rendered = transcript
 	s.stale = false
 	return true

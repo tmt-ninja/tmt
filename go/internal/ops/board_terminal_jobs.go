@@ -257,6 +257,7 @@ func (a *boardApp) terminalsListed(identities []string, lists map[string]termina
 	a.terminals.out = false
 	for _, identity := range identities {
 		a.terminals.listed(identity, lists[identity], a.nowMS)
+		defer a.syncTerminalLinks()
 	}
 }
 
