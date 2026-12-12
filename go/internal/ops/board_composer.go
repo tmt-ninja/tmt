@@ -49,7 +49,7 @@ type composerProjection struct {
 func (a *boardApp) composerProjection() *composerProjection {
 	target := a.messageTarget()
 	snapshot := a.snapshot()
-	if target == nil || snapshot == nil || a.input || !snapshot.Roster.contains(*target) {
+	if target == nil || snapshot == nil || a.input != nil || !snapshot.Roster.contains(*target) {
 		return nil
 	}
 	row := snapshot.Rows[*target]

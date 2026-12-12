@@ -638,3 +638,507 @@ func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
 	app.recovery, app.modal = c, true
 	return app
 }
+
+const squadLead = "66666666-6666-4666-8666-666666666666"
+
+// squadRoster rebuilds the fixture roster (review_modal.rs squad_roster):
+// squad lists product's agents (lead first, nil removes the squad), pool
+// the agents in Common pool.
+func squadRoster(app *boardApp, squad *[]string, pool []string) {
+	workspace := &app.view.home.workspace
+	worker := *workspace.Roster.Members[sceneMember]
+	lead := worker
+	lead.ID, lead.Name = squadLead, "lead"
+	var present []string
+	if squad != nil {
+		present = append(present, *squad...)
+	}
+	present = append(present, pool...)
+	members := map[string]*OpsMember{}
+	for id, member := range map[string]OpsMember{sceneMember: worker, squadLead: lead} {
+		if contains(present, id) {
+			copied := member
+			members[id] = &copied
+		}
+	}
+	workspace.Roster.Members = members
+	state := workspace.Roster.Squads[0].MemberStates[sceneMember]
+	if squad != nil {
+		product := &workspace.Roster.Squads[0]
+		product.Members = append([]string(nil), *squad...)
+		product.Lead = nil
+		if len(*squad) > 0 && (*squad)[0] == squadLead {
+			product.Lead = ptr(squadLead)
+		}
+		product.MemberStates = map[string]OpsMembershipState{}
+		for _, id := range *squad {
+			product.MemberStates[id] = state
+		}
+	} else {
+		workspace.Roster.Squads = nil
+		delete(workspace.Rows, squadTarget(sceneRoom))
+	}
+	for target := range workspace.Rows {
+		if target.Kind == TargetMember {
+			delete(workspace.Rows, target)
+		}
+	}
+	row := func(id string) *Object {
+		name := "worker"
+		if id == squadLead {
+			name = "lead"
+		}
+		value, _ := Decode([]byte(`{"id":"` + id + `","name":"` + name + `","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`))
+		return value.(*Object)
+	}
+	var inSquad []string
+	if squad != nil {
+		inSquad = *squad
+	}
+	for _, id := range inSquad {
+		workspace.Rows[memberTarget(ptr(sceneRoom), id)] = row(id)
+	}
+	for _, id := range pool {
+		workspace.Rows[memberTarget(nil, id)] = row(id)
+	}
+	if product, ok := workspace.Rows[squadTarget(sceneRoom)]; ok {
+		ids := make([]any, len(inSquad))
+		for i, id := range inSquad {
+			ids[i] = id
+		}
+		product.Set("memberIds", ids)
+	}
+	app.workspace.PoolExpanded = len(pool) > 0
+}
+
+// crudCase is review_modal.rs crud_capture_case.
+func crudCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	switch scene {
+	case "crud-squad":
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+	case "crud-pool":
+		target := poolTarget()
+		app.workspace.Selected = &target
+	case "crud-leave-squad":
+		app.workspaceBegin(kindRemove)
+	case "close-member-confirm", "close-member-delete-focused", "close-member-refused", "close-member-signalled",
+		"close-member-unavailable", "close-member-running", "close-member-pending", "close-member-pane-kept":
+		app.workspaceBegin(kindRemoveMember)
+		draft := app.form
+		switch scene {
+		case "close-member-pending":
+			draft.stage = stagePending
+		case "close-member-delete-focused":
+			draft.review.Focus = tui.Focus{Kind: tui.FocusButtons}
+		case "close-member-confirm":
+		default:
+			step, code, message, signalled := closeStepStop, "RUNTIME_CONFLICT", "The agent shares a runtime; quit it yourself in its pane.", ptr(false)
+			switch scene {
+			case "close-member-signalled":
+				code, message, signalled = "PROCESS_ERROR", "The agent did not exit within three seconds.", ptr(true)
+			case "close-member-unavailable":
+				code, message = "RESUME_UNAVAILABLE", "No recorded agent session."
+			case "close-member-running":
+				step, code, message, signalled = closeStepDelete, "AGENT_RUNNING", "The recorded agent is still running or unproven.", nil
+			case "close-member-pane-kept":
+				step, code, message, signalled = closeStepDelete, "API_UNAVAILABLE", "Core command did not complete.", nil
+			}
+			err := newError(code, message)
+			err.Signalled = signalled
+			outcome := &closeOutcome{kind: "refused", step: step, err: err}
+			if scene == "close-member-pane-kept" {
+				outcome.paneReason = ptr("The pane was opened by you.")
+			}
+			draft.stage, draft.close.result = stageResult, outcome
+		}
+	case "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial":
+		both := []string{squadLead, sceneMember}
+		if scene == "delete-squad-empty" {
+			squadRoster(app, &[]string{}, []string{sceneMember})
+		} else {
+			squadRoster(app, &both, nil)
+		}
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+		app.deleteSquadBegin()
+		if scene == "delete-squad-confirm" {
+			document, _ := Decode([]byte(`{"status":"preview","preview":{"schemaVersion":1,"configurationRevision":7,"previewAtMs":1,
+				"mutation":{"kind":"leads.set","identityIds":[]},"previewDigest":"reviewed","requiresConsent":true},
+				"before":[{"identityId":"` + sceneMember + `","name":"worker","retired":false}],"after":[]}`))
+			preview, err := leadsPreviewFrom(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app.finishedDeleteSquadLeadPreview(app.form.close.squad.room, preview, nil)
+		}
+		if scene != "delete-squad-confirm" && scene != "delete-squad-empty" {
+			app.form.stage = stagePending
+		}
+		moved := func(ids ...string) string {
+			parts := make([]string, len(ids))
+			for i, id := range ids {
+				parts[i] = `{"id":"` + id + `"}`
+			}
+			return "[" + strings.Join(parts, ",") + "]"
+		}
+		switch scene {
+		case "delete-squad-deleted":
+			squadRoster(app, nil, both)
+			document, _ := Decode([]byte(`{"moved":` + moved(both...) + `,"failed":null,"closed":true}`))
+			app.finishedDeleteSquad(document, nil)
+		case "delete-squad-refused":
+			app.finishedDeleteSquad(nil, newError("ROOM_BUSY", "Core refused (room busy)"))
+		case "delete-squad-partial":
+			squadRoster(app, &[]string{sceneMember}, []string{squadLead})
+			document, _ := Decode([]byte(`{"moved":` + moved(squadLead) + `,"closed":false,"failed":{"id":"` + sceneMember +
+				`","stage":"membership","status":"Not applied","error":{"code":"ROOM_BUSY","message":"room busy"}}}`))
+			app.finishedDeleteSquad(document, nil)
+		}
+	case "leads-publication-preview", "leads-publication-empty", "leads-publication-conflict", "leads-publication-denied", "leads-publication-pending":
+		after, ids := `[{"identityId":"`+sceneMember+`","name":"worker"}]`, `["`+sceneMember+`"]`
+		if scene == "leads-publication-empty" {
+			after, ids = "[]", "[]"
+		}
+		publication := `{"status":"preview","preview":{"schemaVersion":1,"configurationRevision":7,"previewAtMs":1791600000000,"timeZone":"Asia/Tokyo",
+			"mutation":{"kind":"leads.set","identityIds":` + ids + `},"before":{},"after":{},"changes":[],"validUntilMs":null,
+			"requiresConsent":true,"previewDigest":"` + strings.Repeat("a", 64) + `"},
+			"before":[{"identityId":"33333333-3333-4333-8333-333333333333","name":"external-lead"}],"after":` + after + `}`
+		clears := after == "[]"
+		// review(): a Leave squad form reshaped into the reviewed lead change.
+		app.workspaceBegin(kindRemove)
+		draft := app.form
+		room := roomTarget{id: sceneRoom, name: "product", revision: 2}
+		var member *string
+		lead := `{"id":"` + sceneMember + `","name":"worker"}`
+		if !clears {
+			member = ptr(sceneMember)
+		} else {
+			lead = "null"
+		}
+		draft.kind, draft.values = kindLead, []string{"typed text is not an action label"}
+		draft.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: member}}
+		draft.stage = stagePending
+		document, _ := Decode([]byte(`{"squad":"product","lead":` + lead + `,"coreLeads":` + publication + `}`))
+		app.finishedWorkspace(document, true, nil)
+		switch scene {
+		case "leads-publication-conflict", "leads-publication-denied":
+			app.form.stage = stagePending
+			code, message := "ORCH_CONFLICT", "Core configuration changed; preview again."
+			if scene == "leads-publication-denied" {
+				// Permission can refuse while preparing the offer, before any confirmation.
+				app.form.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: ptr(sceneMember)}}
+				code, message = "ORCH_NOT_PERMITTED", "Only a person or a current Core lead may publish leads."
+			}
+			failed, _ := Decode([]byte(`{"coreLeads":{"status":"failed","error":{"code":"` + code + `","message":"` + message + `"}}}`))
+			app.finishedWorkspace(failed, false, nil)
+		case "leads-publication-pending":
+			app.form.stage = stagePending
+		}
+	case "crud-moving", "crud-moving-pool":
+		app.tab = TabAgents
+		app.workspace.Expanded[sceneRoom] = true
+		target := memberTarget(ptr(sceneRoom), sceneMember)
+		app.workspace.Selected = &target
+		app.beginMembershipMove()
+		if scene == "crud-moving-pool" {
+			app.stepMembershipMove(1)
+		}
+	case "crud-rename-reopened":
+		// A kept Rename draft opened again: its title names the agent and
+		// Discard joins Cancel.
+		app.workspaceBegin(kindRenameMember)
+		app.input.text = tui.NewEditor("worker-tw")
+		app.workspaceClose()
+		app.workspaceBegin(kindRenameMember)
+	case "crud-rename-fields", "crud-rename-review", "crud-rename-pending", "crud-rename-success", "crud-rename-conflict":
+		app.workspaceBegin(kindRenameMember)
+		if scene != "crud-rename-fields" {
+			app.input = nil
+			app.workspaceSubmitField("worker-two")
+			draft := app.form
+			if scene != "crud-rename-review" {
+				draft.stage = stagePending
+			}
+			switch scene {
+			case "crud-rename-success":
+				app.finishedMemberRename(*draft.operation.rename, "applied", "worker-two", true, nil)
+			case "crud-rename-conflict":
+				app.finishedMemberRename(*draft.operation.rename, "conflict", "competitor", false, nil)
+			}
+		}
+	}
+	// A shown form is the open overlay (App::overlay Workspace).
+	app.modal = app.form != nil && app.form.shown
+	return app
+}
+
+// newMemberLoaded is new_member/tests.rs loaded().
+func newMemberLoaded(t *testing.T) *launchLoaded {
+	document, _ := Decode([]byte(`{"version":1,"hosts":[{"host":"herdr","state":"ok","launch":null},
+		{"host":"tmux","state":"builtin","launch":{"argv":["host","{session}","{command}"],"placeholders":["session","command"]}},
+		{"host":"pty","state":"builtin","launch":{"argv":["pty-host","{session}","{command}"],"placeholders":["session","command"]}}]}`))
+	hosts, problem := LaunchHosts(document)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-new-member-missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt",
+		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}}}}
+}
+
+// newMemberCase is new_member/tests/captures.rs case.
+func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	app.openNewMember()
+	c := app.newMember
+	if scene != "new-member-loading" {
+		app.finishedNewMemberLoad(newMemberLoaded(t), nil)
+		for _, field := range []struct {
+			slot memberSlot
+			text string
+		}{{slotName, "new-worker"}, {slotTool, "codex"}, {slotHost, "tmux"}, {slotSession, "common"}} {
+			c.draft.fields[field.slot] = tui.NewEditor(field.text)
+		}
+	}
+	c.draft.fields[slotModel] = tui.NewEditor("gpt-6.1-sol")
+	c.draft.shell = "/bin/zsh"
+	notice := func(text string) { c.notice = &text }
+	switch scene {
+	case "new-member-temporary":
+		c.draft.saved, c.at = false, focusSlot(slotKeep)
+	case "new-member-list":
+		c.at = focusSlot(slotModel)
+		c.openList(slotModel)
+	case "new-member-list-filtered":
+		c.openList(slotModel)
+		c.list.filter = tui.NewEditor("terra")
+	case "new-member-built-in":
+		c.draft.set(slotHost, builtInHost)
+		c.draft.set(slotEffort, "high")
+		c.at = focusCreate
+	case "new-member-copy-only", "new-member-copy-temporary":
+		c.draft.fields[slotHost] = tui.NewEditor("herdr")
+		c.draft.saved, c.at = scene != "new-member-copy-temporary", focusCreate
+	case "new-member-template", "new-member-template-error":
+		c.beginTemplate()
+		if scene == "new-member-template-error" {
+			notice("The file changed since this form opened. Draft kept; no override saved.")
+		}
+	case "new-member-template-reset":
+		notice("Launch template reset to Core default. Member draft kept.")
+	case "new-member-settings":
+		c.destination, c.stage = destinationSettings, memberStageHosts
+	case "new-member-pending":
+		review, problem := c.draft.review(c.loaded)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		c.review, c.stage = review, memberStageLaunching
+	case "new-member-success":
+		c.stage, c.result = memberStageResult, "Created new-worker in product."
+	case "new-member-partial":
+		c.stage, c.result = memberStageResult, "Created new-worker in Common pool; squad add failed: The displayed squad changed.\nRepair after checking: tmt ops sq add --squad product -- 33333333-3333-4333-8333-333333333333"
+	case "new-member-refused":
+		notice("That identity already exists; choose a new name.")
+	case "new-member-tool-list":
+		c.at = focusSlot(slotTool)
+		c.openList(slotTool)
+	case "new-member-plain", "new-member-plain-command":
+		c.draft.set(slotTool, plainTool)
+		if scene == "new-member-plain-command" {
+			c.draft.set(slotCommand, "htop -d 10 'my dir'")
+		}
+		c.at = focusCreate
+	case "new-member-load-failed":
+		c.loaded = nil
+		notice("Public host templates are unavailable. No launch attempted.")
+	}
+	// A kept draft opened again: Cancel · Discard · Create.
+	if scene == "new-member-reopened" {
+		app.newMemberClose()
+		app.openNewMember()
+	}
+	app.modal = app.newMember != nil && app.newMember.shown
+	return app
+}
+
+// editCase is new_member/edit/captures.rs case.
+func editCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if strings.HasPrefix(scene, "edit-squad-") {
+		target := squadTarget(sceneRoom)
+		app.workspace.Selected = &target
+		app.openMemberEdit()
+		app.finishedNewMemberLoad(newMemberLoaded(t), nil)
+	} else {
+		listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","pane":"%old","driverSupport":"full","runningDriver":"codex",
+			"location":{"host":"tmux","session":"work"},
+			"resume":{"driver":"codex","session":"thread-worker","model":"gpt-6.1-sol","observedModel":{"model":"gpt-6.1-sol","observedAtMs":100}}}]}`))
+		app.references = inventoryFromListed(listed.(*Object))
+		app.openMemberEdit()
+		codex := "codex"
+		app.finishedMemberEditLoad(newMemberLoaded(t), &launchPreset{executable: &codex, associated: true}, "")
+	}
+	c := app.newMember
+	if c == nil || c.edit == nil {
+		t.Fatalf("%s: Edit did not open: %v", scene, app.notice)
+	}
+	switch scene {
+	case "edit-member-rename", "edit-squad-rename", "edit-member-rename-review":
+		c.edit.rename = true
+		name := "worker-two"
+		if scene == "edit-squad-rename" {
+			name = "product-two"
+		}
+		c.draft.set(slotName, name)
+		if scene == "edit-member-rename-review" {
+			c.draft.set(slotModel, "gpt-6.1-terra")
+			c.reopened = true
+		}
+	case "edit-member-changes", "edit-member-copy-only":
+		c.draft.set(slotName, "worker-two")
+		c.draft.set(slotModel, "gpt-6.1-terra")
+		c.draft.set(slotEffort, "high")
+		if scene == "edit-member-copy-only" {
+			for index := range c.loaded.hosts {
+				if c.loaded.hosts[index].Name == "tmux" {
+					c.loaded.hosts[index].Argv = nil
+				}
+			}
+		}
+	case "edit-member-list":
+		c.openList(slotModel)
+	case "edit-member-kept":
+		c.draft.set(slotName, "worker-two")
+		c.reopened = true
+	case "edit-member-pending":
+		c.stage = memberStageLaunching
+	case "edit-member-partial":
+		c.stage, c.result = memberStageResult, "✓ Applied · Name: worker-two\n? Unknown · Runtime launch: no new container was observed.\n— Not run · Remaining steps. Close and refresh before reviewing again; nothing is retried automatically."
+	case "edit-member-stale":
+		app.references.agents = map[string]inventoryAgent{}
+	case "edit-squad-changes":
+		c.draft.set(slotName, "product-two")
+		c.edit.enabled = !c.edit.enabled
+		c.edit.after = tui.NewEditor("2h")
+		c.edit.hidden = true
+	case "edit-squad-invalid":
+		c.edit.after = tui.NewEditor("later")
+	case "edit-squad-after-list":
+		c.openAfterList()
+	}
+	app.modal = true
+	return app
+}
+
+// switchCase is switch_tool/tests/captures.rs case.
+func switchCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full","runningDriver":"codex",
+		"location":{"host":"tmux","session":"work","window":"old"},"resume":{"driver":"codex","session":"old-session","staleAtMs":null}}]}`))
+	app.references = inventoryFromListed(listed.(*Object))
+	app.openSwitchTool()
+	c := app.switchTool
+	if c == nil {
+		t.Fatalf("%s: switch did not open: %v", scene, app.notice)
+	}
+	if scene != "switch-tool-loading" {
+		document, _ := Decode([]byte(`{"version":1,"hosts":[{"host":"tmux","state":"builtin","launch":{"argv":["host","{session}","{command}"],"placeholders":["session","command"]}},{"host":"herdr","state":"ok","launch":null}]}`))
+		hosts, problem := LaunchHosts(document)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		config, err := ReadConfig(filepath.Join(t.TempDir(), "ops-switch-missing"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.finishedSwitchLoad(&launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt", choices: map[string]launchChoices{}})
+		c.fields[0] = tui.NewEditor("claude")
+	}
+	if scene == "switch-tool-copy-only" {
+		Path(app.references.agents[sceneMember].parameters, "location").(*Object).Set("host", "herdr")
+		c.source.observation.Get("location").(*Object).Set("host", "herdr")
+	}
+	c.tools = []string{"codex", "claude"}
+	c.models["claude"] = []string{"opus", "sonnet"}
+	if scene == "switch-tool-model" {
+		c.fields[1], c.focus = tui.NewEditor("opus"), 1
+	}
+	switch scene {
+	case "switch-tool-review", "switch-tool-reopened", "switch-tool-copy-only", "switch-tool-pending", "switch-tool-hidden-pending", "switch-tool-hidden-result":
+		review, problem := newSwitchReview(*c.source, c.fields[0].String(), c.fields[1].String(), c.loaded)
+		if problem != "" {
+			t.Fatal(problem)
+		}
+		c.review, c.stage = review, switchReviewing
+		if scene == "switch-tool-pending" || strings.HasPrefix(scene, "switch-tool-hidden-") {
+			c.stage = switchPending
+		}
+	case "switch-tool-success":
+		c.finish(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus\nName, UUID, notes and open requests stay.")
+	case "switch-tool-refused":
+		c.finish(switchRefused, "Host launch changed; review again.")
+	case "switch-tool-unknown":
+		c.finish(switchUnknown, "No same-UUID running-driver observation arrived within the observation window.\nCheck the old agent and destination before retrying. Nothing was automatically relaunched or closed.")
+	case "switch-tool-stale":
+		c.finish(switchChanged, "Selected member or session observation changed. Close and review again; nothing launched.")
+	case "switch-tool-load-failed":
+		c.finish(switchRefused, "Host templates unavailable. Close and reopen to retry.")
+	}
+	if strings.HasPrefix(scene, "switch-tool-hidden-") {
+		app.switchToolClose()
+		if scene == "switch-tool-hidden-result" {
+			app.finishedSwitch(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus")
+		}
+	}
+	if scene == "switch-tool-reopened" {
+		app.switchToolClose()
+		app.openSwitchTool()
+	}
+	app.modal = app.switchTool != nil && app.switchTool.shown
+	return app
+}
+
+// offlineCase is offline_resume/scenes.rs capture_case.
+func offlineCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if !app.offlineResumeStart() {
+		t.Fatal("the capture read starts once")
+	}
+	members := []capturedMember{{"11111111-1111-4111-8111-111111111111", "core-1", "resumable"},
+		{"22222222-2222-4222-8222-222222222222", "night-1", "resumable"},
+		{"33333333-3333-4333-8333-333333333333", "gui-2", "no_remembered_session"},
+		{"44444444-4444-4444-8444-444444444444", "docs-1", "folder_missing"}}
+	app.offlineResumeCaptured(members, nil)
+	switch scene {
+	case "offline-resume-pending":
+		app.offlineResumeKey("a")
+		if _, _, ok := app.offlineResumeOffer(); !ok {
+			t.Fatal("core-1 starts")
+		}
+	case "offline-resume-results":
+		app.offlineResumeKey("a")
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[0].identity, relaunchResume, nil)
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[1].identity, relaunchResume, newError("TERMINAL_RELAUNCH_REFUSED", "night-1 has no recorded folder in the built-in capture; nothing started"))
+		app.offlineResumeKey("down")
+		app.offlineResumeKey("down")
+		app.offlineResumeKey("n")
+		app.offlineResumeOffer()
+		app.offlineResumeRelaunched(members[2].identity, relaunchNew, nil)
+		app.offlineResumeKey("up")
+	}
+	app.modal = true
+	return app
+}
