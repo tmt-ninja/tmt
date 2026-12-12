@@ -136,6 +136,7 @@ impl Config {
                             | "home_replies"
                             | "checklist_enter"
                             | "startup_tab"
+                            | "live_board"
                             | "work"
                     )
                 }) {

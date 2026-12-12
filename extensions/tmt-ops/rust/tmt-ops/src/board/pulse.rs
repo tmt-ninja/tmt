@@ -2,10 +2,7 @@
 use super::{app::App, shell::OpsTab};
 use crate::look::Look;
 use ratatui::{buffer::Buffer, layout::Rect, style::Modifier};
-use std::{
-    sync::OnceLock,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tmt_cli_style::{Glyphs, Role};
 
 const FLIGHT: Duration = Duration::from_millis(600);
@@ -18,21 +15,8 @@ pub(super) fn frame(app: &App) -> Duration {
     })
 }
 
-fn enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TMT_OPS_PULSE").is_some_and(|v| v == "1"))
-}
-
-pub(super) fn check_every(normal: Duration) -> Duration {
-    if enabled() {
-        Duration::from_millis(500)
-    } else {
-        normal
-    }
-}
-
 pub(super) fn active(app: &App) -> bool {
-    enabled()
+    dashboard(app)
         && !app.motion_off()
         && !app.framed()
         && (app.flow.open || app.shell.tab == OpsTab::Activity || !app.screen_mode())
@@ -40,12 +24,13 @@ pub(super) fn active(app: &App) -> bool {
         && !app.help
         && !app.searching
         && app.input.is_none()
-        && app.glyphs == Glyphs::Unicode
-        && app.workspace_snapshot().is_some()
 }
 
 pub(super) fn dashboard(app: &App) -> bool {
-    enabled() && app.glyphs == Glyphs::Unicode
+    app.glyphs == Glyphs::Unicode
+        && app
+            .workspace_snapshot()
+            .is_some_and(|s| !s.preferences.live_board_off)
 }
 
 const AFTERGLOW: Duration = Duration::from_secs(6);
@@ -208,7 +193,7 @@ impl Animator {
     }
 
     pub(super) fn capture(&mut self, buf: &mut Buffer, app: &App) {
-        if !dashboard(app) || app.workspace_snapshot().is_none() {
+        if !dashboard(app) {
             if self.base.is_some() {
                 *self = Self::default();
             }
@@ -610,7 +595,7 @@ impl Animator {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(in crate::board) mod tests {
     use super::*;
     use ratatui::layout::Rect;
     #[test]
@@ -656,6 +641,17 @@ mod tests {
         fx.paint(&mut b, now + Duration::from_secs(5));
         assert!(!fx.running());
     }
+    pub(in crate::board) fn live(app: &mut App) {
+        app.view
+            .as_mut()
+            .unwrap()
+            .home
+            .as_mut()
+            .unwrap()
+            .workspace
+            .preferences
+            .live_board_off = false;
+    }
     #[test]
     fn palettes_and_pulses_are_per_member() {
         let mut palette = Palette::default();
@@ -671,6 +667,7 @@ mod tests {
         assert_eq!(palette.color("b"), COLORS[1]);
         assert_eq!(palette.color("custom"), Role::Text);
         let mut app = crate::board::app::workspace::tests::board();
+        live(&mut app);
         app.glyphs = Glyphs::Unicode;
         let at = Instant::now();
         app.agents_live.observe_burn(
@@ -684,11 +681,11 @@ mod tests {
         }
         let mut fx = Animator::default();
         fx.meters.clone_from(&app.flow.meters.borrow());
-        assert_eq!(fx.meters.len(), usize::from(enabled()));
+        assert_eq!(fx.meters.len(), 1);
         let old = buf.clone();
         fx.paint(&mut buf, at + Duration::from_millis(200));
         assert_eq!(old.content[12..], buf.content[12..]);
-        assert_eq!(old != buf, enabled());
+        assert_ne!(old, buf);
         fx.paint(&mut buf, at + AFTERGLOW);
         assert!(!fx.running());
     }
@@ -702,6 +699,7 @@ mod tests {
                 Look::default(),
             );
             app.shell.tab = tab;
+            live(&mut app);
             app.glyphs = Glyphs::Unicode;
             for (w, h) in [
                 (82, 24),
@@ -728,8 +726,8 @@ mod tests {
                     .iter()
                     .map(|c| c.symbol())
                     .collect::<String>();
-                assert_eq!(headline.contains("AGENTS  /  60s"), enabled() && w >= 88);
-                if enabled() && w >= 88 {
+                assert_eq!(headline.contains("AGENTS  /  60s"), w >= 88);
+                if w >= 88 {
                     assert!(headline.contains("Providers") && headline.contains("Agents"));
                     let rail = buf
                         .content

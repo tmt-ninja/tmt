@@ -534,11 +534,17 @@ mod tests {
 
     #[test]
     fn keyboard_walk_tab_visits_chart_agents_matrix_deck_and_every_area_stops_at_its_ends() {
-        for (width, height) in [(250, 50), (160, 40), (100, 40), (100, 16)] {
+        for (width, height, live) in [(250, 50), (160, 40), (100, 40), (100, 16)]
+            .into_iter()
+            .flat_map(|(w, h)| [(w, h, false), (w, h, true)])
+        {
             let mut app = orchestration::tests::captures::case(
                 "orchestration-jobs",
                 crate::look::Look::default(),
             );
+            if live {
+                crate::board::pulse::tests::live(&mut app);
+            }
             app.key(key(KeyCode::Char('2')));
             let area = Rect::new(0, 0, width, height);
             crate::board::view::prepare(&mut app, area);
@@ -614,6 +620,8 @@ mod tests {
             }
             assert_eq!(seen, drawn, "{width}x{height}: Tab follows the drawn order");
             assert_eq!(app.orchestration.focus(), drawn[0], "Tab wraps around");
+            app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+            assert_eq!(app.orchestration.focus(), *drawn.last().unwrap());
         }
     }
 

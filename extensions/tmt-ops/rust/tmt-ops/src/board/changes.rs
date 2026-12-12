@@ -105,11 +105,7 @@ impl Changes {
     /// Poll and pre-load checks share a cursor observation per worker interval; file
     /// stamps are always read. Explicit generation changes use `stamp` instead.
     pub(super) fn stamp_cached(&mut self, core: &Core) -> Stamp {
-        self.stamp_at(
-            core,
-            Instant::now(),
-            super::pulse::check_every(Duration::from_secs(1)),
-        )
+        self.stamp_at(core, Instant::now(), super::refresh::LIVE_CHECK)
     }
 
     fn stamp_at(&mut self, core: &Core, now: Instant, every: Duration) -> Stamp {

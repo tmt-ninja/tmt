@@ -729,6 +729,35 @@ fn bindings_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+/// Fixed NOW and UTC. History on the first sample has no packet or countdown,
+/// and the oracle captures settled cells without replaying the motion cache.
+fn live_board_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::{flow, pulse, shell::OpsTab};
+    scene_group(
+        styles,
+        &["live-providers", "live-activity", "live-flow"],
+        |_| grid(&[160, 100, 60], &[36]),
+        |scene, look, _, _| {
+            let mut app = metered(look);
+            pulse::tests::live(&mut app);
+            app.local_zone = Some(jiff::tz::TimeZone::UTC);
+            app.shell.tab = if scene == "live-activity" {
+                OpsTab::Activity
+            } else {
+                OpsTab::Agents
+            };
+            if scene == "live-flow" {
+                app.flow.open = true;
+                app.flow.history = true;
+                app.flow
+                    .apply(Ok(flow::tests::traffic(NOW, 32)), std::time::Instant::now());
+            }
+            app
+        },
+        |_, _| {},
+    )
+}
+
 /// Idle alert and the squad settings reached from the Workspace menu: additive scenes.
 fn settings_menu_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
@@ -2361,6 +2390,7 @@ macro_rules! oracle_groups {
         $group!(7, 16, settings_providers_frames($styles));
         $group!(7, 32, colab_picker_frames($styles));
         $group!(7, 36, multi_squad_frames($styles));
+        $group!(7, 36, live_board_frames($styles));
     };
 }
 
