@@ -69,7 +69,7 @@ func run() error {
 			return err
 		}
 	}
-	if err := report(fixture, "ready", nil); err != nil {
+	if err := report(fixture, "ready", []byte(fmt.Sprintf("%d %d", os.Getpid(), os.Getppid()))); err != nil {
 		return err
 	}
 	if os.Getenv("TMT_FAKE_CLAUDE_REPLY") != "" {
