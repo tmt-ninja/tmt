@@ -366,14 +366,14 @@ test('closing the panel during a Resolve puts the window away once the status se
 test('Chat and thread reply drafts survive reload; an emptied draft stays gone', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/test/ask-page-browser.html');
   await mount(page, 'session');
   await panel(page, 'chat');
   const chat = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
   await chat.fill('Chat draft that survives.');
   await stored(page, 'Chat draft that survives.');
   await reload(page, 'session');
-  await panel(page, 'chat');
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
   const restored = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
   await expect(restored).toHaveText('Chat draft that survives.', { useInnerText: true });
   await restored.press('ControlOrMeta+A');
@@ -382,7 +382,7 @@ test('Chat and thread reply drafts survive reload; an emptied draft stays gone',
     .poll(() => page.evaluate((key) => sessionStorage.getItem(key) ?? '', storageKey))
     .not.toContain('Chat draft');
   await reload(page, 'session');
-  await panel(page, 'chat');
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
   await expect(await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).toHaveText('', {
     useInnerText: true,
   });
@@ -438,17 +438,18 @@ test('failed device storage says drafts are not saved and keeps the in-tab draft
 test("a late draft write of the page left behind never clears the next page's not-saved notice", async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto('/test/ask-page-browser.html');
   await mount(page, 'split');
   await panel(page, 'chat');
   const first = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
   await first.fill('Draft on the first page.');
+  const previous = await first.elementHandle();
   await page.evaluate(() => {
     location.hash = '/pages/notes';
   });
-  // Another page closes the open panel.
-  await expect(page.getByTestId('chat-panel')).toBeHidden();
-  await panel(page, 'chat');
+  // Chat follows the window, but the previous page's composer must be gone (#7572).
+  await expect.poll(() => previous.evaluate((node) => node.isConnected)).toBe(false);
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
   const second = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
   await second.fill('Draft on the second page.');
   const notice = page.getByTestId('chat-panel').getByText(text.draftsNotSaved);

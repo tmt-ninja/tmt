@@ -52,7 +52,8 @@ test('a device paired without sending reads the page, is refused with the sendin
     expect(agent.received()).toHaveLength(0);
 
     await page.reload();
-    await openChat(page);
+    // This window explicitly opened Chat before the refusal (#7572).
+    await expect(panel).toBeVisible();
     const restored = page.getByTestId('chat-panel').getByTestId('ask-entry');
     await expect(restored).toHaveCount(1);
     await expect(restored).toHaveAttribute('data-operation-id', operationId);

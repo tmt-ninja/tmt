@@ -3463,12 +3463,13 @@ function OpenPage({
       ? readNeedsYouAcknowledgements(view.own ?? {}, attentionScope, attentionBinding.deviceId)
       : new Set(),
   );
-  // One owner catalog for hierarchy, Related and team Chat, including a direct page visit.
+  // PageProjects already loads the owner catalog on a direct visit with management access.
+  // Follow that read (and its cancellation) instead of starting another for Related.
   const { pages: linkedPages } = useLinkedPages(
     transport,
     space,
     view.work,
-    pageHead || panel === 'chat',
+    (pageHead && !transport.management) || panel === 'chat',
   );
   const hierarchy = usePageHierarchy({
     pages: linkedPages,
@@ -3478,8 +3479,11 @@ function OpenPage({
   });
   const links = useMemo(() => {
     if (!pageHead) return new Set<string>();
+    // As in inspectQuestions, skip the whole-page parse on live edits without anchors (#5891).
     const html =
-      !blockPage && new TextEncoder().encode(view.source).length <= MAX_RENDER_SOURCE_BYTES
+      !blockPage &&
+      /<a[\s/]/i.test(view.source) &&
+      new TextEncoder().encode(view.source).length <= MAX_RENDER_SOURCE_BYTES
         ? view.source
         : '';
     return documentLinks(structuredBlocks, html, resourceContext);
