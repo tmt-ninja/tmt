@@ -659,6 +659,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
             animations: 'disabled',
           });
         }
+      await page.setViewportSize(size);
     }
     colab(['page', 'set', created.pageId, '--clear-owner', '--priority', 'low']);
     await test.step('the status line is in its column from its first frame', async () => {
@@ -681,23 +682,37 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         '.page-mobile-title:visible .page-meta-line button.page-meta-state',
       );
       const rest = page.viewportSize()!;
-      // A reader's pinned outline takes its own lane from the first frame too, on a wide screen.
-      for (const pinned of [false, true]) {
-        if (pinned) {
+      // At 1100 the pinned outline fits only before the side rail takes its space (#7523).
+      for (const width of [undefined, 1440, 1100]) {
+        if (width !== undefined) {
           await page.evaluate(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
-          await page.setViewportSize({ width: 1440, height: rest.height });
+          await page.setViewportSize({ width, height: rest.height });
         }
         await page.reload();
         await expect(
           page.locator('[data-block-id]').filter({ hasText: 'Ship the fix' }),
         ).toBeVisible();
-        if (pinned) await expect(page.locator('.page-outline[data-inline-pinned]')).toHaveCount(1);
+        if (width === 1440)
+          await expect(page.locator('.page-outline[data-inline-pinned]')).toHaveCount(1);
+        if (width === 1100) await expect(page.locator('.page-outline[data-strip]')).toHaveCount(1);
         await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
         await trigger.click({ trial: true });
         const first = await page.evaluate(
           () => (globalThis as unknown as { firstStatusX?: number }).firstStatusX,
         );
-        expect(first).toBeCloseTo((await trigger.boundingBox())!.x, 0);
+        const mounted = (await trigger.boundingBox())!.x;
+        if (captures && width !== undefined) {
+          for (const theme of ['light', 'dark']) {
+            await page.evaluate((value) => {
+              document.documentElement.dataset.theme = value;
+            }, theme);
+            await page.screenshot({
+              path: join(captures, `pinned-${width}-${theme}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+        expect(first, `status at ${width ?? rest.width}px`).toBeCloseTo(mounted, 0);
       }
       await page.evaluate(() => localStorage.removeItem('tmt:colab:outline-pin'));
       await page.setViewportSize(rest);
