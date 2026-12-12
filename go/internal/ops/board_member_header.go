@@ -103,6 +103,9 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	}
 	// No unread answer has no mark (#7256).
 	unread := tui.Line{Spans: []tui.Span{tui.RawSpan("0 unread")}, Style: muted}
+	if line := unreadLine(a.unreadTarget(target), look, a.glyphs()); line != nil {
+		unread = *line
+	}
 	name = singleLine(name)
 	scopeName := "COMMON POOL"
 	if squad != nil {
