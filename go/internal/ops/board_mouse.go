@@ -181,6 +181,22 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.closeMemberEvent(nil, &event)
 		return true
 	}
+	if c := a.recovery; c != nil && c.active {
+		// A dialog closes on an outside press and takes it.
+		state := c.panel
+		switch c.screen {
+		case recoveryList:
+			state = c.list
+		case recoverySave:
+			state = c.form
+		}
+		if outer := state.outer(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+			c.close()
+			return true
+		}
+		a.recoveryEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		return true
+	}
 	if a.quotaDetails != nil {
 		return a.quotaDetailsMouse(event)
 	}
