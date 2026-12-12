@@ -2,6 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageHeaderAction } from './page-header-actions.js';
 
 type PagePanel = PageHeaderAction | 'reference';
+const PANEL_KEY = 'tmt:colab:side-panel';
+function sidePanel(value: string | null) {
+  return value === 'comments' || value === 'chat' || value === 'resources' || value === 'tidy'
+    ? value
+    : null;
+}
+
+function windowPanel() {
+  try {
+    return sidePanel(sessionStorage.getItem(PANEL_KEY));
+  } catch {
+    return null;
+  }
+}
 
 /** A request for the Chat composer to take focus once the panel is open. */
 export interface ChatActivation {
@@ -14,16 +28,17 @@ export interface ChatActivation {
  * Chat activation waiting for its composer, and the thread the Comments panel has selected. The
  * header, the keys, a notification and a thread link all open or close panels, so they say what they
  * mean here (`show`, `showThread`, `showNewThread`, `openChat`) instead of setting the pieces. Everything
- * clears when the page changes, and a pending activation when Chat closes or the binding changes.
+ * page-specific clears when the page changes. Only an explicit rail or tab choice follows the
+ * window (#7572), never a deep link, thread selection or draft.
  */
-export function usePagePanels(pageId: string, binding: unknown) {
-  const [panel, setPanel] = useState<PagePanel | null>(null);
-  const [chatOpened, setChatOpened] = useState(false);
+export function usePagePanels(pageId: string, binding: unknown, embedded: boolean) {
+  const [panel, setPanel] = useState<PagePanel | null>(() => (embedded ? null : windowPanel()));
+  const [chatOpened, setChatOpened] = useState(panel === 'chat');
   const [chatActivation, setChatActivation] = useState<ChatActivation>();
   const [activeThread, setActiveThread] = useState<string | null>(null);
   // Comments shows its cards over the last thread's view, which stays mounted and hidden, so a
   // draft, a send in flight or a failed row survives a trip to the list (#7089).
-  const [listing, setListing] = useState(false);
+  const [listing, setListing] = useState(panel === 'comments');
   const shown = useRef(panel);
   shown.current = panel;
   useEffect(() => {
@@ -31,16 +46,29 @@ export function usePagePanels(pageId: string, binding: unknown) {
   }, [panel]);
   useEffect(() => setChatActivation(undefined), [binding]);
   useEffect(() => {
+    const saved = embedded ? null : windowPanel();
     setActiveThread(null);
-    setPanel(null);
-    setChatOpened(false);
+    setPanel(saved);
+    setListing(saved === 'comments');
+    setChatOpened(saved === 'chat');
     setChatActivation(undefined);
-  }, [pageId]);
+  }, [pageId, embedded]);
 
-  const actions = useMemo(
-    () => ({
+  const actions = useMemo(() => {
+    function remember(value: ReturnType<typeof sidePanel>) {
+      if (embedded) return;
+      try {
+        if (value) sessionStorage.setItem(PANEL_KEY, value);
+        else sessionStorage.removeItem(PANEL_KEY);
+      } catch {
+        // The current page still works without session storage.
+      }
+    }
+    return {
+      remember,
       /** The header opens a panel, or closes it when it is the one open. */
       toggle(value: PageHeaderAction) {
+        if (sidePanel(value)) remember(shown.current === value ? null : sidePanel(value));
         if (value === 'chat') setChatOpened(true);
         setPanel((previous) => (previous === value ? null : value));
       },
@@ -48,6 +76,7 @@ export function usePagePanels(pageId: string, binding: unknown) {
         setPanel(value);
       },
       close() {
+        if (sidePanel(shown.current)) remember(null);
         setPanel(null);
       },
       /** Closes the open panel when it is one of `these`. */
@@ -84,8 +113,7 @@ export function usePagePanels(pageId: string, binding: unknown) {
         setChatActivation((current) => (current?.id === id ? undefined : current));
       },
       setActiveThread,
-    }),
-    [],
-  );
+    };
+  }, [embedded]);
   return { panel, chatOpened, chatActivation, activeThread, listing, ...actions };
 }

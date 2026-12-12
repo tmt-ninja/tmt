@@ -482,6 +482,7 @@ test('an address naming a resolved thread opens that thread', async () => {
     await annotate(page, 'Second comment.', '#quote2');
     run(world, world.binaries.colab, ['threads', 'resolve', created.pageId, first, '--json']);
     await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(1\)/);
+    await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'open'));
     await page.evaluate(
       (thread) =>
         history.replaceState(
@@ -497,6 +498,15 @@ test('an address naming a resolved thread opens that thread', async () => {
       first,
     );
     await expect(page.getByTestId('discussion-state')).toContainText('Resolved');
+    // Revealing the linked thread must not change the person's saved filter.
+    await expect(
+      commentsRegion(page).getByRole('button', { name: 'Thread filter', exact: true }),
+    ).toHaveText('All');
+    expect(await page.evaluate(() => localStorage.getItem('colab.comments.filter'))).toBe('open');
+    await backToComments(page).click();
+    await expect(
+      commentsRegion(page).getByRole('button', { name: 'Thread filter', exact: true }),
+    ).toHaveText('Open');
   });
 });
 
