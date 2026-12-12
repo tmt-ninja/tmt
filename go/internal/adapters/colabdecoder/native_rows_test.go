@@ -15,25 +15,42 @@ import (
 // the Go child's decode command: the same verdict, byte-identical merged
 // bytes and the same projection. testdata/native-rows-v1.json records the
 // native outcomes; see its source line.
-func TestNativeDecoderRows(t *testing.T) {
+type nativeRow struct {
+	Name, Frame, Merged string
+	OK                  bool
+	Projection          json.RawMessage
+}
+
+func readNativeRows(t *testing.T) []nativeRow {
+	t.Helper()
 	raw, err := os.ReadFile("testdata/native-rows-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var corpus struct {
-		Rows []struct {
-			Name, Frame, Merged string
-			OK                  bool
-			Projection          json.RawMessage
-		}
-	}
+	var corpus struct{ Rows []nativeRow }
 	if err := json.Unmarshal(raw, &corpus); err != nil {
 		t.Fatal(err)
 	}
 	if len(corpus.Rows) == 0 {
 		t.Fatal("missing native rows")
 	}
-	for _, row := range corpus.Rows {
+	return corpus.Rows
+}
+
+func nativeRows(t *testing.T) map[string]nativeRow {
+	rows := make(map[string]nativeRow)
+	for _, row := range readNativeRows(t) {
+		rows[row.Name] = row
+	}
+	return rows
+}
+
+func stringsReader(text string) *strings.Reader { return strings.NewReader(text) }
+
+func base64URL(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
+
+func TestNativeDecoderRows(t *testing.T) {
+	for _, row := range readNativeRows(t) {
 		t.Run(row.Name, func(t *testing.T) {
 			request, err := readRequest(strings.NewReader(row.Frame))
 			if err != nil {

@@ -8,6 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// DataLimitSupported reports that LimitData is enforced on this platform.
+const DataLimitSupported = true
+
 // LimitData lowers both RLIMIT_DATA bounds to bytes for this process.
 // Call it only in the worker that owns the limit.
 func LimitData(bytes uint64) error {

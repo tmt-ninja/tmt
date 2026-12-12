@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -150,7 +149,7 @@ func admitReply(stdout []byte, namespace string, hash [32]byte, mergeOnly, rebui
 	number, _ := reply["pid"].(json.Number)
 	pid, pidErr := number.Int64()
 	expected := memoryUnavailable
-	if runtime.GOOS == "linux" {
+	if memoryEnforcedHere() {
 		expected = memoryEnforced
 	}
 	if version != "1" || reply["namespace"] != namespace || !has(reply, "projection") ||

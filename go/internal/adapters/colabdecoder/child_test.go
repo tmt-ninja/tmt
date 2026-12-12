@@ -10,15 +10,17 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // TestMain doubles as the decoder child: a fixture runs this binary with
-// `__decoder`, exactly as the Colab executable is run.
+// `__decoder`, exactly as the Colab executable is run. The tests themselves
+// run under the provider and tmux guards.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	os.Exit(clitest.RunGuarded(m, false))
 }
 
 // childFixture is a wrapper program that records its PID and then becomes
