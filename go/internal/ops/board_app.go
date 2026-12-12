@@ -119,6 +119,8 @@ type boardApp struct {
 	// idleEditor is the open idle-alert editor; rowsEnd is the row after
 	// the last tree row this frame painted.
 	idleEditor *idleEditor
+	// idleGeneration numbers each opened idle-alert editor.
+	idleGeneration uint64
 	// notice is the held footer notice.
 	notice *boardNotice
 	// menu is the open action menu; labelDraft the label definition being edited.
