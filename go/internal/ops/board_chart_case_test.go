@@ -249,7 +249,7 @@ func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
 		if squad == nil {
 			return nil
 		}
-		return &idleEditor{room: squad.RoomID, name: squad.Name, pending: true}
+		return &idleEditor{room: squad.RoomID, name: squad.Name, pending: true, shown: true, editorWidth: 12}
 	}
 	switch scene {
 	case "idle-editor-pool":
