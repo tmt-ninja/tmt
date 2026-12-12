@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // overBudgetRuns nested maps integrate to about 506 bytes each in ygo
@@ -47,8 +49,8 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 		if !strings.Contains(diagnostic, "decoder rejected") {
 			t.Fatalf("race child diagnostic = %q", diagnostic)
 		}
-	} else if !endedAtDataLimit(diagnostic) {
-		t.Fatalf("over-budget child did not end at its data limit: %.400q", diagnostic)
+	} else if reason := runtimeCrashAfterLimit(output); reason != "" {
+		t.Fatalf("over-budget child did not end in a Go runtime crash after the enforced limit (%s): %+v %.400q", reason, output.Status, diagnostic)
 	}
 
 	owner, err := NewOwner(fixture.program)
@@ -76,21 +78,120 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 	}
 }
 
-// endedAtDataLimit reports a child whose whole diagnostic is one of the Go
-// runtime's allocation-failure fatals. The runtime throws "out of memory"
-// from the heap and "cannot allocate memory" from persistentalloc, depending
-// on which allocation meets RLIMIT_DATA first. That it is the first line also
-// proves the child installed the limit before it read the input: a child
-// without it writes "memory limit unavailable" or "decoder memory limit
-// failed" before anything else.
-func endedAtDataLimit(diagnostic string) bool {
-	for _, fatal := range []string{
-		"fatal error: runtime: out of memory\n",
-		"fatal error: runtime: cannot allocate memory\n",
-	} {
-		if strings.HasPrefix(diagnostic, fatal) {
-			return true
+// runtimeCrashAfterLimit returns why output is not a Go runtime crash after
+// the enforced limit, or "" when it is. Which allocation meets RLIMIT_DATA
+// first decides how the runtime dies, so the row accepts the one property
+// rather than one message. Observed on hosted ubuntu-latest, Go 1.27.4:
+//   - "fatal error: runtime: out of memory" from the heap (the gate 1 runs on
+//     6ac58418d2);
+//   - "fatal error: runtime: cannot allocate memory" from persistentalloc
+//     (merge group run 48931615677, job 150495125601);
+//   - "SIGSEGV: segmentation violation" in runtime.(*spanQueue).tryDrain, the
+//     Green Tea GC after a failed allocation (run 48934127541, job
+//     150504122816).
+//
+// It holds when the child exits 2 (the runtime's crash code) or dies by
+// SIGSEGV or SIGKILL, writes nothing to stdout (no reply frame), and its
+// stderr starts with a runtime fatal error or a SIGSEGV report whose first
+// stack is all in package runtime. A child that never installed the limit
+// writes "memory limit unavailable" or "decoder memory limit failed" first,
+// and one the caps refused writes "decoder rejected"; neither may appear.
+// Linux signal numbers; archtest keeps syscall in internal/sys, and this file
+// builds only on Linux.
+const (
+	linuxSIGABRT = 6
+	linuxSIGKILL = 9
+	linuxSIGSEGV = 11
+)
+
+func runtimeCrashAfterLimit(output *invoke.Output) string {
+	status := output.Status
+	switch {
+	case status.Signaled && (status.Signal == linuxSIGSEGV || status.Signal == linuxSIGKILL):
+	case !status.Signaled && status.Code == 2:
+	default:
+		return "exit status is not a Go runtime crash"
+	}
+	if len(output.Stdout) != 0 {
+		return "stdout is not empty"
+	}
+	diagnostic := string(output.Stderr)
+	for _, refused := range []string{"memory limit unavailable", "decoder memory limit failed", "decoder rejected"} {
+		if strings.Contains(diagnostic, refused) {
+			return "stderr names " + refused
 		}
 	}
-	return false
+	if !strings.HasPrefix(diagnostic, "fatal error: runtime:") && !strings.HasPrefix(diagnostic, "SIGSEGV: segmentation violation") {
+		return "stderr does not start with a runtime crash"
+	}
+	if !firstStackInRuntime(diagnostic) {
+		return "the first stack is not all in package runtime"
+	}
+	return ""
+}
+
+// firstStackInRuntime reports whether the traceback's first stack, the
+// frames after the first "runtime stack:" or "goroutine N ...:" header up to
+// the blank line that ends it, has at least one frame and only frames in
+// package runtime.
+func firstStackInRuntime(diagnostic string) bool {
+	lines := strings.Split(diagnostic, "\n")
+	start := -1
+	for i, line := range lines {
+		if line == "runtime stack:" || (strings.HasPrefix(line, "goroutine ") && strings.HasSuffix(line, ":")) {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	frames := 0
+	for _, line := range lines[start:] {
+		if line == "" {
+			break
+		}
+		if strings.HasPrefix(line, "\t") {
+			continue
+		}
+		if !strings.HasPrefix(line, "runtime.") {
+			return false
+		}
+		frames++
+	}
+	return frames > 0
+}
+
+// TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty runs everywhere:
+// the three observed endings are accepted and every near miss is refused.
+func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
+	const heap = "fatal error: runtime: out of memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0x0?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.(*mheap).sysAlloc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nmain.main()\n"
+	const persistent = "fatal error: runtime: cannot allocate memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0xffffffffffffc040?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.persistentalloc1(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n"
+	const gc = "SIGSEGV: segmentation violation\nPC=0x434e1c m=5 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x2dfd41e43c0 m=5 mp=0x2dfd3ea3008 [idle]:\nruntime.(*spanQueue).tryDrain(0x72fd00002000?)\n\t/go/src/runtime/mgcmark_greenteagc.go:520 +0x5c\nruntime.(*spanQueue).drain(0x2dfd3e8b278, 0x80)\n\t/go/src/runtime/mgcmark_greenteagc.go:1 +0x1\n"
+	crash := invoke.ExitStatus{Code: 2}
+	for _, row := range []struct {
+		name   string
+		output invoke.Output
+		want   bool
+	}{
+		{"heap out of memory", invoke.Output{Status: crash, Stderr: []byte(heap)}, true},
+		{"persistentalloc", invoke.Output{Status: crash, Stderr: []byte(persistent)}, true},
+		{"Green Tea GC SIGSEGV", invoke.Output{Status: crash, Stderr: []byte(gc)}, true},
+		{"killed by SIGSEGV", invoke.Output{Status: invoke.ExitStatus{Signal: linuxSIGSEGV, Signaled: true}, Stderr: []byte(gc)}, true},
+		{"killed by SIGKILL", invoke.Output{Status: invoke.ExitStatus{Signal: linuxSIGKILL, Signaled: true}, Stderr: []byte(heap)}, true},
+		{"exit 1", invoke.Output{Status: invoke.ExitStatus{Code: 1}, Stderr: []byte(heap)}, false},
+		{"killed by SIGABRT", invoke.Output{Status: invoke.ExitStatus{Signal: linuxSIGABRT, Signaled: true}, Stderr: []byte(heap)}, false},
+		{"reply frame", invoke.Output{Status: crash, Stdout: []byte{0}, Stderr: []byte(heap)}, false},
+		{"limit never installed", invoke.Output{Status: crash, Stderr: []byte("memory limit unavailable\n" + heap)}, false},
+		{"limit install failed later", invoke.Output{Status: crash, Stderr: []byte(heap + "decoder memory limit failed\n")}, false},
+		{"caps refused", invoke.Output{Status: crash, Stderr: []byte(heap + "decoder rejected\n")}, false},
+		{"Go panic", invoke.Output{Status: crash, Stderr: []byte("panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n")}, false},
+		{"SIGSEGV in decoder code", invoke.Output{Status: crash, Stderr: []byte("SIGSEGV: segmentation violation\nPC=0x1 m=0 sigcode=1 addr=0x0\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.sigpanic()\n\t/x\ngithub.com/ygo.(*Doc).apply(0x0)\n\t/y\n")}, false},
+		{"no stack", invoke.Output{Status: crash, Stderr: []byte("fatal error: runtime: out of memory\n")}, false},
+	} {
+		reason := runtimeCrashAfterLimit(&row.output)
+		if (reason == "") != row.want {
+			t.Errorf("%s: reason %q, want accepted=%v", row.name, reason, row.want)
+		}
+	}
 }
