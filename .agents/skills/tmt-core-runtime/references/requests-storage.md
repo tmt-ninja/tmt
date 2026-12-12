@@ -220,7 +220,10 @@ and keeps the `x show` pointer otherwise.
   (`retire_unconfirmed_digest`) the checklists left with nothing to offer. A turn-boundary claim still
   `claimed` after `STALE_HOOK_CLAIM_MS` is a Stop hook the provider stopped: the next claim settles it
   `uncertain` and confirmed (`reap_digest_claim`) and releases its worth-offering items (#4871);
-  `digest_claimable_items` counts them so the hook's fit sees them. An idle claim is never reaped.
+  `digest_claimable_items` counts them so the hook's fit sees them. The
+  [stalled idle rule](../../../../extensions/tmt-digest/contracts/digest-tick-v1.md#stalled-idle-claims)
+  supersedes #4871 for full idle claims only. Flush can settle uncertainty
+  without releasing sealed items. Stop recovery stays separate.
 - Originator withdrawal and final submission share the IMMEDIATE transaction. Withdrawal
   metadata stays on the attempt, separate from delivery and the final-submission marker;
   same-reason retries retain the first timestamp. It releases waiters without a recipient

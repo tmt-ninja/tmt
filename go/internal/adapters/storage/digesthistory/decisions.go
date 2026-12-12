@@ -11,6 +11,10 @@ import (
 
 const decisionColumns = "at_ms,identity_id,interval_ms,flush_count,rule,held,oldest_age_ms,outcome"
 
+// Preserve the triggering rule and mode in the existing history schema.
+// The public projection splits this into outcome and optional reason.
+const StaleIdleOutcome = "uncertain_stale_idle_claim"
+
 type Decision struct {
 	AtMs            uint64
 	Identity        string
@@ -43,7 +47,7 @@ func (d Decision) OldestHeldAtMs() *uint64 {
 
 func (d Decision) validate() error {
 	rules := []string{"interval_deadline", "flush_count", "auto_idle_point", "auto_hold", "auto_cap", "off", "not_due", "urgent"}
-	outcomes := []string{"delivered", "not_idle", "nothing_due", "unavailable", "uncertain", "error"}
+	outcomes := []string{"delivered", "not_idle", "nothing_due", "unavailable", "uncertain", StaleIdleOutcome, "error"}
 	if !slices.Contains(rules, d.Rule) {
 		return invalid("Unknown decision rule")
 	}

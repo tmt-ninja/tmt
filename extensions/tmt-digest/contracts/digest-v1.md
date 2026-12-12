@@ -180,7 +180,9 @@ is one of `interval_deadline`, `flush_count`, `auto_hold`, `auto_cap`, `auto_idl
 (stored rows from before `auto` held messages), `off`, `urgent` or `not_due`;
 `outcome` is Core's answer to the delivery opportunity (`delivered`, `not_idle`,
 `nothing_due`, `unavailable`, `uncertain` or `error`) and is null exactly for
-`not_due`. `name` is null when the roster cannot name the member (retired or Core
+`not_due`. A [stalled idle claim](digest-tick-v1.md#stalled-idle-claims)
+has outcome `uncertain` and the additional field `reason: "stale_idle_claim"`.
+`name` is null when the roster cannot name the member (retired or Core
 unreadable). A store without records, or no store, lists an empty array. An
 error prints `{"version":1,"error":{"code","message"}}` and exits 1. Consumers ignore
 unknown additive fields.
@@ -557,6 +559,9 @@ A successful status document also contains additive root `tick: {lastAtMs}`, the
 start time of the last tick that was admitted ([liveness record](digest-tick-v1.md#tick-liveness)),
 or null when none is recorded or the record is unsafe. It is liveness evidence only:
 status never infers a hold, a delivery or an owner from it.
+While Digest is enabled, status warns on standard error if the last tick
+is over three minutes old or if there is no tick record and messages have
+waited over three minutes. The JSON document remains available.
 
 `percent` is null or `{basisPoints, estimatedInputTokensAvoided,
 observedInputTokens, fromMs, throughMs}`. It is available for `24h`, `7d` and `30d`;

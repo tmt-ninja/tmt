@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -45,6 +47,32 @@ func (f *checklistFixture) ReadChecklist(_ context.Context, q core.DigestCheckli
 func (f *checklistFixture) Settle(_ context.Context, q core.DigestSettlement) (bool, error) {
 	f.settled = append(f.settled, q)
 	return true, nil
+}
+
+func TestSettlementSurvivesWriterContentionAfterTransportCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		batch := core.DigestChecklist{ID: "sealed", IdentityID: "member", AttemptToken: "attempt"}
+		calls := 0
+		write := func(ctx context.Context, q core.DigestSettlement) (bool, error) {
+			calls++
+			if q.ChecklistID != batch.ID || q.AttemptToken != batch.AttemptToken || q.Outcome != core.DigestStateDelivered {
+				t.Fatal("lost transport evidence")
+			}
+			// A writer can occupy the full SQLite busy window. Virtual time
+			// makes the former one-second cancellation deterministic.
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(5 * time.Second):
+				return true, nil
+			}
+		}
+		if err := settleClaim(ctx, write, batch, ports.DeliveryDelivered, false, 123); err != nil || calls != 1 {
+			t.Fatalf("settlement calls=%d: %v", calls, err)
+		}
+	})
 }
 
 func TestClaimMeasuresPrefixAndReleasesFailedExactRead(t *testing.T) {

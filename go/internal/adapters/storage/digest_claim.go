@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -259,6 +260,37 @@ func reapDigestClaim(r records, c *digestChecklistRow, now uint64) error {
 		return err
 	}
 	return recordDigestSettlement(r, *c, core.DigestStateUncertain, now)
+}
+
+// Two entire managed minutes exceed both the minute plus the final 15s
+// Core call and the documented 90s external tick allowance. Age is never
+// proof that the transport failed before sending.
+const staleIdleClaimMs = uint64(2 * time.Minute / time.Millisecond)
+
+// SettleStalledIdle is owned by checklist.flush. Recheck the active attempt
+// under the same writer as settlement. Unlike a stranded Stop, an idle
+// paste cannot be replayed, even if there is no later prompt evidence.
+func (s *Storage) SettleStalledIdle(ctx context.Context, id core.IdentityID, now uint64) (bool, error) {
+	if !safeTime(now) {
+		return false, digestInvalid()
+	}
+	if now < staleIdleClaimMs {
+		return false, nil
+	}
+	changed := false
+	err := s.transact(ctx, false, func(r records) error {
+		c, err := activeDigest(r, id)
+		if err != nil || c == nil || c.opportunity == nil || *c.opportunity != core.DigestOpportunityIdle ||
+			c.Projection != core.DigestProjectionFull || c.CreatedAtMs > now-staleIdleClaimMs {
+			return err
+		}
+		if err := settleDigestRows(r, c, core.DigestStateUncertain, now, false, false); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	return changed && err == nil, err
 }
 
 func (s *Storage) Settle(ctx context.Context, q core.DigestSettlement) (bool, error) {

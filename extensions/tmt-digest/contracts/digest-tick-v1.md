@@ -114,6 +114,29 @@ failure is reported; no hidden fallback or direct transport is attempted. A new
 tick independently reads current policy/checklist state; an uncertain sealed
 checklist remains Core-owned and never becomes a replay lease.
 
+### Stalled idle claims
+
+For full idle checklists, #7591 supersedes the blanket #4871 rule that an
+idle claim is never reaped. Only an explicit `digest.checklist.flush` opportunity
+can settle a still-claimed full idle checklist aged **at least two minutes** as
+`uncertain`. Two whole tick windows exceed the managed minute plus the final
+15-second Core call and the documented 90-second external allowance. Core
+rechecks the active claim under the settlement writer. A younger claim, a
+summary, or a turn-boundary claim is outside this recovery rule.
+
+The sealed items remain attached to that checklist. Their reserved inputs
+become visible as uncertain in `tmt x`. This flush sends nothing and reports
+`state: "uncertain"` with `reason: "stale_idle_claim"`. The tick records the
+reason and ends this member's offers for the invocation. A later tick may
+deliver independent arrivals under the ordinary due and readiness rules.
+No timer, status read or elapsed duration authorizes replay.
+
+Held counts include active sealed items. A live claim can therefore leave
+the due count at zero even with later arrivals. When Core answers `nothing_due`
+and the minute still has time, the tick checks the current due count. A
+positive count is reported as a partial failure and recorded as `error`
+without repeating the flush.
+
 ## History collection
 
 The tick reconciles retained settlements once when each member is first observed
