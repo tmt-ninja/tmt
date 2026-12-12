@@ -107,13 +107,15 @@ jobs:
           go-version-file: release-source/go/go.mod
           cache: false
       - name: Install native build dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == '')
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
       - name: Install pinned Rust
+        if: inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.target }}'
       - name: Cache Rust dependencies
+        if: inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: release-source/rust
@@ -130,13 +132,14 @@ jobs:
           source-root: release-source
           declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
       - name: Cache packaging tools
+        if: inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == ''
         id: tools
         uses: actions/cache@v4
         with:
           path: ~/.tmt-packaging
           key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
       - name: Build pinned packaging tools
-        if: steps.tools.outputs.cache-hit != 'true'
+        if: steps.tools.outputs.cache-hit != 'true' && (inputs.product != 'cli' || hashFiles('release-source/go/cmd/tmt-driver-herdr/main.go') == '')
         run: |
           cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
           cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
@@ -150,11 +153,14 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           set -euo pipefail
-          export PATH="$HOME/.tmt-packaging/bin:$PATH"
           started=$SECONDS
-          sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --manifest-path rust/Cargo.toml --locked
-          TMT_NATIVE_REAL_CARGO=$(command -v cargo)
-          export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
+          # Older CLI cuts bundle the Rust Herdr companion.
+          if [ "$PRODUCT" != cli ] || [ ! -f go/cmd/tmt-driver-herdr/main.go ]; then
+            export PATH="$HOME/.tmt-packaging/bin:$PATH"
+            sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 cargo +1.97.0 fetch --manifest-path rust/Cargo.toml --locked
+            TMT_NATIVE_REAL_CARGO=$(command -v cargo)
+            export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
+          fi
           if [ "$PRODUCT" = cli ]; then
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
             # Tooling, not release source: a cut may predate the script (v5.0.0-alpha.780).
