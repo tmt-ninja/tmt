@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"os"
 	"path/filepath"
 	"strings"
@@ -478,6 +479,30 @@ func nestingCase(t *testing.T, scene string, look Look) *boardApp {
 		t.Fatal("worker lifts")
 	}
 	app.shiftMove(shiftNest)
+	if scene == "agents-nesting-lifted" {
+		return app
+	}
+	// Enter saves worker under spare; the save's result lands the order.
+	draft := app.moving.draft()
+	if app.workspace.Placements == nil {
+		app.workspace.Placements = Placements{}
+	}
+	app.workspace.Placements[placementKey(draft.room)] = draft.order
+	app.moving = nil
+	// placement.rs finish's notice for a saved display order; the save
+	// itself joins with the action lane.
+	app.notice = &boardNotice{text: "Moved worker in the Agents list."}
+	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
+	if scene == "agents-nesting-folded" {
+		spareRow := memberTarget(ptr(sceneRoom), spare)
+		app.workspace.Selected = &spareRow
+		if app.workspace.FoldedMembers == nil {
+			app.workspace.FoldedMembers = map[OpsTarget]bool{}
+		}
+		app.workspace.FoldedMembers[spareRow] = true
+		// The Left key that folds spare clears the notice.
+		app.notice = nil
+	}
 	return app
 }
 
@@ -1140,5 +1165,138 @@ func offlineCase(t *testing.T, scene string, look Look) *boardApp {
 		app.offlineResumeKey("up")
 	}
 	app.modal = true
+	return app
+}
+
+type nullStream struct{}
+
+func (nullStream) Input([]byte)                {}
+func (nullStream) InputAt(uint32, []byte) bool { return true }
+func (nullStream) Resize(ptyprotocol.Size)     {}
+
+// builtIn puts the selected member on the built-in host, so z frames it
+// (terminal_tab/tab.rs tests::built_in).
+func builtIn(app *boardApp) {
+	row := app.snapshot().Rows[*app.workspace.Selected]
+	Path(row, "pane", "location").(*Object).Set("host", builtInHost)
+}
+
+// frameProgram is a build with colours, a bold word, a wide character and
+// the cursor on its sixth row. 你好 is wide-glyph test data, not UI text.
+func frameProgram() *programScreen {
+	screen := tui.NewTerminalScreen(48, 8)
+	screen.Feed([]byte("\x1b[1m$ cargo test\x1b[0m\r\n\x1b[32m   Compiling\x1b[0m tmt-ops v0.1.0\r\n\x1b[33mwarning\x1b[0m: 你好 \x1b[31merror[E0308]\x1b[0m\r\n\x1b[7m running 3 tests \x1b[0m\r\ntest a ... \x1b[32mok\x1b[0m\r\n$ "))
+	return &programScreen{TerminalFrame: screen.Frame()}
+}
+
+// frameCase is terminal_tab/scenes.rs capture_case.
+func frameCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	builtIn(app)
+	app.view.home.workspace.SquadLooks = nil
+	if scene == "frame-members-menu" {
+		roster := &app.view.home.workspace.Roster
+		for n, each := range []struct {
+			name    string
+			phase   Phase
+			waiting bool
+			state   *string
+		}{{"reviewer", PhaseWorking, true, nil}, {"builder", PhaseWorking, false, ptr("blocked")}, {"planner", PhaseIdle, false, nil}, {"scribe", PhaseEnded, false, nil}} {
+			id := "44444444-4444-4444-8444-44444444440" + itoa(n+1)
+			roster.Members[id] = &OpsMember{ID: id, Name: each.name, State: each.state, Waiting: each.waiting, Presence: ptr(true), Activity: ObservedActivity{Phase: each.phase}}
+			squad := &roster.Squads[0]
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: each.state, Waiting: each.waiting}
+		}
+	}
+	app.terminal.connect = func(uint64, streamAddress) terminalStream { return nullStream{} }
+	app.focus = 0
+	app.openMemberFrame(sceneMember)
+	term := memberTerm{paused: scene == "frame-paused", shell: scene == "frame-shell"}
+	if scene == "frame-ended" || scene == "frame-ended-dismissed" {
+		term.ended = ptr("exit 101")
+	}
+	app.applyTerminalLocated(sceneMember, located{kind: locatedStream, address: streamAddress{socket: "/nonexistent/tmt-terminal/oracle.sock", pane: "oracle"}, term: term})
+	if !app.terminalSync() {
+		t.Fatal("the frame opens its stream")
+	}
+	switch scene {
+	case "frame-connecting":
+	case "frame-reconnecting":
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: frameProgram()})
+		app.terminal.apply(1, streamEvent{kind: "connecting", attempt: 2})
+	default:
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: frameProgram()})
+	}
+	switch scene {
+	case "frame-ended-dismissed":
+		app.terminal.dismiss(dialogEnded)
+	case "frame-session-menu":
+		menu := menuSession
+		app.terminal.setMenu(&menu)
+	case "frame-members-menu":
+		app.frameAct(frameHit{kind: hitMenu, menu: menuMembers})
+	}
+	return app
+}
+
+func listedTerminalAt(n int, busy bool) listedTerminal {
+	hex := strings.Repeat(fmt.Sprintf("%02x", n), 16)
+	listed := listedTerminal{id: "term_" + hex, socket: "/nonexistent/tmt-terminal/term_" + itoa(n) + ".sock", busy: busy, createdMS: uint64(n), shell: ptr("zsh")}
+	if busy {
+		listed.program = ptr("cargo")
+	}
+	return listed
+}
+
+func terminalScreenOf(text string) *programScreen {
+	screen := tui.NewTerminalScreen(62, 12)
+	screen.Feed([]byte(text))
+	return &programScreen{TerminalFrame: screen.Frame()}
+}
+
+// terminalsCase is member_terminals/scenes.rs capture_case.
+func terminalsCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	builtIn(app)
+	member := *app.workspace.Selected
+	app.view.home.workspace.SquadLooks = nil
+	Path(app.snapshot().Rows[member], "pane").(*Object).Set("cwd", "/work/core-ops-spinner")
+	app.terminal.connect = func(uint64, streamAddress) terminalStream { return nullStream{} }
+	app.focus = 0
+	app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false), listedTerminalAt(2, true)}}, 0)
+	if scene == "terminals-row-roles" {
+		app.terminals.listed(sceneMember, terminalList{terminals: []listedTerminal{listedTerminalAt(1, false)}}, 0)
+	}
+	pick := 1
+	if scene == "terminals-close-confirm" {
+		pick = 2
+	}
+	target, _ := terminalTarget(member, listedTerminalAt(pick, false).id)
+	app.workspace.Selected = &target
+	if _, row := app.selectedTerminal(); row == nil {
+		t.Fatal("the terminal row is selected")
+	}
+	if !app.terminalSync() {
+		t.Fatal("the selected terminal's stream opens")
+	}
+	shell := "\x1b[36mcore-ops-spinner\x1b[0m \u276f git status\r\nOn branch fix/spinner\r\n\x1b[31m        modified:   src/board/header/spinner.rs\x1b[0m\r\n\x1b[36mcore-ops-spinner\x1b[0m \u276f cargo test -p tmt-ops header::spinner\r\n\x1b[32m    Finished\x1b[0m `test` profile [unoptimized] in 8.41s\r\ntest result: \x1b[32mok\x1b[0m. 12 passed; 0 failed\r\n\x1b[36mcore-ops-spinner\x1b[0m \u276f "
+	if scene != "terminals-close-confirm" {
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: terminalScreenOf(shell)})
+		if scene == "terminals-panel-switching" {
+			target, _ := terminalTarget(member, listedTerminalAt(2, true).id)
+			app.workspace.Selected = &target
+			if !app.terminalSync() {
+				t.Fatal("Terminal 2 replaces the old stream")
+			}
+		}
+		if scene == "terminals-panel-focused" {
+			app.terminalType()
+		}
+	} else {
+		app.terminal.apply(1, streamEvent{kind: "screen", screen: terminalScreenOf("\x1b[36mcore-ops-spinner\x1b[0m \u276f cargo build -p tmt-ops\r\n\x1b[32m   Compiling\x1b[0m tmt-tui v0.42.0\r\n\x1b[32m   Compiling\x1b[0m tmt-ops v0.42.0\r\n\x1b[36m    Building\x1b[0m [=======>   ] 371/398: tmt-ops")})
+		app.terminalClose()
+		app.modal = true
+	}
 	return app
 }

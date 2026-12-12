@@ -162,7 +162,7 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		}
 		return []keyHint{{"↑↓", "choose squad"}, {"⏎", "move to " + m.targetName(a.rows())}}, cancel, true
 	}
-	if a.tab != TabAgents || a.framed || a.modal || a.input != nil || a.searching {
+	if a.tab != TabAgents || a.isFramed() || a.modal || a.input != nil || a.searching {
 		return nil, nil, false
 	}
 	if pane, shown := a.focusedPane(); shown && pane == PaneReplies {
@@ -171,6 +171,27 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	bindings := a.bindings()
 	find := func(name, preferred string) string { return a.effectiveKey(bindings, isUI(name), preferred) }
 	bound := func(key, name string) bool { return bindings[key] != nil && uiIs(bindings[key], name) }
+	if a.workspace.Selected != nil && a.workspace.Selected.Kind == TargetTerminal {
+		// A terminal row: mock 8's keys, in its order.
+		_, row := a.selectedTerminal()
+		for _, each := range [][3]string{{"TerminalNew", "t", "New terminal"}, {"TerminalType", "enter", "Type"},
+			{"TerminalFullScreen", "z", "Full screen"}, {"TerminalRename", "e", "Rename"}, {"TerminalClose", "x", "Close"}} {
+			switch {
+			case each[0] == "TerminalType" && (row == nil || !a.canTypeInTerminal(row)):
+				continue
+			case each[0] == "TerminalRename" && (row == nil || row.ended):
+				continue
+			}
+			if key := find(each[0], each[1]); key != "" {
+				keys = append(keys, keyHint{keyLabel(key), each[2]})
+			}
+		}
+		keys = append(keys, keyHint{a.memberBackLabel(), "Back to list"})
+		if key := find("Help", "?"); key != "" {
+			tail = append(tail, keyHint{keyLabel(key), "Help"})
+		}
+		return keys, tail, true
+	}
 	if bound("up", "Previous") && bound("down", "Next") && bound("left", "Fold") && bound("right", "Expand") {
 		keys = append(keys, keyHint{"↑↓←→", "move"})
 	} else {
@@ -273,6 +294,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	case a.err != nil:
 		line = tui.StyledLine(*a.err, a.role(clistyle.RoleBlocked))
 	case a.modal:
+	case a.typingSelectedTerminal():
+		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
 	default:
 		width := int(area.Width)
 		if a.tab == TabAgents {

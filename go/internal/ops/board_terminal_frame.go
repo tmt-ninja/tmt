@@ -1,0 +1,820 @@
+package ops
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// What the board does for the member frame (board/terminal_tab/board.rs):
+// `z` on a built-in member fills the board with its terminal under one TMT
+// header row, and the frame's painting (paint.rs).
+
+func (a *boardApp) isFramed() bool { return a.terminal.framed != nil }
+
+// terminalView is what the open stream shows, when it is the framed member's.
+func (a *boardApp) terminalView() *terminalView {
+	identity, ok := a.terminal.framedIdentity()
+	if !ok {
+		return nil
+	}
+	return a.terminal.view(identity)
+}
+
+func (a *boardApp) framedTerm() (memberTerm, bool) {
+	identity, ok := a.terminal.framedIdentity()
+	if !ok {
+		return memberTerm{}, false
+	}
+	return a.terminal.memberTerm(identity)
+}
+
+// identityRow is identity's row among the board's rows.
+func (a *boardApp) identityRow(identity string) *Object {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return nil
+	}
+	for _, shown := range a.rows() {
+		if row, ok := snapshot.Rows[shown.Target]; ok {
+			if id, _ := Str(row.Get("id")); id == identity {
+				return row
+			}
+		}
+	}
+	return nil
+}
+
+func (a *boardApp) terminalMemberName() string {
+	if identity, ok := a.terminal.framedIdentity(); ok {
+		if row := a.identityRow(identity); row != nil {
+			if name, ok := Str(row.Get("name")); ok {
+				return name
+			}
+		}
+	}
+	return "agent"
+}
+
+func (a *boardApp) framedDigestHeld() uint64 {
+	if identity, ok := a.terminal.framedIdentity(); ok {
+		if row := a.identityRow(identity); row != nil {
+			if held, ok := U64(Path(row, "digest", "heldCount")); ok {
+				return held
+			}
+		}
+	}
+	return 0
+}
+
+// framedChecklistKey is the framed member's conversation checklist.
+func (a *boardApp) framedChecklistKey() (checklistKey, bool) {
+	identity, ok := a.terminal.framedIdentity()
+	if !ok {
+		return checklistKey{}, false
+	}
+	if target := a.workspace.Selected; target != nil && target.Kind == TargetMember && target.Identity == identity && target.HasRoom {
+		return checklistKey{room: target.Room, member: identity}, true
+	}
+	return checklistKey{}, false
+}
+
+func (a *boardApp) framedChecklistOpen() string {
+	if key, ok := a.framedChecklistKey(); ok {
+		if summary, ok := a.checklists[key]; ok && summary.counts != nil && summary.counts.todo > 0 {
+			return itoa(summary.counts.todo)
+		}
+	}
+	return ""
+}
+
+// memberBackLabel is the key bound to member-back, as the board writes keys.
+func (a *boardApp) memberBackLabel() string {
+	if keys := a.driverKeys; keys != nil && keys.Driver == KeyHosted && keys.Configured && keys.ReturnKey != nil {
+		return *keys.ReturnKey
+	}
+	var bound []string
+	for event, action := range a.effectiveBindings() {
+		if uiIs(action, "MemberBack") {
+			bound = append(bound, event)
+		}
+	}
+	if len(bound) == 0 {
+		return "Ctrl-g"
+	}
+	sort.Strings(bound)
+	return keyLabel(bound[0])
+}
+
+type rosterEntry struct{ id, name, state string }
+
+// frameRoster is every roster member by name with the state its dot shows.
+func (a *boardApp) frameRoster() []rosterEntry {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return nil
+	}
+	stale, now := a.activityStale(), a.nowMS
+	var entries []rosterEntry
+	for _, member := range snapshot.Roster.Members {
+		var states []OpsMembershipState
+		for _, squad := range snapshot.Roster.Squads {
+			if state, ok := squad.MemberStates[member.ID]; ok {
+				states = append(states, state)
+			}
+		}
+		flagged := func(word string) bool {
+			if member.State != nil && *member.State == word {
+				return true
+			}
+			for _, state := range states {
+				if state.State != nil && *state.State == word {
+					return true
+				}
+			}
+			return false
+		}
+		waiting := member.Waiting
+		for _, state := range states {
+			waiting = waiting || state.Waiting
+		}
+		state := ""
+		switch {
+		case waiting:
+			state = "waiting"
+		case flagged("blocked"):
+			state = "blocked"
+		default:
+			state = MemberActivity{Activity: member.Activity}.label(stale, now).state
+		}
+		entries = append(entries, rosterEntry{id: member.ID, name: singleLine(member.Name), state: state})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].name != entries[j].name {
+			return entries[i].name < entries[j].name
+		}
+		return entries[i].id < entries[j].id
+	})
+	return entries
+}
+
+// nextMemberNeedingYou: after the framed member by name, the first waiting
+// on you or blocked.
+func (a *boardApp) nextMemberNeedingYou() (string, bool) {
+	roster := a.frameRoster()
+	framed, _ := a.terminal.framedIdentity()
+	at := 0
+	for index, entry := range roster {
+		if entry.id == framed {
+			at = index + 1
+		}
+	}
+	for step := range roster {
+		entry := roster[(at+step)%len(roster)]
+		if entry.id != framed && (entry.state == "waiting" || entry.state == "blocked") {
+			return entry.id, true
+		}
+	}
+	return "", false
+}
+
+// openMemberFrame fills the board with identity's terminal.
+func (a *boardApp) openMemberFrame(identity string) { a.terminal.openFrame(identity) }
+
+func (a *boardApp) closeMemberFrame() { a.terminal.closeFrame() }
+
+func (a *boardApp) applyTerminalLocated(identity string, answer located) {
+	framed, _ := a.terminal.framedIdentity()
+	gone := answer.kind == locatedNoStream && framed == identity
+	a.terminal.located(identity, answer, a.nowMS)
+	if gone {
+		// The member's supervisor is gone: nothing is left to show.
+		a.terminal.closeFrame()
+		a.say("The member's terminal is gone; back on the board.")
+	}
+}
+
+// terminalSync opens, replaces or drops the one stream to match the frame.
+func (a *boardApp) terminalSync() bool {
+	var wanted *string
+	var address *streamAddress
+	if id, found, ok := a.wantedTerminalStream(); ok {
+		wanted, address = &id, &found
+	} else if identity, ok := a.terminal.framedIdentity(); ok {
+		if found, ok := a.terminal.address(identity); ok {
+			wanted, address = &identity, &found
+		}
+	}
+	changed := a.terminal.sync(wanted, address)
+	a.terminal.fitWindow()
+	return changed
+}
+
+// frameDialog is the dialog the frame shows now, unless it was dismissed.
+func (a *boardApp) frameDialog() (frameDialog, bool) {
+	term, ok := a.framedTerm()
+	if !ok {
+		return 0, false
+	}
+	dialog := dialogPaused
+	switch {
+	case term.paused:
+	case term.ended != nil:
+		dialog = dialogEnded
+	default:
+		return 0, false
+	}
+	if a.terminal.dismissed != nil && *a.terminal.dismissed == dialog {
+		return 0, false
+	}
+	return dialog, true
+}
+
+type dialogChoice struct {
+	label string
+	hit   frameHit
+	key   rune
+}
+
+func dialogChoices(dialog frameDialog) []dialogChoice {
+	if dialog == dialogPaused {
+		return []dialogChoice{{"Resume", frameHit{kind: hitResume}, 0}, {"Back to board", frameHit{kind: hitBack}, 0}}
+	}
+	return []dialogChoice{
+		{"Resume the last session", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume}, 0},
+		{"Start a new session", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew}, 'n'},
+		{"Open a shell here", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchShell}, 's'},
+		{"Back to board", frameHit{kind: hitBack}, 0},
+	}
+}
+
+type frameMenuRowKind int
+
+const (
+	frameMenuChoice frameMenuRowKind = iota
+	frameMenuNote
+	frameMenuDivider
+)
+
+// frameMenuRow is one row of a header menu; a choice with no hit shows dim.
+type frameMenuRow struct {
+	kind  frameMenuRowKind
+	state *string // a member's state dot
+	open  bool    // an open checklist item, ☐
+	label string
+	key   string
+	hit   *frameHit
+}
+
+func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
+	term, _ := a.framedTerm()
+	ended := term.ended != nil
+	choice := func(label string, hit *frameHit) frameMenuRow { return frameMenuRow{label: label, hit: hit} }
+	when := func(on bool, hit frameHit) *frameHit {
+		if on {
+			return &hit
+		}
+		return nil
+	}
+	switch menu {
+	case menuMembers:
+		framed, _ := a.terminal.framedIdentity()
+		var rows []frameMenuRow
+		for _, entry := range a.frameRoster() {
+			if entry.id == framed {
+				continue
+			}
+			state := entry.state
+			rows = append(rows, frameMenuRow{state: &state, label: entry.name, hit: &frameHit{kind: hitMember, member: entry.id}})
+		}
+		next := frameMenuRow{label: "Next member needing you", key: "n"}
+		if id, ok := a.nextMemberNeedingYou(); ok {
+			next.hit = &frameHit{kind: hitMember, member: id}
+		}
+		return append(rows, frameMenuRow{kind: frameMenuDivider},
+			frameMenuRow{label: "Back to board", key: a.memberBackLabel(), hit: &frameHit{kind: hitBack}}, next)
+	case menuSession:
+		resume := "Continue (not paused now)"
+		if term.paused {
+			resume = "Continue"
+		}
+		return []frameMenuRow{
+			choice("Resume the last session", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})),
+			choice("Start a new session", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
+			choice("Restart", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
+			choice(resume, when(term.paused, frameHit{kind: hitResume})),
+		}
+	}
+	// The checklist preview joins with the conversation checklist read (S6).
+	return []frameMenuRow{{kind: frameMenuNote, label: "Reading the checklist…"}, {kind: frameMenuDivider}, choice("+ Add item", &frameHit{kind: hitAddItem})}
+}
+
+// frameAct is a click on the header, a menu row or a dialog choice; the
+// Core actions join with the input port's action lane.
+func (a *boardApp) frameAct(hit frameHit) {
+	if !a.isFramed() {
+		return
+	}
+	a.terminal.setMenu(nil)
+	switch hit.kind {
+	case hitBack:
+		a.closeMemberFrame()
+	case hitMenu:
+		menu := hit.menu
+		a.terminal.setMenu(&menu)
+		for index, row := range a.menuEntries(menu) {
+			if row.hit != nil {
+				a.terminal.cursor = index
+				break
+			}
+		}
+	case hitDismiss:
+		a.terminal.dismiss(hit.dialog)
+	}
+}
+
+// renderMemberFrame is the whole board: the header on row 0, the member's
+// screen below, then any menu or dialog.
+func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
+	area := buffer.Area
+	t := &a.terminal
+	t.beginFrame()
+	if area.IsEmpty() {
+		return
+	}
+	look := a.look
+	framed, _ := t.framedIdentity()
+	notice, hasNotice := t.inputNotice(framed)
+	if area.Height < 2 || area.Width < 20 {
+		a.paintTinyHeader(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), notice, hasNotice)
+		return
+	}
+	name := a.terminalMemberName()
+	screenArea := tui.NewRect(area.X, area.Y+1, area.Width, area.Height-1)
+	t.area = &screenArea
+	view := a.terminalView()
+	_, dialogShown := a.frameDialog()
+	if view != nil && view.screen != nil {
+		screen := view.screen
+		live := view.condition.kind == conditionLive && !dialogShown
+		paintProgramCells(buffer, screenArea, screen, !live, look)
+		for row := uint16(0); row < min(screen.Rows, screenArea.Height); row++ {
+			for column := uint16(0); column < min(screen.Cols, screenArea.Width); column++ {
+				if t.cellSelected(column, row) {
+					cell := buffer.At(screenArea.X+column, screenArea.Y+row)
+					cell.Modifier ^= tui.ModifierReversed
+				}
+			}
+		}
+		var caret *caretAt
+		if live {
+			caret = programCaret(screenArea, screen)
+		}
+		t.caret = caret
+		if live && caret == nil {
+			paintProgramCursor(buffer, screenArea, screen)
+		}
+		paintScrolledMark(buffer, screenArea, screen.scrolled, look)
+	} else {
+		text := "Looking for " + name + "'s terminal…"
+		if view != nil {
+			if view.condition.kind == conditionConnecting {
+				text = "Connecting to " + name + "'s terminal…"
+			} else {
+				text = streamOver(view.condition)
+			}
+		}
+		frameSay(buffer, screenArea, text, look)
+	}
+	if view != nil && view.condition.ended() {
+		frameSay(buffer, tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1), streamOver(view.condition)+" ⏎ tries again.", look)
+	}
+	if hasNotice {
+		row := tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1)
+		buffer.Clear(row)
+		frameSay(buffer, row, notice, look)
+	}
+	a.paintFrameHeader(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), name)
+	if dialog, ok := a.frameDialog(); ok {
+		a.paintFrameDialog(buffer, screenArea, dialog, name)
+	} else if t.menu != nil {
+		a.paintFrameMenu(buffer, screenArea, *t.menu, name)
+	}
+}
+
+func paintScrolledMark(buffer *tui.Buffer, area tui.Rect, lines int, look Look) {
+	if lines == 0 || area.IsEmpty() {
+		return
+	}
+	unit := "lines"
+	if lines == 1 {
+		unit = "line"
+	}
+	spans := []tui.Span{tui.StyledSpan(" ↑ scrolled back "+itoa(lines)+" "+unit+" ", look.role(clistyle.RoleAccent)),
+		tui.StyledSpan("Shift+End", look.role(clistyle.RoleKeycap)), tui.StyledSpan(" ", look.role(clistyle.RoleAccent))}
+	width := 0
+	for _, span := range spans {
+		width += span.Width()
+	}
+	if width > int(area.Width) {
+		spans = []tui.Span{tui.StyledSpan(" ↑ "+itoa(lines)+" ", look.role(clistyle.RoleAccent))}
+		width = spans[0].Width()
+	}
+	width = min(width, int(area.Width))
+	mark := tui.NewRect(area.Right()-uint16(width), area.Y, uint16(width), 1)
+	buffer.Clear(mark)
+	tui.PaintLeft(buffer, mark, tui.Line{Spans: spans})
+}
+
+func (a *boardApp) paintTinyHeader(buffer *tui.Buffer, row tui.Rect, notice string, hasNotice bool) {
+	if !hasNotice {
+		notice = "Terminal too small"
+	}
+	look := a.look
+	track := look.role(clistyle.RoleTrack)
+	buffer.SetStyle(row, track)
+	frameSay(buffer, row, notice, look)
+	back := a.memberBackLabel()
+	width := clistyle.DisplayWidth(back + "  Board")
+	if clistyle.DisplayWidth(notice)+1+width <= int(row.Width) {
+		hit := tui.NewRect(row.Right()-uint16(width), row.Y, uint16(width), 1)
+		tui.PaintLeft(buffer, hit, tui.Line{Spans: []tui.Span{tui.StyledSpan(back, look.role(clistyle.RoleKeycap)),
+			tui.StyledSpan("  Board", look.role(clistyle.RoleText).Patch(track))}})
+		a.terminal.addHit(hit, frameHit{kind: hitBack})
+	}
+}
+
+// streamOver is why a stream is over, in a few words.
+func streamOver(c condition) string {
+	switch c.kind {
+	case conditionEvicted:
+		if c.eviction == ptyprotocol.EvictionTakenOver {
+			return "Another viewer took over this terminal."
+		}
+		return "This view fell behind and was dropped."
+	case conditionRefused:
+		reason := [...]string{"different protocol version", "bad handshake", "not the owner", "too many viewers"}[c.refusal]
+		return "The terminal would not attach this view (" + reason + ")."
+	case conditionLost:
+		return "The terminal could not be reached: " + c.lost + "."
+	}
+	return ""
+}
+
+type framePiece struct {
+	text  string
+	style tui.Style
+	hit   *frameHit
+}
+
+// paintFrameHeader is `▌ name  state  Digest N held   ▾ Members  ▾ Session
+// ▾ Checklist N  Colab   …   ctrl-g  Board`.
+func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name string) {
+	look := a.look
+	bar := look.role(clistyle.RoleTrack)
+	buffer.SetStyle(row, bar)
+	term, _ := a.framedTerm()
+	view := a.terminalView()
+	ended := term.ended != nil || view != nil && view.condition.kind == conditionExited
+	connecting := uint32(0)
+	switch {
+	case view == nil:
+		connecting = 1
+	case view.condition.kind == conditionConnecting:
+		connecting = view.condition.attempt
+	}
+	state := clistyle.RoleWorking
+	switch {
+	case term.paused:
+		state = clistyle.RoleBlocked
+	case ended || term.shell || connecting > 0:
+		state = clistyle.RoleMuted
+	}
+	mark := look.role(state).Patch(bar)
+	plain := look.role(clistyle.RoleText).Patch(bar)
+	muted := look.role(clistyle.RoleMuted).Patch(bar)
+	button := look.role(clistyle.RoleKeycap)
+	hit := func(h frameHit) *frameHit { return &h }
+	pieces := []framePiece{{"▌", mark, nil}, {" " + name + "  ", plain.WithModifier(tui.ModifierBold), nil}}
+	switch {
+	case term.paused:
+		pieces = append(pieces, framePiece{"■ paused ", mark, nil}, framePiece{" Resume ", button, hit(frameHit{kind: hitResume})})
+	case ended:
+		pieces = append(pieces, framePiece{"○ not connected · ", mark, nil},
+			framePiece{" Resume ", button, hit(frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})},
+			framePiece{"  ", plain, nil}, framePiece{" New ", button, hit(frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})})
+	case term.shell:
+		pieces = append(pieces, framePiece{"○ shell", mark, nil})
+	case connecting > 1:
+		pieces = append(pieces, framePiece{"◌ reconnecting…", mark, nil})
+	case connecting == 1:
+		pieces = append(pieces, framePiece{"◌ connecting…", mark, nil})
+	default:
+		pieces = append(pieces, framePiece{"● connected", mark, nil})
+	}
+	pieces = append(pieces, framePiece{"  Digest " + itoa(int(a.framedDigestHeld())) + " held   ", muted, nil})
+	for _, each := range []struct {
+		label string
+		menu  frameMenu
+	}{{"▾ Members", menuMembers}, {"▾ Session", menuSession}, {strings.TrimRight("▾ Checklist "+a.framedChecklistOpen(), " "), menuChecklist}} {
+		style := plain
+		if a.terminal.menu != nil && *a.terminal.menu == each.menu {
+			style = look.selection()
+		}
+		pieces = append(pieces, framePiece{each.label, style, hit(frameHit{kind: hitMenu, menu: each.menu})}, framePiece{"  ", plain, nil})
+	}
+	pieces = append(pieces, framePiece{"Colab", plain.WithModifier(tui.ModifierUnderlined), hit(frameHit{kind: hitColab})})
+	back := a.memberBackLabel()
+	right := back + "  Board "
+	rightWidth := uint16(clistyle.DisplayWidth(right))
+	limit := satSub16(satSub16(row.Right(), rightWidth), 1)
+	x := row.X
+	for _, piece := range pieces {
+		width := uint16(clistyle.DisplayWidth(piece.text))
+		if x+width > limit {
+			break
+		}
+		buffer.SetString(x, row.Y, piece.text, piece.style)
+		if piece.hit != nil {
+			a.terminal.addHit(tui.NewRect(x, row.Y, width, 1), *piece.hit)
+		}
+		x += width
+	}
+	at := satSub16(row.Right(), rightWidth)
+	buffer.SetString(at, row.Y, right, plain)
+	buffer.SetString(at, row.Y, back, look.role(clistyle.RoleKeycap))
+	a.terminal.addHit(tui.NewRect(at, row.Y, rightWidth, 1), frameHit{kind: hitBack})
+}
+
+// overlayLines owns every cell of area: wide neighbours cut at its edges
+// blank, the area resets, then the lines paint (view.rs overlay_lines).
+func overlayLines(buffer *tui.Buffer, area tui.Rect, lines []tui.Line) {
+	area = area.Intersect(buffer.Area)
+	for y := area.Y; y < area.Bottom(); y++ {
+		if area.X > buffer.Area.X && clistyle.DisplayWidth(buffer.At(area.X-1, y).Symbol) > 1 {
+			buffer.At(area.X-1, y).SetSymbol(" ")
+		}
+		if area.Right() < buffer.Area.Right() && clistyle.DisplayWidth(buffer.At(area.Right()-1, y).Symbol) > 1 {
+			buffer.At(area.Right(), y).SetSymbol(" ")
+		}
+		for x := area.X; x < area.Right(); x++ {
+			buffer.At(x, y).Reset()
+		}
+	}
+	for row, line := range lines {
+		if row >= int(area.Height) {
+			break
+		}
+		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y+uint16(row), area.Width, 1), line)
+	}
+}
+
+// boxed is a titled box over the screen whose body fills its rows from the
+// top; returns the inside.
+func boxed(buffer *tui.Buffer, look Look, area tui.Rect, title string, body []tui.Line) tui.Rect {
+	border := look.role(clistyle.RoleMuted)
+	fill := look.conversation()
+	inner := int(satSub16(area.Width, 4))
+	title = strings.TrimRight(fit(" "+title, max(inner-1, 0)), " ") + " "
+	lines := []tui.Line{{Spans: []tui.Span{tui.StyledSpan("┌─", border), tui.StyledSpan(title, look.role(clistyle.RoleText)),
+		tui.StyledSpan(strings.Repeat("─", max(inner+1-clistyle.DisplayWidth(title), 0)), border), tui.StyledSpan("┐", border)}}}
+	rows := int(satSub16(area.Height, 2))
+	for index := range rows {
+		var line tui.Line
+		if index < len(body) {
+			line = body[index]
+		}
+		spans := []tui.Span{tui.StyledSpan("│ ", border)}
+		used := 0
+		for _, span := range line.Spans {
+			used += span.Width()
+			span.Style = line.Style.Patch(span.Style)
+			spans = append(spans, span)
+		}
+		spans = append(spans, tui.StyledSpan(strings.Repeat(" ", max(inner-used, 0)), fill), tui.StyledSpan(" │", border))
+		lines = append(lines, tui.Line{Spans: spans})
+	}
+	lines = append(lines, tui.StyledLine("└"+strings.Repeat("─", inner+2)+"┘", border))
+	overlayLines(buffer, area, lines)
+	return tui.NewRect(area.X+2, area.Y+1, satSub16(area.Width, 4), satSub16(area.Height, 2))
+}
+
+// boxRow is left, then right against the edge, the whole width in style.
+func boxRow(left, right string, width int, style tui.Style) tui.Line {
+	left = fit(left, max(width-(clistyle.DisplayWidth(right)+1), 0))
+	gap := max(width-(clistyle.DisplayWidth(left)+clistyle.DisplayWidth(right)), 0)
+	return tui.StyledLine(left+strings.Repeat(" ", gap)+right, style)
+}
+
+func (a *boardApp) paintFrameDialog(buffer *tui.Buffer, screen tui.Rect, dialog frameDialog, name string) {
+	look := a.look
+	title, text := "Member paused", name+" got Ctrl-Z and is paused. Resume lets it run again."
+	if dialog == dialogEnded {
+		how := "for example Ctrl-C"
+		if term, ok := a.framedTerm(); ok && term.ended != nil {
+			how = *term.ended
+		}
+		title, text = "Agent ended", name+"'s agent ended ("+how+"). How do you want to go on?"
+	}
+	choices := dialogChoices(dialog)
+	var notice *string
+	if a.notice != nil && a.notice.text != "" {
+		notice = &a.notice.text
+	}
+	width := min(uint16(64), satSub16(screen.Width, 2))
+	extra := uint16(0)
+	if notice != nil {
+		extra = 1
+	}
+	height := min(uint16(len(choices))+6+extra, screen.Height)
+	if width < 24 || height < 6 {
+		return
+	}
+	area := tui.NewRect(screen.X+(screen.Width-width)/2, screen.Y+(screen.Height-height)/2, width, height)
+	inner := int(width - 4)
+	muted := look.role(clistyle.RoleMuted)
+	cursor := min(a.terminal.cursor, len(choices)-1)
+	body := []tui.Line{boxRow(text, "", inner, muted), {}}
+	for index, choice := range choices {
+		style := look.role(clistyle.RoleText)
+		mark := " "
+		if index == cursor {
+			style, mark = look.selection(), "›"
+		}
+		cap := ""
+		switch {
+		case choice.hit.kind == hitBack:
+			cap = a.memberBackLabel()
+		case choice.key != 0:
+			cap = string(choice.key)
+		case index == 0:
+			cap = "⏎"
+		}
+		body = append(body, boxRow(mark+" "+choice.label, cap+" ", inner, style))
+	}
+	if notice != nil {
+		body = append(body, tui.Line{}, boxRow(*notice, "", inner, muted))
+	}
+	rows := int(height - 2)
+	for len(body) < rows-1 {
+		body = append(body, tui.Line{})
+	}
+	body = append(body[:max(rows-1, 0)], boxRow("↑↓ select · ⏎ choose · Esc close (the header works too)", "", inner, muted))
+	inside := boxed(buffer, look, area, title, body)
+	for index, choice := range choices {
+		if y := inside.Y + 2 + uint16(index); y < inside.Bottom() {
+			a.terminal.addHit(tui.NewRect(inside.X, y, inside.Width, 1), choice.hit)
+		}
+	}
+	a.terminal.addHit(tui.NewRect(area.Right()-3, area.Y, 3, 1), frameHit{kind: hitDismiss, dialog: dialog})
+}
+
+func (a *boardApp) paintFrameMenu(buffer *tui.Buffer, screen tui.Rect, menu frameMenu, name string) {
+	look := a.look
+	entries := a.menuEntries(menu)
+	title := [...]string{"Members", "Session", "Checklist · " + name}[menu]
+	width := min(uint16(46), screen.Width)
+	height := min(uint16(len(entries))+3, screen.Height)
+	if width < 8 || height < 4 {
+		return
+	}
+	anchor, ok := a.terminal.menuAnchor(menu)
+	if !ok {
+		anchor = screen.X
+	}
+	anchor = min(anchor, satSub16(screen.Right(), width))
+	area := tui.NewRect(anchor, screen.Y, width, height)
+	inner := int(width - 4)
+	rows := int(height - 2)
+	var body []tui.Line
+	for index, entry := range entries {
+		if index >= rows-1 {
+			break
+		}
+		body = append(body, a.menuLine(entry, index == a.terminal.cursor, inner))
+	}
+	for len(body) < rows-1 {
+		body = append(body, tui.Line{})
+	}
+	body = append(body, boxRow("↑↓ select · ⏎ choose · Esc close", "", inner, look.role(clistyle.RoleMuted)))
+	inside := boxed(buffer, look, area, title, body)
+	for index, entry := range entries {
+		if y := inside.Y + uint16(index); entry.hit != nil && y < satSub16(inside.Bottom(), 1) {
+			a.terminal.addHit(tui.NewRect(inside.X, y, inside.Width, 1), *entry.hit)
+		}
+	}
+}
+
+// menuLine is one menu row width cells wide: the highlight mark, a state
+// dot or ☐, the words, and the row's key against the edge.
+func (a *boardApp) menuLine(entry frameMenuRow, selected bool, width int) tui.Line {
+	look := a.look
+	switch entry.kind {
+	case frameMenuDivider:
+		return tui.StyledLine(strings.Repeat("─", width), look.role(clistyle.RoleMuted))
+	case frameMenuNote:
+		return boxRow("  "+entry.label, "", width, look.role(clistyle.RoleDim))
+	}
+	style := look.role(clistyle.RoleText)
+	switch {
+	case entry.hit == nil:
+		style = look.role(clistyle.RoleDim)
+	case selected:
+		style = look.selection()
+	}
+	lead := "  "
+	if selected {
+		lead = "› "
+	}
+	spans := []tui.Span{tui.StyledSpan(lead, style)}
+	switch {
+	case entry.state != nil:
+		colour := look.role(activityRole(*entry.state))
+		if *entry.state == "blocked" {
+			colour = look.role(clistyle.RoleBlocked)
+		}
+		spans = append(spans, tui.StyledSpan(stateGlyph(entry.state, a.glyphs()), style.Patch(colour)), tui.StyledSpan(" ", style))
+	case entry.open:
+		spans = append(spans, tui.StyledSpan("☐ ", style))
+	}
+	key := ""
+	if entry.key != "" {
+		key = entry.key + " "
+	}
+	used := 0
+	for _, span := range spans {
+		used += span.Width()
+	}
+	label := fit(entry.label, max(width-(used+clistyle.DisplayWidth(key)+1), 0))
+	gap := max(width-(used+clistyle.DisplayWidth(label)+clistyle.DisplayWidth(key)), 0)
+	return tui.Line{Spans: append(spans, tui.StyledSpan(label, style), tui.StyledSpan(strings.Repeat(" ", gap), style), tui.StyledSpan(key, style))}
+}
+
+func frameSay(buffer *tui.Buffer, area tui.Rect, text string, look Look) {
+	if area.IsEmpty() {
+		return
+	}
+	tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), tui.StyledLine(fit(text, int(area.Width)), look.role(clistyle.RoleMuted)))
+}
+
+// programCaret is where the real cursor goes while typing, when inside area.
+func programCaret(area tui.Rect, screen *programScreen) *caretAt {
+	if screen.Caret == nil || screen.Caret.Column >= area.Width || screen.Caret.Row >= area.Height {
+		return nil
+	}
+	return &caretAt{x: area.X + screen.Caret.Column, y: area.Y + screen.Caret.Row, shown: screen.Cursor != nil}
+}
+
+// paintProgramCursor reverses the program's cursor cell, when it shows one.
+func paintProgramCursor(buffer *tui.Buffer, area tui.Rect, screen *programScreen) {
+	if c := screen.Cursor; c != nil && c.Column < area.Width && c.Row < area.Height {
+		buffer.At(area.X+c.Column, area.Y+c.Row).Modifier ^= tui.ModifierReversed
+	}
+}
+
+// paintProgramCells paints the program's cells in area: a bigger screen is
+// cut, a smaller one leaves the rest blank, and a wide character that would
+// straddle the edge is not drawn.
+func paintProgramCells(buffer *tui.Buffer, area tui.Rect, screen *programScreen, dim bool, look Look) {
+	span := func(wide bool) uint16 {
+		if wide {
+			return 2
+		}
+		return 1
+	}
+	for row := uint16(0); row < min(screen.Rows, area.Height); row++ {
+		limit := min(screen.Cols, area.Width)
+		for column := uint16(0); column < limit; {
+			cell, ok := screen.Cell(column, row)
+			if !ok || column+span(cell.Wide) > limit {
+				break
+			}
+			// Equal neighbours are drawn as one run.
+			var text strings.Builder
+			end := column
+			for end < limit {
+				next, ok := screen.Cell(end, row)
+				if !ok || next.Attributes != cell.Attributes || end+span(next.Wide) > limit {
+					break
+				}
+				if !next.Continuation {
+					if next.Text == "" {
+						text.WriteByte(' ')
+					} else {
+						text.WriteString(next.Text)
+					}
+				}
+				end += span(next.Wide)
+			}
+			style := tui.ForeignStyle(tui.CellAttr(cell.Attributes), look.Depth)
+			if dim {
+				style = style.WithModifier(tui.ModifierDim)
+			}
+			buffer.SetString(area.X+column, area.Y+row, text.String(), style)
+			column = max(end, column+1)
+		}
+	}
+}
