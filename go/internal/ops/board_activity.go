@@ -6,7 +6,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
 )
 
 // A row's STATE cell (board/activity.rs, state_cell.rs, team_strip.rs,
@@ -330,22 +329,7 @@ func tableViewport(area tui.Rect) int {
 
 // showTable paints a table's viewport and, under it, its range line.
 func (a *boardApp) showTable(buffer *tui.Buffer, pane Pane, area tui.Rect, content int, paint func(body tui.Rect, offset int)) {
-	viewport := tableViewport(area)
-	offset := min(a.scrolls[pane], max(content-viewport, 0))
-	a.scrolls[pane] = offset
-	paint(tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: uint16(viewport)}, offset)
-	if viewport >= int(area.Height) {
-		return
-	}
-	below := max(content-(offset+viewport), 0)
-	end := min(content, offset+viewport)
-	start := 0
-	if content > 0 {
-		start = offset + 1
-	}
-	more := tuicomponents.MoreHint{}.Label(uint64(below), tuicomponents.MoreDirectionDown, false)
-	indicator := tui.NewRect(satAdd16(area.X, 1), area.Y+uint16(viewport), satSub16(area.Width, 1), 1)
-	tui.PaintLeft(buffer, indicator, tui.StyledLine(fmt.Sprintf("%d–%d / %d rows  ·  %s", start, end, content, more), a.role(clistyle.RoleDim)))
+	a.paintViewport(buffer, pane, area, content, indicatorTable, nil, paint)
 }
 
 // revealTableRange keeps lines in view.
