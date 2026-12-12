@@ -89,7 +89,12 @@ func TestStorageNotWritableCarriesTheCodexSandboxRefusal(t *testing.T) {
 	t.Setenv("CODEX_SANDBOX", "seatbelt")
 	root := home.Root{Dir: t.TempDir()}
 	for _, command := range []string{"reply", "x ack", "talk"} {
-		failure := commandStorageNotWritable(root, command, "retry")
+		failure := commandStorageNotWritable(root, command, "retry", func() bool {
+			if command == "talk" {
+				t.Fatal("unrelated write probed session")
+			}
+			return true
+		})
 		label := flavor.Binary + " " + command
 		why := "This Codex sandbox does not let commands write TMT data, so " + label + " cannot save."
 		fix := "You do not need it: TMT records your final message in this turn as your reply."
@@ -100,6 +105,38 @@ func TestStorageNotWritableCarriesTheCodexSandboxRefusal(t *testing.T) {
 		var buf strings.Builder
 		if err := failure.Human(&buf); err != nil || failure.Code != "STORAGE_NOT_WRITABLE" || failure.Refusal == nil || failure.Refusal.Reason != "codex-sandbox" || failure.Refusal.Fix != fix || failure.Message != why || buf.String() != "error: "+strings.TrimSuffix(why, ".")+"\nfix: "+strings.TrimSuffix(fix, ".")+"\n" {
 			t.Fatalf("%s refusal: %+v %q %v", command, failure, buf.String(), err)
+		}
+	}
+}
+
+func TestCodexReplyAncestry(t *testing.T) {
+	session := core.BindingSessionState{Runtime: &core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, LaunchOwner: &core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+	chain := []runtime.Incarnation{{PID: 603, Start: "nested"}, {PID: 602, Start: "child"}, {PID: 601, Start: "owner"}}
+	if !codexReplyAncestry(session, 602, chain) {
+		t.Fatal("managed launch refused")
+	}
+	if codexReplyAncestry(session, 603, chain) || codexReplyAncestry(session, 602, chain[:2]) {
+		t.Fatal("nested caller or missing owner accepted")
+	}
+	chain[2].Start = "new"
+	if codexReplyAncestry(session, 602, chain) {
+		t.Fatal("reused owner PID accepted")
+	}
+	chain[2].Start = "owner"
+	chain[1].Start = "new"
+	if codexReplyAncestry(session, 602, chain) {
+		t.Fatal("reused runtime PID accepted")
+	}
+}
+
+func TestCodexReplyUnreadableEvidence(t *testing.T) {
+	t.Setenv("CODEX_SANDBOX", "seatbelt")
+	t.Setenv("CODEX_THREAD_ID", "dbe69285-6405-4f2b-a643-755b742f5a8e")
+	root := home.Root{Dir: t.TempDir(), Database: t.TempDir()}
+	for _, command := range []string{"reply", "x ack"} {
+		failure := commandStorageNotWritable(root, command, "retry", application{}.codexReplyProof(t.Context(), root))
+		if failure.Refusal == nil || failure.Refusal.Fix != "Exit Codex and restart it with "+flavor.Binary+" run <name> codex." {
+			t.Fatalf("%s: %+v", command, failure)
 		}
 	}
 }

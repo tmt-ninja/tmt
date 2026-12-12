@@ -669,7 +669,9 @@ utility commands retain their mode; an enrolled channel retains its private attr
 endpoint. No launch edits provider configuration. Drivers also own typed refusal
 explanations (reason, why, consequence and fix); shared command output renders them
 without provider-name branches. Codex diagnoses confirmed storage write denial only
-when `CODEX_SANDBOX` is set, independently of caller attribution.
+when `CODEX_SANDBOX` is set. Reply capture guidance also requires a verified
+managed session and live caller evidence. Otherwise the fix is to restart with
+`tmt run <name> codex`.
 
 Shared run/resume launch sets `TMT_AGENT=1` in the child environment, inherited by
 its tool shells. The shared browser opener treats a nonempty `TMT_AGENT` like CI:

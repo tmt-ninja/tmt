@@ -71,7 +71,7 @@ func (app application) reply(ctx context.Context, root home.Root, inv invocation
 		final, err = app.requests.SubmitResponse(ctx, input)
 	}
 	if err != nil {
-		return responseStorageFailure(root, "reply", err, "Nothing was stored; retrying the identical reply command is safe.")
+		return app.responseStorageFailure(ctx, root, "reply", err, "Nothing was stored; retrying the identical reply command is safe.")
 	}
 	return responseReport{
 		Status: "submitted", RequestID: final.RequestID,
@@ -148,14 +148,14 @@ func (app application) resultWithFailure(ctx context.Context, input string, fail
 
 // Native response_command.rs::response_failure distinguishes service rejects
 // from repository errors after storage has already opened.
-func responseStorageFailure(root home.Root, command string, err error, effect string) *output.Failure {
+func (app application) responseStorageFailure(ctx context.Context, root home.Root, command string, err error, effect string) *output.Failure {
 	failure := responseServiceFailure(err)
 	var rejected *core.RequestFailure
 	if errors.As(err, &rejected) && rejected != nil {
 		return failure
 	}
 	if storage.IsNotWritable(err) {
-		return commandStorageNotWritable(root, command, effect)
+		return commandStorageNotWritable(root, command, effect, app.codexReplyProof(ctx, root))
 	}
 	return failure
 }

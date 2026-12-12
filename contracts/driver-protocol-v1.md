@@ -657,7 +657,11 @@ A shared Codex caller keeps `CALLER_IDENTITY_AMBIGUOUS` and reason
 `codex-shared-server` with the restart command `tmt run <name> codex`.
 A confirmed storage write denial with `CODEX_SANDBOX` set keeps
 `STORAGE_NOT_WRITABLE` and reason `codex-sandbox`. The human and JSON fixes
-for `reply` and `x ack` explain final-message capture. For other writes TMT
+for `reply` and `x ack` explain final-message capture only when read-only
+discovery verifies the managed launch for the current thread and the caller
+matches its live process ancestry or verified shared server lease. Environment
+markers alone never prove capture. Missing, stale or unreadable evidence directs
+the user to restart with `tmt run <name> codex`. For other writes TMT
 names the data directory and directs the user to Codex approval if policy
 allows it. Never retry anonymously or change provider configuration.
 

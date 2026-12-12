@@ -39,7 +39,7 @@ describe(
   'runtime-owned caller attribution through real process ancestry',
   { concurrent: false },
   () => {
-    it('explains capture and approval when the Codex command sandbox refuses writes', async () => {
+    it('explains restart and approval when a spoofed Codex environment cannot prove capture', async () => {
       await withE2EFixture(async (fixture) => {
         const cli = fixture.executables.cli;
         const root = path.join(fixture.root, 'refusing-sandbox');
@@ -53,6 +53,8 @@ describe(
               HOME: fixture.root,
               TMT_HOME: root,
               CODEX_SANDBOX: 'fixture',
+              CODEX_THREAD_ID: 'dbe69285-6405-4f2b-a643-755b742f5a8e',
+              TMT_AGENT: '1',
             },
           });
           expect(result.status, result.stderr + result.stdout).toBe(1);
@@ -74,7 +76,7 @@ describe(
             reason: 'codex-sandbox',
             message:
               'This Codex sandbox does not let commands write TMT data, so tmt reply cannot save.',
-            fix: 'You do not need it: TMT records your final message in this turn as your reply.',
+            fix: 'Exit Codex and restart it with tmt run <name> codex.',
           });
           expect(denied(['talk', 'Member', 'private', '--detach'])).toMatchObject({
             code: 'STORAGE_NOT_WRITABLE',
