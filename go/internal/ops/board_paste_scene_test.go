@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -196,5 +197,38 @@ func fileCase(t *testing.T, scene string, look Look, width, height uint16) *boar
 	}
 	app.paste("thanks")
 	drawSized(app, width, height)
+	return app
+}
+
+// reportedPath is markdown.rs reported::PATH, a reported message whose
+// quoted screenshot path must stay one file link; the Chinese prose is the
+// report's exact text.
+const reportedPath = "奇怪為什麼我剛才送給你的訊息在tui chat render出來長這樣 '/var/folders/dd/bs0t1qsx01q5tv2ft5jftw500000gn/T/TemporaryItems/NSIRD_screencaptureui_WKlpZN/Screenshot 2026-10-24 at 10.41.26.png' "
+
+// fileLinkCase is member_links/tests.rs capture_file_case.
+func fileLinkCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	app := sceneBoard(t, look)
+	app.focus = 1
+	response := reportedPath
+	switch scene {
+	case "file-inert":
+		response = "Code: `/tmp/file_name.rs`\nRelative: src/file_name.rs\nWord: prefix/tmp/file_name.rs\nURL: https://example.com/file_name.rs"
+	case "file-sent":
+		response = "A previous answer."
+	}
+	app.view.replies = []*Object{Obj("recipientId", sceneMember, "requestId", "file-scene", "response", response)}
+	app.view.home.workspace.SquadLooks = nil
+	drawSized(app, width, height)
+	if scene == "file-sent" {
+		owner := app.conversationFinals()
+		if owner == nil {
+			t.Fatal("visible capture owner")
+		}
+		send, _ := Decode([]byte(`{"requestId":"file-sent","preparedAtMs":` + strconv.FormatUint(nowMS(), 10) + `,
+			"text":"Before '/tmp/my screenshot_file.png' after ","truncated":false,"mode":"passthrough",
+			"messageState":{"state":"delivered","reason":{"text":"delivered"}},"passthrough":{"state":"pending"}}`))
+		app.applySent(sentKey(*owner), []*Object{send.(*Object)}, nil)
+		drawSized(app, width, height)
+	}
 	return app
 }

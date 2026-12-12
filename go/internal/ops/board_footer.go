@@ -324,6 +324,12 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	case a.modalOpen():
 	case a.typingSelectedTerminal():
 		line = tui.StyledLine(fit(" "+a.memberBackLabel()+" back to list · drag to copy", int(area.Width)), a.role(clistyle.RoleMuted))
+	case a.memberLinkHint() != "":
+		role := clistyle.RoleAccent
+		if a.tab == TabAgents {
+			role = clistyle.RoleText
+		}
+		line = legacyHintLine(a.memberLinkHint(), a.look, a.look.role(role))
 	case a.tab == TabAgents && a.renderedSelectionHint(int(satSub16(area.Width, 1))) != "":
 		// The focused Replies pane's guidance takes the key line; it names Esc back.
 		line = tui.LineFromSpans(tui.RawSpan(" "), tui.StyledSpan(a.renderedSelectionHint(int(satSub16(area.Width, 1))), a.role(clistyle.RoleMuted)))
@@ -569,3 +575,20 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 
 // footerHint: the member tab keys live on their tab strip.
 func footerHint(action *Action) bool { return !uiIs(action, "PaneTalk", "PaneMeasure") }
+
+// legacyHintLine styles "key label" hints split by two spaces
+// (key_hints.rs legacy_line).
+func legacyHintLine(text string, look Look, keyStyle tui.Style) tui.Line {
+	var spans []tui.Span
+	for index, hint := range strings.Split(text, "  ") {
+		if index > 0 {
+			spans = append(spans, tui.StyledSpan("  ", look.role(clistyle.RoleMuted)))
+		}
+		if key, label, ok := strings.Cut(hint, " "); ok {
+			spans = append(spans, tui.StyledSpan(key, keyStyle.WithModifier(tui.ModifierBold)), tui.StyledSpan(" "+label, look.role(clistyle.RoleMuted)))
+		} else {
+			spans = append(spans, tui.StyledSpan(hint, look.role(clistyle.RoleMuted)))
+		}
+	}
+	return tui.LineFromSpans(spans...)
+}
