@@ -87,11 +87,21 @@ fn read(core: &Core, request: &Request, deadline: Duration) -> Result<Report, St
 impl Reader {
     /// Delivers each finished read to `deliver`, which returns `false` once
     /// nothing is listening. A read whose window was changed meanwhile is dropped.
+    #[cfg(test)]
     pub fn spawn(
+        core: &Core,
+        timing: Timing,
+        deliver: impl FnMut(Delivery) -> bool + Send + 'static,
+        deliver_budget: impl FnMut(budgets::Delivery) -> bool + Send + 'static,
+    ) -> Self {
+        Self::spawn_with_flow(core, timing, deliver, deliver_budget, |_| true)
+    }
+    pub fn spawn_with_flow(
         core: &Core,
         timing: Timing,
         mut deliver: impl FnMut(Delivery) -> bool + Send + 'static,
         mut deliver_budget: impl FnMut(budgets::Delivery) -> bool + Send + 'static,
+        mut deliver_flow: impl FnMut(Result<super::model::Traffic, String>) -> bool + Send + 'static,
     ) -> Self {
         let core = core.clone();
         let (signals, wake) = mpsc::channel::<Signal>();
@@ -125,45 +135,63 @@ impl Reader {
                         return;
                     }
                 }
-                let result = read(
-                    &core.cancellable(cancellation.clone()),
-                    &request,
-                    timing.deadline,
-                );
-                let current = demand.lock().expect("reader demand");
-                if cancellation.cancelled() {
-                    wait = timing.every;
-                    continue;
-                }
-                drop(current);
-                wait = if result.is_err() {
-                    (wait * 2).min(timing.slowest)
+                if request.flow_only {
+                    let result = core
+                        .cancellable(cancellation.clone())
+                        .json_within(
+                            &["x", "flow", "--since", "1h", "--bucket", "1h"],
+                            Duration::from_secs(2),
+                        )
+                        .map_err(|e| e.message)
+                        .and_then(|d| super::acquire::traffic(&d));
+                    if cancellation.cancelled() {
+                        continue;
+                    }
+                    wait = Duration::from_secs(if result.is_ok() { 2 } else { 10 });
+                    if !deliver_flow(result) {
+                        return;
+                    }
                 } else {
-                    timing.every
-                };
-                if !deliver(Delivery {
-                    since: request.since(),
-                    result,
-                }) {
-                    return;
-                }
-                let budget_core = core.cancellable(cancellation.clone());
-                for (&start, vendors) in &request.budgets {
+                    let result = read(
+                        &core.cancellable(cancellation.clone()),
+                        &request,
+                        timing.deadline,
+                    );
+                    let current = demand.lock().expect("reader demand");
                     if cancellation.cancelled() {
                         wait = timing.every;
-                        continue 'read;
+                        continue;
                     }
-                    let result = budgets::read(&budget_core, start, vendors);
-                    if cancellation.cancelled() {
-                        wait = timing.every;
-                        continue 'read;
-                    }
-                    if !deliver_budget(budgets::Delivery {
-                        start,
-                        vendors: vendors.clone(),
+                    drop(current);
+                    wait = if result.is_err() {
+                        (wait * 2).min(timing.slowest)
+                    } else {
+                        timing.every
+                    };
+                    if !deliver(Delivery {
+                        since: request.since(),
                         result,
                     }) {
-                        break 'read;
+                        return;
+                    }
+                    let budget_core = core.cancellable(cancellation.clone());
+                    for (&start, vendors) in &request.budgets {
+                        if cancellation.cancelled() {
+                            wait = timing.every;
+                            continue 'read;
+                        }
+                        let result = budgets::read(&budget_core, start, vendors);
+                        if cancellation.cancelled() {
+                            wait = timing.every;
+                            continue 'read;
+                        }
+                        if !deliver_budget(budgets::Delivery {
+                            start,
+                            vendors: vendors.clone(),
+                            result,
+                        }) {
+                            break 'read;
+                        }
                     }
                 }
                 match wake.recv_timeout(wait) {

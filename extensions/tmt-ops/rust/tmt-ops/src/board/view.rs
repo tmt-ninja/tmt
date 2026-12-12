@@ -269,10 +269,26 @@ pub(in crate::board) fn render_frame(
     };
     app.conversation.borrow_mut().area = body;
     if workspace {
-        header::render_shell(frame, app, tabs);
+        if app.flow.open {
+            strip::paint_left(
+                frame.buffer_mut(),
+                tabs,
+                ratatui::text::Line::styled(
+                    " ▚ TMT   OPS / FLOW     Workspace  ·  directed traffic",
+                    app.look().role(tmt_cli_style::Role::Text),
+                ),
+            );
+        } else {
+            header::render_shell(frame, app, tabs);
+        }
         let line = tabs::paint(app, summary);
         let used = line.width() as u16;
         strip::paint_left(frame.buffer_mut(), summary, line);
+        if app.flow.open {
+            super::flow::paint(frame, app, body, footer);
+            app.member_links.borrow_mut().finish_frame();
+            return;
+        }
         if matches!(
             app.shell.tab,
             super::shell::OpsTab::Agents | super::shell::OpsTab::Activity

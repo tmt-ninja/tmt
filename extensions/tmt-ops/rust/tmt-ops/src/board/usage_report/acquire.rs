@@ -13,6 +13,7 @@ pub struct Request {
     pub range: TokRange,
     pub identities: std::sync::Arc<[String]>,
     pub window_series: bool,
+    pub flow_only: bool,
     pub budgets: BTreeMap<u64, super::budgets::Vendors>,
 }
 impl Request {
@@ -21,6 +22,7 @@ impl Request {
         Self {
             range,
             window_series: false,
+            flow_only: false,
             budgets: BTreeMap::new(),
             identities: identities.into(),
         }
@@ -273,7 +275,7 @@ fn hourly_series_inputs(document: &Value, id: &str) -> Option<(Vec<(String, u64)
     complete_hour_inputs(window["buckets"].as_array()?)
 }
 
-fn traffic(document: &Value) -> Result<Traffic, String> {
+pub(super) fn traffic(document: &Value) -> Result<Traffic, String> {
     let since_ms = number(&document["sinceMs"])?;
     let observed_at_ms = number(&document["observedAtMs"])?;
     if observed_at_ms < since_ms {

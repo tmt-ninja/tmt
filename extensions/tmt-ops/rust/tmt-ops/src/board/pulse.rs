@@ -1,5 +1,4 @@
-//! Opt-in motion for the workspace. Only the chrome animates continuously.
-//! Highlights are driven by differences between two admitted board frames.
+//! Live TOK history and short highlights on changed observations only.
 use super::{app::App, shell::OpsTab};
 use crate::look::Look;
 use ratatui::{buffer::Buffer, style::Modifier};
@@ -18,7 +17,7 @@ fn enabled() -> bool {
 
 pub(super) fn check_every(normal: Duration) -> Duration {
     if enabled() {
-        Duration::from_millis(250)
+        Duration::from_millis(500)
     } else {
         normal
     }
@@ -28,7 +27,7 @@ pub(super) fn active(app: &App) -> bool {
     enabled()
         && !app.motion_off()
         && !app.framed()
-        && (app.shell.tab == OpsTab::Activity || !app.screen_mode())
+        && (app.flow.open || app.shell.tab == OpsTab::Activity || !app.screen_mode())
         && !app.modal_open()
         && !app.help
         && !app.searching
@@ -37,73 +36,171 @@ pub(super) fn active(app: &App) -> bool {
         && app.workspace_snapshot().is_some()
 }
 
+pub(super) fn dashboard(app: &App) -> bool {
+    enabled() && app.glyphs == Glyphs::Unicode
+}
+
 #[derive(Default)]
 pub(super) struct Animator {
     base: Option<Buffer>,
     tab: OpsTab,
+    flow: bool,
     look: Look,
-    start: Option<Instant>,
+    tokens: Vec<(i64, Option<u64>, bool)>,
     flashes: Vec<(usize, Instant)>,
-    burst: Option<Instant>,
+    burst: Option<(Instant, u128)>,
+    flights: Vec<super::flow::Flight>,
 }
 
 impl Animator {
-    pub(super) fn capture(&mut self, buf: &mut Buffer, app: &App) {
-        if !active(app) {
-            self.base = None;
-            self.flashes.clear();
-            return;
-        }
-        self.record(
-            buf,
-            app.shell.tab,
-            app.look(),
-            app.pulse_data,
-            Instant::now(),
-        );
+    pub(super) fn running(&self) -> bool {
+        self.burst.is_some() || !self.flashes.is_empty() || !self.flights.is_empty()
     }
 
-    fn record(&mut self, buf: &mut Buffer, tab: OpsTab, look: Look, data: bool, now: Instant) {
-        self.look = look;
+    pub(super) fn capture(&mut self, buf: &mut Buffer, app: &App) {
+        if !dashboard(app) || app.workspace_snapshot().is_none() {
+            if self.base.is_some() {
+                *self = Self::default();
+            }
+            return;
+        }
+        let now = Instant::now();
+        self.look = app.look();
+        let live = active(app);
+        if self.tokens.is_empty() || app.pulse_sample {
+            let series = app.usage_series(Default::default(), crate::status::now_ms());
+            let next = series
+                .buckets
+                .iter()
+                .map(|bucket| {
+                    let value: Option<u64> = bucket.tokens.and_then(|v| v.try_into().ok());
+                    (bucket.from_ms, value, bucket.complete())
+                })
+                .collect::<Vec<_>>();
+            // The five-minute intervals slide at each meter tick. Compare only
+            // the newest window, never count older bars shifting left as growth.
+            let gain = match (self.tokens.last(), next.last()) {
+                (Some((a, Some(prev), _)), Some((b, Some(value), _)))
+                    if b >= a && b - a < 300_000 =>
+                {
+                    value.saturating_sub(*prev)
+                }
+                _ => 0,
+            };
+            self.tokens = next;
+            if gain > 0 && live && app.pulse_sample && buf.area.height >= 24 {
+                self.burst = Some((now, 1200 - 70 * u128::from(gain.ilog2().min(12))));
+            }
+        }
+        self.rail(buf);
+        if !live {
+            self.base = None;
+            self.flashes.clear();
+            self.burst = None;
+            self.flights.clear();
+            return;
+        }
+        if self.flow != app.flow.open {
+            self.base = None;
+        }
+        self.flow = app.flow.open;
+        self.flights.clear();
+        if self.flow {
+            self.flights.extend(
+                app.flow
+                    .flights
+                    .borrow()
+                    .iter()
+                    .filter(|f| now.duration_since(f.at) < Duration::from_millis(1500))
+                    .cloned(),
+            );
+        }
+        let area = super::view::workspace_body(buf.area);
+        let right = if self.flow || app.shell.tab == OpsTab::Activity {
+            area.right()
+        } else {
+            app.agents_body(area)
+                .and_then(|b| b.placement.columns())
+                .map_or(area.right(), |(list, _)| list.right())
+        };
+        self.record(buf, app.shell.tab, app.pulse_data && !self.flow, right, now);
+    }
+
+    fn rail(&self, buf: &mut Buffer) {
+        let w = usize::from(buf.area.width);
+        if w < 40 || buf.area.height < 24 {
+            return;
+        }
+        let row = &mut buf.content[2 * w..3 * w];
+        let width = self.tokens.len() + 12;
+        let Some(x) = row
+            .windows(width)
+            .rposition(|s| s.iter().all(|c| matches!(c.symbol(), " " | "─")))
+        else {
+            return;
+        };
+        let label = if self.tokens.iter().any(|v| v.1.is_some() && !v.2) {
+            " ~TOK / 5m "
+        } else {
+            "  TOK / 5m "
+        };
+        for (c, ch) in row[x..].iter_mut().zip(label.chars()) {
+            c.set_char(ch).set_style(self.look.role(Role::Accent));
+        }
+        let max = super::spark_row::scale(self.tokens.iter().map(|v| v.1)).unwrap_or(1);
+        for (c, &(_, v, _)) in row[x + label.len()..].iter_mut().zip(&self.tokens) {
+            let role = match v {
+                None | Some(0) => Role::Dim,
+                Some(n) if n > max / 2 => Role::Working,
+                _ => Role::Link,
+            };
+            c.set_symbol(if v == Some(0) {
+                "╌"
+            } else {
+                super::spark_row::glyph(v, max)
+            })
+            .set_style(self.look.role(role));
+        }
+    }
+
+    fn record(&mut self, buf: &mut Buffer, tab: OpsTab, data: bool, right: u16, now: Instant) {
         if let Some(old) = &self.base
             && old.area == buf.area
             && self.tab == tab
         {
-            // Navigation and edits must never carry a flash into a different value.
             self.flashes
                 .retain(|(i, _)| old.content[*i].symbol() == buf.content[*i].symbol());
-            if data {
-                let width = usize::from(buf.area.width);
-                let mut changes = old
+            if data && buf.area.width > 0 {
+                let w = usize::from(buf.area.width);
+                let changes = old
                     .content
                     .iter()
                     .zip(&buf.content)
                     .enumerate()
-                    .skip(width * 3)
-                    .filter(|(_, (a, b))| {
-                        a.symbol() != b.symbol()
+                    .skip(w * 3)
+                    .filter(|(i, (a, b))| {
+                        i % w < usize::from(right)
+                            && a.symbol() != b.symbol()
                             && b.symbol().chars().any(|c| {
-                                c.is_ascii_digit()
-                                    || matches!(c, '●' | '◆' | '✓' | '✕' | '◷' | '▲' | '▁'..='█')
+                                c.is_ascii_digit() || matches!(c, '▁'..='█' | '▰' | '▱' | '▲' | '✓')
                             })
                     })
                     .map(|(i, _)| (i, now))
                     .take(97)
                     .collect::<Vec<_>>();
-                if !changes.is_empty() {
-                    self.burst = Some(now);
-                    // On a full reflow just send a wave along the rail.
-                    if changes.len() <= 96 {
-                        self.flashes.append(&mut changes);
-                    }
+                if changes.len() <= 96 {
+                    self.flashes.extend(changes);
                 }
             }
         } else {
-            self.tab = tab;
             self.flashes.clear();
-            self.burst = Some(now);
         }
-        self.base = Some(buf.clone());
+        self.tab = tab;
+        if let Some(old) = &mut self.base {
+            old.clone_from(buf);
+        } else {
+            self.base = Some(buf.clone());
+        }
         self.paint(buf, now);
     }
 
@@ -118,117 +215,53 @@ impl Animator {
     }
 
     fn paint(&mut self, buf: &mut Buffer, now: Instant) {
-        let tick = now
-            .duration_since(*self.start.get_or_insert(now))
-            .as_millis() as usize
-            / FRAME.as_millis() as usize;
-        let area = buf.area;
-        let width = usize::from(area.width);
-        if width == 0 || area.height < 4 {
-            return;
-        }
-        let accent = self.look.role(Role::Accent);
-        let bright = self.look.role(Role::Text);
-        let burst = self
-            .burst
-            .map(|t| now.duration_since(t).as_millis() as usize);
-        let activity = self.tab == OpsTab::Activity;
-        let trail = [
-            bright,
-            self.look.role(Role::Working),
-            accent,
-            self.look.role(Role::Link),
-            self.look.role(Role::Review),
-            self.look.role(Role::Muted),
-        ];
-        let wave = if activity { 3 } else { 2 };
-        for (i, cell) in buf.content.iter_mut().enumerate() {
-            let (x, y) = (i % width, i / width);
-            let phase = (tick * wave + width - x) % width;
-            if y == 0 && cell.symbol() == "▚" && x < 4 {
-                cell.set_char(['▚', '▞', '▘', '▝', '▗', '▖'][(tick / 2) % 6])
-                    .set_style(trail[(tick / 2) % 6]);
-                continue;
-            }
-            match cell.symbol() {
-                "─" | "━" | "┬" if y >= 2 => {
-                    let crest =
-                        burst.is_some_and(|ms| ms < 820 && (ms * width / 700).abs_diff(x) < 4);
-                    if crest || phase < 2 {
-                        cell.set_style(bright.add_modifier(Modifier::BOLD));
-                    } else if phase < 10 {
-                        cell.set_style(trail[phase / 2]);
+        let bright = self.look.role(Role::Text).add_modifier(Modifier::BOLD);
+        if let Some((at, duration)) = self.burst {
+            let elapsed = now.duration_since(at).as_millis();
+            let w = usize::from(buf.area.width);
+            if elapsed >= duration || buf.area.height < 24 {
+                self.burst = None;
+            } else {
+                let x = (w as u128 * elapsed / duration) as usize;
+                for (i, c) in buf.content[2 * w..3 * w]
+                    .iter_mut()
+                    .enumerate()
+                    .take(x + 1)
+                    .skip(x.saturating_sub(7))
+                {
+                    if matches!(c.symbol(), "─" | " ") {
+                        c.set_char(if i == x { '▸' } else { '━' })
+                            .set_style(if i == x {
+                                bright
+                            } else {
+                                self.look.role(Role::Working)
+                            });
                     }
                 }
-                "│" | "┼" | "├" | "┤" if (tick + 48 - y % 48) % 48 < 4 => {
-                    cell.set_style(accent);
-                }
-                "●" if (tick + y * 3) % 18 < 7 => {
-                    cell.modifier.insert(Modifier::BOLD);
-                }
-                _ if activity
-                    && phase < 5
-                    && matches!(
-                        cell.symbol().chars().next(),
-                        Some('▁'..='█' | '◷' | '▲' | '░' | '▒' | '▓')
-                    ) =>
-                {
-                    cell.modifier.insert(Modifier::BOLD | Modifier::UNDERLINED);
-                }
-                _ => {}
             }
         }
-        // A decorative waveform, never plotted on a data axis. Use only the
-        // existing gap, leaving scope chips, controls and divider joins intact.
-        if area.height >= 24 && width >= 40 {
-            let rail = &mut buf.content[2 * width..3 * width];
-            // Two moving packets on the track. Never occupy a junction,
-            // even with a user-resized column.
-            for (x, c) in rail.iter_mut().enumerate() {
-                if !matches!(c.symbol(), "─" | " ") {
-                    continue;
-                }
-                let offset = (tick * wave + width - x) % (width / 2);
-                let surge = burst.is_some_and(|ms| ms < 780 && (ms * width / 710).abs_diff(x) < 3);
-                let (glyph, ink) = if surge {
-                    ('━', bright)
-                } else if offset < 12 {
-                    (
-                        ['▰', '━', '━', '─', '╌', '·'][offset / 2],
-                        trail[offset / 2],
-                    )
-                } else {
-                    ('─', self.look.role(Role::Dim))
-                };
-                c.set_char(glyph).set_style(ink);
+        self.flights.retain(|f| {
+            let age = now.duration_since(f.at).as_millis();
+            if age >= 1500 {
+                return false;
             }
-            let span = 24;
-            if let Some(start) = rail
-                .windows(span)
-                .rposition(|cells| cells.iter().all(|c| c.symbol() != "┬"))
+            let head = (age * f.path.len() as u128 / 1500) as usize;
+            let trail = 4 + f.count.ilog2().min(8) as usize;
+            for (j, &p) in f
+                .path
+                .iter()
+                .enumerate()
+                .take(head + 1)
+                .skip(head.saturating_sub(trail))
             {
-                let cells = &mut rail[start..start + span];
-                let label = if activity { " SPECTRUM " } else { " PULSE " };
-                for (cell, ch) in cells.iter_mut().zip(label.chars()) {
-                    cell.set_char(ch)
-                        .set_style(accent.add_modifier(Modifier::BOLD));
+                if j == head {
+                    buf[p].set_char('●').set_style(bright);
+                } else {
+                    buf[p].set_style(self.look.role(Role::Accent).add_modifier(Modifier::BOLD));
                 }
-                let steps = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-                for (j, cell) in cells[label.len()..span - 1].iter_mut().enumerate() {
-                    let p = (j as f32 * 0.76) - (tick as f32 * 0.39);
-                    let h =
-                        (3.5 + 2.2 * p.sin() + 1.3 * (p * 1.8 + tick as f32 * 0.26).cos()) as usize;
-                    let hot = burst.is_some_and(|ms| ms < 640 && (ms / 40).abs_diff(j) < 2);
-                    cell.set_char(steps[if hot { 7 } else { h.min(7) }])
-                        .set_style(if hot {
-                            bright
-                        } else {
-                            trail[(7 - h.min(7)) * 5 / 7]
-                        });
-                }
-                cells[span - 1].set_char(' ');
             }
-        }
+            true
+        });
         self.flashes.retain(|(i, at)| {
             let age = now.duration_since(*at).as_millis();
             if age < 210 {
@@ -237,88 +270,43 @@ impl Animator {
                     .insert(Modifier::REVERSED | Modifier::BOLD);
             } else if age < 780 {
                 buf.content[*i]
-                    .modifier
-                    .insert(Modifier::BOLD | Modifier::UNDERLINED);
+                    .set_style(self.look.role(Role::Working).add_modifier(Modifier::BOLD));
             }
             age < 780
         });
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{Terminal, backend::TestBackend, layout::Rect};
-
+    use ratatui::layout::Rect;
     #[test]
-    fn pulse_replays_both_tabs_without_moving_content() {
+    fn quiet_samples_do_not_animate() {
         let mut fx = Animator::default();
-        let now = Instant::now();
-        for tab in [OpsTab::Agents, OpsTab::Activity] {
-            let mut app = if tab == OpsTab::Activity {
-                crate::board::orchestration::tests::captures::case(
-                    "orchestration-roster",
-                    Look::default(),
-                )
-            } else {
-                crate::board::app::workspace::tests::board()
-            };
-            app.shell.tab = tab;
-            for (w, h) in [(40, 15), (80, 24), (120, 36), (182, 36)] {
-                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-                terminal
-                    .draw(|frame| {
-                        crate::board::view::prepare(&mut app, frame.area());
-                        crate::board::view::render(frame, &app)
-                    })
-                    .unwrap();
-                let mut frame = terminal.backend().buffer().clone();
-                let original = frame.clone();
-                fx.record(&mut frame, tab, app.look(), false, now);
-                let mut next = original.clone();
-                fx.paint(&mut next, now + Duration::from_millis(330));
-                if w == 120 {
-                    for row in frame.content.chunks(w as usize).take(14) {
-                        println!("{}", row.iter().map(|c| c.symbol()).collect::<String>());
-                    }
-                }
-                if h >= 24 {
-                    assert_ne!(frame, next);
-                    let rail = frame
-                        .content
-                        .chunks(w as usize)
-                        .nth(2)
-                        .unwrap()
-                        .iter()
-                        .map(|c| c.symbol())
-                        .collect::<String>();
-                    assert!(
-                        rail.contains(if tab == OpsTab::Activity {
-                            "SPECTRUM"
-                        } else {
-                            "PULSE"
-                        }),
-                        "{rail}"
-                    );
-                }
-                for (i, (a, b)) in original.content.iter().zip(&next.content).enumerate() {
-                    if (i / w as usize != 2 || h < 24) && !(i < 4 && a.symbol() == "▚") {
-                        assert_eq!(a.symbol(), b.symbol());
-                    }
-                }
-            }
-        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 30));
+        fx.tokens = vec![
+            (0, None, false),
+            (1, Some(0), true),
+            (2, Some(1), true),
+            (3, Some(8), true),
+        ];
+        fx.rail(&mut buf);
+        let row = buf.content[200..300]
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(!row.contains("~TOK") && row.contains("·╌▁█"));
+        assert!(!fx.running());
     }
-
     #[test]
     fn pulse_flashes_only_new_values_and_expires_without_staining_the_base() {
         let mut fx = Animator::default();
         let t = Instant::now();
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 30));
-        fx.record(&mut buf, OpsTab::Activity, Look::default(), false, t);
+        fx.record(&mut buf, OpsTab::Activity, false, 70, t);
         let mut changed = fx.base.clone().unwrap();
         changed[(4, 9)].set_char('8');
-        fx.record(&mut changed, OpsTab::Activity, Look::default(), true, t);
+        fx.record(&mut changed, OpsTab::Activity, true, 70, t);
         assert!(changed[(4, 9)].modifier.contains(Modifier::REVERSED));
         let mut later = fx.base.clone().unwrap();
         fx.paint(&mut later, t + Duration::from_secs(1));

@@ -49,7 +49,13 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
     use crate::action::OpsUiAction;
     let keys = [(OpsUiAction::Agents, "1"), (OpsUiAction::Activity, "2")]
         .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
-    let labels = tabs.map(OpsTab::label);
+    let mut labels = tabs.map(OpsTab::label).to_vec();
+    let mut keys = keys.to_vec();
+    if crate::board::pulse::dashboard(app) {
+        labels.push("Flow");
+        keys.push((!app.bindings().contains_key("3")).then(|| "3".into()));
+    }
+    let selected = if app.flow.open { 2 } else { selected };
     let paint = |compact| {
         crate::board::tab_strip::line(&labels, &keys, selected, area, app.look(), compact)
     };

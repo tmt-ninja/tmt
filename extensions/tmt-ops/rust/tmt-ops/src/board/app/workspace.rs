@@ -256,6 +256,14 @@ impl App {
     ) -> Option<super::super::usage_report::Request> {
         let snapshot = self.workspace_snapshot()?;
         // The Measure pane's exchange matrix reads the same report at every range.
+        if self.flow.open {
+            let mut r = super::super::usage_report::Request::new(
+                crate::config::TokRange::Hour,
+                std::sync::Arc::clone(&snapshot.identity_ids),
+            );
+            r.flow_only = true;
+            return Some(r);
+        }
         let range = if self.shell.tab == OpsTab::Activity {
             self.digest_range()
         } else {

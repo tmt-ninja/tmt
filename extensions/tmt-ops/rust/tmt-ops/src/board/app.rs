@@ -946,6 +946,9 @@ pub(super) struct WorkspaceStartup {
 #[derive(Default)]
 pub struct App {
     pub(super) pulse_only: bool,
+    pub(super) flow: super::flow::State,
+    pub(super) pulse_running: bool,
+    pub(super) pulse_sample: bool,
     pub(super) pulse_data: bool,
     pub(super) selected_request: super::refresh::SelectedRequest,
     pub(super) buttons: super::buttons::State,
@@ -3838,6 +3841,9 @@ impl App {
     }
 
     pub(super) fn paste(&mut self, text: &str) -> Effect {
+        if self.flow.open {
+            return Effect::None;
+        }
         if self.terminal_rename.is_some() {
             return self
                 .overlay_event(&Event::Paste(text.to_owned()))
@@ -4788,6 +4794,18 @@ impl App {
         (effect, repaint)
     }
 
+    fn flow_tab(&mut self, tab: usize) -> Effect {
+        self.invalidate_frame_geometry();
+        self.flow = Default::default();
+        match tab {
+            0 => self.workspace_action(crate::action::OpsUiAction::Agents),
+            1 => self.workspace_action(crate::action::OpsUiAction::Activity),
+            _ => {
+                self.flow.open = tab == 2;
+                Effect::None
+            }
+        }
+    }
     fn key_effect(&mut self, key: KeyEvent, repaint: &mut bool) -> Effect {
         self.buttons.clear_hover();
         self.meter_hover = None;
@@ -4798,6 +4816,16 @@ impl App {
         self.kept_replies.hover = None;
         if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
             return Effect::None;
+        }
+        if self.flow.open {
+            return match key.code {
+                KeyCode::Char('1') => self.flow_tab(0),
+                KeyCode::Char('2') => self.flow_tab(1),
+                KeyCode::Esc => self.flow_tab(3),
+                KeyCode::Char('q') => Effect::Quit,
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Effect::Quit,
+                _ => Effect::None,
+            };
         }
         if self.terminal_rename.is_some() {
             return self.overlay_event(&Event::Key(key)).unwrap_or(Effect::None);
@@ -4848,6 +4876,17 @@ impl App {
                 | super::shell::OpsInputOwner::Search
                 | super::shell::OpsInputOwner::Completion
         );
+        if key.code == KeyCode::Char('3')
+            && key.modifiers.is_empty()
+            && !typing
+            && !self.modal_open()
+            && !self.help
+            && self.workspace_snapshot().is_some()
+            && super::pulse::dashboard(self)
+            && !self.bindings().contains_key("3")
+        {
+            return self.flow_tab(2);
+        }
         // The painted Send now chip's key. It does nothing while no chip is painted. In the
         // message editor it is the chip's key, as no binding is active while typing; elsewhere an
         // authored binding on the same key wins, so it never swallows a chord others could read.
@@ -5416,6 +5455,23 @@ impl App {
     }
 
     pub fn mouse(&mut self, event: MouseEvent, now: Instant) -> Effect {
+        if self.flow.open {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                let tab = self
+                    .tab_hits
+                    .borrow()
+                    .iter()
+                    .find(|h| {
+                        h.y == event.row
+                            && (h.x..h.x.saturating_add(h.width)).contains(&event.column)
+                    })
+                    .map(|h| h.tab);
+                if let Some(t @ 0..=1) = tab {
+                    return self.flow_tab(t);
+                }
+            }
+            return Effect::None;
+        }
         if self.terminal_rename.is_some() {
             return self
                 .overlay_event(&Event::Mouse(event))
@@ -5803,6 +5859,9 @@ impl App {
             let action = match hit.tab {
                 0 => crate::action::OpsUiAction::Agents,
                 1 => crate::action::OpsUiAction::Activity,
+                2 if super::pulse::dashboard(self) && self.workspace_snapshot().is_some() => {
+                    return self.flow_tab(2);
+                }
                 _ => return Effect::None,
             };
             self.focus = 0;

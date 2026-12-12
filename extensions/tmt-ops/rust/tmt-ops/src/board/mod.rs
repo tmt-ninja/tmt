@@ -54,6 +54,7 @@ mod terminal_send;
 mod tool_choices;
 pub(crate) use limits::history::document as limits_history;
 mod conversation_checklist;
+mod flow;
 mod idle_alert_editor;
 mod markdown;
 mod member_links;
@@ -223,6 +224,7 @@ pub(in crate::board) enum BoardEvent {
     FileInfo(composer::files::Delivery),
     /// A finished Usage report read; no generation, it is not a load.
     UsageReport(usage_report::Delivery),
+    Flow(Result<usage_report::model::Traffic, String>),
     BudgetReport(usage_report::budgets::Delivery),
     /// Only the identities `consumption.changes` named, merged into the last full sample.
     HomeUsageChanged {
@@ -365,6 +367,7 @@ impl BoardEvent {
             Self::Labels(_) => "Labels",
             Self::FileInfo(_) => "FileInfo",
             Self::UsageReport(_) => "UsageReport",
+            Self::Flow(_) => "Flow",
             Self::BudgetReport(_) => "BudgetReport",
             Self::HomeUsage { .. } => "HomeUsage",
             Self::HomeUsageChanged { .. } => "HomeUsageChanged",
@@ -1261,7 +1264,7 @@ fn session(
         // Window or Digest visibility changes wake the same reader; member selection does not.
         let labels_want = crate::labels::ReadDemand {
             window: app.digest_window(),
-            digest_visible: app.shell.tab == shell::OpsTab::Activity,
+            digest_visible: !app.flow.open && app.shell.tab == shell::OpsTab::Activity,
         };
         if labels_want != labels_published {
             labels_published = labels_want;
@@ -1273,7 +1276,7 @@ fn session(
             usage_wants(want.clone());
             wanted = want;
         }
-        if app.shell.tab == shell::OpsTab::Activity {
+        if !app.flow.open && app.shell.tab == shell::OpsTab::Activity {
             dirty |= app.orchestration.tick(crate::status::now_ms());
             // The board search is the members filter here; Core matches it.
             let members = app.search.as_str().trim().to_owned();
@@ -1317,15 +1320,16 @@ fn session(
             activity_window = next_activity_window;
         }
         if app.shell.tab == shell::OpsTab::Agents
+            && !app.flow.open
             && app.workspace_snapshot().is_some()
             && !app.framed()
             && app.work.request(now)
         {
             work_read();
         }
-        // Decorative ticks replay the last clean frame. Only content changes
+        // Short data transitions replay the last clean frame. Only content changes
         // rebuild the view, its hit maps and its post-paint work.
-        let animated = pulse::active(app);
+        let animated = app.pulse_running && pulse::active(app);
         if animated && !dirty && !display_invalidated && Instant::now() >= next_pulse {
             app.pulse_only = true;
             draw(app, false)?;
@@ -1340,11 +1344,14 @@ fn session(
                 |app, ()| draw(app, std::mem::take(&mut display_invalidated)),
             )?;
             app.pulse_data = false;
+            app.pulse_sample = false;
             next_pulse = Instant::now() + pulse::FRAME;
             // The frame just recorded the screen's area: a zoom or resize asks for it now, not
             // on the next wake.
             app.terminal.fit_window();
-            app.unread_drawn();
+            if !app.flow.open {
+                app.unread_drawn();
+            }
             // Painting may admit/drop clock surfaces. Set the comparison base
             // from that frame, so initial paint or clipping does not cause a
             // second unchanged frame on the next loop tick.
@@ -1501,6 +1508,7 @@ fn session(
                                 app.selected_request = refresh::SelectedRequest::Ready(None);
                             }
                             app.pulse_data = true;
+                            app.pulse_sample = true;
                             app.apply(*snapshot);
                             app.standalone.refresh_due = true;
                             dirty = true;
@@ -1718,6 +1726,7 @@ fn session(
                     Ok(BoardEvent::History { cancellation, read }) => {
                         if !cancellation.cancelled() {
                             let changed = app.apply_history(read, Instant::now());
+                            app.pulse_sample |= changed;
                             app.pulse_data |= changed;
                             dirty |= changed;
                         }
@@ -1731,6 +1740,7 @@ fn session(
                         if !cancellation.cancelled() {
                             let now = Instant::now();
                             let mut changed = app.sample_home(input.as_ref().map_err(|_| ()), now);
+                            app.pulse_sample |= changed;
                             if let Some(snapshot) = limits {
                                 changed |= app.set_limits(snapshot);
                             }
@@ -1742,6 +1752,7 @@ fn session(
                     Ok(BoardEvent::HomeUsageChanged { cancellation, rows }) => {
                         if !cancellation.cancelled() {
                             let changed = app.sample_home_changed(&rows, Instant::now());
+                            app.pulse_sample |= changed;
                             app.pulse_data |= changed;
                             dirty |= changed;
                         }
@@ -1777,7 +1788,15 @@ fn session(
                         dirty |= app.apply_file_info(delivery);
                         Effect::None
                     }
+                    Ok(BoardEvent::Flow(result)) => {
+                        if app.flow.open {
+                            app.flow.apply(result, Instant::now());
+                            dirty = true;
+                        }
+                        Effect::None
+                    }
                     Ok(BoardEvent::UsageReport(delivery)) => {
+                        app.pulse_data = true;
                         app.usage_report.apply(delivery);
                         app.workspace_reconcile();
                         dirty = true;
@@ -2485,7 +2504,7 @@ pub fn run(
     let squad = Some(ALL.to_owned());
     let label_sources = config.label_sources()?;
     // The Usage report reads in the background and only while its panel shows.
-    let usage_reader = usage_report::Reader::spawn(
+    let usage_reader = usage_report::Reader::spawn_with_flow(
         &core,
         usage_report::Timing::default(),
         {
@@ -2495,6 +2514,10 @@ pub fn run(
         {
             let events = events.clone();
             move |delivery| events.send(BoardEvent::BudgetReport(delivery)).is_ok()
+        },
+        {
+            let events = events.clone();
+            move |flow| events.send(BoardEvent::Flow(flow)).is_ok()
         },
     );
     let usage_wants = usage_reader.wants();
@@ -2681,12 +2704,14 @@ pub fn run(
         |app, display_invalidated| {
             terminal::present(&mut screen, display_invalidated, |frame| {
                 if app.pulse_only && pulse.replay(frame.buffer_mut()) {
+                    app.pulse_running = pulse.running();
                     return;
                 }
                 // The vertical board bands, including its body, occupy the full width.
                 view::prepare(app, frame.area());
                 view::render(frame, app);
                 pulse.capture(frame.buffer_mut(), app);
+                app.pulse_running = pulse.running();
                 if links.enabled() {
                     links.set(app.member_links.borrow().web_spans());
                 }
