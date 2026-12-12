@@ -64,6 +64,16 @@ func (p *Permit) Response(ctx context.Context, payload any) ([]byte, error) {
 	return p.sessions.Response(ctx, p.Message, payload)
 }
 
+// OperationResponse signs operation metadata under its original ID to the
+// device's live session, preferring the one this message came on.
+func (p *Permit) OperationResponse(ctx context.Context, id string, payload any) ([]byte, bool, error) {
+	session := p.Message.Envelope().SessionID
+	return p.sessions.OperationResponse(ctx, p.Grant, id, payload, &session)
+}
+
+// Changed wakes journal waiters after the permit's owner committed a change.
+func (p *Permit) Changed() { p.sessions.Changed() }
+
 // Revalidate rechecks the persisted authority under the store fence.
 // Admission is not an effect lease.
 func (p *Permit) Revalidate(ctx context.Context) error {
@@ -399,6 +409,14 @@ func (s *Sessions) withLiveStore(ctx context.Context, expected remoteprotocol.Gr
 		return 0, err
 	}
 	return s.live.generation, nil
+}
+
+// WithStoreOnly runs action under the store fence alone, for the local
+// owner's held-send preview and cancellation.
+func (s *Sessions) WithStoreOnly(action func(*remotestore.Store) error) error {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	return action(s.cfg.Store)
 }
 
 // WithOperationStore runs an operation owner's action under the live and
