@@ -197,6 +197,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.switchTool != nil && a.switchTool.shown:
 		a.switchToolKey(key)
 		return true
+	case a.idleEditor != nil && a.idleEditor.shown:
+		a.idleAlertEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.offline.dialog != nil && a.offline.dialog.shown:
 		switch {
 		case esc:
@@ -347,6 +350,8 @@ func (a *boardApp) workspaceAction(name string) {
 		}
 	case "SwitchTool":
 		a.openSwitchTool()
+	case "IdleAlert":
+		a.openIdleAlert(nil)
 	case "RenameMember":
 		a.workspaceBegin(kindRenameMember)
 	case "RemoveMember":
