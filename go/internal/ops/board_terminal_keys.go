@@ -25,23 +25,29 @@ type terminalKeysForm struct {
 	driver                 KeyDriver
 	slot                   string
 	page                   keysPage
-	chord, custom, command string
+	chord, custom, command tui.Editor
 	prefix                 bool
 	action, returnChoice   int
 	jump                   int
-	instructions           string
-	instructionsTop        int
-	waiting                bool
-	state                  tui.DialogState
+	// jumpChanged: the z page chose a preset or typed a command.
+	jumpChanged     bool
+	instructions    string
+	instructionsTop int
+	waiting         bool
+	state           tui.DialogState
+	// before is the keys the form opened on, which a save checks.
+	before DriverKeys
+	// hits are this frame's painted dialog.
+	hits tui.DialogHits
 }
 
 func newTerminalKeysForm(keys *KeyObservation, slot string, guide bool) *terminalKeysForm {
-	form := &terminalKeysForm{guide: guide, driver: keys.Driver, slot: slot, state: tui.DialogState{Focus: tui.Focus{Kind: tui.FocusField}}}
+	form := &terminalKeysForm{guide: guide, driver: keys.Driver, slot: slot, before: keys.Settings, state: tui.DialogState{Focus: tui.Focus{Kind: tui.FocusField}}}
 	for _, entry := range keys.Settings.Entries() {
 		if entry.Slot != slot {
 			continue
 		}
-		form.chord, form.prefix = entry.Key.Key, entry.Key.Prefix
+		form.chord, form.prefix = tui.NewEditor(entry.Key.Key), entry.Key.Prefix
 		switch action := entry.Key.Action; {
 		case action.Kind == KeyBack:
 			form.action = 1
@@ -53,7 +59,7 @@ func newTerminalKeysForm(keys *KeyObservation, slot string, guide bool) *termina
 			for _, arg := range action.Command {
 				words = append(words, "'"+strings.ReplaceAll(arg, "'", `'\''`)+"'")
 			}
-			form.custom = strings.Join(words, " ")
+			form.custom = tui.NewEditor(strings.Join(words, " "))
 		case action.Kind == KeySplit:
 			form.action = 4
 		case action.Kind == KeyLead:
@@ -150,7 +156,7 @@ func (f *terminalKeysForm) fields() []keysField {
 	case f.page == keysJump:
 		fields := radioRows([]string{"Go to its pane", "Swap it next to this board", "Open its conversation here", "Custom command…"}, f.jump)
 		if f.jump == 3 {
-			fields = append(fields, keysField{tui.FieldText, "Command   " + f.command})
+			fields = append(fields, keysField{tui.FieldText, "Command   " + f.command.String()})
 		}
 		return fields
 	case f.returnPicker():
@@ -164,7 +170,7 @@ func (f *terminalKeysForm) fields() []keysField {
 }
 
 func (f *terminalKeysForm) bindingFields() []keysField {
-	fields := []keysField{{tui.FieldText, "Key             " + f.chord}}
+	fields := []keysField{{tui.FieldText, "Key             " + f.chord.String()}}
 	if f.driver != KeyHosted {
 		answer := "No"
 		if f.prefix {
@@ -178,7 +184,7 @@ func (f *terminalKeysForm) bindingFields() []keysField {
 	}
 	fields = append(fields, keysField{tui.FieldChoice, "Action          ‹ " + choice + " ›"})
 	if f.action == 3 {
-		fields = append(fields, keysField{tui.FieldText, "Command         " + f.custom})
+		fields = append(fields, keysField{tui.FieldText, "Command         " + f.custom.String()})
 	}
 	return fields
 }
@@ -210,7 +216,7 @@ func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 	case f.returnPicker() && f.driver == KeyHerdr:
 		tail = "Ops shows what to add to your Herdr configuration."
 	case f.page == keysJump:
-		tail = "Preview   z → " + a.jumpPreview(f) + "   ·   Back: " + map[int]string{0: "prefix + G", 1: "M-g", 2: f.chord, 3: "switch windows"}[min(f.returnChoice, 3)]
+		tail = "Preview   z → " + a.jumpPreview(f) + "   ·   Back: " + map[int]string{0: "prefix + G", 1: "M-g", 2: f.chord.String(), 3: "switch windows"}[min(f.returnChoice, 3)]
 	}
 	width := max(int(dialog.Areas(body, [2]uint16{72, 4}, false).Content.Width), 1)
 	introLines := noteWrap(intro, width)
@@ -240,9 +246,11 @@ func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 	}
 	room := int(satSub16(content.Bottom(), y))
 	first := max(max(focused, 0)-max(room-1, 0), 0)
+	hits.Fields = make([]tui.Rect, len(fields))
 	for index := first; index < len(fields) && index-first < room; index++ {
-		tui.PaintLeft(buffer, tui.NewRect(content.X, y, content.Width, 1),
-			tui.StyledLine(fit(fields[index].text, int(content.Width)), look.selected(focused == index, look.role(clistyle.RoleText))))
+		rect := tui.NewRect(content.X, y, content.Width, 1)
+		tui.PaintLeft(buffer, rect, tui.StyledLine(fit(fields[index].text, int(content.Width)), look.selected(focused == index, look.role(clistyle.RoleText))))
+		hits.Fields[index] = rect
 		y++
 	}
 	for _, line := range tailLines {
@@ -252,6 +260,7 @@ func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 		tui.PaintLeft(buffer, tui.NewRect(content.X, y, content.Width, 1), tui.StyledLine(line, look.role(clistyle.RoleMuted)))
 		y++
 	}
+	f.hits = hits
 }
 
 // jumpPreview says what z does with the chosen preset.
@@ -262,7 +271,7 @@ func (a *boardApp) jumpPreview(f *terminalKeysForm) string {
 	case 2:
 		return "open the agent’s conversation here"
 	case 3:
-		return f.command
+		return f.command.String()
 	}
 	snapshot := a.snapshot()
 	var row *Object

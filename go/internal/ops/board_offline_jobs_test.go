@@ -25,7 +25,8 @@ cat >> '` + requests + `'; printf '%s\n' '{"identityId":"11111111-1111-4111-8111
 	if d == nil || len(d.rows) != 1 || d.rows[0].member.name != "core-1" {
 		t.Fatalf("dialog = %+v", d)
 	}
-	if len(app.StartJobs()) != 0 {
+	// Only the terminal keys are read again.
+	if len(app.StartJobs()) != 1 {
 		t.Fatal("the capture is read once")
 	}
 	app.key(plainKey(tui.CharKey('a')))
