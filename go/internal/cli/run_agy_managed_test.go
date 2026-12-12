@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -4688,7 +4689,8 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if err != nil || entry == nil || entry.Event.Capture == nil || entry.Event.Capture.Response != nil {
 			t.Fatalf("missing pending final or captured older answer: %+v %v", entry, err)
 		}
-		if _, anchor := agyFinalID(entry.Event.ID, nil); anchor == nil || anchor.step != 40 {
+		_, anchor := agyFinalID(entry.Event.ID, nil)
+		if anchor == nil || anchor.step != 40 {
 			t.Fatalf("missing input anchor: %s", entry.Event.ID)
 		}
 		if err := claim.Close(); err != nil {
@@ -4696,12 +4698,18 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		}
 		t.Setenv("HOME", filepath.Join(private, "home"))
 		t.Setenv("ANTIGRAVITY_APP_DATA_DIR", filepath.Join(private, "agy-home"))
+		// Replay from the real Stop timestamp on a virtual clock. SQLite and
+		// transcript I/O must not spend simulated hook time under instrumentation.
+		stop := time.UnixMilli(int64(entry.Event.Capture.NowMs))
 		if route == "stop-past-budget" {
 			// A snapshot drain with less than the commit reserve must leave
 			// the event available to the worker and the request still bound.
-			short, cancel := context.WithTimeout(ctx, hookCommitReserve/2)
-			err := (application{}).drainHookCapturesBeforeSnapshot(short, root, store)
-			cancel()
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(stop))
+				short, cancel := context.WithTimeout(t.Context(), hookCommitReserve/2)
+				defer cancel()
+				err = (application{}).drainHookCapturesBeforeSnapshot(short, root, store)
+			})
 			if !errors.Is(err, errHookCapturesRemain) {
 				t.Fatalf("short drain: %v", err)
 			}
@@ -4714,23 +4722,24 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 				t.Fatalf("premature settlement: %q %v", status, err)
 			}
 		}
-		// Inject provider latency, not a readiness wait. The consumer starts
-		// before the fake transcript writer, past the proposed 250 ms cutoff.
-		written := make(chan error, 1)
-		if route != "stop-empty" {
-			timer := time.AfterFunc(300*time.Millisecond, func() {
-				written <- os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior+`{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`+"\n"), 0600)
-			})
-			defer timer.Stop()
-		}
-		if err := runHookFlushDatabase(ctx, root); err != nil {
-			t.Fatal(err)
-		}
-		if route != "stop-empty" {
-			if err := <-written; err != nil {
+		synctest.Test(t, func(t *testing.T) {
+			time.Sleep(time.Until(stop))
+			// The provider appends after the proposed 250 ms cutoff.
+			if route != "stop-empty" {
+				time.AfterFunc(300*time.Millisecond, func() {
+					if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte(prior+`{"step_index":88,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Late final."}`+"\n"), 0600); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			if err := runHookFlushDatabase(t.Context(), root); err != nil {
 				t.Fatal(err)
 			}
-		}
+			want := time.Duration(anchor.workMs)*time.Millisecond - hookCommitReserve - hookDrainReserve
+			if elapsed := time.Since(stop); elapsed != want {
+				t.Fatalf("flush at %v, want final read at %v", elapsed, want)
+			}
+		})
 		waitPrivateHookCaptures(t, ctx, root)
 		var state, body string
 		if err := db.QueryRowContext(ctx, `SELECT p.state,COALESCE(r.body,'') FROM request_passthrough p LEFT JOIN request_responses r USING(request_id) WHERE p.request_id=?`, request).Scan(&state, &body); err != nil {
