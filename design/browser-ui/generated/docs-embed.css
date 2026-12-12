@@ -3473,7 +3473,7 @@ svg.tmt-ui-tree-chevron {
     max-height: min(
       85dvh,
       100dvh - var(--tmt-side-panel-phone-bottom, 0px) -
-        var(--tmt-side-panel-top-gap, var(--tmt-ui-space-m))
+        (var(--tmt-ui-header-compact-height) - var(--tmt-ui-space-s))
     );
     height: 85dvh;
   }
@@ -3483,9 +3483,24 @@ svg.tmt-ui-tree-chevron {
 }
 
 
-@media (max-width: 760px) and (max-height: 320px) {
+@media (max-width: 760px) and (max-height: 372px) {
+  .tmt-side-panel[data-above-rail] .tmt-side-panel-grip {
+    margin-block-start: var(--tmt-ui-space-xs);
+  }
+  .tmt-side-panel[data-above-rail] > .tmt-ui-tabs > .tmt-ui-tabs-header,
+  .tmt-side-panel[data-above-rail] .tmt-ui-tabs-status {
+    padding-block: 0;
+    --tmt-ui-host-icon-action-size: var(--tmt-ui-space-xl);
+  }
+  .tmt-side-panel[data-above-rail] .tmt-ui-tabs[data-variant='flat'] .tmt-ui-tab {
+    padding-block: 0;
+    min-height: var(--tmt-ui-space-xl);
+  }
+}
+
+
+@media (max-width: 760px) and (max-height: 326px) {
   [data-side-rail]:has(.tmt-side-panel[data-above-rail]) {
-    --tmt-side-panel-top-gap: 0px;
     --tmt-ui-side-rail-bar-height: calc(
       var(--tmt-ui-floating-action-size) + 2 * var(--tmt-ui-rule-width)
     );

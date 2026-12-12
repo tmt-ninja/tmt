@@ -303,7 +303,7 @@
     max-height: min(
       85dvh,
       100dvh - var(--tmt-side-panel-phone-bottom, 0px) -
-        var(--tmt-side-panel-top-gap, var(--tmt-ui-space-m))
+        (var(--tmt-ui-header-compact-height) - var(--tmt-ui-space-s))
     );
     height: 85dvh;
   }
@@ -312,10 +312,26 @@
   }
 }
 
-/* On short phones the sheet and rail yield their outer gaps so the composer fits at 85dvh. */
-@media (max-width: 760px) and (max-height: 320px) {
+/* A short sheet fits between the capsule and the rail. Reclaim header padding before
+   the fixed controls would crowd the composer (48px above, 72px below, 252px inside). */
+@media (max-width: 760px) and (max-height: 372px) {
+  .tmt-side-panel[data-above-rail] .tmt-side-panel-grip {
+    margin-block-start: var(--tmt-ui-space-xs);
+  }
+  .tmt-side-panel[data-above-rail] > .tmt-ui-tabs > .tmt-ui-tabs-header,
+  .tmt-side-panel[data-above-rail] .tmt-ui-tabs-status {
+    padding-block: 0;
+    --tmt-ui-host-icon-action-size: var(--tmt-ui-space-xl);
+  }
+  .tmt-side-panel[data-above-rail] .tmt-ui-tabs[data-variant='flat'] .tmt-ui-tab {
+    padding-block: 0;
+    min-height: var(--tmt-ui-space-xl);
+  }
+}
+
+/* Below 48px + 206px + 72px the rail also gives up its outer spacing. */
+@media (max-width: 760px) and (max-height: 326px) {
   [data-side-rail]:has(.tmt-side-panel[data-above-rail]) {
-    --tmt-side-panel-top-gap: 0px;
     --tmt-ui-side-rail-bar-height: calc(
       var(--tmt-ui-floating-action-size) + 2 * var(--tmt-ui-rule-width)
     );
