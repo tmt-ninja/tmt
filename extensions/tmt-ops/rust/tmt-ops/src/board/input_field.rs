@@ -178,11 +178,17 @@ pub(in crate::board) fn paint(
                     }) else {
                         break;
                     };
-                    line.spans.extend([
-                        Span::styled(" · ", muted),
-                        Span::styled(symbol, key),
-                        Span::styled(description, muted),
-                    ]);
+                    line.spans
+                        .extend([Span::styled(" · ", muted), Span::styled(symbol, key)]);
+                    if let Some((pages, todos)) = description.split_once("##") {
+                        line.spans.extend([
+                            Span::styled(pages, muted),
+                            Span::styled("##", key),
+                            Span::styled(todos, muted),
+                        ]);
+                    } else {
+                        line.spans.push(Span::styled(description, muted));
+                    }
                 }
                 line
             }
