@@ -3869,19 +3869,69 @@ write with `COLAB_TEAM_TAKEN` (reason `team-taken`) and names that page; clearin
 admission. An archived page holds no team (#7508), as the team tree leaves it out: archiving frees
 the name, and unarchiving keeps a team that another page took meanwhile, so both carry it until
 one clears it. It is display and grouping data, not authority.
+`meta.agent` (#7522) binds an agent's own page ([Agent pages](#agent-pages-7522)): a validated
+agent `{id, name}`, as `meta.owner` is. The owner admits one page per agent ID with the team
+rules: binding an agent that another readable, unarchived page holds refuses the write with
+`COLAB_AGENT_TAKEN` (reason `agent-taken`) and names that page; clearing needs no admission, and
+an archived page holds no agent. Only the owner's CLI and agent-page sync write it: a browser
+`page.set` that names it is invalid. It is display and grouping data, not authority.
 On a team Work page made of blocks, the header's Needs you menu lists live registered
 question blocks with a verified open state. Choosing an item goes to that question block.
 The menu uses the existing per-reader acknowledgement, versioned against the admitted
 question form and state.
-`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked` and `--team`; the
-`--clear-owner`, `--clear-next`, `--clear-blocked` and `--clear-team` flags remove those optional
-fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.
+`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked`, `--team` and
+`--agent` (a name or UUID, resolved as `--owner` is); the `--clear-owner`, `--clear-next`,
+`--clear-blocked`, `--clear-team` and `--clear-agent` flags remove those optional fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.
 
 An ordinary page has an independent manual state: `todo`, `in-progress`, or `done`. It is the optional `meta.pageState` string in the encrypted content document; an absent value reads as `todo`. Invalid values are refused by native and browser decoders. A dashboard shell is not a ticket: it cannot carry this field and its state and progress read as `null`. Only an explicit owner-device structured `page.state` action `{state}` changes the field; its revision and operation follow the existing structured publication path. The owner's CLI, agents and paired browser use that admission; a share or non-owner writer gains no authority. Other devices and admitted readers observe the encrypted page state through normal sync. Source edits and epoch baselines retain it.
 
 Page progress is derived at read time and never stored in the page or used to change its manual state. It is `progress: {done,inProgress,todo,unknown,total}`, all nonnegative integers, where `total` is the sum of the four buckets. It counts the page's direct [sub-pages](#sub-pages-5825), each once, by its own manual state; it is never recursive. A sub-page whose current state is unavailable or stale counts as unknown, never done. Archived sub-pages count normally. If the page's own current projection cannot be read, state and progress are null with an unavailable reason rather than invented counts.
 
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
+
+### Agent pages (#7522)
+
+Every saved agent has a page of its own. `tmt colab agents sync [--json]` reads the saved
+identities from Core's public `tmt ls --json` rows, only their `id`, `name`, `lifetime` and
+`retired` (5 seconds, 4 MiB), and the configured person from `user.person`; temporary and retired
+identities and the person get no page. Any failed, slow, oversized or malformed Core read changes
+nothing, and is never taken as agents that are gone: the command fails with
+`COLAB_IDENTITIES_UNAVAILABLE`, and a serve skips that run without a warning. For each agent:
+
+- An unarchived page bound to it by `meta.agent` keeps it. When the agent was renamed, sync reads
+  the page once, writes the new name to the title while the title is still the name the page
+  holds, then to `meta.agent`, each write fenced on the revision before it: a person's change in
+  between is a stale base, and a second write that failed is planned again by the next sync.
+- Otherwise its own page is the one a local `page.new` names with the operation ID derived from
+  the space and the agent ID as `page.new` derives a page ID, with domain
+  `tmt-colab/agent-page/v1`: every sync names the same page, and a repeat is a replay. That page
+  is made once, of blocks, titled with the agent's name, with `meta.owner` and `meta.agent` both
+  the agent in its first update. An own page that is archived, deleted or cleared by a person is
+  left as it is and never made again; `page set --agent` binds another page.
+- A new page goes under the Work page of its team when exactly one Core squad room (Ops' room
+  `squad-<team>`, read with `rooms.roster`) of a team that has a Work page lists the agent. With
+  none or several it starts at the top until a person picks its parent. Placement is decided once,
+  when the page is made, so a failed room or deletion read leaves the new pages to the next sync;
+  renames still run.
+
+The owner serve runs sync in its own process, bounded to 2 minutes, through its socket as any local
+caller does: once it is up, every 10 minutes, and within 10 seconds of the lifecycle hook marking a
+change (a later mark never delays it), so a new agent and the room write right after it land in
+one sync. The serve's end, a replacement included, ends a running sync. `{"agentPages":
+false}` in `settings.json` (`tmt colab settings agent-pages on|off`, default on) stops the serve's
+runs; a person's own `agents sync` still runs. A failed run is one serve warning, and the next run
+tries again. The JSON reply is `{created, renamed, skipped}`: rows of `agentId`, `name` and
+`pageId`, with `parentPageId` (null at the top) on a made page, `previous` and `retitled` on a
+renamed one, and `reason` on a kept one: `archived`, `deleted` or `unbound`; `unavailable` when a
+room or deletion read failed; or `failed`, with `error: {code, message}`, when that agent's write
+failed. One agent's failure never stops the others, and the serve warns with its message.
+
+After `tmt extension hooks enable colab`, Core delivers its lifecycle observations to
+`tmt-colab __tmt-hooks 1 observe` (capability `lifecycle_observations_v1`). A batch with an
+`identity.*` or `room.*` event rewrites the owner-only private file
+`<dataRoot>/colab/agents-changed`, opened without following a link, when that Colab directory
+exists. The hook reads `storage.root` within 300 ms, writes no page, starts no service and prints
+nothing; a batch that is not version 1 exits 2.
 
 ### Page resources (#7322)
 
@@ -5951,9 +6001,12 @@ unreadable output means an older Remote, and Colab uses the platform opener abov
 guessed URL. A suppressed open (`--no-open`, `--json`, the setting or the environment) calls
 no seam, so no offer exists.
 
-`tmt colab settings [open on|off] [--json]` shows or sets the one setting, stored as
+`tmt colab settings [open on|off] [--json]` shows or sets the open setting, stored as
 `{"open":true|false}` in `<dataRoot>/colab/settings.json` (default on; unknown keys ignored; a
-damaged file reads as the default with a warning). JSON: `{open,source:"default"|"settings.json"}`.
+damaged file reads as the default with a warning). `agent-pages on|off` sets
+`{"agentPages":true|false}` the same way ([Agent pages](#agent-pages-7522), default on). JSON:
+`{open,source:"default"|"settings.json",pageExpiryDays,agentPages}`, `source` naming where `open`
+came from.
 A change replaces the file whole under the shared document lock, so concurrent changes each
 survive and a reader never sees a half-written file; one that cannot get the lock within five
 seconds fails naming the file and the exact retry, and a file past 4,096 bytes is refused, never
@@ -6110,7 +6163,7 @@ recover authority by retrying. New operations fence the expected owner revision.
 
 The owner-only `POST /.tmt/colab/management` route takes exactly
 `space, page, expectedRevision, operationId, operation, payload`; revision is canonical
-positive decimal text (the empty string for `page.projects`, `project.manage` and `page.pin`, see [Projects](#projects-3747) and [Pins](#pins-4356), and for the browser's `page.new` and `template.default`, see [Templates in the browser](#templates-in-the-browser-5076-5077))
+positive decimal text (the empty string for `page.projects`, `project.manage` and `page.pin`, see [Projects](#projects-3747) and [Pins](#pins-4356), and for `page.new` and the browser's `template.default`, see [Templates in the browser](#templates-in-the-browser-5076-5077))
 and payload is canonical base64url of the same typed JSON.
 The root-only `page.create` selection is `{pageId,title,source}` with optional bounded `publisherAgent`, optional complete `creationRecipient`, an optional `creator` selection `{agent,machineId?}` (the owner supplies attribution), optional `template` name (a compiled template's, or a user template's with `templatePage`, the page that carries that name) and, for an HTML page, an optional `layout` `{kind,reason?}` (the `kind`, and for a `canvas` its `reason`, as `meta.layout` and `meta.layoutReason` define; a dashboard has none) as defined
 in the content-root definition above; it accepts
@@ -7285,6 +7338,10 @@ paths refuse the same input with the same code.
   grammars and enter the first signed update. The serve checks team uniqueness before creating
   (`COLAB_TEAM_TAKEN` on a live conflict, archived holders ignored), and preflights a parent as
   an active team Work page that can accept a new child. No reader or link gains this authority.
+  The same request on the local route, with the empty revision, is how agent-page sync makes a
+  page; only there may the payload name `agent` ([Agent pages](#agent-pages-7522)), which the serve
+  admits as `page set --agent` does and refuses as `CONFLICT` when another page took the agent
+  meanwhile. A space with no page yet makes its first one at revision zero.
   `pageId` must be the name-based ID over the space and the operation ID: SHA-256 of
   `tmt-colab/page-new/v1`, a zero byte, the space ID, a zero byte and the operation ID, the first 16
   bytes with UUID version 4 and variant 10 bits, as a lowercase UUID. The creation is recorded under

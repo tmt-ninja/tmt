@@ -601,9 +601,16 @@ fn serve(
             let requested = Arc::new(AtomicBool::new(false));
             let watcher =
                 watch_release(&release, &serving, stop, &requested, &candidate, &space_id);
+            // Agent pages (#7522) are made through this socket, as any caller makes a page; the
+            // loop and a running sync end with the serve, a replacement included.
+            let agents_done = Arc::new(AtomicBool::new(false));
+            let agents =
+                crate::cli_agents::watch(root.to_path_buf(), Arc::clone(&agents_done), warn);
             let result = socket.run_until_replacement(stop, &requested);
             serving.store(false, Ordering::Release);
+            agents_done.store(true, Ordering::Release);
             let _ = watcher.join();
+            let _ = agents.join();
             let closed = Arc::try_unwrap(registration)
                 .map_err(|_| "Registration worker retained.")?
                 .into_inner()

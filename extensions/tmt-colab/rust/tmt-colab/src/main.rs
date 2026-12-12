@@ -1,3 +1,4 @@
+mod cli_agents;
 mod cli_attachments;
 mod cli_block;
 mod cli_compact;
@@ -225,7 +226,7 @@ fn grammar() -> Command {
             },
         ],
         outputs: OutputModes::HumanAndJson,
-        details: "open (default on) controls whether serve and page create open the link in your browser. Page create opens even without a terminal or with --json; serve skips in those modes. Automatic opening is skipped in CI, in an SSH session without a display and when no opener is installed; --open and --no-open override it per command. page-expiry DAYS (default 180) is how many days without activity (an edit, a comment or a reply, never a read) a page may sit before serve archives it; page-expiry off never archives, page-expiry default restores 180, and a page's own retention overrides it. Stored in <data root>/colab/settings.json.",
+        details: "open (default on) controls whether serve and page create open the link in your browser. Page create opens even without a terminal or with --json; serve skips in those modes. Automatic opening is skipped in CI, in an SSH session without a display and when no opener is installed; --open and --no-open override it per command. agent-pages (default on) controls whether serve makes a page for every saved agent that has none (tmt colab agents sync). page-expiry DAYS (default 180) is how many days without activity (an edit, a comment or a reply, never a read) a page may sit before serve archives it; page-expiry off never archives, page-expiry default restores 180, and a page's own retention overrides it. Stored in <data root>/colab/settings.json.",
     };
     const SPACES: CommandSpec = CommandSpec {
         name: "spaces",
@@ -357,7 +358,7 @@ fn grammar() -> Command {
                     .arg(
                         Arg::new("key")
                             .value_name("setting")
-                            .value_parser(["open", "page-expiry"]),
+                            .value_parser(["open", "agent-pages", "page-expiry"]),
                     )
                     .arg(
                         Arg::new("value")
@@ -370,6 +371,7 @@ fn grammar() -> Command {
             .subcommand(cli_attachments::command())
             .subcommand(cli_storage::command())
             .subcommand(cli_projects::command())
+            .subcommand(cli_agents::command())
             .subcommand(cli_work::order_command())
             .subcommand(cli_design::command())
             .subcommands(cli_pins::commands())
@@ -520,6 +522,9 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     }
     if command == "project" {
         return cli_projects::run(&root, args);
+    }
+    if command == "agents" {
+        return cli_agents::run(&root, args);
     }
     if command == "pin" || command == "unpin" {
         return cli_pins::run(&root, command, args);
@@ -1482,7 +1487,8 @@ fn error_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> &'stat
     if let Some(refusal) = error.downcast_ref::<tmt_colab::template_catalog::Refusal>() {
         return refusal.code();
     }
-    // A hierarchy or team admission names its own code (COLAB_LINK_REFUSED, COLAB_TEAM_TAKEN),
+    // A hierarchy, team or agent admission names its own code (COLAB_LINK_REFUSED,
+    // COLAB_TEAM_TAKEN, COLAB_AGENT_TAKEN),
     // as the browser's work result does; `reason` is added below.
     if let Some(refused) = error.downcast_ref::<tmt_colab::work_admission::Refused>() {
         return refused.code;
@@ -1585,6 +1591,9 @@ fn command_refusal(error: clap::Error, words: &[String]) -> clap::Error {
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("__decoder") {
         return tmt_colab::decoder::child_main();
+    }
+    if std::env::args().nth(1).as_deref() == Some("__tmt-hooks") {
+        return cli_agents::hook(&std::env::args().skip(2).collect::<Vec<_>>());
     }
     let words: Vec<String> = std::env::args().skip(1).collect();
     let json_output = words.iter().any(|s| s == "--json");

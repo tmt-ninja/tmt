@@ -1,5 +1,5 @@
-//! `tmt colab settings [open on|off | page-expiry DAYS|off|default]`: show the settings, or change
-//! one.
+//! `tmt colab settings [open on|off | agent-pages on|off | page-expiry DAYS|off|default]`: show the
+//! settings, or change one.
 use crate::cli_management::fail;
 use std::{io::Write, path::Path};
 use tmt_colab::{
@@ -20,6 +20,12 @@ pub fn run(root: &Path, args: &clap::ArgMatches, json_output: bool) -> Result<()
                 settings::set_open(root, value == "on")?
             }
             _ => return Err(invalid("open takes on or off.")),
+        },
+        Some("agent-pages") => match value {
+            Some(value) if ["on", "off"].contains(&value.as_str()) => {
+                settings::set_agent_pages(root, value == "on")?
+            }
+            _ => return Err(invalid("agent-pages takes on or off.")),
         },
         Some("page-expiry") => match value {
             None => settings::read_or_default(root),
@@ -45,7 +51,7 @@ pub fn run(root: &Path, args: &clap::ArgMatches, json_output: bool) -> Result<()
                 },
             )?,
         },
-        Some(_) => return Err(invalid("Settings are open and page-expiry.")),
+        Some(_) => return Err(invalid("Settings are open, agent-pages and page-expiry.")),
     };
     let mut out = tmt_cli_style::stream::stdout(json_output);
     if json_output {
@@ -66,7 +72,14 @@ pub fn run(root: &Path, args: &clap::ArgMatches, json_output: bool) -> Result<()
             &mut out,
             terminal,
             "COLAB SETTINGS",
-            &[("open", shown), ("page-expiry", expiry_text)],
+            &[
+                ("open", shown),
+                (
+                    "agent-pages",
+                    if loaded.agent_pages() { "on" } else { "off" }.to_owned(),
+                ),
+                ("page-expiry", expiry_text),
+            ],
         )?;
     }
     if loaded.malformed && !json_output {

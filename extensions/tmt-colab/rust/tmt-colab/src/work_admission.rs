@@ -161,6 +161,49 @@ pub fn admit_team(
     }
 }
 
+/// The other page that already holds the agent `id`, if any (#7522). A page that cannot be read
+/// now is not counted.
+pub(crate) fn agent_holder<'a>(
+    found: &'a work_index::Found,
+    page: &str,
+    id: &str,
+) -> Option<&'a str> {
+    found.iter().find_map(|(other, work)| {
+        let held = work.as_ref()?.fields.get("agent")?.get("id")?.as_str()?;
+        (other != page && held == id).then_some(other.as_str())
+    })
+}
+
+/// An agent has one page of its own (#7522): binding an agent another page holds is refused, by
+/// `page set --agent` and agent-page creation alike, with the rules a team follows. Clearing needs
+/// no admission, and an archived page holds no agent.
+pub fn admit_agent(
+    layout: &Layout,
+    store: &Store,
+    key: &Keyring,
+    decoder: &mut Decoder,
+    page: &str,
+    agent: &Value,
+) -> crate::Result<()> {
+    let id = agent["id"].as_str().unwrap_or_default();
+    let catalog = inspection::catalog(store, key)?;
+    let live = inspection::catalog_page_ids(&catalog);
+    let unarchived = inspection::catalog_active_page_ids(&catalog);
+    let found = work_index::scan_with_live(layout, store, key, decoder, &unarchived, Some(&live))?;
+    match agent_holder(&found, page, id) {
+        Some(other) => Err(Box::new(Refused {
+            code: "COLAB_AGENT_TAKEN",
+            message: format!(
+                "{} already has a page of its own, {}; an agent has one. Clear it there first.",
+                agent["name"].as_str().unwrap_or(id),
+                short(other)
+            ),
+            reason: Some("agent-taken"),
+        })),
+        None => Ok(()),
+    }
+}
+
 /// Shared by the CLI and the browser's `subpage.create`, before either makes a page.
 pub fn admit_creation(space: &Space<'_>, decoder: &mut Decoder, page: &str) -> crate::Result<()> {
     let found = space_work(space, decoder)?;

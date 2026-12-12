@@ -721,14 +721,13 @@ fn offline(
         .parent()
         .ok_or_else(|| input("Missing Colab data root."))?
         .to_path_buf();
-    let mut service = Registration::new(store, key, program.clone())?.with_order_source(
-        std::sync::Arc::new(move || {
-            tmt_colab::page::save::open_source(
-                &root,
-                tmt_colab::decoder::Config::new(program.clone()),
-            )
-        }),
-    );
+    let open: tmt_colab::page::save::SourceOpener = std::sync::Arc::new(move || {
+        tmt_colab::page::save::open_source(&root, tmt_colab::decoder::Config::new(program.clone()))
+    });
+    // An agent page's local creation (#7522) admits its agent, team and parent from a snapshot.
+    let mut service = Registration::new(store, key, std::env::current_exe()?)?
+        .with_order_source(open.clone())
+        .with_save_source(open);
     let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
     let result =
         management::local(&mut service, space, body, now).map_err(|c| management_error(c.text()));

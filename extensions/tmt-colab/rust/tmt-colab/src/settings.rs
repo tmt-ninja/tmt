@@ -6,6 +6,8 @@
 //! a page is archived (`page_expiry.rs`).
 //! `{"defaultTemplate": NAME|ID}` is the template `page create` starts from when none is named
 //! (`templates.rs`); absent means TMT's `starter`.
+//! `{"agentPages": true|false}` controls whether serve makes a page for every saved agent that
+//! has none (#7522, `tmt colab agents sync`); absent means on.
 use crate::{
     Result,
     keyring::{Layout, StateFault},
@@ -29,6 +31,8 @@ pub struct ColabSettings {
     page_expiry: SpaceExpiry,
     /// The space's default template, a name or a page ID; `None` is TMT's `starter`.
     default_template: Option<String>,
+    /// `None` when the file does not say: serve makes agent pages.
+    agent_pages: Option<bool>,
     /// The file exists but could not be read; defaults apply.
     pub malformed: bool,
 }
@@ -40,6 +44,10 @@ impl ColabSettings {
     pub fn source(&self) -> &'static str {
         if self.open.is_some() { FILE } else { "default" }
     }
+    /// Whether serve makes a page for every saved agent that has none (#7522).
+    pub fn agent_pages(&self) -> bool {
+        self.agent_pages.unwrap_or(true)
+    }
     /// The space's days without activity before a page is archived.
     pub fn page_expiry(&self) -> SpaceExpiry {
         self.page_expiry
@@ -50,7 +58,7 @@ impl ColabSettings {
     }
     pub fn json(&self) -> Value {
         let mut settings = json!({"open": self.open(), "source": self.source(),
-            "pageExpiryDays": self.page_expiry.days()});
+            "pageExpiryDays": self.page_expiry.days(), "agentPages": self.agent_pages()});
         // Only a space that chose a default template says so.
         if let Some(template) = &self.default_template {
             settings["defaultTemplate"] = json!(template);
@@ -62,9 +70,12 @@ impl ColabSettings {
             Ok(value) if value.is_object() => {
                 let expiry = parse_expiry(&value["pageExpiry"]);
                 let template = parse_default_template(&value["defaultTemplate"]);
+                let flag = |key: &str| !value[key].is_null() && !value[key].is_boolean();
                 Self {
                     open: value["open"].as_bool(),
-                    malformed: (!value["open"].is_null() && !value["open"].is_boolean())
+                    agent_pages: value["agentPages"].as_bool(),
+                    malformed: flag("open")
+                        || flag("agentPages")
                         || expiry.is_none()
                         || template.is_none(),
                     page_expiry: expiry.unwrap_or_default(),
@@ -215,6 +226,17 @@ pub fn set_open(root: &Path, open: bool) -> Result<ColabSettings> {
     })
 }
 
+/// Set `agentPages` (#7522).
+pub fn set_agent_pages(root: &Path, on: bool) -> Result<ColabSettings> {
+    let retry = format!(
+        "tmt colab settings agent-pages {}",
+        if on { "on" } else { "off" }
+    );
+    update(root, &retry, |table| {
+        table.insert("agentPages".into(), json!(on));
+    })
+}
+
 /// Set the space's days without activity before a page is archived; `Default` removes the key.
 pub fn set_page_expiry(root: &Path, expiry: SpaceExpiry) -> Result<ColabSettings> {
     let retry = format!(
@@ -262,6 +284,15 @@ mod tests {
         assert!(parsed.open() && parsed.source() == "default" && !parsed.malformed);
         let off = ColabSettings::parse(br#"{"open":false,"future":[1]}"#);
         assert!(!off.open() && off.source() == "settings.json" && !off.malformed);
+    }
+    #[test]
+    fn agent_pages_are_on_unless_the_file_says_off() {
+        assert!(ColabSettings::parse(b"{}").agent_pages());
+        let off = ColabSettings::parse(br#"{"agentPages":false}"#);
+        assert!(!off.agent_pages() && !off.malformed);
+        assert_eq!(off.json()["agentPages"], false);
+        let broken = ColabSettings::parse(br#"{"agentPages":"off"}"#);
+        assert!(broken.agent_pages() && broken.malformed);
     }
     #[test]
     fn page_expiry_reads_days_or_off_and_anything_else_is_malformed() {

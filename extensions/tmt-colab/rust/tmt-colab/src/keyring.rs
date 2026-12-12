@@ -16,6 +16,7 @@ const FILES: &[&str] = &[
     "template-index.json",
     "template-index.lock",
     "serve-error.json",
+    "agents-changed",
 ];
 
 #[derive(Clone)]
@@ -119,6 +120,26 @@ impl Layout {
             return Err("Serve failure record exceeds its bound.".into());
         }
         Ok(Some(bytes))
+    }
+    /// The agent-page marker the lifecycle hook rewrites (#7522), or `None` when there is none.
+    pub fn read_marker(&self) -> Option<Vec<u8>> {
+        self.shared.read("agents-changed", 64).ok()
+    }
+    /// Rewrite the agent-page marker: an owner-only private file, never through a link, holding
+    /// the time and process so each rewrite differs.
+    pub fn write_marker(&self) -> Result<()> {
+        use std::io::Write;
+        let mut file = self.file("agents-changed")?;
+        let stamp = format!(
+            "{} {}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            std::process::id()
+        );
+        file.set_len(0)?;
+        file.write_all(stamp.as_bytes())?;
+        Ok(())
     }
     pub fn serve_lock(&self) -> Result<Flock<File>> {
         self.shared

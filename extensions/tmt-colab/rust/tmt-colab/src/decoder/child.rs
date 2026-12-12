@@ -1972,7 +1972,7 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
             if creation.layout.is_some_and(|layout| !layout.valid()) {
                 return Err(DecodeFault::InvalidInput);
             }
-            // Only team and owner may be seeded on an ordinary page's first update.
+            // Only team, owner and agent may be seeded on an ordinary page's first update.
             // Shells never carry work fields. Epoch copies retain the entire projection.
             if ((wire.page_state.is_some() || wire.resources.is_some())
                 && (shell.is_some() || chunk_bytes.is_some()))
@@ -1981,7 +1981,7 @@ fn baseline(input: &[u8]) -> Result<(), DecodeFault> {
                         || (chunk_bytes.is_some()
                             && fields.as_object().is_some_and(|map| {
                                 map.keys()
-                                    .any(|key| !matches!(key.as_str(), "team" | "owner"))
+                                    .any(|key| !matches!(key.as_str(), "team" | "owner" | "agent"))
                             }))
                 })
             {

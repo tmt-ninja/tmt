@@ -1832,7 +1832,7 @@ fn validate_projection(namespace: Namespace, value: &Value) -> Result<(), Decode
                 "pageState" => !valid_page_state(v),
                 "icon" => !crate::page_state::valid_icon(v),
                 "resources" => !crate::resources::valid(v),
-                "owner" | "priority" | "next" | "blocked" | "team" => {
+                "owner" | "priority" | "next" | "blocked" | "team" | "agent" => {
                     !crate::page_state::valid_work_field(k, v)
                 }
                 _ => true,
@@ -1863,6 +1863,7 @@ fn validate_projection(namespace: Namespace, value: &Value) -> Result<(), Decode
                         "next",
                         "blocked",
                         "team",
+                        "agent",
                     ]
                     .iter()
                     .any(|key| meta.contains_key(*key)))
