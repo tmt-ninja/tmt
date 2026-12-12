@@ -73,10 +73,17 @@ type recoveryController struct {
 	notice     string
 	formFocus  bool
 	reopened   bool
-	name       string
-	list       *pickerState
-	panel      *pickerState
-	form       *pickerState
+	name       tui.Editor
+	// serial numbers issued tasks; task is the one running and
+	// requestedRead the latest read asked for behind it.
+	serial        uint64
+	task          *recoveryTask
+	requestedRead *recoveryJob
+	// readable: the review's target, mode and both choices were painted whole.
+	readable bool
+	list     *pickerState
+	panel    *pickerState
+	form     *pickerState
 }
 
 func newRecoveryController(zone *time.Location) *recoveryController {
@@ -97,84 +104,6 @@ func (c *recoveryController) selectedEntry() *recoverySummary {
 	return nil
 }
 
-// listed takes an inventory read and selects the kept or first snapshot.
-func (c *recoveryController) listed(inventory recoveryInventory) {
-	store := inventory.store()
-	c.store, c.socketStores, c.entries = &store, inventory.socketStores, inventory.snapshots
-	var id *string
-	if c.selected != nil {
-		for _, entry := range c.entries {
-			if entry.id() == *c.selected {
-				id = c.selected
-			}
-		}
-	}
-	if id == nil && len(c.entries) > 0 {
-		id = ptr(c.entries[0].id())
-	}
-	if id != nil {
-		c.list.reconcile(c.listRows())
-		c.list.list.Select(*id)
-		c.selectSnapshot(*id)
-		return
-	}
-	c.selected = nil
-	switch {
-	case !store.builtin:
-		c.notice = "No snapshots. A successful Core capture is needed before Save latest capture."
-	case len(c.socketStores) > 0:
-		c.notice = "No built-in member snapshots. tmux workspace snapshots exist; run tmt workspace ls --socket " + ShellWord(c.socketStores[0]) + " or open Ops inside that tmux server."
-	default:
-		c.notice = "No built-in member snapshots yet. Members started with tmt run on the built-in host are recorded automatically."
-	}
-}
-
-// selectSnapshot selects a snapshot; its preview read joins with the lane.
-func (c *recoveryController) selectSnapshot(id string) {
-	c.confirmation, c.preview, c.selected = false, nil, &id
-	if c.selectedEntry() != nil {
-		c.pending = "read"
-	}
-}
-
-// shown takes a preview read.
-func (c *recoveryController) shown(preview *recoveryPreview) {
-	c.pending = ""
-	for index := range c.entries {
-		if selector := c.entries[index].selector(); selector == nil && preview.name == nil || selector != nil && preview.name != nil && *selector == *preview.name {
-			c.entries[index].digest, c.entries[index].capturedAtMs = preview.digest, preview.capturedAtMs
-		}
-	}
-	c.details, c.detailPage, c.preview = recoveryTopology(preview), 0, preview
-}
-
-// stepList moves the list selection to the next snapshot below.
-func (c *recoveryController) stepList() {
-	if c.selected == nil {
-		return
-	}
-	for index, entry := range c.entries {
-		if entry.id() == *c.selected && index+1 < len(c.entries) {
-			next := c.entries[index+1].id()
-			c.list.list.Select(next)
-			c.selectSnapshot(next)
-			return
-		}
-	}
-}
-
-func (c *recoveryController) choose(id string) {
-	switch {
-	case id == "details" && c.preview != nil:
-		c.screen, c.formFocus = recoveryPreviewScreen, true
-	case id == "save" && c.store != nil && c.hasLatest():
-		c.screen, c.formFocus, c.reopened, c.name = recoverySave, true, false, ""
-		c.form = newPickerState(nil)
-	case id == "back" || id == "cancel":
-		c.confirmation, c.reopened, c.screen = false, false, recoveryList
-	}
-}
-
 func (c *recoveryController) hasLatest() bool {
 	for _, entry := range c.entries {
 		if entry.name == nil {
@@ -192,29 +121,6 @@ func (c *recoveryController) named() int {
 		}
 	}
 	return count
-}
-
-// close hides the window; open shows it again where it was.
-func (c *recoveryController) close() { c.active, c.confirmation = false, false }
-
-func (c *recoveryController) open() {
-	c.active = true
-	if c.restored != nil || c.unknown != nil {
-		c.screen, c.detailPage, c.formFocus = recoveryResults, 0, true
-		if c.restored != nil {
-			c.details = recoveryResultNotes(c.restored)
-		}
-		return
-	}
-	switch c.screen {
-	case recoveryConfirm:
-		c.screen = recoveryPreviewScreen
-	case recoveryDelete:
-		c.screen = recoveryList
-	}
-	if c.screen != recoveryList && len(c.entries) > 0 {
-		c.reopened = c.screen == recoverySave && c.name != ""
-	}
 }
 
 func recoverySafe(text string) string {
@@ -487,7 +393,7 @@ func (a *boardApp) renderRecovery(buffer *tui.Buffer, body tui.Rect) {
 	query := ""
 	switch {
 	case c.screen == recoverySave:
-		query = "Name: " + recoverySafe(c.name)
+		query = "Name: " + recoverySafe(c.name.String())
 	case short && c.screen == recoveryDelete:
 		name := "Latest"
 		if entry := c.selectedEntry(); entry != nil && entry.name != nil {
@@ -533,6 +439,41 @@ func (a *boardApp) renderRecovery(buffer *tui.Buffer, body tui.Rect) {
 		body = tui.NewRect(body.X, body.Y+(body.Height-height)/2, body.Width, height)
 	}
 	state.render(recoveryFile, template, value, buffer, a.look, body)
+	c.readable = review && c.reviewReadable(state, notes)
+}
+
+// reviewReadable: every note and both review choices were painted whole
+// (surface.rs readable), so a restore never activates on a clipped target.
+func (c *recoveryController) reviewReadable(state *pickerState, notes []string) bool {
+	frame := state.frame
+	if frame == nil || frame.Areas.Content.Width < 38 || frame.List == nil {
+		return false
+	}
+	for _, text := range notes {
+		id := recoveryNoteID(text)
+		height := tui.MeasureText(text, tui.WrapFlow(), tui.CellsSpace(frame.Areas.Content.Width))[1]
+		found := false
+		for _, hit := range frame.Hits {
+			found = found || len(hit.ID) > 0 && hit.ID[len(hit.ID)-1] == id && hit.Rect.Height == height
+		}
+		if !found {
+			return false
+		}
+	}
+	confirm := "confirm"
+	if c.screen == recoveryDelete {
+		confirm = "delete-confirm"
+	}
+	for _, id := range []string{"cancel", confirm} {
+		found := false
+		for _, row := range frame.List.Geometry {
+			found = found || row.ID == id && int(row.Visible.Height) == row.Lines.End-row.Lines.Start
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func recoveryStatus(value string) string {
