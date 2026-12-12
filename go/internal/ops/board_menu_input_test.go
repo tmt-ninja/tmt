@@ -33,6 +33,11 @@ func TestTheKeysMenuMovesOverItsRowsAndOpensTheChosenKeyForm(t *testing.T) {
 	}
 	app.hideTerminalKeys()
 	app.openDriverKeys(tui.NewRect(10, 0, 10, 1))
+	app.key(plainKey(tui.CharKey('z')))
+	if jobs := app.TakeJobs(); app.menu != nil || len(jobs) != 1 || jobs[0].Progress() != "Loading settings…" {
+		t.Fatalf("z on the keys menu loads the binding editor: %d jobs, menu %+v", len(jobs), app.menu)
+	}
+	app.openDriverKeys(tui.NewRect(10, 0, 10, 1))
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 	if app.menu != nil {
 		t.Fatal("Esc closes the menu")
