@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -15,20 +16,25 @@ const databaseName = "space.db"
 
 var errUnsafeFile = errors.New("Colab files must be owned regular 0600 files.")
 
+var stateFiles = []string{
+	"owner.key", "serve.lock", "keyring.lock", databaseName, "settings.json",
+	"work-index.json", "work-index.lock", "template-index.json", "template-index.lock", "serve-error.json",
+}
+
 // Open admits the extension's private root and migrates its store. The caller
 // owns the native serve lifecycle lock before invoking this path. warn, if
 // supplied, reports best-effort incremental vacuum preparation failures.
 func Open(ctx context.Context, root string, warn func(error)) (*Store, error) {
-	directory, err := colabDirectory(root, true)
+	layout, err := extstate.OpenLayout(root, "colab", stateFiles)
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(directory, databaseName)
+	path := filepath.Join(layout.Directory, databaseName)
 	exists, err := existingDatabase(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := prepareDatabase(directory, !exists); err != nil {
+	if err := prepareDatabase(layout.Directory, !exists); err != nil {
 		return nil, err
 	}
 	return openStore(ctx, path, true, true, warn)
@@ -46,14 +52,14 @@ func WriteExisting(ctx context.Context, root string) (*Store, error) {
 }
 
 func openExisting(ctx context.Context, root string, writable bool) (*Store, error) {
-	directory, err := colabDirectory(root, false)
+	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
 	if err != nil {
 		return nil, err
 	}
-	if directory == "" {
+	if layout == nil {
 		return nil, os.ErrNotExist
 	}
-	path := filepath.Join(directory, databaseName)
+	path := filepath.Join(layout.Directory, databaseName)
 	exists, err := existingDatabase(path)
 	if err != nil {
 		return nil, err
