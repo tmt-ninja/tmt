@@ -125,6 +125,60 @@ func TestDeliveryUsesRetainedPassthroughWindowAndTurnEnd(t *testing.T) {
 	show("no_turn_started")
 }
 
+func TestQueuedAgyReplyWaitsForExactInputThroughTenMinutes(t *testing.T) {
+	for _, delta := range []uint64{0, 1} {
+		name := "matched at deadline"
+		if delta != 0 {
+			name = "unmatched after deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			store, service, _ := seedRequestService(t)
+			ctx := t.Context()
+			input := inboxRequest(sendNowID)
+			if _, err := service.Enqueue(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			const prompt = "Queued request route"
+			const delivered = uint64(10000)
+			if ok, err := store.StartDigestReplyCapture(ctx, input.RequestID, prompt, delivered); err != nil || !ok {
+				t.Fatalf("pending: %v %v", ok, err)
+			}
+			if err := store.transact(ctx, false, func(r records) error {
+				attempt, err := r.Requests().FindByID(input.RequestID)
+				if err != nil || attempt == nil {
+					t.Fatalf("missing attempt: %v", err)
+				}
+				const stop = delivered + 209000
+				if err := settleHookPassthrough(r, &core.HookPendingCapture{Identity: "receiver", Session: "session", Provider: "agy", NowMs: stop}, 0, stop); err != nil {
+					return err
+				}
+				if ok, err := bindPassthroughPrompt(r, "receiver", "session", nil, "other input", stop+9000); err != nil || ok {
+					t.Fatalf("unrelated input bound: %v %v", ok, err)
+				}
+				const deadline = delivered + 600000
+				for _, now := range []uint64{stop, deadline} {
+					if answer, err := readDeliveryAnswer(r, *attempt, now); err != nil || answer != core.DeliveryNoAnswer {
+						t.Fatalf("early settlement at %d: %v %v", now, answer, err)
+					}
+				}
+				if ok, err := bindPassthroughPrompt(r, "receiver", "session", nil, prompt, deadline+delta); err != nil || ok != (delta == 0) {
+					t.Fatalf("deadline bind: %v %v", ok, err)
+				}
+				want := core.DeliveryNoAnswer
+				if delta != 0 {
+					want = core.DeliveryNoTurnStarted
+				}
+				if answer, err := readDeliveryAnswer(r, *attempt, deadline+1); err != nil || answer != want {
+					t.Fatalf("deadline settlement: %v %v want %v", answer, err, want)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {
