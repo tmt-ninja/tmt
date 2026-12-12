@@ -18,8 +18,10 @@ type composerState struct {
 	drafts map[draftKey]composerDraft
 	// pending is each send's draft by its sequence, kept until Core answers.
 	pending map[uint64]pendingDraft
-	// pasteHits are the paste chips painted this frame.
-	pasteHits []pasteHit
+	// pasteHits are the paste chips painted this frame; pastePreview the
+	// open popup over one.
+	pasteHits    []pasteHit
+	pastePreview *pastePreview
 }
 
 type pendingDraft struct {

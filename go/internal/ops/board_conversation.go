@@ -35,8 +35,10 @@ type convState struct {
 	// chip painted this frame.
 	sendNowPending *string
 	sendNowHit     *sendNowHit
-	// jumpHit is the Jump to latest button painted this frame.
+	// jumpHit is the Jump to latest button painted this frame; pane the
+	// conversation pane's bounds.
 	jumpHit      *tui.Rect
+	pane         *tui.Rect
 	responseArea *tui.Rect
 }
 

@@ -131,7 +131,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.counters.begin()
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
-	a.conversation.responseArea = nil
+	a.conversation.responseArea, a.conversation.pane = nil, nil
 	a.links.beginFrame()
 	defer a.links.finishFrame()
 	a.idleHoverArea, a.rowsEnd = nil, 0
@@ -170,6 +170,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.renderRecovery(buffer, body)
 	a.renderChartControls(buffer)
 	a.renderQuotaDetails(buffer, body)
+	a.renderPastePreview(buffer, body)
 	a.renderConfirm(buffer, body)
 	a.renderMenu(buffer, body)
 	a.renderSettings(buffer, body)
