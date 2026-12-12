@@ -48,12 +48,18 @@ export function withReleaseSourceAtRef(
 }
 
 /** One exact-ref export and offline Cargo and Go reads for cut, publication and Project consumers. */
-export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
+export function readReleaseSourceAtRef(sha, { warm = false, product, ...options } = {}) {
   return withReleaseSourceAtRef(
     sha,
     (root) => {
       const execute = options.execute ?? runPackedCommand;
-      if (warm)
+      const map = parseComponentMap(readFileSync(join(root, '.github/components.json'), 'utf8'), {
+        historical: true,
+      });
+      const go = map.components.find((component) => component.go)?.go;
+      // Only a single-product gate can narrow attribution. Allocation and Project need every closure.
+      const goOnly = product === 'cli' && go?.cargoCompanions.length === 0;
+      if (warm && !goOnly)
         // Cargo fetch resolves/downloads locked dependencies; it never runs captured build scripts.
         execute(
           'cargo',
@@ -67,10 +73,6 @@ export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
           ],
           { cwd: root, env: process.env, timeoutMs: 120_000 }
         );
-      const map = parseComponentMap(readFileSync(join(root, '.github/components.json'), 'utf8'), {
-        historical: true,
-      });
-      const go = map.components.find((component) => component.go)?.go;
       // Module download checks go.sum and fetches sources; it runs no captured code. A module
       // without go.sum has no dependency to fetch (go would only say so on stderr).
       if (warm && go && existsSync(join(root, 'go/go.sum')))
@@ -79,9 +81,11 @@ export function readReleaseSourceAtRef(sha, { warm = false, ...options } = {}) {
           env: { ...process.env, GOFLAGS: '-mod=readonly', GOTOOLCHAIN: 'local', GOWORK: 'off' },
           timeoutMs: 120_000,
         });
-      const workspace = options.execute
-        ? readCargoWorkspace(root, { runner: options.execute })
-        : readCargoWorkspace(root);
+      const workspace = goOnly
+        ? {}
+        : options.execute
+          ? readCargoWorkspace(root, { runner: options.execute })
+          : readCargoWorkspace(root);
       // The CLI's Go tmt closure over its release platforms, read offline after the download.
       return {
         map,

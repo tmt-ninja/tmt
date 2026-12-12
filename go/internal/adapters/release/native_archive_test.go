@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func makeCLIArchive(t *testing.T, archiveName string, executable []byte, extra string) []byte {
@@ -159,7 +160,7 @@ func TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor(t *testing.T) {
 		}
 		args = append(args, "./cmd/tmt")
 		result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
-			Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module, Env: os.Environ(),
+			Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module, Env: clitest.FixtureCompilerEnvironment(),
 			Timeout: 50 * time.Second, MaxOut: 256 << 10,
 		})
 		if err != nil || result.ExitCode != 0 {

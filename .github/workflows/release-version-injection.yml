@@ -84,13 +84,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Select one isolated Cargo target directory
+        if: matrix.product != 'cli'
         run: printf 'CARGO_TARGET_DIR=%s/injection-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-tooling
       - name: Install version-verification dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install native build dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.product != 'cli'
         uses: ./.github/actions/apt-install
         with:
           packages: musl-tools
@@ -101,25 +102,28 @@ jobs:
           go-version-file: go/go.mod
           cache: false
       - name: Install pinned Rust
+        if: matrix.product != 'cli'
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal --target '${{ matrix.host.target }}'
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: matrix.product != 'cli'
         with:
           workspaces: rust
           shared-key: release-injection-${{ matrix.product }}-${{ matrix.host.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache packaging tools
+        if: matrix.product != 'cli'
         id: tools
         uses: actions/cache@v4
         with:
           path: ~/.tmt-packaging
           key: native-tools-${{ runner.os }}-${{ runner.arch }}-rust1.97-dist0.32.0-about0.9.2
       - name: Build pinned packaging tools
-        if: steps.tools.outputs.cache-hit != 'true'
+        if: matrix.product != 'cli' && steps.tools.outputs.cache-hit != 'true'
         run: |
           cargo +1.97.0 install cargo-dist --version 0.32.0 --locked --root "$HOME/.tmt-packaging"
           cargo +1.97.0 install cargo-about --version 0.9.2 --features cli --locked --root "$HOME/.tmt-packaging"
       - name: Test the private production TOML owner and injection contracts
-        if: matrix.product == 'cli' && matrix.host.target == 'x86_64-unknown-linux-musl'
+        if: matrix.product == 'ops' && matrix.host.target == 'x86_64-unknown-linux-musl'
         env:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: |
@@ -141,15 +145,10 @@ jobs:
           TMT_RELEASE_VERSION_STATE: ${{ runner.temp }}/release-version-state.json
         run: |
           set -euo pipefail
-          export PATH="$HOME/.tmt-packaging/bin:$PATH"
-          export RUSTUP_TOOLCHAIN=1.97.0 CARGO_NET_OFFLINE=true
           tag="$RELEASE_TAG"
           binary="tmt-$PRODUCT"
           if [ "$PRODUCT" = cli ]; then binary=tmt; fi
           snapshot="$RUNNER_TEMP/release-version-state.json"
-          TMT_NATIVE_REAL_CARGO=$(command -v cargo)
-          export TMT_NATIVE_REAL_CARGO
-          export CARGO="$PWD/scripts/native-cargo.sh"
           if [ "$PRODUCT" = cli ]; then
             # The CLI is the Go build (#6938), with the release pipeline's archive and manifest.
             # cargo-dist's plan for the CLI, written without cargo-dist (go-dist-plan.py, #6938).
@@ -161,6 +160,10 @@ jobs:
             python3 -I "$GITHUB_WORKSPACE/go/scripts/go-dist-manifest.py" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/go-manifest"
             cp "$RUNNER_TEMP/go-manifest/dist-manifest.json" "$RUNNER_TEMP/build.json"
           else
+            export PATH="$HOME/.tmt-packaging/bin:$PATH"
+            export RUSTUP_TOOLCHAIN=1.97.0 CARGO_NET_OFFLINE=true
+            TMT_NATIVE_REAL_CARGO=$(command -v cargo)
+            export TMT_NATIVE_REAL_CARGO CARGO="$PWD/scripts/native-cargo.sh"
             dist plan --tag "$tag" --target "$TARGET" --output-format=json --no-local-paths > "$RUNNER_TEMP/plan.json"
             scripts/build-native-artifact.sh "$TARGET" "$PRODUCT" > "$RUNNER_TEMP/build.json"
           fi

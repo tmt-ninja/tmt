@@ -255,6 +255,9 @@ history reads in this stage.
 format-version-1 metadata acquisition, with no Git logic or handwritten manifest
 parser. It exposes resolved versions, manifest paths/directories, binary targets,
 dist metadata and normal/build/dev workspace edges with cycle-safe closure.
+Single-product publication checks for the Go CLI read only the cut's Go command
+closure and component ownership, including private-leaf consumers. Historical cuts
+with Cargo companions, extension checks and all-product reads still use Cargo.
 Its `--quiet` invocation suppresses informational package-cache lock waits;
 command failures and unexpected diagnostics still reject incomplete evidence.
 The private infra-owned `tmt-release-tool` owns TOML parsing and

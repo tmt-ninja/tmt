@@ -362,11 +362,14 @@ export function proveStaged({ directory, product, tag, target, run, skill, sourc
 
 export const ACCEPTANCE_TEST =
   'native_install::upgrade::artifact_tests::cargo_dist_upgrade_refreshes_real_artifacts_and_preserves_conflicts';
+const GO_ACCEPTANCE = 'TestRealArchiveUpgrade';
+const GO_ACCEPTANCE_SOURCE = 'go/internal/adapters/release/upgrade_archive_test.go';
 const ACCEPTANCE_SOURCE = 'rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs';
 
 /** The release's source, rather than repaired rerun tooling, decides historical applicability. */
 export function acceptanceApplicability(sourceRoot) {
   if (!existsSync(sourceRoot)) throw new Error('The release-source checkout is missing.');
+  if (existsSync(path.join(sourceRoot, GO_ACCEPTANCE_SOURCE))) return 'applicable';
   const file = path.join(sourceRoot, ACCEPTANCE_SOURCE);
   if (!existsSync(file)) return 'predates';
   const source = readFileSync(file, 'utf8');
@@ -402,7 +405,8 @@ export function proveArchiveAcceptance({
     return { outcome: 'predates' };
   }
   const root = sourceRoot ? path.resolve(sourceRoot) : path.resolve(here, '../..');
-  const rustRoot = path.join(root, 'rust');
+  const go = existsSync(path.join(root, GO_ACCEPTANCE_SOURCE));
+  const cwd = path.join(root, go ? 'go' : 'rust');
   const env = {
     ...environment,
     CARGO_PROFILE_DEV_DEBUG: '0',
@@ -437,50 +441,73 @@ export function proveArchiveAcceptance({
     }
   };
   const started = performance.now();
-  const compiled = executePhase(
-    'compile',
-    'cargo',
-    [
-      'test',
-      '--quiet',
-      '--locked',
-      '--manifest-path',
-      'Cargo.toml',
-      '-p',
-      'tmt-adapters',
-      '--lib',
-      '--no-run',
-      '--message-format=json',
-    ],
-    { cwd: rustRoot, env, timeoutMs: 600_000 }
-  );
+  const goBinary = path.resolve(directory, target, 'archive-acceptance.test');
+  const compiled = go
+    ? executePhase(
+        'compile',
+        'go',
+        [
+          'test',
+          '-mod=readonly',
+          '-tags',
+          'nativecompat,releaseproof',
+          '-c',
+          '-o',
+          goBinary,
+          './internal/adapters/release',
+        ],
+        { cwd, env, timeoutMs: 600_000 }
+      )
+    : executePhase(
+        'compile',
+        'cargo',
+        [
+          'test',
+          '--quiet',
+          '--locked',
+          '--manifest-path',
+          'Cargo.toml',
+          '-p',
+          'tmt-adapters',
+          '--lib',
+          '--no-run',
+          '--message-format=json',
+        ],
+        { cwd, env, timeoutMs: 600_000 }
+      );
   report(
     `Real-archive adapter acceptance compile: ${Math.ceil((performance.now() - started) / 1000)} seconds.`
   );
-  const binaries = compiled
-    .trim()
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line))
-    .filter(
-      (item) =>
-        item.reason === 'compiler-artifact' &&
-        item.target.name === 'tmt_adapters' &&
-        item.profile.test &&
-        item.executable
-    )
-    .map((item) => item.executable);
+  const binaries = go
+    ? [goBinary]
+    : compiled
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+        .filter(
+          (item) =>
+            item.reason === 'compiler-artifact' &&
+            item.target.name === 'tmt_adapters' &&
+            item.profile.test &&
+            item.executable
+        )
+        .map((item) => item.executable);
   if (binaries.length !== 1)
     throw new Error('Expected exactly one tmt-adapters lib-test executable.');
-  const options = { cwd: rustRoot, env, timeoutMs: 120_000 };
+  const options = { cwd, env, timeoutMs: 120_000 };
   const listed = executePhase(
     'discovery',
     binaries[0],
-    [ACCEPTANCE_TEST, '--exact', '--ignored', '--list'],
+    go ? ['-test.list', `^${GO_ACCEPTANCE}$`] : [ACCEPTANCE_TEST, '--exact', '--ignored', '--list'],
     options
   );
   const tests = listed.split('\n').filter((line) => line.endsWith(': test'));
-  if (tests.length !== 1 || tests[0] !== `${ACCEPTANCE_TEST}: test`) {
+  if (
+    go
+      ? listed.trim() !== GO_ACCEPTANCE
+      : tests.length !== 1 || tests[0] !== `${ACCEPTANCE_TEST}: test`
+  ) {
     throw new Error('Expected exactly one discovered real-archive upgrade acceptance test.');
   }
   for (const source of [before, ...(floor ? [floor] : [])]) {
@@ -488,7 +515,9 @@ export function proveArchiveAcceptance({
     const output = executePhase(
       source === before ? 'run-previous' : 'run-floor',
       binaries[0],
-      [ACCEPTANCE_TEST, '--exact', '--ignored', '--nocapture'],
+      go
+        ? ['-test.run', `^${GO_ACCEPTANCE}$`, '-test.v']
+        : [ACCEPTANCE_TEST, '--exact', '--ignored', '--nocapture'],
       {
         ...options,
         env: {
@@ -500,9 +529,13 @@ export function proveArchiveAcceptance({
     );
     report(output.trim());
     if (
-      !/^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;/m.test(
-        output
-      )
+      go
+        ? output.match(/^--- PASS: TestRealArchiveUpgrade \(.*\)$/gm)?.length !== 1 ||
+          !output.trimEnd().endsWith('\nPASS') ||
+          /^--- (?:FAIL|SKIP):/m.test(output)
+        : !/^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;/m.test(
+            output
+          )
     )
       throw new Error(
         'Expected exactly one passing executed real-archive upgrade acceptance test.'
