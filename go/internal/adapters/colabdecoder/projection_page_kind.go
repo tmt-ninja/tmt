@@ -28,6 +28,11 @@ func validateContentPageKind(html string, meta map[string]any) error {
 	if work, present := meta["work"]; present && !validWorkMetadata(work) {
 		return ErrRejected
 	}
+	for _, key := range []string{"template", "fromTemplate"} {
+		if value, present := meta[key]; present && !validTemplateMetadata(key, value) {
+			return ErrRejected
+		}
+	}
 	switch pageType {
 	case "shell":
 		if html != "" || anyPageField(meta, "layout", "attachments", "work", "creator",
