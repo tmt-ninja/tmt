@@ -167,3 +167,50 @@ func (a *boardApp) paintInlineButton(buffer *tui.Buffer, hit linkHit, focused bo
 		}
 	}
 }
+
+// rowNameHits are the name links painted in the selected row.
+func (a *boardApp) rowNameHits() []linkHit {
+	index := -1
+	for at, row := range a.rows() {
+		if a.workspace.Selected != nil && row.Target == *a.workspace.Selected {
+			index = at
+		}
+	}
+	var hits []linkHit
+	for _, hit := range a.links.hits {
+		if hit.reader {
+			continue
+		}
+		for _, row := range a.hits {
+			if row.kind == hitRow && row.row == index && row.area.Intersect(hit.area) == hit.area {
+				hits = append(hits, hit)
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// memberLinkHint is the key line while links own the arrows
+// (member_links.rs member_link_hint).
+func (a *boardApp) memberLinkHint() string {
+	if a.input != nil {
+		return ""
+	}
+	if a.focus == 0 {
+		if focused := a.links.focused; focused != nil && !focused.reader {
+			for _, hit := range a.rowNameHits() {
+				if hit.area == focused.area && hit.target.equal(focused.target) {
+					return "←→ name  ⏎ menu  Esc back"
+				}
+			}
+		}
+		return ""
+	}
+	for _, hit := range a.links.hits {
+		if hit.reader {
+			return "←→ mentions · Enter actions · Tab panes · Esc back"
+		}
+	}
+	return ""
+}
