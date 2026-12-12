@@ -96,7 +96,9 @@ func TestOverBudgetInputEndsTheChildBeforeOwnerReuse(t *testing.T) {
 // It holds when the child exits 2 (the runtime's crash code) or dies by
 // SIGSEGV or SIGKILL, writes nothing to stdout (no reply frame), and its
 // stderr either starts with the line "fatal error: runtime: out of memory" or
-// "fatal error: runtime: cannot allocate memory", or is a SIGSEGV report whose
+// "fatal error: runtime: cannot allocate memory" (the prefix repeated when a
+// nested throw doubles it, as in merge group run 48980285721), or is a SIGSEGV
+// report whose
 // first stack is all in package runtime. An allocation failure may be thrown
 // on any goroutine, so only the SIGSEGV report needs the stack. A child that never installed the limit
 // writes "memory limit unavailable" or "decoder memory limit failed" first,
@@ -127,13 +129,23 @@ func runtimeCrashAfterLimit(output *invoke.Output) string {
 		}
 	}
 	first, _, _ := strings.Cut(diagnostic, "\n")
-	switch first {
-	case "fatal error: runtime: out of memory", "fatal error: runtime: cannot allocate memory":
-		return ""
-	case "SIGSEGV: segmentation violation":
+	if first == "SIGSEGV: segmentation violation" {
 		if !firstStackInRuntime(diagnostic) {
 			return "the SIGSEGV report's first stack is not all in package runtime"
 		}
+		return ""
+	}
+	// A throw nested in another throw prints the prefix again, so the
+	// allocation failure may follow any number of "fatal error: " prefixes.
+	fatal := false
+	for {
+		rest, ok := strings.CutPrefix(first, "fatal error: ")
+		if !ok {
+			break
+		}
+		first, fatal = rest, true
+	}
+	if fatal && (first == "runtime: out of memory" || first == "runtime: cannot allocate memory") {
 		return ""
 	}
 	return "stderr does not start with a runtime allocation failure or a SIGSEGV report"
@@ -172,11 +184,12 @@ func firstStackInRuntime(diagnostic string) bool {
 }
 
 // TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty runs everywhere:
-// the four observed endings are accepted and every near miss is refused.
+// the observed endings are accepted and every near miss is refused.
 func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
 	const heap = "fatal error: runtime: out of memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0x0?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.(*mheap).sysAlloc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nmain.main()\n"
 	const persistent = "fatal error: runtime: cannot allocate memory\n\nruntime stack:\nruntime.throw({0x6a53e9?, 0xffffffffffffc040?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.persistentalloc1(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\n"
 	const arena = "fatal error: runtime: cannot allocate memory\nfatal error: runtime: cannot allocate memory\n\ngoroutine 18 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\nruntime.newArenaMayUnlock()\n\t/go/src/runtime/mheap.go:3013 +0xa5\nruntime.mallocgc(0x0)\n\t/go/src/runtime/malloc.go:1 +0x1\ngithub.com/ygo.(*Doc).integrate(0x0)\n\t/y\n"
+	const doubled = "fatal error: fatal error: runtime: cannot allocate memory\nruntime: cannot allocate memory\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.throw({0x6a6518?, 0x5?})\n\t/go/src/runtime/panic.go:1245 +0x48\n"
 	const gc = "SIGSEGV: segmentation violation\nPC=0x434e1c m=5 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x2dfd41e43c0 m=5 mp=0x2dfd3ea3008 [idle]:\nruntime.(*spanQueue).tryDrain(0x72fd00002000?)\n\t/go/src/runtime/mgcmark_greenteagc.go:520 +0x5c\nruntime.(*spanQueue).drain(0x2dfd3e8b278, 0x80)\n\t/go/src/runtime/mgcmark_greenteagc.go:1 +0x1\n"
 	crash := invoke.ExitStatus{Code: 2}
 	for _, row := range []struct {
@@ -187,6 +200,7 @@ func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
 		{"heap out of memory", invoke.Output{Status: crash, Stderr: []byte(heap)}, true},
 		{"persistentalloc", invoke.Output{Status: crash, Stderr: []byte(persistent)}, true},
 		{"arena on a decoder goroutine", invoke.Output{Status: crash, Stderr: []byte(arena)}, true},
+		{"nested throw doubles the prefix", invoke.Output{Status: crash, Stderr: []byte(doubled)}, true},
 		{"Green Tea GC SIGSEGV", invoke.Output{Status: crash, Stderr: []byte(gc)}, true},
 		{"killed by SIGSEGV", invoke.Output{Status: invoke.ExitStatus{Signal: linuxSIGSEGV, Signaled: true}, Stderr: []byte(gc)}, true},
 		{"killed by SIGKILL", invoke.Output{Status: invoke.ExitStatus{Signal: linuxSIGKILL, Signaled: true}, Stderr: []byte(heap)}, true},
@@ -198,6 +212,9 @@ func TestRuntimeCrashAfterLimitAcceptsOnlyTheObservedProperty(t *testing.T) {
 		{"caps refused", invoke.Output{Status: crash, Stderr: []byte(heap + "decoder rejected\n")}, false},
 		{"Go panic", invoke.Output{Status: crash, Stderr: []byte("panic: boom\n\ngoroutine 1 [running]:\nmain.main()\n")}, false},
 		{"SIGSEGV in decoder code", invoke.Output{Status: crash, Stderr: []byte("SIGSEGV: segmentation violation\nPC=0x1 m=0 sigcode=1 addr=0x0\n\ngoroutine 1 gp=0x1 m=0 mp=0x1 [running]:\nruntime.sigpanic()\n\t/x\ngithub.com/ygo.(*Doc).apply(0x0)\n\t/y\n")}, false},
+		{"doubled prefix on another fatal error", invoke.Output{Status: crash, Stderr: []byte("fatal error: fatal error: runtime: unexpected return pc\n")}, false},
+		{"allocation failure without the prefix", invoke.Output{Status: crash, Stderr: []byte("runtime: cannot allocate memory\n")}, false},
+		{"doubled prefix exiting 1", invoke.Output{Status: invoke.ExitStatus{Code: 1}, Stderr: []byte(doubled)}, false},
 		{"other runtime fatal error", invoke.Output{Status: crash, Stderr: []byte("fatal error: runtime: unexpected return pc\n\ngoroutine 1 [running]:\nruntime.throw()\n")}, false},
 		{"allocation failure not on the first line", invoke.Output{Status: crash, Stderr: []byte("ygo: decoding\n" + heap)}, false},
 		{"SIGSEGV report without a stack", invoke.Output{Status: crash, Stderr: []byte("SIGSEGV: segmentation violation\nPC=0x1 m=0 sigcode=1 addr=0x0\n")}, false},
