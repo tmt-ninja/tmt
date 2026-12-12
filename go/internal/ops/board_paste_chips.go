@@ -88,6 +88,13 @@ func (a *boardApp) paintPasteChips(buffer *tui.Buffer, projection *composerProje
 				continue
 			}
 			label, remove := chipDisplay(fold.Label, int(rect.Width), ascii)
+			if _, quote := projection.quotes[fold.ID]; !quote && !strings.HasPrefix(fold.Label, "⧉") {
+				if path, ok := filePathOf(text.String()[fold.Source.Start:fold.Source.End]); ok {
+					if info := a.composer.files.files[path]; info != nil {
+						label, remove = fitChip(fileContent(path, info, ascii), int(rect.Width), ascii)
+					}
+				}
+			}
 			style := base
 			if fold.Source.Start < selected.End && fold.Source.End > selected.Start {
 				style = base.WithModifier(tui.ModifierReversed)
