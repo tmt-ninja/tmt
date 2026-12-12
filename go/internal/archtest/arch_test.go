@@ -310,7 +310,23 @@ var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golan
 	// internal/colabmodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
 	"filippo.io/edwards25519",
 	// The isolated Colab decoder is the only Go Yjs reader (#6938).
-	"github.com/reearth/ygo/"}
+	"github.com/reearth/ygo/",
+	// The board's message Markdown (markdown.rs over pulldown-cmark): the core
+	// parser and its in-module table and footnote extensions, in internal/ops
+	// only (Core OK 12-12).
+	"github.com/yuin/goldmark"}
+
+// goldmarkPackage is the core parser or one of its own packages: the AST,
+// parser, text and util, and the table and footnote extensions.
+func goldmarkPackage(imp string) bool {
+	switch imp {
+	case "github.com/yuin/goldmark", "github.com/yuin/goldmark/ast", "github.com/yuin/goldmark/parser",
+		"github.com/yuin/goldmark/text", "github.com/yuin/goldmark/util", "github.com/yuin/goldmark/extension",
+		"github.com/yuin/goldmark/extension/ast":
+		return true
+	}
+	return false
+}
 
 func TestApprovedDependencies(t *testing.T) {
 	for _, f := range load(t) {
@@ -322,6 +338,9 @@ func TestApprovedDependencies(t *testing.T) {
 			for _, allowed := range allowedModules {
 				if strings.HasPrefix(imp, allowed) {
 					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/colabmodel") {
+						continue
+					}
+					if allowed == "github.com/yuin/goldmark" && (f.pkg != "internal/ops" || !goldmarkPackage(imp)) {
 						continue
 					}
 					if allowed == "github.com/reearth/ygo/" &&
