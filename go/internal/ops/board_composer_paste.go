@@ -99,6 +99,9 @@ func (a *boardApp) talkPaste(text string) {
 		}
 		return
 	}
+	if a.dropFiles(text) {
+		return
+	}
 	inserted := false
 	if label := pasteLabel(text); label != "" {
 		if input.draftKey != nil {

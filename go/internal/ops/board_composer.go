@@ -59,6 +59,8 @@ type composerProjection struct {
 	// text is the focused draft; focused when the Talk input owns the keys.
 	text    *tui.Editor
 	focused bool
+	// quotes is the draft's quote provenance by fold.
+	quotes map[uint64]quoteSource
 }
 
 // composerProjection is the conversation the composer writes to, while no
@@ -73,7 +75,7 @@ func (a *boardApp) composerProjection() *composerProjection {
 		if input.compose != composeTalk || input.target == nil || *input.target != *target {
 			return nil
 		}
-		return &composerProjection{recipient: input.to, key: input.draftKey, text: &input.text, focused: true}
+		return &composerProjection{recipient: input.to, key: input.draftKey, text: &input.text, focused: true, quotes: input.inlineQuotes}
 	}
 	row := snapshot.Rows[*target]
 	if row == nil {
@@ -90,7 +92,7 @@ func (a *boardApp) composerProjection() *composerProjection {
 	if id, _ := Str(row.Get("id")); a.view.meID != nil {
 		projection.key = &draftKey{sender: *a.view.meID, recipient: id}
 		if draft, kept := a.composer.drafts[*projection.key]; kept {
-			projection.text = &draft.text
+			projection.text, projection.quotes = &draft.text, draft.inlineQuotes
 		}
 	}
 	return projection

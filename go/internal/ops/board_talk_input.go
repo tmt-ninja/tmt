@@ -23,6 +23,8 @@ type composerState struct {
 	// open popup over one.
 	pasteHits    []pasteHit
 	pastePreview *pastePreview
+	// files is what is known of this session's dropped files.
+	files fileTable
 }
 
 type pendingDraft struct {

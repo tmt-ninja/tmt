@@ -139,6 +139,12 @@ func quoteCase(t *testing.T, scene string, look Look, width, height uint16) *boa
 			lines.WriteString("Full selected source line " + itoa(n) + "\r\n")
 		}
 		app.addChatQuote("worker", lines.String())
+	case "quote-mixed":
+		app.insertDropped([]droppedFile{{path: "/fixture/spec.txt", size: 4096}})
+		app.jobs = nil
+		app.paste(strings.Repeat("pasted source ", 100))
+		app.addChatQuote("worker", "How do the sources fit together?")
+		app.paste("My answer.")
 	case "quote-empty":
 		app.addChatQuote("worker", "A selected passage with its full source.")
 	default:
@@ -159,5 +165,36 @@ func quoteCase(t *testing.T, scene string, look Look, width, height uint16) *boa
 		}
 		app.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: area.X, Row: area.Y})
 	}
+	return app
+}
+
+// fileCase is composer/files/tests.rs capture_case.
+func fileCase(t *testing.T, scene string, look Look, width, height uint16) *boardApp {
+	app := sceneBoard(t, look)
+	if app.view.home.workspace.SquadLooks == nil {
+		app.view.home.workspace.SquadLooks = map[string]Look{}
+	}
+	for _, squad := range app.view.home.workspace.Roster.Squads {
+		app.view.home.workspace.SquadLooks[squad.RoomID] = look
+	}
+	if scene == "file-ascii" {
+		app.asciiGlyphs = true
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	app.paste("check ")
+	shot := droppedFile{path: "/oracle/shots/screenshot.png", size: 312 * 1024}
+	dropped := []droppedFile{shot}
+	if scene == "file-mixed" || scene == "file-ascii" {
+		dropped = append(dropped, droppedFile{path: "/oracle/notes/my notes.md", size: 4096},
+			droppedFile{path: "/oracle/data/a-very-long-file-name-that-clips-the-chip-in-narrow-widths.json", size: 1536 * 1024})
+	}
+	app.insertDropped(dropped)
+	// The probes are this fixture's own deliveries.
+	app.jobs = nil
+	if scene != "file-pending" {
+		app.applyFileInfo(shot.path, fileHead{dims: &[2]uint32{1200, 800}, kind: "image/png"})
+	}
+	app.paste("thanks")
+	drawSized(app, width, height)
 	return app
 }

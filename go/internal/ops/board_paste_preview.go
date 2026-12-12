@@ -17,6 +17,8 @@ type pastePreview struct {
 	id     uint64
 	text   tui.Editor
 	source string
+	// file: a dropped file's popup is built from its facts.
+	file   bool
 	quote  bool
 	scroll tui.ScrollState
 }
@@ -87,7 +89,11 @@ func (a *boardApp) requestPastePreview(key draftKey, id uint64, source tui.ByteR
 	}
 	text := input.text.String()[source.Start:source.End]
 	_, quote := input.inlineQuotes[id]
-	a.composer.pastePreview = &pastePreview{key: key, id: id, text: tui.NewEditor(text), source: text, quote: quote}
+	file := false
+	if path, ok := filePathOf(text); ok && !quote && !strings.Contains(text, "\n") {
+		file = a.composer.files.files[path] != nil
+	}
+	a.composer.pastePreview = &pastePreview{key: key, id: id, text: tui.NewEditor(text), source: text, file: file, quote: quote}
 }
 
 // previewPasteAtCursor opens the preview of the fold at the caret.
@@ -158,31 +164,13 @@ func (a *boardApp) renderPastePreview(buffer *tui.Buffer, body tui.Rect) {
 	}
 	width := satSub16(min(satSub16(bounds.Right(), anchor.X), 64), 4)
 	text := preview.text.String()
-	var chars, lines int
-	if preview.quote {
-		chars, lines = utf8.RuneCountInString(text), strings.Count(text, "\n")+1
+	var editor tui.Editor
+	var title string
+	if path, ok := filePathOf(preview.source); ok && preview.file && a.composer.files.files[path] != nil {
+		editor, title = tui.NewEditor(filePopup(path, a.composer.files.files[path])), "File · "+fileName(path)
 	} else {
-		chars, lines = pasteCounts(text)
+		editor, title = pasteSourcePreview(text, preview.quote)
 	}
-	unit := "lines"
-	if lines == 1 {
-		unit = "line"
-	}
-	shown := text
-	if !preview.quote {
-		for _, end := range []string{"\r\n", "\n", "\r"} {
-			if trimmed, ok := strings.CutSuffix(text, end); ok {
-				shown = trimmed
-				break
-			}
-		}
-	}
-	kind := "Pasted"
-	if preview.quote {
-		kind = "Quote"
-	}
-	title := kind + " · " + groupedNumber(chars) + " chars · " + groupedNumber(lines) + " " + unit
-	editor := tui.NewEditor(shown)
 	layout := editor.Layout(width)
 	outer := pastePreviewArea(bounds, *anchor, len(*layout.Lines))
 	if outer == nil {
@@ -208,4 +196,35 @@ func (a *boardApp) renderPastePreview(buffer *tui.Buffer, body tui.Rect) {
 		hint = "↑↓ scroll · Esc close"
 	}
 	tui.PaintLeft(buffer, areas.Position, tui.StyledLine(hint, border))
+}
+
+// pasteSourcePreview is a paste's or quote's shown text and title.
+func pasteSourcePreview(text string, quote bool) (tui.Editor, string) {
+	var chars, lines int
+	if quote {
+		// Admission already removed the terminal break; a final empty line
+		// is quoted content.
+		chars, lines = utf8.RuneCountInString(text), strings.Count(text, "\n")+1
+	} else {
+		chars, lines = pasteCounts(text)
+	}
+	unit := "lines"
+	if lines == 1 {
+		unit = "line"
+	}
+	shown := text
+	if !quote {
+		// A terminal break ends the last line; further blank lines stay.
+		for _, end := range []string{"\r\n", "\n", "\r"} {
+			if trimmed, ok := strings.CutSuffix(text, end); ok {
+				shown = trimmed
+				break
+			}
+		}
+	}
+	kind := "Pasted"
+	if quote {
+		kind = "Quote"
+	}
+	return tui.NewEditor(shown), kind + " · " + groupedNumber(chars) + " chars · " + groupedNumber(lines) + " " + unit
 }
