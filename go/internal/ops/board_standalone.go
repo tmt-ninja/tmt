@@ -1320,6 +1320,10 @@ func (a *boardApp) standaloneKept(result any, err *SquadError) {
 		a.syncTalkRunCard()
 		return
 	}
+	if row, ok := parseSavedRow(result); ok {
+		a.saved.updateRow(row)
+	}
+	a.saved.changed()
 	s.page, s.request, s.shown = nil, nil, false
 	a.say("Kept in list.")
 	a.syncTalkRunCard()
