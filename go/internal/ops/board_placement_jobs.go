@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -248,6 +250,10 @@ func (a *boardApp) observedMemberOrder(room *string, order MemberOrder) bool {
 
 // movingKey: a lifted row takes the arrows, Enter and Esc.
 func (a *boardApp) movingKey(key tui.KeyEvent) bool {
+	// The leave review owns its keys while the agent stays lifted under it.
+	if a.confirm != nil {
+		return false
+	}
 	m := a.moving
 	if m.awaitingRoster {
 		if key.Code.Kind != tui.KeyEsc || a.tab != TabAgents || a.input != nil {
@@ -346,6 +352,21 @@ func (a *boardApp) applyMove() {
 			a.say(name + " is no longer observed; refresh first.")
 			return
 		}
+		// Already in the destination: the move only leaves the source, after a
+		// review. (A future "also join" choice belongs beside this one.)
+		if m.source != nil {
+			if squad := a.rosterSquad(*m.target); squad != nil && slices.Contains(squad.Members, m.member) {
+				source := a.workspaceRoom(*m.source)
+				if source == nil {
+					a.say("The source squad is no longer observed; refresh first.")
+					return
+				}
+				who, from := singleLine(m.name), singleLine(source.name)
+				a.confirmReviewed("Move "+who, []string{who + " is already in " + name + ".", "Moving it there removes it from " + from + ".",
+					"It keeps running; its " + name + " place and history stay."}, "Leave "+from, func(a *boardApp) { a.leaveSource() })
+				return
+			}
+		}
 		op.kind, op.room = "assign", destination
 		if m.source != nil {
 			if op.source = a.workspaceRoom(*m.source); op.source == nil {
@@ -360,8 +381,47 @@ func (a *boardApp) applyMove() {
 			return
 		}
 		op.kind = "remove"
+		// Common pool leaves only the source; the agent's other squads stay.
+		var others []string
+		if snapshot := a.snapshot(); snapshot != nil {
+			for _, squad := range squadsOf(&snapshot.Roster, m.member) {
+				if squad != op.room.name {
+					others = append(others, squad)
+				}
+			}
+		}
+		if len(others) > 0 {
+			stays := strings.Join(others, ", ")
+			m.stays = &stays
+		}
 	}
 	m.applying = true
+	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
+		config, err := LoadConfig(core)
+		var outcome Outcome
+		if err == nil {
+			outcome, err = applyWorkspace(core, config, op, nil)
+		}
+		return func(a *boardApp) { a.finishedMembershipMove(outcome, err) }
+	})
+}
+
+// leaveSource leaves the lifted agent's source squad: the reviewed move into
+// a squad it is already in, through the same Remove the forms use (#7534).
+func (a *boardApp) leaveSource() {
+	m := a.moving
+	if m == nil || m.applying || m.awaitingRoster || m.source == nil {
+		return
+	}
+	source := a.workspaceRoom(*m.source)
+	if source == nil {
+		a.say("The source squad is no longer observed; refresh first.")
+		return
+	}
+	stays := m.targetName(a.rows())
+	m.applying, m.order, m.stays = true, nil, &stays
+	member := m.member
+	op := &workspaceOperation{kind: "remove", room: source, member: &member}
 	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
 		config, err := LoadConfig(core)
 		var outcome Outcome
@@ -400,6 +460,17 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 			lead = "Not applied"
 		}
 		a.say(lead + ": " + err.Message)
+	case outcome.Complete && m.stays != nil:
+		source := "its squad"
+		if room := a.workspaceRoom(*m.source); room != nil {
+			source = room.name
+		}
+		// Leaving the source keeps the agent selected in the squad it stays in.
+		if m.target != nil {
+			target := memberTarget(m.target, m.member)
+			a.workspace.Selected = &target
+		}
+		a.say(m.name + " left " + source + "; it stays in " + *m.stays + ".")
 	case outcome.Complete:
 		a.say("Moved " + m.name + " to " + name + ".")
 	default:
@@ -409,4 +480,18 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 		}
 		a.say("Partially applied or unknown: " + message + ". Nothing is retried automatically.")
 	}
+}
+
+// rosterSquad is the observed squad with room id.
+func (a *boardApp) rosterSquad(id string) *OpsSquad {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return nil
+	}
+	for i := range snapshot.Roster.Squads {
+		if snapshot.Roster.Squads[i].RoomID == id {
+			return &snapshot.Roster.Squads[i]
+		}
+	}
+	return nil
 }
