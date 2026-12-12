@@ -390,6 +390,29 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				width := state.Width()
 				primaryWidth = &width
 			}
+			if row.Target.Kind == TargetMember {
+				// An open provider form stands in for the member's state.
+				if forms := snapshot.memberForms(row.Target.Identity); len(forms) > 0 {
+					marker, role := "◆ form", clistyle.RoleWaiting
+					switch {
+					case snapshot.FormsStale:
+						marker, role = "◆ stale form", clistyle.RoleMuted
+					case len(forms) > 1:
+						marker = "◆ " + itoa(len(forms)) + " forms"
+					}
+					summary := ""
+					if len(forms) == 1 || snapshot.FormsStale {
+						summary = " " + singleLine(forms[0].summary())
+					}
+					summaryRole := clistyle.RoleText
+					if snapshot.FormsStale {
+						summaryRole = clistyle.RoleMuted
+					}
+					width := clistyle.DisplayWidth(marker)
+					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(role)), tui.StyledSpan(summary, look.role(summaryRole)))
+					primaryWidth, attention = &width, []bool{true, snapshot.FormsStale}
+				}
+			}
 			expanded := at+1 < len(rows) && rows[at+1].Depth > row.Depth
 			switch row.Target.Kind {
 			case TargetSquad:
