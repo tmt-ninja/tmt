@@ -108,7 +108,8 @@ export function parseComponentMap(text: string, options?: { historical?: boolean
 export function releasedComponentNamesOfPath(
   path: string,
   map: ComponentMap,
-  workspace?: ReleaseWorkspace
+  workspace?: ReleaseWorkspace,
+  only?: string
 ): Set<string>;
 export function isReleased(map: ComponentMap, name: string): boolean;
 export function componentMap(): ComponentMap;
@@ -117,7 +118,8 @@ export function ownerOf(path: string, map?: ComponentMap): string;
 export function releasedComponentsForPath(
   path: string,
   map?: ComponentMap,
-  workspace?: ReleaseWorkspace
+  workspace?: ReleaseWorkspace,
+  only?: string
 ): ComponentMap['components'];
 export function explainCiSelection(
   paths: readonly string[],

@@ -20,7 +20,7 @@ export function withReleaseSourceAtRef<T>(
 
 export function readReleaseSourceAtRef(
   sha: string,
-  options?: ReleaseSourceOptions & { warm?: boolean }
+  options?: ReleaseSourceOptions & { warm?: boolean; product?: string }
 ): {
   map: ComponentMap;
   workspace: ReleaseWorkspace;

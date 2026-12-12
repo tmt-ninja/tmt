@@ -83,13 +83,14 @@
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
+          "id:cut",
           "name:Install the pinned metadata toolchain",
           "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
           "id:gates",
           "id:colab"
         ],
-        "sha256": "a3f73d862173639db07743d888b20844ebc573b3d34c1ae077d154e236101299",
+        "sha256": "4e73ce5344adf53640c669a437d496f5a2ad769f498d68c81ecad40290c6af97",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -184,7 +185,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "aebd69b5a7afabfd670720378a01ecb4709904ac025eec48527271def9a6adf4",
+        "sha256": "fbbd713b6aedfc441dc3788b727cf0f37745b9eadc69b0933081df43d10cf781",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -216,7 +217,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "bb4fb7703f035e0a6a2ddae5560da83b5e022c5fc275c1589c3b7ca10556d886",
+        "sha256": "96302fec08bc064d4f7514cf7a23e52bf5ec6824752e543dbcd2c23b9c7ff1f4",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -277,12 +278,13 @@
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed publication-gate dependencies",
+          "id:cut",
           "name:Install the pinned metadata toolchain",
           "name:Set up Go for the CLI release closure",
           "name:Restore dependency cache for locked source acquisition",
           "name:Evaluate the gates for the candidate without a draft"
         ],
-        "sha256": "61c3c0acb0d11ccc06476efa8a25334757da7af76b7c7c236dc5d43be3bd99c8",
+        "sha256": "bc18951d90e52ac8860ae82d13e3d81f1504ddcb56bd5f11c70e0ace38b6745a",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -355,16 +357,18 @@
           "name:Install verification dependencies",
           "name:Install release-cut proof dependencies",
           "name:Warm the macOS toolchain lookup",
+          "name:Set up Go for real-archive adapter acceptance",
           "name:Install Rust for version-only resolution and adapter acceptance",
           "name:Restore Rust dependencies for version-only resolution and adapter acceptance",
           "name:Inject the reviewed draft version for upgrade proof and #575 acceptance",
           "uses:./.github/actions/download-artifact-retry",
           "name:Prove last-published and declared-floor installation and bootstrap recovery",
+          "name:Fetch Go modules for real-archive adapter acceptance",
           "name:Prove the real-archive CLI upgrade adapter",
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "2f0ecc89d1824e9a76a613fb7913c0205a1db8809cb5967fafe2e37b26d64582",
+        "sha256": "d2a1c6081947077aba7d018a1ad556b28d35102ad0db73c4fa3027e7478abb31",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

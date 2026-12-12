@@ -6,7 +6,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { componentMap, readChangedCiSelection, releasedComponentNamesOfPath } from './ci-scope.mjs';
 import { productOfComponent, DIGEST_PRICING } from './native-release-policy.mjs';
-
 // Inputs every active product's packaging depends on: dependency and toolchain pins, notice and
 // dist configuration, ownership data, packaging and verification scripts, and the workflows and
 // actions that run the prepare pipeline. Bundled frontend sources are deliberately absent: their
@@ -38,6 +37,8 @@ const SHARED_PATTERNS = [
 // These code and test owners exercise the real-archive CLI upgrade/skill-refresh proof.
 // Trailing slashes select module descendants; file entries select only the named owner.
 const CLI_UPGRADE_INPUTS = [
+  'go/internal/adapters/release/upgrade_archive_test.go',
+  'go/internal/adapters/release/upgrade_source_test.go',
   'rust/crates/tmt-adapters/src/native_install/',
   'rust/crates/tmt-adapters/src/skill_installation/',
   'rust/crates/tmt-cli/src/native_upgrade_command/',

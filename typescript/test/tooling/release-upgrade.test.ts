@@ -272,7 +272,13 @@ describe('selectAssets and stageRelease', () => {
     const corrupted = (asset: DraftAsset, file: string) =>
       writeFileSync(file, `${contents.get(asset.id)} tampered`);
     expect(() =>
-      stageRelease({ download: corrupted, release: cli, product: 'cli', target: TARGET, directory })
+      stageRelease({
+        download: corrupted,
+        release: cli,
+        product: 'cli',
+        target: TARGET,
+        directory,
+      })
     ).toThrow('does not match its recorded digest');
   });
 });
@@ -551,6 +557,7 @@ describe('fetchUpgrade and proveStaged', () => {
     const acceptanceSources: string[] = [];
     let compiles = 0;
     proveArchiveAcceptance({
+      sourceRoot: legacyAdapter(),
       directory,
       product: 'cli',
       tag: candidate.tag_name,
@@ -756,6 +763,20 @@ describe('fetchUpgrade and proveStaged', () => {
     expect(value(args, '--source-root')).toBe('/candidate-source');
   });
 
+  function legacyAdapter() {
+    const sourceRoot = mkdtempSync(path.join(root, 'rust-adapter-'));
+    const file = path.join(
+      sourceRoot,
+      'rust/crates/tmt-adapters/src/native_install/upgrade_artifact_tests.rs'
+    );
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      'fn cargo_dist_upgrade_refreshes_real_artifacts_and_preserves_conflicts() { /* skill-content transition: skipped (old and candidate text are identical) */ }'
+    );
+    return sourceRoot;
+  }
+
   describe('real-archive adapter acceptance', () => {
     const binary = '/task-owned/tmt-adapters-tests';
     const compiled = JSON.stringify({
@@ -772,8 +793,43 @@ describe('fetchUpgrade and proveStaged', () => {
       product: 'cli',
       tag: 'v5.0.0-alpha.9',
       target: TARGET,
-      sourceRoot: undefined,
+      sourceRoot: legacyAdapter(),
       environment: { CARGO_TARGET_DIR: '/shared/task-target' },
+    });
+
+    it('discovers one Go archive row and requires its own passing result', () => {
+      const name = 'TestRealArchiveUpgrade';
+      const fixture = { ...input(), sourceRoot: undefined };
+      const run = (list: string, result: string) => {
+        let calls = 0;
+        return proveArchiveAcceptance({
+          ...fixture,
+          execute: (exe, args, options) => {
+            expect(path.basename(options.cwd)).toBe('go');
+            if (++calls === 1) {
+              expect(exe).toBe('go');
+              expect(args).toContain('nativecompat,releaseproof');
+              expect(options.env.GOPROXY).toBe('off');
+              expect(options.env.GOTOOLCHAIN).toBe('local');
+              expect(args).toContain('-c');
+              return '';
+            }
+            expect(exe).toBe(path.resolve(fixture.directory, TARGET, 'archive-acceptance.test'));
+            expect(args).toEqual(
+              calls === 2
+                ? ['-test.list', '^' + name + '$']
+                : ['-test.run', '^' + name + '$', '-test.v']
+            );
+            return calls === 2 ? list : result;
+          },
+        });
+      };
+      const ok = '--- PASS: ' + name + ' (1.00s)\nPASS\n';
+      expect(run(name, ok)).toEqual({ outcome: 'proved' });
+      for (const list of ['', name + '\n' + name])
+        expect(() => run(list, ok)).toThrow('discovered');
+      for (const out of ['PASS', ok + ok, ok.replace('PASS:', 'SKIP:'), ok.replace(name, 'Other')])
+        expect(() => run(name, out)).toThrow('passing executed');
     });
 
     it('compiles the adapter only, binds verified archives, and executes exactly the ignored test', () => {

@@ -72,7 +72,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      # Candidate data and Rust adapter acceptance stay at the release commit on reruns.
+      # Candidate data and adapter acceptance stay at the release commit on reruns.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -90,9 +90,17 @@ jobs:
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun
+      - name: Set up Go for real-archive adapter acceptance
+        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: release-source/go/go.mod
+          cache: false
       - name: Install Rust for version-only resolution and adapter acceptance
+        if: inputs.product != 'cli' || hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') == ''
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Restore Rust dependencies for version-only resolution and adapter acceptance
+        if: inputs.product != 'cli' || hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') == ''
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
@@ -141,6 +149,14 @@ jobs:
           # Source/bootstrap durations and the separately injected adapter proof stay in this log.
           echo "Verified $TARGET in $((SECONDS - started)) s." | tee -a "$GITHUB_STEP_SUMMARY"
           VERIFY
+      # Packed commands reject all stderr, including Go's cold-cache download progress.
+      - name: Fetch Go modules for real-archive adapter acceptance
+        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''
+        working-directory: release-source/go
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+        run: go mod download
       - name: Prove the real-archive CLI upgrade adapter
         if: inputs.product == 'cli'
         env:

@@ -19,6 +19,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestMain(m *testing.M) {
@@ -27,7 +29,7 @@ func TestMain(m *testing.M) {
 	newNativeHTTPSClient = func() *http.Client {
 		panic("default native release transport constructed in a test")
 	}
-	os.Exit(m.Run())
+	os.Exit(clitest.RunGuarded(m, false))
 }
 
 type nativeLoopbackTransport struct {
