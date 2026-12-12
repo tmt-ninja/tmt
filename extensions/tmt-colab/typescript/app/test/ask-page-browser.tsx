@@ -394,6 +394,7 @@ export async function mount(
     /** A structured page with a text-bearing block. */
     structured?: boolean;
     ticketReferences?: 'owner' | 'reader';
+    ticketHtml?: boolean;
     /** A long structured page with headings for the outline. */
     structuredOutline?: boolean;
     outlineFirstTitle?: string;
@@ -1558,19 +1559,50 @@ export async function mount(
               ),
           },
         };
-      if (options.ticketReferences && pageId === id(2))
-        return {
-          id: id(2),
-          title: 'Release checklist',
-          sharing: 'private',
+      if (options.ticketReferences && pageId === id(2)) {
+        const target = { id: id(2), title: 'Release checklist', sharing: 'private' as const };
+        if (options.ticketHtml)
+          return {
+            ...target,
+            source:
+              '<style>body{margin:16px}article{border-left:4px solid #478567;padding-left:12px}</style><article><h2>Overview</h2><p>Verify the rollout.</p></article>',
+          };
+        // The target has its own document image. Reading through the opener cannot resolve it.
+        const canvas = document.createElement('canvas');
+        canvas.width = 600;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#e6f3ed';
+        ctx.fillRect(0, 0, 600, 128);
+        ctx.fillStyle = '#23674d';
+        ctx.font = 'bold 22px system-ui';
+        ctx.fillText('Rollout by region', 24, 38);
+        [36, 48, 35, 44, 56, 60, 48, 54, 65, 64, 63, 66].forEach((h, i) =>
+          ctx.fillRect(24 + 46 * i, 112 - h, 34, h),
+        );
+        const png = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), (c) =>
+          c.charCodeAt(0),
+        );
+        const descriptor = {
+          attachmentId: id(702),
+          epoch: pageEpoch,
+          filename: 'rollout.png',
+          mediaType: 'image/png',
+          plaintextBytes: String(png.length),
+          source: { kind: 'document', sourceDigest: '0'.repeat(64) },
+        } as unknown as NonNullable<PageView['attachments']>[number];
+        const view: PageView = {
+          title: target.title,
           source: '',
           pageType: 'blocks',
+          attachments: [descriptor],
+          attachmentsReady: true,
           blocks: {
             [id(501)]: {
               type: 'heading',
               parent: 'root',
               pos: 'G',
-              props: { level: 2 },
+              props: { level: 2, topic: true, code: 'T-0000' },
               text: { s: 'Overview', marks: [] },
             },
             [id(502)]: {
@@ -1580,8 +1612,60 @@ export async function mount(
               props: {},
               text: { s: 'Verify the rollout.', marks: [] },
             },
+            [id(503)]: {
+              type: 'todo',
+              parent: 'root',
+              pos: 'W',
+              props: { checked: true },
+              text: { s: 'Check all regions', marks: [] },
+            },
+            [id(504)]: {
+              type: 'mockup',
+              parent: 'root',
+              pos: 'X',
+              props: {
+                system: 'tmt-gui',
+                markup:
+                  '<div style="padding:16px;display:flex;align-items:center;justify-content:space-between"><strong>Deployment</strong><tmt-ui-badge variant="secondary">Ready</tmt-ui-badge></div>',
+              },
+            },
+            [id(505)]: {
+              type: 'image',
+              parent: 'root',
+              pos: 'Y',
+              props: {
+                layout: 'grid',
+                images: [{ src: 'colab-attachment:' + id(702), alt: 'Rollout by region' }],
+              },
+            },
           },
         };
+        return {
+          ...target,
+          ...view,
+          binding: {
+            ...binding,
+            files: files && {
+              ...files,
+              attachments: {
+                ...files.attachments,
+                async open(target, entry) {
+                  if (target.kind !== 'document' || entry.attachmentId !== descriptor.attachmentId)
+                    throw new Error('Wrong document image');
+                  return png.slice();
+                },
+              },
+            },
+            subscribe(next) {
+              next(view);
+              return () => {};
+            },
+            close() {
+              actions.push('close ticket');
+            },
+          },
+        };
+      }
       if (pageId === 'notes')
         return {
           id: id(2),
@@ -1812,6 +1896,10 @@ export function directoryProof() {
   return { reads: directoryReads };
 }
 /** Leave the mounted page through its real router. */
+export async function navigateTicket() {
+  if (!appRouter) throw new Error('The fixture has no mounted router.');
+  await appRouter.navigate({ to: '/pages/$pageId', params: { pageId: id(2) } });
+}
 export async function navigateHome() {
   if (!appRouter) throw new Error('The fixture has no mounted router.');
   await appRouter.navigate({ to: '/' });

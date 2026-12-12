@@ -2,9 +2,17 @@
   backdrop-filter: none;
 }
 
-.tmt-ui-drawer[data-panel='ticket-reference']
-  .tmt-ui-drawer-body:has(> .colab-ticket-frame[data-structured]) {
-  padding-inline: 0;
+/* The drawer supplies its own scroll area. Leave room for the topic inset, without the
+   page editor's handle gutter or comment lane. */
+.colab-ticket-blocks.canvas-structured {
+  min-height: 0;
+  padding: 12px;
+  background: var(--tmt-ui-surface-sheet);
+}
+
+.colab-ticket-blocks .tmt-block-doc > .tmt-block-doc-body {
+  --tmt-block-gutter: 0px;
+  padding-inline-end: 0;
 }
 
 .tmt-ui-drawer[data-panel='ticket-reference'] .tmt-ui-drawer-heading h2 {
