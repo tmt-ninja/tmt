@@ -92,7 +92,7 @@
   width: max-content;
   max-width: var(--tmt-side-rail-callout-max);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
-  border-radius: var(--tmt-ui-radius-pill);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-sheet);
   font: var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
@@ -312,15 +312,21 @@
   }
 }
 
+/* With the keyboard open, keep two message lines above the Comments composer. */
+@media (max-width: 760px) and (max-height: 440px) {
+  .tmt-side-panel[data-above-rail] > .tmt-ui-tabs > .tmt-ui-tabs-header,
+  .tmt-side-panel[data-above-rail] .tmt-ui-tabs-status {
+    padding-block: 0;
+  }
+}
+
 /* A short sheet fits between the capsule and the rail. Reclaim header padding before
    the fixed controls would crowd the composer (48px above, 72px below, 252px inside). */
 @media (max-width: 760px) and (max-height: 372px) {
   .tmt-side-panel[data-above-rail] .tmt-side-panel-grip {
     margin-block-start: var(--tmt-ui-space-xs);
   }
-  .tmt-side-panel[data-above-rail] > .tmt-ui-tabs > .tmt-ui-tabs-header,
   .tmt-side-panel[data-above-rail] .tmt-ui-tabs-status {
-    padding-block: 0;
     --tmt-ui-host-icon-action-size: var(--tmt-ui-space-xl);
   }
   .tmt-side-panel[data-above-rail] .tmt-ui-tabs[data-variant='flat'] .tmt-ui-tab {

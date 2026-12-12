@@ -126,16 +126,20 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     ).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
     // From 1280px the panel pushes the page (#7026): the frame keeps its place and loses the
-    // panel's width.
+    // panel's width and its gap to the rail.
     const panelWidth = await first.evaluate((): number =>
       parseFloat(
         getComputedStyle(document.documentElement).getPropertyValue('--tmt-ui-side-panel-width'),
       ),
     );
     expect(panelWidth).toBe(384);
+    const sheet = (await first.locator('.tmt-side-panel:visible').boundingBox())!;
+    const rail = (await first.locator('.tmt-side-rail:visible').boundingBox())!;
+    expect(sheet.width).toBe(panelWidth);
+    expect(rail.x - sheet.x - sheet.width).toBe(10);
     expect(await first.locator('iframe').boundingBox()).toEqual({
       ...before!,
-      width: before!.width - panelWidth,
+      width: before!.width - panelWidth - 10,
     });
     const opening = '<script>private Chat turn</script> Explain this page.';
     await input.fill(opening);
