@@ -44,23 +44,44 @@ func (k *editKey) display() string {
 	return defaultKeyRepr(k.name)
 }
 
+// defaultKeyRepr is toml_writer's default key: bare, else basic without
+// escapes, else literal, else escaped basic.
 func defaultKeyRepr(name string) string {
 	bare := name != ""
-	for _, c := range name {
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+	escapeCodes, escape, singles, doubles := false, false, false, false
+	for _, b := range []byte(name) {
+		if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
 			bare = false
 		}
+		switch {
+		case b == '\\':
+			escape = true
+		case b == '\'':
+			singles = true
+		case b == '"':
+			doubles = true
+		case b == '\t':
+		case b <= 0x1f || b == 0x7f:
+			escapeCodes = true
+		}
 	}
-	if bare {
+	switch {
+	case bare:
 		return name
+	case !escapeCodes && !escape && !doubles:
+		return tomlEncode(name, `"`, true, false)
+	case !escapeCodes && !singles:
+		return "'" + name + "'"
 	}
-	return strconv.Quote(name)
+	return tomlEncode(name, `"`, true, false)
 }
 
 // editValue is a value's text and decor.
 type editValue struct {
 	raw   string
 	decor editDecor
+	// inline is the value as an inline table, once an edit reaches into it.
+	inline *editTable
 }
 
 type editItem struct {
@@ -79,6 +100,8 @@ type editTable struct {
 	decor            editDecor
 	implicit, dotted bool
 	position         *int
+	// preamble is an inline table's whitespace after its last entry.
+	preamble *string
 }
 
 func (t *editTable) find(name string) int {
@@ -574,9 +597,182 @@ func writeKeyPath(b *strings.Builder, path []*editKey, fallback [2]string, leaf 
 
 func writeValue(b *strings.Builder, value *editValue, fallback [2]string) {
 	value.decor.write(b, true, fallback[0])
-	b.WriteString(value.raw)
+	if value.inline != nil {
+		value.inline.writeInline(b)
+	} else {
+		b.WriteString(value.raw)
+	}
 	value.decor.write(b, false, fallback[1])
 }
+
+// writeInline is InlineTable's encode.
+func (t *editTable) writeInline(b *strings.Builder) {
+	b.WriteByte('{')
+	pairs := t.values(nil, nil)
+	for i, pair := range pairs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		writeKeyPath(b, pair.path, [2]string{" ", " "}, pair.path[len(pair.path)-1].leaf)
+		b.WriteByte('=')
+		fallback := [2]string{" ", ""}
+		if i == len(pairs)-1 {
+			fallback[1] = " "
+		}
+		writeValue(b, pair.value, fallback)
+	}
+	if t.preamble != nil {
+		b.WriteString(*t.preamble)
+	}
+	b.WriteByte('}')
+}
+
+// parseInlineTable reads a value's inline table text.
+func parseInlineTable(raw string) (*editTable, error) {
+	p := &editParser{src: raw, pos: 1}
+	table := &editTable{}
+	for {
+		prefix := p.whitespace()
+		if p.pos >= len(raw) {
+			return nil, errEditSyntax
+		}
+		if raw[p.pos] == '}' {
+			if len(table.entries) > 0 {
+				return nil, errEditSyntax
+			}
+			table.preamble = ptr(prefix)
+			return table, nil
+		}
+		path, key, err := p.key()
+		if err != nil {
+			return nil, err
+		}
+		key.leaf = editDecor{ptr(prefix), ptr(p.whitespace())}
+		if p.pos >= len(raw) || raw[p.pos] != '=' {
+			return nil, errEditSyntax
+		}
+		p.pos++
+		valuePrefix := p.whitespace()
+		end, err := scanValue(raw, p.pos)
+		if err != nil {
+			return nil, err
+		}
+		value := &editValue{raw: raw[p.pos:end]}
+		p.pos = end
+		value.decor = editDecor{ptr(valuePrefix), ptr(p.whitespace())}
+		parent := descendEdit(table, path, true)
+		if parent == nil || parent.find(key.name) >= 0 {
+			return nil, errEditSyntax
+		}
+		parent.entries = append(parent.entries, &editEntry{key, &editItem{value: value}})
+		if p.pos >= len(raw) {
+			return nil, errEditSyntax
+		}
+		switch raw[p.pos] {
+		case ',':
+			p.pos++
+		case '}':
+			table.preamble = ptr("")
+			return table, nil
+		default:
+			return nil, errEditSyntax
+		}
+	}
+}
+
+// tableLike is the item as TableLike: a table, or an inline table value.
+func (item *editItem) tableLike() *editTable {
+	switch {
+	case item == nil:
+		return nil
+	case item.table != nil:
+		return item.table
+	case item.value != nil && strings.HasPrefix(item.value.raw, "{"):
+		if item.value.inline == nil {
+			table, err := parseInlineTable(item.value.raw)
+			if err != nil {
+				return nil
+			}
+			item.value.inline = table
+		}
+		return item.value.inline
+	}
+	return nil
+}
+
+// emptyWithoutComments is config.rs empty_table_without_comments.
+func (item *editItem) emptyWithoutComments() bool {
+	if item == nil || item.table == nil || len(item.table.entries) > 0 {
+		return false
+	}
+	for _, text := range []*string{item.table.decor.prefix, item.table.decor.suffix} {
+		if text != nil && strings.TrimSpace(*text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// insertSetting is Config::insert_setting: it creates missing tables
+// (implicit above the leaf's table) and keeps a replaced value's decor.
+func (d *editDocument) insertSetting(path []string, raw string) error {
+	table := d.root
+	for index, name := range path[:len(path)-1] {
+		item := table.get(name)
+		if item == nil {
+			child := &editTable{implicit: index+1 < len(path)-1}
+			item = &editItem{table: child}
+			if table.preamble != nil {
+				// An inline table holds only values: the new child is inline too.
+				child.preamble = ptr("")
+				item = &editItem{value: &editValue{raw: "{}", inline: child}}
+			}
+			table.insert(&editKey{name: name}, item)
+		}
+		table = item.tableLike()
+		if table == nil {
+			return errNotTable(path[:index+1])
+		}
+	}
+	name := path[len(path)-1]
+	value := &editValue{raw: raw}
+	if old := table.get(name); old != nil && old.value != nil {
+		value.decor = old.value.decor
+	}
+	table.insert(&editKey{name: name}, &editItem{value: value})
+	return nil
+}
+
+// removeSetting removes path's value and, with cleanup, then its table
+// when that table is left empty and is a plain table without comments.
+func (d *editDocument) removeSetting(path []string, cleanup bool) error {
+	tables := []*editTable{d.root}
+	for index, name := range path[:len(path)-1] {
+		item := tables[len(tables)-1].get(name)
+		if item == nil {
+			return nil
+		}
+		table := item.tableLike()
+		if table == nil {
+			return errNotTable(path[:index+1])
+		}
+		tables = append(tables, table)
+	}
+	table := tables[len(tables)-1]
+	if _, had := table.remove(path[len(path)-1]); had && cleanup && len(path) > 1 && len(table.entries) == 0 {
+		parent := tables[len(tables)-2]
+		if key := path[len(path)-2]; parent.get(key).emptyWithoutComments() {
+			parent.remove(key)
+		}
+	}
+	return nil
+}
+
+type editPathError struct{ path []string }
+
+func (e editPathError) Error() string { return strings.Join(e.path, ".") }
+
+func errNotTable(path []string) error { return editPathError{append([]string(nil), path...)} }
 
 type editPair struct {
 	path  []*editKey

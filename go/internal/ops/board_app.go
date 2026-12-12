@@ -1,0 +1,598 @@
+package ops
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"time"
+)
+
+// The board's state (board/app.rs App): the frame reads it, input changes
+// it. Fields join as their surfaces are ported; zero values are the
+// native defaults (no overlay, no input, no search).
+
+// boardHome is a loaded workspace view (board/home Home).
+type boardHome struct {
+	workspace OpsWorkspaceSnapshot
+}
+
+// boardView is the shown view (board/app View).
+type boardView struct {
+	home           *boardHome
+	me, meID       *string
+	historyPending bool
+	// homeRate is each squad's held rate observation, by squad name.
+	homeRate map[string]rateView
+}
+
+// rateView is a squad's roster input and its token-rate settings.
+type rateView struct {
+	input    rateInput
+	settings TokenRate
+}
+
+type boardApp struct {
+	view      *boardView
+	loading   bool // a switch is pending: shown != current
+	tab       OpsTab
+	workspace OpsWorkspace
+	focus     int
+	// Overlay, menu, input and search owners; the frame only asks whether
+	// each is present until its surface is ported.
+	modal, input, searching bool
+	err                     *string
+	asciiGlyphs             bool
+	look                    Look
+	framed                  bool
+	chart                   *usageChart
+	scrolls                 scrollOffsets
+	follow                  bool
+	driver                  string // hosted, tmux or herdr
+	rightTab                rightTab
+	checklists              map[checklistKey]checklistSummary
+	headerHover             headerControl
+	searchPreviewTab        *OpsTab
+	meters                  map[string]*boardMeter
+	cron                    cronState
+	labels                  suppliedLabels
+	digestWindow            DigestWindow
+	// limits are the held provider standings; nil until the first read.
+	limits []limitStanding
+	// burn and flashes are the tree's motion cues.
+	burn    map[string]uint64
+	flashes map[string]*rowFlash
+	// counters are the tree's easing TOK digits.
+	counters homeCounters
+	// references is the held identity inventory.
+	references boardInventory
+	// memberSession is the open Session modal.
+	memberSession *memberSession
+	// usageReport is the last delivered usage report.
+	usageReport *heldUsageReport
+	// localZone reads chart times; nil is UTC.
+	localZone *time.Location
+	// versions are the CLI and Ops versions once read.
+	versions *boardVersions
+	// help is the open `?` panel.
+	help *boardHelp
+	// settings is the open Settings overlay.
+	settings *settingsOverlay
+	// quotaDetails is the open subscriptions Details modal.
+	quotaDetails *quotaDetails
+	// idleAlertHover is the squad whose idle-alert cell is under the
+	// pointer; idleHoverArea is where this frame painted it.
+	idleAlertHover *string
+	idleHoverArea  *tui.Rect
+	// idleEditor is the open idle-alert editor; rowsEnd is the row after
+	// the last tree row this frame painted.
+	idleEditor *idleEditor
+	// notice is the held footer notice.
+	notice *boardNotice
+	// menu is the open action menu; labelDraft the label definition being edited.
+	menu       *boardMenu
+	labelDraft *labelDraft
+	// moving is the lifted agent.
+	moving *boardMoving
+	// driverKeys is the held key observation; driverChipArea where its chip
+	// painted this frame.
+	driverKeys *KeyObservation
+	// terminalKeys is the open keys form.
+	terminalKeys *terminalKeysForm
+	// recovery is the Workspace snapshots window.
+	recovery       *recoveryController
+	driverChipArea *tui.Rect
+	rowsEnd        uint16
+	// Frame-scoped paint records, cleared by renderFrame.
+	screen    tui.Rect
+	inputBand *tui.Rect
+	ink       []tui.Rect
+	tinted    bool
+	nowMS     uint64
+}
+
+func (a *boardApp) snapshot() *OpsWorkspaceSnapshot {
+	if a.view == nil || a.view.home == nil {
+		return nil
+	}
+	return &a.view.home.workspace
+}
+
+func (a *boardApp) overviewPanels() Panels {
+	if snapshot := a.snapshot(); snapshot != nil {
+		return snapshot.Preferences.overviewPanels()
+	}
+	return defaultPanels(overviewPanelKind)
+}
+
+func (a *boardApp) digestPanels() Panels {
+	if snapshot := a.snapshot(); snapshot != nil {
+		return snapshot.Preferences.digestPanels()
+	}
+	return defaultPanels(digestPanelKind)
+}
+
+func (a *boardApp) collapsedPanes() map[Pane]bool {
+	if a.snapshot() == nil {
+		return map[Pane]bool{PaneReplies: true}
+	}
+	collapsed := map[Pane]bool{}
+	switch a.tab {
+	case TabAgents:
+		policy := a.overviewPanels()
+		if !policy.Shown(OverviewMonitor) {
+			collapsed[PaneRows] = true
+		}
+		// A draft reveal of the conversation joins with the input owner.
+		if !policy.SideShown() {
+			collapsed[PaneReplies] = true
+		}
+	case TabActivity:
+		if !a.digestPanels().Shown(DigestList) {
+			collapsed[PaneRows] = true
+		}
+	}
+	return collapsed
+}
+
+var focusPanes = []Pane{PaneRows, PaneReplies}
+
+func (a *boardApp) focused() Pane {
+	if a.focus < len(focusPanes) {
+		return focusPanes[a.focus]
+	}
+	return PaneRows
+}
+
+func (a *boardApp) focusedPane() (Pane, bool) {
+	if a.focus >= len(focusPanes) || a.collapsedPanes()[focusPanes[a.focus]] {
+		return 0, false
+	}
+	return focusPanes[a.focus], true
+}
+
+// rows is the shown tree; the Activity tab's Digest rows join with it.
+func (a *boardApp) rows() []OpsTreeRow {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return nil
+	}
+	return a.workspace.projectRows(&snapshot.Roster, snapshot.Preferences, a.workspace.Query, false, a.moving.draft())
+}
+
+func (a *boardApp) selectionState() SelectionState {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return SelectionUnknown
+	}
+	return a.workspace.selectionState(&snapshot.Roster, a.rows())
+}
+
+func (a *boardApp) selectionVisible() bool {
+	shown := a.overviewPanels().Shown(OverviewMonitor)
+	if a.tab == TabActivity {
+		shown = a.digestPanels().Shown(DigestList)
+	}
+	return shown && a.selectionState() == SelectionVisible
+}
+
+func (a *boardApp) squadLead(room string) *OpsTarget {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return nil
+	}
+	for _, squad := range snapshot.Roster.Squads {
+		if squad.RoomID != room {
+			continue
+		}
+		if squad.Lead == nil || !containsString(squad.Members, *squad.Lead) {
+			return nil
+		}
+		target := memberTarget(&room, *squad.Lead)
+		row := snapshot.Rows[target]
+		if !snapshot.Roster.contains(target) || row == nil {
+			return nil
+		}
+		if id, _ := Str(row.Get("id")); id != *squad.Lead {
+			return nil
+		}
+		return &target
+	}
+	return nil
+}
+
+// messageTarget is the conversation the selection talks to.
+func (a *boardApp) messageTarget() *OpsTarget {
+	selected := a.workspace.Selected
+	if selected == nil {
+		return nil
+	}
+	switch {
+	case selected.Kind == TargetSquad && a.tab == TabAgents && a.selectionVisible():
+		return a.squadLead(selected.Room)
+	case selected.Kind == TargetMember && a.selectionVisible():
+		target := *selected
+		return &target
+	}
+	return nil
+}
+
+// retainedSearchTarget is the read-only pane an empty search keeps: the last
+// explicit target, never a hidden or scoped-out room.
+func (a *boardApp) retainedSearchTarget() *OpsTarget {
+	snapshot := a.snapshot()
+	selected := a.workspace.Selected
+	if snapshot == nil || selected == nil || a.workspace.Query == "" || a.tab != TabAgents ||
+		a.searchPreviewTab == nil || *a.searchPreviewTab != a.tab ||
+		a.selectionState() != SelectionHidden || len(a.rows()) > 0 {
+		return nil
+	}
+	if selected.Kind == TargetSquad || selected.Kind == TargetMember && selected.HasRoom {
+		if !a.workspace.Visibility.shows(selected.Room, snapshot.Preferences) {
+			return nil
+		}
+	} else if len(a.workspace.Visibility.Scope) > 0 {
+		return nil
+	}
+	return selected
+}
+
+// previewMember is the retained pane's recipient.
+func (a *boardApp) previewMember() *OpsTarget {
+	retained := a.retainedSearchTarget()
+	switch {
+	case retained == nil:
+		return nil
+	case retained.Kind == TargetMember:
+		target := *retained
+		return &target
+	case retained.Kind == TargetSquad:
+		return a.squadLead(retained.Room)
+	}
+	return nil
+}
+
+func (a *boardApp) selectedMember() *OpsTarget {
+	if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetMember && a.selectionVisible() {
+		return selected
+	}
+	return nil
+}
+
+func (a *boardApp) selectedRow() *Object {
+	snapshot := a.snapshot()
+	if snapshot == nil || !a.selectionVisible() || a.workspace.Selected == nil {
+		return nil
+	}
+	return snapshot.Rows[*a.workspace.Selected]
+}
+
+func (a *boardApp) selectedHost() string {
+	var row *Object
+	if target := a.messageTarget(); target != nil && a.snapshot() != nil {
+		row = a.snapshot().Rows[*target]
+	}
+	if row == nil {
+		row = a.selectedRow()
+	}
+	if row == nil {
+		return ""
+	}
+	host, _ := Str(Path(row, "pane", "location", "host"))
+	return host
+}
+
+func (a *boardApp) stripEnabled() bool {
+	return !a.loading && !a.modal && !a.input && !a.searching
+}
+
+func (a *boardApp) rowScope() OpsKeyScope {
+	if a.workspace.Selected != nil {
+		switch a.workspace.Selected.Kind {
+		case TargetSquad:
+			return ScopeSquad
+		case TargetMember:
+			return ScopeMember
+		case TargetTerminal:
+			return ScopeTerminal
+		}
+	}
+	return ScopePool
+}
+
+func (a *boardApp) scope() OpsKeyScope {
+	if a.tab == TabActivity {
+		return ScopeOrchestration
+	}
+	if a.snapshot() == nil {
+		if a.focused() == PaneReplies {
+			return ScopeReader
+		}
+		return ScopeMember
+	}
+	if pane, ok := a.focusedPane(); ok && pane == PaneReplies {
+		return ScopeReader
+	}
+	return a.rowScope()
+}
+
+// contextKeys is the section, host or global table for a scope.
+func (a *boardApp) contextKeys(target *OpsTarget, scope OpsKeyScope, host string) WorkspaceKeys {
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return WorkspaceKeys{Bindings: defaultBindings(scope)}
+	}
+	if target != nil {
+		if keys, ok := snapshot.Sections[*target][scope]; ok {
+			return keys
+		}
+	}
+	if keys, ok := snapshot.Hosts[host][scope]; ok && host != "" {
+		return keys
+	}
+	return snapshot.Keys[scope]
+}
+
+func (a *boardApp) bindingSources(scope OpsKeyScope) map[string]string {
+	if a.snapshot() == nil {
+		return nil
+	}
+	return a.contextKeys(a.workspace.Selected, scope, a.selectedHost()).Sources
+}
+
+func mustParseAction(line string) *Action {
+	action, problem := ParseAction(line)
+	if problem != "" {
+		panic(problem)
+	}
+	return action
+}
+
+func (a *boardApp) factoryActions() Bindings {
+	keys := Bindings{}
+	if a.tab == TabAgents {
+		keys["b"] = mustParseAction("cycle-activity-window")
+		if a.messageTarget() != nil {
+			keys["enter"] = mustParseAction("talk")
+			keys[hostActionKey] = mustParseAction("jump")
+		}
+	}
+	if a.tab == TabActivity {
+		keys["o"] = mustParseAction("digest")
+		keys["u"] = mustParseAction("savings-unit")
+	}
+	return keys
+}
+
+func sameAction(a, b *Action) bool {
+	return a != nil && b != nil && a.Text == b.Text
+}
+
+func (a *boardApp) effectiveBindings() Bindings {
+	scope := a.scope()
+	keys := Bindings{}
+	for event, action := range a.contextKeys(a.workspace.Selected, scope, a.selectedHost()).Bindings {
+		keys[event] = action
+	}
+	if sources := a.bindingSources(scope); sources != nil {
+		defaults := defaultBindings(scope)
+		for event, action := range a.factoryActions() {
+			source, sourced := sources[event]
+			unchanged := keys[event] == nil && defaults[event] == nil || sameAction(keys[event], defaults[event])
+			factory := event == "i" || event == hostActionKey || a.tab == TabActivity && event == "u" || a.tab == TabAgents && event == "b"
+			if unchanged && (sourced && source == "workspace default" || factory && !sourced) {
+				keys[event] = action
+			}
+		}
+	}
+	return keys
+}
+
+func uiIs(action *Action, names ...string) bool {
+	if action.UI == nil {
+		return false
+	}
+	for _, name := range names {
+		if action.UI.action == name {
+			return true
+		}
+	}
+	return false
+}
+
+// bindings are the frame's active workspace keys.
+func (a *boardApp) bindings() Bindings {
+	keys := a.effectiveBindings()
+	drop := func(names ...string) {
+		for event, action := range keys {
+			if uiIs(action, names...) {
+				delete(keys, event)
+			}
+		}
+	}
+	if a.tab != TabAgents {
+		drop("IdleAlert", "MemberLabel", "NewMember", "Rename", "SwitchTool", "DiscoverAgents", "RenameMember", "RemoveMember", "DeleteSquad")
+	}
+	if a.loading {
+		drop("RemoveMember")
+	}
+	if a.tab != TabActivity {
+		drop("DigestDetails")
+	}
+	if a.scope() != ScopeMember {
+		drop("SwitchTool")
+	}
+	if !(a.snapshot() != nil && a.focused() == PaneRows) {
+		drop("UsageControls")
+	}
+	if a.selectedMember() == nil {
+		drop("RenameMember", "RemoveMember", "SwitchTool")
+	}
+	var squad *string
+	if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetSquad && a.selectionVisible() {
+		squad = &selected.Room
+	}
+	snapshot := a.snapshot()
+	hidden := func(want bool) bool {
+		return a.tab == TabAgents && squad != nil && snapshot != nil && snapshot.Preferences.Hidden[*squad] == want
+	}
+	for event, action := range keys {
+		keep := true
+		switch {
+		case uiIs(action, "HideSquad"):
+			keep = hidden(false)
+		case uiIs(action, "ShowSquad"):
+			keep = hidden(true)
+		case uiIs(action, "RevealHidden"):
+			keep = len(a.workspace.Visibility.Scope) == 0 && snapshot != nil && snapshot.HiddenCount > 0
+		case uiIs(action, "MemberBack"):
+			keep = a.framed || a.rowScope() == ScopeTerminal
+		case uiIs(action, "ClearScope"):
+			keep = len(a.workspace.Visibility.Scope) > 0
+		}
+		if !keep {
+			delete(keys, event)
+		}
+	}
+	return keys
+}
+
+var memberUIActions = []string{"RemoveMember", "RemoveMembership", "MoveMembership", "OrderMember", "RenameMember", "MonitorDetails", "MemberSession", "SwitchTool", "MemberNotes", "MarkRead", "MemberBack"}
+
+func actsOnMember(action *Action) bool {
+	if action.UI != nil {
+		return uiIs(action, memberUIActions...)
+	}
+	switch action.Verb {
+	case "jump", "swap", "open", "copy", "run", "menu", "tab", "talk", "reply", "annotate", "update-status", "digest":
+		return true
+	}
+	return false
+}
+
+// rowAllows is whether the selection admits an action (view/footer.rs
+// row_allows). Row templates are checked when the parameter reader is
+// ported; until then a row action needs only a row.
+func (a *boardApp) rowAllows(action *Action) bool {
+	if a.snapshot() != nil && actsOnMember(action) && a.messageTarget() == nil {
+		return false
+	}
+	if uiIs(action, "MemberBack") {
+		return a.framed
+	}
+	if action.Verb == "view-reply" {
+		return false
+	}
+	lead := false
+	if len(action.Args) > 0 {
+		literal, ok := action.Args[0].Literal()
+		lead = ok && literal == "lead"
+	}
+	switch action.Verb {
+	case "jump", "swap", "home-message", "talk", "annotate", "update-status", "reply", "open", "copy", "run":
+		if action.Verb == "jump" && lead {
+			return true
+		}
+	default:
+		return true
+	}
+	var row *Object
+	if actsOnMember(action) {
+		if target := a.messageTarget(); target != nil && a.snapshot() != nil {
+			row = a.snapshot().Rows[*target]
+		}
+	}
+	if row == nil {
+		row = a.selectedRow()
+	}
+	return row != nil
+}
+
+// configuredKey prefers an authored key, then the preferred one, then the
+// first bound key in order.
+func (a *boardApp) configuredKey(keys Bindings, sources map[string]string, matches func(*Action) bool, preferred string) string {
+	admitted := func(action *Action) bool { return action != nil && matches(action) && a.rowAllows(action) }
+	for _, event := range sortedEvents(keys) {
+		if source, ok := sources[event]; ok && source != "workspace default" && admitted(keys[event]) {
+			return event
+		}
+	}
+	if admitted(keys[preferred]) {
+		return preferred
+	}
+	for _, event := range sortedEvents(keys) {
+		if admitted(keys[event]) {
+			return event
+		}
+	}
+	return ""
+}
+
+func (a *boardApp) effectiveKey(keys Bindings, matches func(*Action) bool, preferred string) string {
+	return a.configuredKey(keys, a.bindingSources(a.scope()), matches, preferred)
+}
+
+func isUI(name string) func(*Action) bool {
+	return func(action *Action) bool { return uiIs(action, name) }
+}
+
+// keyLabel is how a hint shows an event.
+func keyLabel(event string) string {
+	switch event {
+	case "enter":
+		return "⏎"
+	case "esc":
+		return "Esc"
+	case "backspace":
+		return "⌫"
+	case "left":
+		return "←"
+	case "right":
+		return "→"
+	case "tab":
+		return "Tab"
+	case "pageup":
+		return "PgUp"
+	case "pagedown":
+		return "PgDn"
+	}
+	if label, ok := map[string]string{"ctrl-l": "^L", "ctrl-k": "^K", "ctrl-g": "^G", "ctrl-r": "^R"}[event]; ok {
+		return label
+	}
+	return event
+}
+
+// uiKey is keycap::key: the label of the key bound to a UI action, read
+// from the row scope while the Reader holds focus.
+func (a *boardApp) uiKey(name, preferred string) string {
+	key := a.effectiveKey(a.bindings(), isUI(name), preferred)
+	if key == "" && name != "PaneTalk" && name != "PaneMeasure" && a.scope() == ScopeReader {
+		scope := a.rowScope()
+		keys := a.contextKeys(a.workspace.Selected, scope, a.selectedHost())
+		key = a.configuredKey(keys.Bindings, a.bindingSources(scope), isUI(name), preferred)
+	}
+	if key == "" {
+		return ""
+	}
+	return keyLabel(key)
+}
+
+func (a *boardApp) role(role clistyle.Role) tui.Style { return a.look.role(role) }

@@ -1,0 +1,6264 @@
+[
+{
+"op": "insert",
+"text": "",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# Ops settings\nme = \"ben\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "# Ops settings\nme = \"ben\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nrefresh = \"5s\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nview = \"focus\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[board]\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[board.theme]\nbase = \"dark\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[board]\nview = \"team\" # mine\nrefresh = \"5s\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[squad.x.board]\nview = \"focus\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[squad.x.board]\nsizes = [60, 40]\n\n[other]\na=1\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[squad.x.notes]\nrender = \"plain\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n\n[other]\na=1\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" , sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" , view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" , sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { refresh = \"5s\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\", view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\", sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = {refresh=\"5s\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = {}\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = {}\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = {}\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = {}\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = {}\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = {}\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = {}\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"focus\"  }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [60, 40]  }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"focus\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\"}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\", sizes = [50, 50] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50]}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [60, 40], view = \"team\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { sizes = [50, 50], view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"focus\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" , sizes = [60, 40] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard = { a.b = 1, view = \"team\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "squad.x.board.view = \"focus\" # c\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\nsquad.x.board.sizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\nsquad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.board.view = \"team\" # c\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "squad.x.board.view = \"team\" # c\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "squad.x.layout = \"crew\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "squad.x.layout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "squad.x.layout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 , view = \"focus\" } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 , sizes = [60, 40] } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } , layout = \"crew\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } , notes = { render = \"plain\" } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { board = { a = 1 } }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad]\nx = { board = { a = 1 } }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" , board = { view = \"focus\" } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" , board = { sizes = [60, 40] } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad]\nx = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" , notes = { render = \"plain\" } }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad]\nx = { layout = \"crew\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad]\nx = { layout = \"crew\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\nboard.view = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\nboard.sizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.refresh = \"5s\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard.refresh = \"5s\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nboard.view = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\nboard.sizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nboard.view = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nboard.view = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nview = \"focus\"\n[x]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[board]\nview = \"team\"\n\n[board.theme]\nbase = \"dark\"\n[x]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board]\nview = \"team\"\n[x]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[board]\nview = \"team\"\n[x]\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "# c\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "# c\n[board]\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "# c\n[board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "# c\n[board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board] # keep\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[board] # keep\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[board] # keep\nview = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[board] # keep\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[board] # keep\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nview = \"focus\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\nsizes = [60, 40]\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n\n[squad.y]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x.board]\nsizes = [60, 40] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x.board]\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x.board]\nsizes = [ 60, 40 ] # wide\npanes = [\"rows\", \"notes\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x]\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x]\nlayout = \"team\"\n[[squad.x.section]]\nname = \"a\"\n[squad.x.states]\nx = { color = \"red\" }\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "me = \"x\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "me = \"x\"\r\n[squad.x]\r\nlayout = \"team\"\r\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "me = \"x\"\n[squad.x]\nlayout = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"sh\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[launch]\ntmux = {}\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[launch]\ntmux = { argv = [\"a\", \"{session}\", \"{command}\"] }\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[launch.tmux]\nargv = [\"a\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[launch.tmux]\nargv = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[squad.x.board]\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[squad.x]\nlayout = \"crew\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": ""
+}
+},
+{
+"op": "insert",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[tabs]\norder = [\"a\"]\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[tabs]\norder = [\"a\"]\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n\n[board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"value": "\"focus\"",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"focus\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"view"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"value": "[60, 40]",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\nsizes = [60, 40]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"board",
+"sizes"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"value": "\"crew\"",
+"want": {
+"text": "[squad.x]\nlayout = \"crew\"\n[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"layout"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"value": "\"plain\"",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"squad",
+"x",
+"notes",
+"render"
+],
+"want": {
+"text": "[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"value": "[\"sh\", \"{session}\", \"{command}\"]",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n\n[launch.tmux]\nargv = [\"sh\", \"{session}\", \"{command}\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"launch",
+"tmux",
+"argv"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"value": "[\"all\", \"product\"]",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n\n[tabs]\norder = [\"all\", \"product\"]\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"tabs",
+"order"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+},
+{
+"op": "insert",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"value": "\"dark\"",
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n\n[board.theme]\nbase = \"dark\"\n"
+}
+},
+{
+"op": "remove",
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n",
+"path": [
+"board",
+"theme",
+"base"
+],
+"want": {
+"text": "[squad.x.notes]\nrender = \"plain\"\n[squad.x.board]\nview = \"team\"\n"
+}
+}
+]

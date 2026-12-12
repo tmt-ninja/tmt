@@ -1,0 +1,89 @@
+package ops
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The held key observation for the board's terminal driver (hotkeys.rs
+// KeyObservation) and the top bar's driver chip. Observing the driver,
+// the keys menu and the setup form's writes join with the input port.
+
+// KeyRow is one bound slot as the driver reports it.
+type KeyRow struct {
+	Slot, Label, Description string
+	Taken                    bool
+}
+
+// KeyObservation is what the driver's keys are now.
+type KeyObservation struct {
+	Driver     KeyDriver
+	Pane       *string
+	ReturnKey  *string
+	Rows       []KeyRow
+	Settings   DriverKeys
+	Configured bool
+	ShowGuide  bool
+}
+
+// driverChip is the top bar's driver chip: the return key, or set up.
+func (a *boardApp) driverChip() *topBarDriver {
+	keys := a.driverKeys
+	if keys == nil {
+		return nil
+	}
+	mark, name := "⧉", "tmux"
+	switch keys.Driver {
+	case KeyHosted:
+		mark, name = "▣", "hosted"
+	case KeyHerdr:
+		mark, name = "◫", "herdr"
+	}
+	arrow := "▾"
+	if a.terminalKeysOpen() {
+		arrow = "▴"
+	}
+	setup := keys.ReturnKey == nil
+	key := "set up"
+	if setup {
+		mark = "◆"
+	} else {
+		key = *keys.ReturnKey
+	}
+	if keys.Driver == KeyHosted && key == "C-g" {
+		key = "^G"
+	}
+	return &topBarDriver{full: mark + " " + name + " · " + key + " " + arrow, compact: mark + " " + name, setup: setup}
+}
+
+// terminalKeysOpen is the keys menu or setup form being open.
+func (a *boardApp) terminalKeysOpen() bool {
+	return a.terminalKeys != nil || a.menu != nil && a.menu.title == "Terminal keys"
+}
+
+// openDriverKeys opens the keys menu under the chip.
+func (a *boardApp) openDriverKeys(anchor tui.Rect) {
+	keys := a.driverKeys
+	if keys == nil {
+		return
+	}
+	driver := map[KeyDriver]string{KeyHosted: "TMT hosted", KeyTmux: "tmux", KeyHerdr: "Herdr"}[keys.Driver]
+	heading := driver
+	if keys.Pane != nil {
+		heading = driver + " · Board pane " + singleLine(*keys.Pane)
+	}
+	entries := []boardMenuEntry{{label: heading, kind: choiceHeading}}
+	selected := len(entries)
+	for _, row := range keys.Rows {
+		entry := boardMenuEntry{label: row.Label + " · " + singleLine(row.Description), id: "edit-driver-key:" + row.Slot}
+		if row.Taken {
+			entry.chip = &menuChip{glyph: "◆", role: clistyle.RoleWaiting}
+		}
+		entries = append(entries, entry)
+	}
+	if keys.ReturnKey == nil {
+		entries = append(entries, boardMenuEntry{label: "Set up a return key", id: "setup-driver-keys"})
+	}
+	entries = append(entries, boardMenuEntry{key: hostActionKey, label: "Change what " + hostActionKey + " does on an agent", id: "host-action"})
+	a.menu = &boardMenu{title: "Terminal keys", entries: entries, selected: selected, anchor: &anchor}
+}

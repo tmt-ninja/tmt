@@ -1,0 +1,187 @@
+package ops
+
+import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// Board frame geometry and the first paint (board/view.rs, tab_strip.rs).
+
+// OpsTab is a workspace tab.
+type OpsTab int
+
+const (
+	TabAgents OpsTab = iota
+	TabActivity
+)
+
+var allOpsTabs = []OpsTab{TabAgents, TabActivity}
+
+func (t OpsTab) label() string { return [...]string{"Agents", "Activity"}[t] }
+
+// workspaceBands is the shell's rows: header, (no boundary), tab strip, a
+// gap on tall frames, body and footer.
+func workspaceBands(area tui.Rect) (header, tabs, body, footer tui.Rect) {
+	gap := uint16(0)
+	if area.Height >= 24 {
+		gap = 1
+	}
+	row := func(y, height uint16) tui.Rect { return tui.NewRect(area.X, y, area.Width, height) }
+	fixed := 3 + gap
+	if area.Height < fixed+1 {
+		// The body keeps at least one row; the gap and then the footer yield.
+		header = row(area.Y, min(area.Height, 1))
+		tabs = row(area.Y+header.Height, min(satSub16(area.Height, 1), 1))
+		used := header.Height + tabs.Height
+		body = row(area.Y+used, min(satSub16(area.Height, used), 1))
+		used += body.Height
+		footer = row(area.Y+used, min(satSub16(area.Height, used), 1))
+		return
+	}
+	header = row(area.Y, 1)
+	tabs = row(area.Y+1, 1)
+	body = row(area.Y+2+gap, area.Height-fixed)
+	footer = row(area.Bottom()-1, 1)
+	return
+}
+
+// tabStripLine is a fitted strip of destinations and their hit rectangles.
+func tabStripLine(labels []string, keys []*string, selected int, area tui.Rect, look Look, compact bool) (tui.Line, [][2]any) {
+	padding := 1
+	if compact {
+		padding = 0
+	}
+	var spans []tui.Span
+	if !compact {
+		spans = append(spans, tui.RawSpan(" "))
+	}
+	var hits [][2]any
+	x := min(satAdd16(area.X, uint16(padding)), area.Right())
+	for index, label := range labels {
+		var key *string
+		if index < len(keys) {
+			key = keys[index]
+		}
+		line := keycapLabel(key, label, selected == index, look)
+		width := line.Width() + 2*padding
+		painted := uint16(min(width, int(satSub16(area.Right(), x))))
+		if painted > 0 && int(painted) == width && area.Height > 0 {
+			hits = append(hits, [2]any{index, tui.NewRect(x, area.Y, painted, 1)})
+		}
+		x = satAdd16(x, painted+1)
+		style := look.role(clistyle.RoleMuted)
+		if selected == index {
+			style = look.role(clistyle.RoleText).Patch(look.selection()).WithModifier(tui.ModifierBold)
+		}
+		if !compact {
+			spans = append(spans, tui.StyledSpan(" ", style))
+		}
+		for _, span := range line.Spans {
+			spans = append(spans, tui.StyledSpan(span.Content, style.Patch(span.Style)))
+		}
+		if !compact {
+			spans = append(spans, tui.StyledSpan(" ", style))
+		}
+		if !compact || index+1 < len(labels) {
+			spans = append(spans, tui.RawSpan(" "))
+		}
+	}
+	return tui.LineFromSpans(spans...), hits
+}
+
+// paintOpening is the first admitted paint, before settings and the
+// snapshot are read.
+func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
+	area := buffer.Area
+	if area.IsEmpty() {
+		return
+	}
+	header, tabs, body, footer := workspaceBands(area)
+	if area.Height > 1 {
+		paintTopBar(buffer, header, topBarCaption{}, nil, nil, look, nil)
+	}
+	if area.Height > 2 {
+		labels := []string{TabAgents.label(), TabActivity.label()}
+		selected := len(labels)
+		if tab != nil {
+			selected = int(*tab)
+		}
+		// This display-only strip has no key caps or registered hits.
+		line, _ := tabStripLine(labels, nil, selected, tabs, look, false)
+		tui.PaintLeft(buffer, tabs, line)
+	}
+	statusY := body.Y
+	if area.Height < 4 {
+		statusY = area.Bottom() - 1
+	}
+	tui.PaintLeft(buffer, tui.NewRect(area.X, statusY, area.Width, 1), tui.StyledLine(" ⠋ Loading squads…", look.role(clistyle.RoleMuted)))
+	if area.Height >= 4 {
+		tui.PaintLeft(buffer, footer, tui.StyledLine(plainRule("", int(footer.Width)), look.role(clistyle.RoleDim)))
+	}
+}
+
+// renderFrame paints a loaded workspace frame (board/view.rs render_frame):
+// shell, tabs, body and footer, then the selection ink pass.
+func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	area := buffer.Area
+	a.ink, a.tinted, a.inputBand, a.screen = nil, false, nil, area
+	a.counters.begin()
+	a.idleHoverArea, a.rowsEnd = nil, 0
+	defer a.counters.finish()
+	header, tabs, body, footer := workspaceBands(buffer.Area)
+	a.paintShell(buffer, header)
+	a.paintTabs(buffer, tabs)
+	// Read before the body paints: the shell gap's rule meets the column divider.
+	var divider *uint16
+	if gap := body.Y - tabs.Bottom(); gap > 0 && a.tab == TabAgents {
+		if layout, ok := a.agentsBody(body); ok {
+			if list, _, split := layout.placement.columns(); split {
+				x := list.Right()
+				divider = &x
+			}
+		}
+	}
+	a.renderWorkspace(buffer, body)
+	if divider != nil {
+		paintTopRule(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 1), *divider, a.look)
+	}
+	a.paintComposer(buffer, body)
+	a.paintFooter(buffer, footer)
+	// Help is the lowest overlay: dialogs opened from it paint above.
+	a.renderTerminalKeys(buffer, body)
+	a.renderHelp(buffer, body)
+	a.renderIdleEditor(buffer, body)
+	a.renderMemberSession(buffer, body)
+	a.renderRecovery(buffer, body)
+	a.renderChartControls(buffer)
+	a.renderQuotaDetails(buffer, body)
+	a.renderMenu(buffer, body)
+	a.renderSettings(buffer, body)
+	if a.modal {
+		a.look.selectedWords(buffer, nil, a.tinted)
+	} else {
+		a.look.selectedWords(buffer, a.ink, a.tinted)
+	}
+	// The hovered idle-alert cell reads as a control.
+	if area := a.idleHoverArea; area != nil && !a.modal {
+		for y := area.Y; y < area.Bottom(); y++ {
+			for x := area.X; x < area.Right(); x++ {
+				if cell := buffer.At(x, y); cell != nil {
+					cell.SetStyle(a.look.role(clistyle.RoleAccent))
+				}
+			}
+		}
+	}
+}
+
+// paintTopRule is the dim rule under the tab strip with ┬ where the
+// column divider starts.
+func paintTopRule(buffer *tui.Buffer, area tui.Rect, divider uint16, look Look) {
+	rule := []rune(strings.Repeat("─", int(area.Width)))
+	if divider >= area.X && divider < area.Right() {
+		rule[divider-area.X] = '┬'
+	}
+	tui.PaintLeft(buffer, area, tui.StyledLine(string(rule), look.role(clistyle.RoleDim)))
+}

@@ -1,0 +1,640 @@
+package ops
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The chart host's acquired-data cases (overview/chart/host/tests).
+
+var chartValues = [12]uint64{0, 1, 0, 51, 12, 72, 49, 110, 85, 24, 180, 105}
+
+var chartShortMinutes = [5]uint64{10, 30, 0, 20, 45}
+
+const chartNow = uint64(1_791_600_000_000)
+
+// chartResume is rate::tests::input(100)'s resume.
+func chartResume(t *testing.T) any {
+	value, err := Decode([]byte(`{"driver":"claude","session":"redacted-session","consumption":{"inputTokens":100,"outputTokens":50,"cachedInputTokens":25,"epoch":"00000000-0000-4000-8000-000000000001","sequence":101,"observedAtMs":101,"complete":true,"gap":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func chartSeed(values [12]uint64, resume any) *historySeed {
+	seed := &historySeed{from: chartNow - 3_600_000, through: chartNow, available: ptr(chartNow - 3_600_000),
+		sampled: ptr(chartNow - 5_000), latest: resume, reporting: true}
+	for index := uint64(0); index < 120; index++ {
+		bar := index / 10
+		unknown, partial := bar == 2, bar == 3
+		slice := historySlice{fromMS: chartNow - 3_600_000 + index*30_000, toMS: chartNow - 3_600_000 + (index+1)*30_000,
+			coveredMS: 30_000, complete: !unknown && !partial, gap: unknown || partial}
+		if index%10 == 0 {
+			slice.inputTokens = values[bar]
+		}
+		switch {
+		case unknown:
+			slice.coveredMS = 0
+		case partial:
+			slice.coveredMS = 10_000
+		}
+		seed.buckets = append(seed.buckets, slice)
+	}
+	return seed
+}
+
+// cloneSeed copies a seed with its own slices.
+func cloneSeed(seed *historySeed) *historySeed {
+	copy := *seed
+	copy.buckets = append([]historySlice(nil), seed.buckets...)
+	return &copy
+}
+
+// chartMixed is fixtures::mixed_with_recent_minutes: three members on the
+// chart-fixture rate (claude, codex, one with no watermark) and two limits.
+func chartMixed(t *testing.T, app *boardApp, recent *[5]uint64) {
+	workspace := &app.view.home.workspace
+	first := sceneMember
+	room := workspace.Roster.Squads[0].RoomID
+	resume := chartResume(t)
+	seed := chartSeed(chartValues, resume)
+	if recent != nil {
+		for i, tokens := range recent {
+			seed.buckets[110+2*i].inputTokens = tokens
+		}
+	}
+	input := rateInput{room: room, resumes: map[string]any{first: resume}, names: map[string]string{first: "worker"}}
+	seeds := map[string]*historySeed{first: seed}
+	template := *workspace.Roster.Members[first]
+	row := workspace.Rows[memberTarget(&room, first)]
+	for _, extra := range [][3]string{
+		{"44444444-4444-4444-8444-444444444444", "codex-worker", "codex"},
+		{"55555555-5555-4555-8555-555555555555", "unproven-worker", "unknown"},
+	} {
+		id, name := extra[0], extra[1]
+		member := template
+		member.ID, member.Name = id, name
+		workspace.Roster.Members[id] = &member
+		workspace.Roster.Squads[0].Members = append(workspace.Roster.Squads[0].Members, id)
+		next := row.Clone()
+		next.Set("id", id).Set("name", name)
+		workspace.Rows[memberTarget(&room, id)] = next
+		copy := cloneSeed(seed)
+		if extra[2] == "unknown" {
+			copy.latest = nil
+		} else {
+			latest := copy.latest.(*Object).Clone()
+			latest.Set("driver", extra[2])
+			copy.latest = latest
+		}
+		input.resumes[id] = copy.latest
+		input.names[id] = name
+		seeds[id] = copy
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	settings := TokenRate{Enabled: true, ReducedMotion: true, Every: 5 * time.Second, Window: TokenWindow(60_000), Windows: defaultTokenWindows}
+	installRate(app, "chart-fixture", input, settings, seeds)
+	listed, err := Decode([]byte(fmt.Sprintf(`{"identities":[{"id":%q,"name":"worker","canonicalName":"worker"},{"id":"44444444-4444-4444-8444-444444444444","name":"codex-worker","canonicalName":"codex-worker"},{"id":"33333333-3333-4333-8333-333333333333","name":"Owner","canonicalName":"owner"}]}`, first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.references = inventoryFromListed(listed.(*Object))
+	app.limits = []limitStanding{
+		{provider: boardProviderNamed("claude"), latest: &limitReading{observedAtMs: chartNow,
+			weekly: limitWindow{82, chartNow + 86_400_000}, short: &limitWindow{98, chartNow + 3_600_000}}},
+		{provider: boardProviderNamed("codex"), latest: &limitReading{observedAtMs: chartNow,
+			weekly: limitWindow{88, chartNow + 576_000_000}}},
+	}
+}
+
+// chartRetained is fixtures::retained: each member's rollup for the
+// resolved grid, the first bucket missing and the second partial.
+func chartRetained(app *boardApp) map[string]*rollupSeed {
+	selection := app.chart.selection
+	request, ok := newRollupRequest(uint64(selection.eachMinutes)*60_000, uint64(selection.rangeMinutes)*60_000)
+	if !ok {
+		return nil
+	}
+	retained := map[string]*rollupSeed{}
+	for _, rate := range app.view.homeRate {
+		for id, resume := range rate.input.resumes {
+			from := chartNow - request.rangeMS
+			seed := &rollupSeed{request: request, through: chartNow, fineThrough: chartNow, sampled: ptr(chartNow - 5_000), latest: resume}
+			for index := 0; index < request.buckets(); index++ {
+				missing, partial := index == 0, index == 1
+				slice := historySlice{fromMS: from + uint64(index)*request.eachMS, toMS: from + uint64(index+1)*request.eachMS,
+					inputTokens: uint64(index+1) * 17, coveredMS: request.eachMS, complete: !missing && !partial, gap: missing || partial}
+				switch {
+				case missing:
+					slice.inputTokens, slice.coveredMS = 0, 0
+				case partial:
+					slice.coveredMS = 300_000
+				}
+				seed.buckets = append(seed.buckets, slice)
+			}
+			retained[id] = seed
+		}
+	}
+	return retained
+}
+
+// chartCase is cases::board_case for the static chart scenes.
+func chartCase(t *testing.T, name string, look Look, width uint16) *boardApp {
+	app := sceneBoard(t, look)
+	var recent *[5]uint64
+	if name == "usage-short-range" {
+		recent = &chartShortMinutes
+	}
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	chartMixed(t, app, recent)
+	app.view.home.workspace.SquadLooks = nil
+	rangeMinutes := uint32(10_080)
+	switch name {
+	case "usage-disabled-each":
+		rangeMinutes = 43_200
+	case "usage-short-range":
+		rangeMinutes = 5
+	}
+	each := chartEachSetting(60)
+	if name == "usage-auto" || name == "usage-short-range" {
+		each = 0
+	}
+	app.chart.restoreControls(rangeMinutes, each)
+	frame := func() { app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, width, 51))) }
+	frame()
+	if rangeMinutes > 60 {
+		seeds := map[string]*historySeed{}
+		for _, rate := range app.view.homeRate {
+			for id, resume := range rate.input.resumes {
+				seeds[id] = chartSeed(chartValues, resume)
+			}
+		}
+		app.applyHistory(historyRead{seeds: seeds, reseedRecent: true, retained: chartRetained(app)})
+	}
+	frame()
+	if name == "usage-middle" {
+		app.chart.scroll(int(app.chart.selection.bars()), -40)
+	}
+	if name == "usage-each-menu" || name == "usage-disabled-each" {
+		// open_dropdown(Each): the usage controls overlay is up.
+		app.chart.hover = nil
+		app.chart.dropdown = newChartDropdown(app.chart, chartFocusEach)
+		app.modal = true
+		if name == "usage-disabled-each" {
+			app.chart.dropdown.hintFor(1)
+		}
+	}
+	if name == "usage-hover" || name == "usage-pinned" {
+		// The pointer over the window's middle bar; a click pins it.
+		from, to := app.chart.window(int(app.chart.selection.bars()))
+		index := (from + to) / 2
+		app.chart.hover = &index
+		if name == "usage-pinned" {
+			app.chart.pinned = ptr(app.chart.observed.buckets[index].fromMS)
+		}
+	}
+	return app
+}
+
+// quotaCase is home::tests::limits::quota_case: a waiting member, sampling
+// on for the product squad and one held Codex standing.
+func quotaCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	workspace.Roster.Members[sceneMember].Waiting = true
+	for index := range workspace.Roster.Squads {
+		if state, ok := workspace.Roster.Squads[index].MemberStates[sceneMember]; ok {
+			state.Waiting = true
+			workspace.Roster.Squads[index].MemberStates[sceneMember] = state
+		}
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	workspace.SquadLooks = nil
+	installRate(app, "product", rateInput{room: sceneRoom, resumes: map[string]any{}, names: map[string]string{}},
+		TokenRate{Enabled: true, Every: 5 * time.Second, Window: TokenWindow(60_000), Windows: defaultTokenWindows}, nil)
+	zone, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.localZone = zone
+	const hour = uint64(3_600_000)
+	resets := chartNow + 58*hour
+	if scene == "quota-details-week" {
+		resets = chartNow + 5*24*hour + 3*hour
+	}
+	app.limits = []limitStanding{{provider: boardProviderNamed("codex"), burn: ptr(0.4),
+		latest: &limitReading{observedAtMs: chartNow - 60_000, weekly: limitWindow{78, resets}}}}
+	app.quotaDetails, app.modal = &quotaDetails{}, true
+	return app
+}
+
+// idleEditorCase is idle_alert_editor::tests::captures::case over the
+// idle-alert-overview fixture.
+func idleEditorCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneCase(t, "idle-alert-overview", look)
+	open := func() *idleEditor {
+		squad := app.workspaceSquad()
+		if squad == nil {
+			return nil
+		}
+		return &idleEditor{room: squad.RoomID, name: squad.Name, pending: true}
+	}
+	switch scene {
+	case "idle-editor-pool":
+		// open_idle_alert on the pool says why and opens nothing.
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+		app.notice = &boardNotice{text: "Common pool has no squad idle-alert setting."}
+	case "idle-editor-loading", "idle-editor-unavailable":
+		app.idleEditor = open()
+		if scene == "idle-editor-unavailable" {
+			app.idleEditor.pending = false
+			app.idleEditor.notice = ptr("✕ Refused · configuration unavailable")
+		}
+	default:
+		editor := open()
+		config, err := ReadConfig(filepath.Join(t.TempDir(), "idle-editor.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor.pending = false
+		setting, serr := config.IdleAlert(editor.name)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		editor.enabled, editor.after = setting.Enabled, tui.NewEditor(idleThreshold(setting.After))
+		preview, perr := config.PreviewSetting(ptr("product"), "idle_alert.enabled", "true")
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		editor.config, editor.enabled = preview, true
+		switch scene {
+		case "idle-editor-off":
+			editor.enabled = false
+		case "idle-editor-impact":
+			editor.after, editor.focus = tui.NewEditor("45m"), 1
+		case "idle-editor-invalid":
+			editor.after, editor.focus = tui.NewEditor("90x"), 1
+		case "idle-editor-saving":
+			editor.pending = true
+		case "idle-editor-saved":
+			editor.notice = ptr("✓ Saved · squad idle alert")
+		case "idle-editor-refused":
+			editor.notice = ptr("✕ Refused · configuration changed. Draft kept.")
+		case "idle-editor-partial":
+			editor.notice = ptr("✕ Refused · After saved, Alert not changed")
+		case "idle-editor-unknown":
+			app.view.home.workspace.Roster.Squads[0].Observation = ObservationUnavailable
+		}
+		app.idleEditor = editor
+	}
+	app.modal = app.idleEditor != nil
+	return app
+}
+
+// bindingCase is settings::tests::host_action::capture_case: the binding
+// editor over a selected member with a task field and a tmux pane.
+func bindingCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	target := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &target
+	for room := range app.view.home.workspace.SquadLooks {
+		app.view.home.workspace.SquadLooks[room] = look
+	}
+	row := app.view.home.workspace.Rows[target]
+	fields, _ := row.Get("fields").(*Object)
+	if fields == nil {
+		fields = &Object{}
+		row.Set("fields", fields)
+	}
+	fields.Set("task", "Review literal $(id); two words")
+	pane, _ := Decode([]byte(`{"id":"%3","location":{"host":"tmux","session":"work","window":"board"}}`))
+	row.Set("pane", pane)
+	parameters, _ := Decode([]byte(`{"runningDriver":"codex","driverSupport":"full","resume":{"observedModel":{"model":"gpt-6.1-sol","observedAtMs":1791600000000}}}`))
+	if app.references.agents == nil {
+		app.references.agents = map[string]inventoryAgent{}
+	}
+	app.references.agents[sceneMember] = inventoryAgent{parameters: parameters.(*Object)}
+	path := filepath.Join(t.TempDir(), "binding-capture.toml")
+	if err := os.WriteFile(path, []byte("[bind]\nz='jump'\n\".\"='copy {row:/fields/task}'\n[bind.tmux]\n\".\"='copy {name}'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := openHostActionOverlay(config, app.hostActionSelection(), ptr("%9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay.displayPath = "/fixture/ops.toml"
+	app.settings, app.modal = overlay, true
+	switch scene {
+	case "bindings-punctuation":
+		overlay.ui.list.Select("bind..")
+	case "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-inventory-scrolled":
+		overlay.ui.list.Select("bind..")
+		overlay.editBinding()
+		text := "run echo {row:/fields/task} {ops:/runningDriver} {board_pane}"
+		if scene == "bindings-unavailable" {
+			text = "run echo {row:/fields/missing}"
+		}
+		overlay.editing.text, overlay.editing.cursor = text, len(text)
+		if scene == "bindings-masked" {
+			// Down to the scope row, Right to the next destination.
+			overlay.bindingScope = true
+			overlay.host.cycleDestination(config, true)
+			overlay.previewBinding()
+		}
+		overlay.previewBinding()
+	case "bindings-j-preset":
+		overlay.ui.list.Select("pick:host-left")
+		overlay.editBinding()
+	}
+	if scene == "bindings-inventory-scrolled" {
+		// Down to the scope row, one frame for the viewport, then End.
+		overlay.bindingScope = true
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		overlay.prompt.list.Scroll.Step(tui.BottomStep())
+	}
+	return app
+}
+
+// labelCase is app::workspace::tests::navigation::label_capture.
+func labelCase(t *testing.T, scene string, look Look) *boardApp {
+	app := populatedBoard(t, look, 1, 6)
+	workspace := &app.view.home.workspace
+	first, second := "66666666-6666-4666-8666-000000000000", "66666666-6666-4666-8666-000000000001"
+	for room := range workspace.SquadLooks {
+		workspace.SquadLooks[room] = look
+	}
+	for _, each := range [][2]string{{first, "tmt-remote-lead"}, {second, "tmt-infra-lead"}} {
+		workspace.Roster.Members[each[0]].Name = each[1]
+		for target, row := range workspace.Rows {
+			if target.Kind == TargetMember && target.Identity == each[0] {
+				row.Set("name", each[1])
+			}
+		}
+	}
+	if scene != "agents-label-none" {
+		preferences := workspace.Preferences
+		labels := WorkspaceLabels{Definitions: append(append([]BoardLabel(nil), preferences.Labels.Definitions...),
+			BoardLabel{"custom-wide", "界", "blocked", "wide"}), Members: map[string]string{first: "pr", second: "review"}}
+		for index, id := range map[int]string{2: "waiting", 3: "blocked", 4: "watch", 5: "custom-wide"} {
+			labels.Members[fmt.Sprintf("66666666-6666-4666-8666-%012d", index)] = id
+		}
+		if scene == "agents-label-mixed" {
+			labels.Members = map[string]string{first: "pr"}
+		}
+		preferences.Labels = labels
+		if scene == "agents-label-stack" {
+			preferences.Layout = LayoutStack
+		}
+		workspace.setPreferences(preferences)
+	}
+	for _, row := range app.rows() {
+		if row.Target.Kind == TargetMember && row.Target.Identity == first {
+			target := row.Target
+			app.workspace.Selected = &target
+		}
+	}
+	workspace.ShellCounts = workspace.Roster.counts(nil)
+	// l opens the label menu; e its definitions; Enter on PR its draft.
+	switch scene {
+	case "agents-label-menu":
+		app.openMemberLabel()
+	case "agents-label-editor":
+		app.openMemberLabel()
+		app.openLabelEditor()
+	case "agents-label-form":
+		app.openMemberLabel()
+		app.openLabelEditor()
+		app.openLabelDefinition("pr")
+	}
+	app.modal = app.menu != nil
+	return app
+}
+
+// nestingCase is workspace::moving::tests::nesting_scene for the scenes
+// without built-in terminals: worker lifted under spare, and lifted from
+// infra across to product.
+func nestingCase(t *testing.T, scene string, look Look) *boardApp {
+	const infra, spare = "77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888"
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	row, _ := Decode([]byte(`{"name":"infra","roomId":"` + infra + `","revision":4}`))
+	workspace.Rows[squadTarget(infra)] = row.(*Object)
+	workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: infra, Name: "infra", MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
+	workspace.Roster.Members[spare] = &OpsMember{ID: spare, Name: "spare", State: ptr("idle"), Presence: ptr(true)}
+	app.tab = TabAgents
+	if app.workspace.Expanded == nil {
+		app.workspace.Expanded = map[string]bool{}
+	}
+	app.workspace.Expanded[sceneRoom], app.workspace.Expanded[infra] = true, true
+	app.workspace.PoolExpanded = true
+	workspace.Roster.Observation, workspace.Roster.MembershipComplete = ObservationComplete, true
+	for index := range workspace.Roster.Squads {
+		squad := &workspace.Roster.Squads[index]
+		squad.Observation = ObservationComplete
+		squad.Members = append(squad.Members, spare)
+		if squad.RoomID == infra {
+			squad.Members = append(squad.Members, sceneMember)
+		}
+	}
+	workspace.SquadLooks = nil
+	if scene == "agents-moving-across-squads" {
+		for index := range workspace.Roster.Squads {
+			squad := &workspace.Roster.Squads[index]
+			keep := spare
+			if squad.RoomID == infra {
+				keep = sceneMember
+			}
+			squad.Members = []string{keep}
+		}
+		target := memberTarget(ptr(infra), sceneMember)
+		app.workspace.Selected = &target
+		// m lifts worker; Down crosses into product.
+		if !app.beginMove() {
+			t.Fatal("worker lifts")
+		}
+		app.shiftMove(shiftLater)
+		return app
+	}
+	target := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &target
+	// m lifts worker; Right nests it under spare.
+	if !app.beginMove() {
+		t.Fatal("worker lifts")
+	}
+	app.shiftMove(shiftNest)
+	return app
+}
+
+// accountCase is the oracle's account_limits_frames: Claude's work account
+// reported, waiting, expired or short-only, beside an expired home account.
+func accountCase(t *testing.T, scene string, look Look) *boardApp {
+	const hour = uint64(3_600_000)
+	app := metered(t, look, meteredNow)
+	work := boardProviderNamed("claude")
+	work.accountKey, work.hasAccount, work.limitProvider.label = "0123456789ab", true, "work"
+	windows := []limitPoint{{observedAtMs: meteredNow - 60_000, windowMinutes: 300, usedPercent: 8, resetsAtMs: meteredNow + hour}}
+	if scene != "account-short" {
+		windows = append(windows, limitPoint{observedAtMs: meteredNow - 60_000, windowMinutes: 10080, usedPercent: 60, resetsAtMs: meteredNow + 24*hour})
+	}
+	current := &limitCurrent{kind: currentReported, report: &limitReport{observedAtMs: meteredNow - 60_000, windows: windows}}
+	switch scene {
+	case "account-waiting", "account-details":
+		current = &limitCurrent{kind: currentWaiting}
+	case "account-expired":
+		current = &limitCurrent{kind: currentExpired}
+	}
+	rows := []limitStanding{{provider: work, current: current}}
+	if scene == "account-multi" || scene == "account-details" {
+		rows[0].provider.shown = true
+		home := boardProviderNamed("claude")
+		home.accountKey, home.hasAccount, home.limitProvider.label, home.shown = "abcdef012345", true, "home", true
+		rows = append(rows, limitStanding{provider: home, current: &limitCurrent{kind: currentExpired}})
+	}
+	app.limits = rows
+	if scene == "account-short" {
+		app.chart.quotaWindow = quotaShort
+	}
+	if scene == "account-details" {
+		app.quotaDetails, app.modal = &quotaDetails{}, true
+	}
+	return app
+}
+
+// driverCase is terminal_keys::tests::capture_case for the chip scenes.
+func driverCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	if scene == "terminal-keys-before" {
+		return app
+	}
+	driver, pane, label := KeyTmux, ptr("%5"), "C-b G"
+	switch {
+	case strings.Contains(scene, "hosted"):
+		driver, pane, label = KeyHosted, nil, "C-g"
+	case strings.Contains(scene, "herdr"):
+		driver, pane = KeyHerdr, ptr("w1:p1")
+	}
+	back := &DriverKey{Key: "G", Prefix: true}
+	if driver == KeyHosted {
+		back = &DriverKey{Key: "C-g"}
+	}
+	keys := &KeyObservation{Driver: driver, Pane: pane, ShowGuide: true, Settings: DriverKeys{Back: back}}
+	taken := strings.HasSuffix(scene, "taken")
+	if !taken && (driver == KeyHosted || !strings.Contains(scene, "-setup-")) {
+		keys.ReturnKey = ptr(label)
+	}
+	description := "Go to the Ops board"
+	if taken {
+		description = "Taken: last-window"
+	}
+	keys.Rows = append(keys.Rows, KeyRow{Slot: "back", Label: label, Description: description, Taken: taken})
+	if driver == KeyTmux {
+		keys.Rows = append(keys.Rows, KeyRow{Slot: "popup", Label: "C-b S", Description: "Open the board as a popup"})
+	}
+	app.driver, app.driverKeys = driver.Table(), keys
+	switch {
+	case strings.Contains(scene, "-setup-"):
+		form := newTerminalKeysForm(keys, "back", true)
+		switch {
+		case strings.HasSuffix(scene, "-z"):
+			form.page = keysJump
+		case strings.HasSuffix(scene, "-copy"):
+			form.page, form.state.Focus = keysInstructions, tui.Focus{Kind: tui.FocusButtons}
+			form.instructions = "Add this line to ~/.tmux.conf if it is missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nReload: tmux source-file ~/.tmux.conf\nCheck: tmux list-keys -T prefix G"
+			if driver == KeyHerdr {
+				form.instructions = "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"pane\"\ncommand = \"tmt ops hotkeys invoke return; exit $?\"\nRun herdr config check, then reload Herdr."
+			}
+		}
+		app.terminalKeys, app.modal = form, true
+	case strings.HasSuffix(scene, "-edit"):
+		app.terminalKeys, app.modal = newTerminalKeysForm(keys, "back", false), true
+	}
+	if strings.HasSuffix(scene, "-keys") || taken {
+		// One frame places the chip; the menu opens under it.
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], sceneSize[1])))
+		if area := app.driverChipArea; area != nil {
+			app.openDriverKeys(*area)
+			app.modal = true
+		}
+	}
+	return app
+}
+
+const recoverySocket = "/tmp/private-workspace/socket"
+
+func recoveryPreviewValue(t *testing.T, name string, digest string, captured uint64) *recoveryPreview {
+	document, err := Decode([]byte(fmt.Sprintf(`{"version":1,"name":%q,"digest":%q,"snapshot":{"version":1,"capturedAtMs":%d,
+		"server":{"socket":%q},"sessions":[{"id":"$1","name":"work","windows":[{"index":0,"window":"@1","active":true}]}],
+		"windows":[{"id":"@1","name":"editor","layout":"layout bytes","visibleLayout":"visible bytes","width":80,"height":24,"activePane":"%%1"}],
+		"panes":[{"id":"%%1","window":"@1","index":0,"left":0,"top":0,"width":80,"height":24,"cwd":"/tmp/project","identity":null,"command":{"argv":["tmt","ops","ui","argument with spaces","$(touch should-not-run)"]}}]},
+		"sessions":[{"session":"$1","action":"create"}],"panes":[{"pane":"%%1","action":"relaunch_command","identity":null}]}`, name, digest, captured, recoverySocket)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodeRecoveryPreview(document.(*Object))
+}
+
+// recoveryCase is recovery::tests generation_case and action_needed_case.
+func recoveryCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.home.workspace.SquadLooks = nil
+	digest := func(index int) string { return fmt.Sprintf("%064x", index) }
+	c := newRecoveryController(time.UTC)
+	if scene == "action-needed" {
+		const aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		c.store = &recoveryStore{socket: recoverySocket}
+		c.entries = []recoverySummary{{digest: aaa, capturedAtMs: 1000}, {name: ptr("saved"), digest: aaa, capturedAtMs: 1000}}
+		c.selected = ptr("snapshot:saved")
+		document, _ := Decode([]byte(`{"version":1,"socket":"` + recoverySocket + `","name":"saved","digest":"` + aaa + `","layoutOnly":false,"status":"partial",
+			"sessions":[{"recorded":"$1","name":"work","action":"created","native":"$7","retainedBootstrap":"%9"}],
+			"windows":[{"recorded":"@1","native":"@7"}],"panes":[{"recorded":"%1","native":"%7"}],"failures":["link failed"],
+			"revival":[{"recorded":"%2","native":null,"name":"worker","status":"needs_you","message":"needs you (identity name changed; resume it explicitly)"},
+			{"recorded":"%5","native":"%9","name":"launch","status":"needs_you","message":"needs you (startup refused or uncertain: startup result lost)"}]}`))
+		restored := decodeRecoveryRestore(document.(*Object))
+		c.screen, c.details, c.restored = recoveryResults, recoveryResultNotes(restored), restored
+		app.recovery, app.modal = c, true
+		return app
+	}
+	inventory := recoveryInventory{socket: ptr(recoverySocket)}
+	for index := 1; index <= 5; index++ {
+		inventory.snapshots = append(inventory.snapshots, recoverySummary{generation: ptr("g:" + digest(index)), digest: digest(index),
+			capturedAtMs: 1_791_600_000_000 - uint64(index)*14*60_000})
+	}
+	inventory.snapshots = append(inventory.snapshots, recoverySummary{name: ptr("saved"), digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", capturedAtMs: 1_791_500_000_000})
+	c.listed(inventory)
+	c.shown(recoveryPreviewValue(t, "g:"+digest(1), digest(1), 1_791_600_000_000-14*60_000))
+	if scene != "snapshots-generations" {
+		c.stepList()
+		c.shown(recoveryPreviewValue(t, "g:"+digest(2), digest(2), 1_791_600_000_000-28*60_000))
+		switch scene {
+		case "snapshots-generation-preview":
+			c.choose("details")
+		case "snapshots-save-latest":
+			c.choose("save")
+		case "snapshots-save-reopened":
+			// A typed name kept by Esc and reopened: Back · Discard · Save.
+			c.choose("save")
+			c.name = "night"
+			c.close()
+			c.open()
+		}
+	}
+	app.recovery, app.modal = c, true
+	return app
+}

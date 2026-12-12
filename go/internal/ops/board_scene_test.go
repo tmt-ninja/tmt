@@ -1,0 +1,408 @@
+package ops
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The board fixture (board/app/workspace/tests.rs board()) and its scenes.
+
+const (
+	sceneRoom   = "11111111-1111-4111-8111-111111111111"
+	sceneMember = "22222222-2222-4222-8222-222222222222"
+)
+
+func sceneBoard(t *testing.T, look Look) *boardApp {
+	t.Helper()
+	room := sceneRoom
+	working := "working"
+	roster := OpsRoster{
+		Members: map[string]*OpsMember{sceneMember: {ID: sceneMember, Name: "worker", State: &working, Presence: ptr(true),
+			Activity: ObservedActivity{Phase: PhaseWorking}}},
+		Squads: []OpsSquad{{RoomID: room, Name: "product", Members: []string{sceneMember},
+			MemberStates: map[string]OpsMembershipState{sceneMember: {State: &working}}, Observation: ObservationComplete}},
+		MembershipComplete: true,
+		Observation:        ObservationComplete,
+	}
+	object := func(text string) *Object {
+		value, err := Decode([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(*Object)
+	}
+	snapshot := OpsWorkspaceSnapshot{Roster: roster, Rows: map[OpsTarget]*Object{
+		poolTarget():                     object(`{"name":"Common pool","kind":"pool"}`),
+		squadTarget(room):                object(`{"name":"product","roomId":"` + room + `","revision":2,"memberIds":["` + sceneMember + `"]}`),
+		memberTarget(&room, sceneMember): object(`{"id":"` + sceneMember + `","name":"worker","state":"working","presence":"active","pane":{"location":{"host":"tmux"}}}`),
+	}}
+	path := filepath.Join(t.TempDir(), "ops.toml")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := ReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.configure(config); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.SquadLooks = map[string]Look{room: look}
+	selected := memberTarget(&room, sceneMember)
+	return &boardApp{
+		view:      &boardView{home: &boardHome{workspace: snapshot}, me: ptr("Owner"), meID: ptr("33333333-3333-4333-8333-333333333333")},
+		tab:       TabAgents,
+		workspace: OpsWorkspace{Selected: &selected, Expanded: map[string]bool{room: true}},
+		look:      look,
+		chart:     newUsageChart(),
+		scrolls:   scrollOffsets{},
+		follow:    true,
+		driver:    "tmux",
+		nowMS:     1_791_600_000_000,
+	}
+}
+
+// populatedBoard is populated_board: squads with agents dealt round robin.
+func populatedBoard(t *testing.T, look Look, squads, agents int) *boardApp {
+	app := sceneBoard(t, look)
+	workspace := &app.view.home.workspace
+	workspace.Roster.Members = map[string]*OpsMember{}
+	workspace.Roster.Squads = nil
+	for target := range workspace.Rows {
+		if target != poolTarget() {
+			delete(workspace.Rows, target)
+		}
+	}
+	workspace.SquadLooks = map[string]Look{}
+	for ordinal := range squads {
+		id, name := fmt.Sprintf("55555555-5555-4555-8555-%012d", ordinal), fmt.Sprintf("squad-%02d", ordinal)
+		row, _ := Decode([]byte(fmt.Sprintf(`{"name":%q,"roomId":%q,"revision":1}`, name, id)))
+		workspace.Rows[squadTarget(id)] = row.(*Object)
+		workspace.Roster.Squads = append(workspace.Roster.Squads, OpsSquad{RoomID: id, Name: name, MemberStates: map[string]OpsMembershipState{}, Observation: ObservationComplete})
+	}
+	for ordinal := range agents {
+		id, name := fmt.Sprintf("66666666-6666-4666-8666-%012d", ordinal), fmt.Sprintf("agent-%05d", ordinal)
+		state, phase := "working", PhaseWorking
+		if ordinal == 0 {
+			state, phase = "blocked", PhaseIdle
+		}
+		workspace.Roster.Members[id] = &OpsMember{ID: id, Name: name, State: ptr(state), Presence: ptr(true), Activity: ObservedActivity{Phase: phase}}
+		var room *string
+		if squads > 0 {
+			squad := &workspace.Roster.Squads[ordinal%squads]
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr(state)}
+			if ordinal < squads {
+				squad.Lead = ptr(id)
+			}
+			room = &squad.RoomID
+		}
+		row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":%q,"task":"Bounded observed task","presence":"active"}`, id, name, state)))
+		workspace.Rows[memberTarget(room, id)] = row.(*Object)
+	}
+	app.workspace.Expanded = map[string]bool{}
+	for _, squad := range workspace.Roster.Squads {
+		app.workspace.Expanded[squad.RoomID] = true
+		workspace.SquadLooks[squad.RoomID] = look
+	}
+	app.workspace.PoolExpanded = true
+	pool := poolTarget()
+	app.workspace.Selected = &pool
+	return app
+}
+
+// sceneCase is capture_case for the scenes ported so far.
+func sceneCase(t *testing.T, scene string, look Look) *boardApp {
+	var app *boardApp
+	switch scene {
+	case "squads-eight":
+		app = populatedBoard(t, look, 8, 150)
+	case "squads-thirty-six":
+		app = populatedBoard(t, look, 36, 150)
+	case "activity-1m", "activity-5m", "activity-10m", "activity-1h", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled":
+		return activityScene(t, scene, look)
+	case "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many":
+		app = sceneCase(t, "agents", look)
+		switch scene {
+		case "measure-exchanges-one":
+			measureExchanges(t, app, 0, nil)
+		case "measure-exchanges-three":
+			measureExchanges(t, app, 2, [][3]uint64{{1, 2, 7}, {2, 0, 3}, {0, 1, 12}})
+		default:
+			measureExchanges(t, app, 8, [][3]uint64{{8, 7, 90}, {7, 8, 80}, {1, 2, 1}, {0, 3, 4000}, {3, 0, 2}})
+		}
+		return app
+	case "usage-auto", "usage-newest", "usage-short-range", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each":
+		return chartCase(t, scene, look, sceneSize[0])
+	case "help-versions":
+		// The versions close Help: one frame sets the scroll limit, then End.
+		app = sceneBoard(t, look)
+		app.view.home.workspace.SquadLooks = nil
+		app.versions = &boardVersions{"5.0.0-alpha.378", "0.1.0-alpha.4"}
+		app.help, app.modal = newBoardHelp(false), true
+		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, sceneSize[0], 36)))
+		app.help.ui.list.Scroll.Step(tui.BottomStep())
+		return app
+	case "header-version-same", "header-version-differs":
+		app = sceneBoard(t, look)
+		app.view.home.workspace.SquadLooks = nil
+		app.versions = &boardVersions{"5.0.0-alpha.378", "0.1.0-alpha.4"}
+		if scene == "header-version-same" {
+			app.versions.ops = "5.0.0-alpha.378"
+		}
+		return app
+	case "quota-details", "quota-details-week":
+		return quotaCase(t, scene, look)
+	case "idle-editor-list-on", "idle-editor-list-off", "idle-editor-hover":
+		app = sceneCase(t, "idle-alert-overview", look)
+		squad := &app.view.home.workspace.Roster.Squads[0]
+		if scene == "idle-editor-list-off" {
+			squad.IdleAlert = &IdleAlertSetting{Enabled: false, AfterMS: 1_800_000}
+			for id, state := range squad.MemberStates {
+				state.IdleOver = false
+				squad.MemberStates[id] = state
+			}
+		}
+		target := squadTarget(squad.RoomID)
+		app.workspace.Selected = &target
+		if scene == "idle-editor-hover" {
+			app.idleAlertHover = ptr(squad.RoomID)
+		}
+		return app
+	case "idle-editor-form", "idle-editor-off", "idle-editor-impact", "idle-editor-invalid", "idle-editor-saving", "idle-editor-saved", "idle-editor-refused", "idle-editor-partial", "idle-editor-loading", "idle-editor-unavailable", "idle-editor-pool", "idle-editor-unknown":
+		return idleEditorCase(t, scene, look)
+	case "settings-providers":
+		app = sceneCase(t, "agents", look)
+		overlay := newSettingsOverlay(&BoardSettings{Path: "/fixture/ops.toml", Host: "tmux", Entries: []BoardSetting{}})
+		overlay.providers = &providerSection{loading: true}
+		document, _ := Decode([]byte(`{"providers":[
+			{"provider":"codex","command":{"value":["codex"],"source":"detected"},"env":{"CODEX_TOKEN":{"value":"never-print-test-value","source":"detected"}}},
+			{"provider":"agy","command":{"value":["agy","--model","name with spaces"],"source":"file"},"env":{"LIMIT":{"value":"never-print-test-value","source":"file"}}}]}`))
+		providers, ok := decodeProviders(document)
+		if !ok || !overlay.finishProviders(providers, "") {
+			t.Fatal("provider fixture")
+		}
+		app.settings, app.modal = overlay, true
+		return app
+	case "bindings-list", "bindings-punctuation", "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-j-preset", "bindings-inventory-scrolled":
+		return bindingCase(t, scene, look)
+	case "agents-label-none", "agents-label-assigned", "agents-label-mixed", "agents-label-stack", "agents-label-menu", "agents-label-editor", "agents-label-form":
+		return labelCase(t, scene, look)
+	case "agents-nesting-lifted", "agents-moving-across-squads":
+		return nestingCase(t, scene, look)
+	case "account-known", "account-waiting", "account-expired", "account-short", "account-multi", "account-details":
+		return accountCase(t, scene, look)
+	case "terminal-keys-before", "hosted-chip", "tmux-chip", "herdr-chip", "hosted-keys", "tmux-keys", "tmux-taken", "herdr-keys", "hosted-edit", "tmux-edit", "herdr-edit", "hosted-setup-return", "tmux-setup-return", "tmux-setup-z", "tmux-setup-copy", "herdr-setup-return", "herdr-setup-z", "herdr-setup-copy":
+		return driverCase(t, scene, look)
+	case "snapshots-generations", "snapshots-generation-preview", "snapshots-save-latest", "snapshots-save-reopened", "action-needed":
+		return recoveryCase(t, scene, look)
+	case "header-usage":
+		return metered(t, look, meteredNow)
+	case "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree":
+		return sessionScene(t, scene, look)
+	case "measure-agent", "measure-squad":
+		// measure_frames: one squad of 24 with Digest rows, timers and rates.
+		app = populatedBoard(t, look, 1, 24)
+		app.rightTab = RightMeasure
+		populateLowerBand(t, app)
+		populateFinal(t, app)
+		room := app.view.home.workspace.Roster.Squads[0].RoomID
+		target := memberTarget(&room, "66666666-6666-4666-8666-000000000000")
+		if scene == "measure-squad" {
+			target = squadTarget(room)
+		}
+		app.workspace.Selected = &target
+		app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+		return app
+	case "search-tree-matches", "search-tree-empty":
+		// search_frames: a committed search over eight squads of 28 agents.
+		app = populatedBoard(t, look, 8, 28)
+		app.workspace.Query = "no-such-agent"
+		app.searchPreviewTab = ptr(TabAgents)
+		if scene == "search-tree-matches" {
+			// Committing a search selects its first match.
+			app.workspace.Query = "agent-00007"
+			match := memberTarget(&app.view.home.workspace.Roster.Squads[7].RoomID, "66666666-6666-4666-8666-000000000007")
+			app.workspace.Selected = &match
+		}
+		app.view.home.workspace.ShellCounts = app.view.home.workspace.Roster.counts(nil)
+		return app
+	case "hidden-group", "hidden-group-open", "scope-agents":
+		// visibility_capture_case: the first of three squads is hidden.
+		app = populatedBoard(t, look, 3, 4)
+		snapshot := &app.view.home.workspace
+		preferences := snapshot.Preferences
+		preferences.Hidden = map[string]bool{snapshot.Roster.Squads[0].RoomID: true}
+		snapshot.setPreferences(preferences)
+		snapshot.ShellCounts = snapshot.Roster.counts(nil)
+		hidden := OpsTarget{Kind: TargetHidden}
+		app.workspace.Selected = &hidden
+		switch scene {
+		case "hidden-group-open":
+			app.workspace.Visibility.RevealHidden = true
+		case "scope-agents":
+			room := snapshot.Roster.Squads[1].RoomID
+			app.workspace.Visibility.Scope = []string{room}
+			squad := squadTarget(room)
+			app.workspace.Selected = &squad
+		}
+		return app
+	default:
+		app = sceneBoard(t, look)
+	}
+	home := app.view.home
+	switch scene {
+	case "squads-eight", "squads-thirty-six":
+	case "overview", "agents":
+	case "agents-header-hover":
+		app.headerHover = headerSortName
+	case "agents-state-sorted":
+		app.workspace.order = &boardOrder{agents: SortAttention}
+	case "dense":
+		squad := &home.workspace.Roster.Squads[0]
+		for ordinal := 1; ordinal <= 150; ordinal++ {
+			id, name := fmt.Sprintf("44444444-4444-4444-8444-%012d", ordinal), fmt.Sprintf("worker-%03d", ordinal)
+			home.workspace.Roster.Members[id] = &OpsMember{ID: id, Name: name, State: ptr("idle"), Presence: ptr(true)}
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr("idle")}
+			row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":"idle"}`, id, name)))
+			home.workspace.Rows[memberTarget(&squad.RoomID, id)] = row.(*Object)
+		}
+		selected := memberTarget(&squad.RoomID, "44444444-4444-4444-8444-000000000150")
+		app.workspace.Selected = &selected
+	case "idle-alert", "idle-alert-overview":
+		// idle_alert::populate: five members of product, ages from the frame clock.
+		const minute = uint64(60_000)
+		squad := &home.workspace.Roster.Squads[0]
+		for index, person := range []struct {
+			name          string
+			phase         Phase
+			ago           uint64
+			state         string
+			waiting, over bool
+		}{
+			{"lead", PhaseIdle, 35 * minute, "idle", false, true},
+			{"worker-2", PhaseWorking, 4 * minute, "working", false, false},
+			{"worker-3", PhaseIdle, 32 * minute, "review", false, true},
+			{"worker-4", PhaseIdle, 41 * minute, "blocked", true, false},
+			{"night-1", PhaseIdle, 9 * 60 * minute, "hold", false, false},
+		} {
+			id := fmt.Sprintf("55555555-5555-4555-8555-%012d", index+1)
+			home.workspace.Roster.Members[id] = &OpsMember{ID: id, Name: person.name, State: ptr(person.state), Waiting: person.waiting,
+				Presence: ptr(true), Activity: ObservedActivity{Phase: person.phase, SinceMS: ptr(app.nowMS - person.ago)}}
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{State: ptr(person.state), Waiting: person.waiting, IdleOver: person.over}
+			if index == 0 {
+				squad.Lead = ptr(id)
+			}
+			row, _ := Decode([]byte(fmt.Sprintf(`{"id":%q,"name":%q,"state":%q,"presence":"active","pane":{"location":{"host":"tmux"}}}`, id, person.name, person.state)))
+			home.workspace.Rows[memberTarget(&squad.RoomID, id)] = row.(*Object)
+		}
+		squad.IdleAlert = &IdleAlertSetting{Enabled: true, AfterMS: 30 * minute}
+	case "help":
+		app.help, app.modal = newBoardHelp(false), true
+	case "settings-menu":
+		app.help, app.modal = newBoardHelp(true), true
+	case "squad-settings", "squad-settings-keys", "squad-settings-key-edit":
+		// Squad settings: product, chosen from the Workspace menu.
+		app.help, app.modal = newBoardHelp(true), true
+		path := filepath.Join(t.TempDir(), "ops-idle-oracle.toml")
+		if err := os.WriteFile(path, []byte("[squad.product.idle_alert]\nenabled = true\nafter = \"30m\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config, err := ReadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlay, err := openSettingsOverlay(config, ptr("product"), nil, nil, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlay.fromMenu, overlay.revealIdle = true, true
+		overlay.ui.list.Select("idle_alert.enabled")
+		app.settings = overlay
+		if scene != "squad-settings" {
+			overlay.ui.list.Select("keys.member-checklist")
+		}
+		if scene == "squad-settings-key-edit" {
+			// Enter on the key: its editor starts with the bound key.
+			text := settingDisplay(overlay.entry("keys.member-checklist").Value)
+			overlay.editing = &settingsEdit{name: "keys.member-checklist", text: text, cursor: len(text)}
+		}
+	case "settings-menu-pool":
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+		app.help, app.modal = newBoardHelp(true), true
+	case "pool":
+		home.workspace.Roster.Squads[0].Members = nil
+		pool := OpsTarget{Kind: TargetMember, Identity: sceneMember}
+		row, _ := Decode([]byte(`{"id":"` + sceneMember + `","name":"worker","state":"working"}`))
+		home.workspace.Rows[pool] = row.(*Object)
+		app.workspace.PoolExpanded = true
+		app.workspace.Selected = &pool
+	case "partial":
+		home.workspace.Roster.Observation = ObservationPartial
+		home.workspace.Roster.MembershipComplete = false
+		home.workspace.Roster.Squads[0].Observation = ObservationPartial
+	case "stale":
+		home.workspace.Roster.Observation = ObservationStale
+		message := "Roster read failed; retained data is stale"
+		app.err = &message
+	case "empty":
+		home.workspace.Roster.Members = map[string]*OpsMember{}
+		home.workspace.Roster.Squads = nil
+		for target := range home.workspace.Rows {
+			if target != poolTarget() {
+				delete(home.workspace.Rows, target)
+			}
+		}
+		pool := poolTarget()
+		app.workspace.Selected = &pool
+	default:
+		t.Fatalf("scene %s is not ported", scene)
+	}
+	home.workspace.ShellCounts = home.workspace.Roster.counts(nil)
+	return app
+}
+
+func TestSceneFramesMatchTheNativeBoard(t *testing.T) {
+	for _, scene := range []string{"empty", "squads-eight", "squads-thirty-six", "hidden-group", "hidden-group-open", "scope-agents", "overview", "pool", "partial", "stale", "agents", "agents-state-sorted", "dense", "idle-alert", "idle-alert-overview", "agents-header-hover", "search-tree-matches", "search-tree-empty", "measure-agent", "measure-squad", "activity-1h", "activity-1m", "activity-5m", "activity-10m", "activity-working", "activity-squad", "activity-partial", "tokens-10m-quiet", "tokens-5m-burning", "activity-motion-off", "activity-row-flash", "activity-count-mid", "activity-count-settled", "session-rows-tree", "session-rows-unbound-tree", "session-rows-unbound-external-tree", "header-usage", "measure-exchanges-one", "measure-exchanges-three", "measure-exchanges-many", "usage-auto", "usage-short-range", "usage-newest", "usage-middle", "usage-dropdowns", "usage-hover", "usage-pinned", "usage-each-menu", "usage-disabled-each", "header-version-same", "header-version-differs", "help", "help-versions", "settings-menu", "settings-menu-pool", "squad-settings", "squad-settings-keys", "squad-settings-key-edit", "settings-providers", "agents-label-none", "agents-label-assigned", "agents-label-mixed", "agents-label-stack", "agents-label-menu", "agents-label-editor", "agents-label-form", "agents-nesting-lifted", "agents-moving-across-squads", "terminal-keys-before", "hosted-chip", "tmux-chip", "herdr-chip", "hosted-keys", "tmux-keys", "tmux-taken", "herdr-keys", "snapshots-generations", "snapshots-generation-preview", "snapshots-save-latest", "snapshots-save-reopened", "action-needed", "hosted-edit", "tmux-edit", "herdr-edit", "hosted-setup-return", "tmux-setup-return", "tmux-setup-z", "tmux-setup-copy", "herdr-setup-return", "herdr-setup-z", "herdr-setup-copy", "account-known", "account-waiting", "account-expired", "account-short", "account-multi", "account-details", "bindings-list", "bindings-punctuation", "bindings-preview", "bindings-unavailable", "bindings-masked", "bindings-j-preset", "bindings-inventory-scrolled", "quota-details", "quota-details-week", "idle-editor-list-on", "idle-editor-list-off", "idle-editor-hover", "idle-editor-form", "idle-editor-off", "idle-editor-impact", "idle-editor-invalid", "idle-editor-saving", "idle-editor-saved", "idle-editor-refused", "idle-editor-partial", "idle-editor-loading", "idle-editor-unavailable", "idle-editor-pool", "idle-editor-unknown", "session-loading", "session-remembered", "session-stale", "session-basic", "session-no-memory", "session-failed", "session-unknown-host", "session-resume", "session-move", "session-unbound", "session-unbound-external"} {
+		for _, look := range boardLooks() {
+			for _, size := range oracleSizes(t, scene, look.name) {
+				sceneSize = size
+				app := sceneCase(t, scene, look.look)
+				buffer := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
+				app.renderFrame(buffer)
+				assertFrame(t, scene, look.name, buffer)
+			}
+		}
+	}
+}
+
+// sceneSize is the frame a scene is built for; count scenes draw once first.
+var sceneSize [2]uint16
+
+// oracleSizes are the recorded sizes of a scene in a look.
+func oracleSizes(t *testing.T, state, look string) [][2]uint16 {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sizes [][2]uint16
+	for width := uint16(1); width <= 400; width++ {
+		for height := uint16(1); height <= 200; height++ {
+			if _, ok := oracle.frames[oracleKey(state, look, width, height)]; ok {
+				sizes = append(sizes, [2]uint16{width, height})
+			}
+		}
+	}
+	if len(sizes) == 0 {
+		t.Fatalf("no recorded %s frames in %s", state, look)
+	}
+	return sizes
+}

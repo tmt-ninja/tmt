@@ -1,0 +1,307 @@
+package ops
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The Agents conversation pane (board/agents_focus.rs) with its section
+// rules (board/section_rule.rs) and Talk/Measure control
+// (board/talk_measure.rs). Member headers, squad details, provider
+// forms, checklist chips, the exchange view and the composer join with
+// S5 Talk and S6 Checklist.
+
+type rightTab int
+
+const (
+	RightTalk rightTab = iota
+	RightMeasure
+	RightChecklist
+)
+
+func sectionHeading(title string) string { return "── " + singleLine(title) + " " }
+
+func sectionNeeded(title string, noteWidth int) int {
+	width := clistyle.DisplayWidth(sectionHeading(title))
+	if noteWidth > 0 {
+		width += noteWidth + 5
+	}
+	return width
+}
+
+func sectionRuleLine(title string, note tui.Line, width int, focused bool, look Look) tui.Line {
+	title = singleLine(title)
+	heading := "── " + title + " "
+	noteWidth := note.Width() + 4
+	titleRole := clistyle.RoleMuted
+	if focused {
+		titleRole = clistyle.RoleText
+	}
+	if note.Width() == 0 || clistyle.DisplayWidth(heading)+noteWidth+1 > width {
+		prefix := string([]rune("── ")[:min(width, 3)])
+		shown := fit(title+" ", min(max(width-clistyle.DisplayWidth(prefix), 0), clistyle.DisplayWidth(title)+1))
+		fill := max(width-(clistyle.DisplayWidth(prefix)+clistyle.DisplayWidth(shown)), 0)
+		return tui.LineFromSpans(tui.StyledSpan(prefix, look.role(clistyle.RoleDim)), tui.StyledSpan(shown, look.role(titleRole)),
+			tui.StyledSpan(strings.Repeat("─", fill), look.role(clistyle.RoleDim)))
+	}
+	spans := []tui.Span{tui.StyledSpan("── ", look.role(clistyle.RoleDim)), tui.StyledSpan(title+" ", look.role(titleRole)),
+		tui.StyledSpan(strings.Repeat("─", width-clistyle.DisplayWidth(heading)-noteWidth), look.role(clistyle.RoleDim)), tui.RawSpan(" ")}
+	spans = append(spans, note.Spans...)
+	spans = append(spans, tui.StyledSpan(" ──", look.role(clistyle.RoleDim)))
+	return tui.LineFromSpans(spans...)
+}
+
+func paintSectionRule(buffer *tui.Buffer, area tui.Rect, title string, note tui.Line, focused bool, look Look) {
+	area.Height = min(area.Height, 1)
+	tui.PaintLeft(buffer, area, sectionRuleLine(title, note, int(area.Width), focused, look))
+}
+
+// paintTalkMeasure paints the control at the start of rule and returns
+// what is left of it for the title.
+func (a *boardApp) paintTalkMeasure(buffer *tui.Buffer, rule tui.Rect, target *OpsTarget, keep int) tui.Rect {
+	const lead, minTitle = 2, 14
+	type control struct {
+		id, label string
+		tab       rightTab
+		cap       *tui.Span
+	}
+	var controls []control
+	width := 0
+	for _, entry := range []struct {
+		id, label, action, preferred string
+		tab                          rightTab
+	}{{"talk", "Talk", "PaneTalk", "T", RightTalk}, {"measure", "Measure", "PaneMeasure", "M", RightMeasure}} {
+		var cap *tui.Span
+		if key := a.uiKey(entry.action, entry.preferred); key != "" {
+			span := a.controlSpan(key, entry.action)
+			cap = &span
+		}
+		controls = append(controls, control{entry.id, entry.label, entry.tab, cap})
+		if cap != nil {
+			width += cap.Width()
+		}
+		width += clistyle.DisplayWidth(entry.label) + 3
+	}
+	if rule.Height == 0 || rule.Width <= lead {
+		return rule
+	}
+	checklistTarget := target != nil && target.Kind == TargetMember && target.HasRoom
+	if a.rightTab == RightChecklist && checklistTarget {
+		// The active Checklist chip joins with S6; the rule keeps its title.
+		return rule
+	} else if int(rule.Width) < width+lead+minTitle {
+		return rule
+	}
+	tui.PaintLeft(buffer, tui.NewRect(rule.X, rule.Y, lead, 1), tui.StyledLine("─ ", a.role(clistyle.RoleDim)))
+	used := uint16(lead)
+	enabled := a.stripEnabled()
+	for _, control := range controls {
+		if control.cap != nil {
+			capWidth := uint16(control.cap.Width())
+			tui.PaintLeft(buffer, tui.NewRect(rule.X+used, rule.Y, capWidth, 1), tui.LineFromSpans(*control.cap))
+			used += capWidth
+		}
+		chipWidth := uint16(clistyle.DisplayWidth(control.label) + 3)
+		a.paintChips(buffer, tui.NewRect(rule.X+used, rule.Y, chipWidth, 1), []chipGroup{{choices: []chipChoice{{
+			id: control.id, actionable: true, text: " " + control.label + " ", gap: " ",
+			selected: control.tab == a.rightTab, disabled: !enabled}}}}, a.role(clistyle.RoleMuted))
+		used += chipWidth
+	}
+	if target != nil {
+		used += a.paintChecklistChip(buffer, keep, tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1), *target)
+	}
+	return tui.NewRect(rule.X+used, rule.Y, rule.Width-used, 1)
+}
+
+func selectionMessage(state SelectionState) string {
+	switch state {
+	case SelectionHidden:
+		return "Selected target is hidden by the filter or collapse. Select a visible target explicitly."
+	case SelectionMissing:
+		return "Selected target no longer exists. Select a new target explicitly."
+	case SelectionUnknown:
+		return "Selected target could not be observed. Refresh before acting."
+	}
+	return "Select a squad or agent."
+}
+
+// renderFocus paints the conversation pane for the selection.
+func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
+	if area.IsEmpty() {
+		return
+	}
+	snapshot := a.snapshot()
+	if snapshot == nil {
+		return
+	}
+	look := a.look
+	w := &paneWriter{app: a, buffer: buffer, area: area, y: area.Y}
+	retained := a.retainedSearchTarget()
+	if retained == nil && !a.selectionVisible() {
+		w.rule("Selection", tui.Line{})
+		w.line(area, neutralLine(selectionMessage(a.selectionState()), look))
+		return
+	}
+	selected := *a.workspace.Selected
+	raw := snapshot.Rows[selected]
+	title := "Selection unavailable"
+	if name, ok := Str(raw.Get("name")); raw != nil && ok {
+		title = name
+	}
+	var squad *OpsSquad
+	if selected.Kind == TargetSquad || selected.Kind == TargetMember && selected.HasRoom {
+		for index := range snapshot.Roster.Squads {
+			if snapshot.Roster.Squads[index].RoomID == selected.Room {
+				squad = &snapshot.Roster.Squads[index]
+			}
+		}
+	}
+	recipient := a.messageTarget()
+	if retained != nil {
+		recipient = a.previewMember()
+	}
+	var row *Object
+	if recipient != nil && snapshot.Roster.contains(*recipient) {
+		row = snapshot.Rows[*recipient]
+	}
+	var note tui.Line
+	switch {
+	case selected.Kind == TargetSquad && squad == nil:
+		note = neutralLine("unavailable", look)
+	case selected.Kind == TargetSquad:
+		unique := map[string]bool{}
+		for _, id := range squad.Members {
+			unique[id] = true
+		}
+		waiting := 0
+		for _, state := range squad.MemberStates {
+			if state.Waiting {
+				waiting++
+			}
+		}
+		partial := "~"
+		if squad.Observation == ObservationComplete {
+			partial = ""
+		}
+		spans := []tui.Span{tui.StyledSpan(partial+itoa(len(unique))+" "+plural(len(unique), "member", "members"), look.role(clistyle.RoleMuted))}
+		if waiting > 0 {
+			spans = append(spans, tui.RawSpan(" · "), stateMark(ptr("waiting"), look, a.glyphs()), tui.StyledSpan(" "+partial+itoa(waiting)+" waiting", look.role(clistyle.RoleMuted)))
+		}
+		note = tui.LineFromSpans(spans...)
+	default:
+		note = a.memberState(selected, max(int(area.Width)-8, 0))
+		if snapshot.Roster.memberTargetRow(selected) == nil {
+			note = neutralLine("—", look)
+		}
+	}
+	var contentY uint16
+	if selected.Kind == TargetMember && raw != nil {
+		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
+	} else {
+		titleRule := a.paintTalkMeasure(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: min(area.Height, 1)}, &selected, sectionNeeded(title, note.Width()))
+		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
+		contentY = min(area.Y+1, area.Bottom())
+	}
+	plain := row != nil && row.Get("plainProgram") != nil
+	projection := a.composerProjection()
+	admitted := retained == nil && !plain && projection != nil && projection.hasKey && a.composerStart() != ""
+	reserved := uint16(2)
+	padded := composerPadded(a.screen.Height)
+	if admitted {
+		reserved = composerRows(padded) + 3
+	}
+	metadata := tui.NewRect(area.X, contentY, area.Width, satSub16(satSub16(area.Bottom(), contentY), reserved))
+	w.y = metadata.Y
+	switch selected.Kind {
+	case TargetSquad:
+		a.renderSquadPane(w, metadata, squad, row)
+	case TargetPool:
+		w.line(metadata, neutralLine(" Common pool · select a member to read its exchanges.", look))
+		w.blank(metadata)
+	}
+	if area.Bottom() <= w.y {
+		return
+	}
+	memberHeader := selected.Kind == TargetMember && raw != nil
+	if !memberHeader && w.y == area.Y+1 {
+		w.blank(area)
+	} else if !memberHeader {
+		w.rule("Conversation", tui.Line{})
+	}
+	if recipient == nil {
+		w.line(area, neutralLine(" No current recipient observed.", look))
+		return
+	}
+	// A recipient without an observed identity row says so; otherwise a
+	// conversation with no observed exchanges paints nothing, and the
+	// exchange engine joins with S5 Talk.
+	if id, _ := Str(row.Get("id")); row == nil || id == "" {
+		paintEmptyState(buffer, tui.NewRect(area.X, w.y, area.Width, satSub16(area.Bottom(), w.y)), "Selected agent unavailable.", nil, look)
+		return
+	}
+	if admitted {
+		input := min(composerRows(padded), satSub16(area.Bottom(), w.y))
+		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
+		a.inputBand = &band
+	}
+}
+
+func itoa(value int) string { return strconv.Itoa(value) }
+
+// checklistCap is the keycap of the action that opens the member's list.
+func (a *boardApp) checklistCap() *tui.Span {
+	if key := a.uiKey("MemberNotes", "ctrl-l"); key != "" {
+		span := a.controlSpan(key, "MemberNotes")
+		return &span
+	}
+	return nil
+}
+
+// paintChecklistChip is " C  Checklist 2 " after the tabs; it returns the
+// width it took, or none when the target has no list or the title needs the room.
+func (a *boardApp) paintChecklistChip(buffer *tui.Buffer, keep int, rest tui.Rect, target OpsTarget) uint16 {
+	const minTitle = 14
+	if target.Kind != TargetMember || !target.HasRoom {
+		return 0
+	}
+	cap := a.checklistCap()
+	if int(rest.Width) < keep {
+		keep = 0
+	}
+	active := a.rightTab == RightChecklist
+	room := int(rest.Width)
+	if active {
+		minimum := clistyle.DisplayWidth(" C ")
+		if cap != nil {
+			minimum += cap.Width()
+		}
+		room -= min(keep, max(int(rest.Width)-minimum, 0))
+	} else {
+		room -= max(keep, minTitle)
+	}
+	full := "Checklist"
+	if summary, ok := a.checklists[checklistKey{target.Room, target.Identity}]; ok {
+		full = checklistChip(&summary)
+	}
+	choices := []string{full, "Checklist"}
+	if active {
+		choices = []string{full, "Checklist", "Check", "C"}
+	}
+	for _, text := range choices {
+		var spans []tui.Span
+		if cap != nil {
+			spans = append(spans, *cap)
+		}
+		spans = append(spans, tui.StyledSpan(" "+text+" ", a.role(clistyle.RoleMuted)))
+		line := tui.LineFromSpans(spans...)
+		if line.Width() <= room {
+			width := uint16(line.Width())
+			tui.PaintLeft(buffer, tui.NewRect(rest.X, rest.Y, width, 1), line)
+			return width
+		}
+	}
+	return 0
+}

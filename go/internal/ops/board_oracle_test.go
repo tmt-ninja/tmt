@@ -1,0 +1,186 @@
+package ops
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// The board's decoded frame oracle (board/home/tests/oracle.json, format B):
+// every frame's text lines and style runs, recorded from the native board.
+// The Go board paints into a tui.Buffer and must reproduce both exactly.
+
+var boardOraclePath = filepath.Join("..", "..", "..", "extensions", "tmt-ops", "rust", "tmt-ops", "src", "board", "home", "tests", "oracle.json")
+
+type oracleFrame struct {
+	State, Look          string
+	Width, Height        uint16
+	Lines, Styles        []string
+	Hits, Tabs, Selected string
+}
+
+type boardOracle struct {
+	styles map[string]string
+	frames map[string]oracleFrame
+}
+
+func oracleKey(state, look string, width, height uint16) string {
+	return fmt.Sprintf("%s|%s|%dx%d", state, look, width, height)
+}
+
+var loadBoardOracle = sync.OnceValues(func() (*boardOracle, error) {
+	data, err := os.ReadFile(boardOraclePath)
+	if err != nil {
+		return nil, err
+	}
+	var encoded struct {
+		Styles     map[string]string `json:"styles"`
+		Lines      []string          `json:"line_dictionary"`
+		StyleLines []string          `json:"style_row_dictionary"`
+		Frames     []struct {
+			State    string `json:"state"`
+			Look     string `json:"look"`
+			Width    uint16 `json:"width"`
+			Height   uint16 `json:"height"`
+			Lines    []int  `json:"lines"`
+			Styles   []int  `json:"styles"`
+			Hits     string `json:"hits"`
+			Tabs     string `json:"tabs"`
+			Selected string `json:"selected"`
+		} `json:"frames"`
+	}
+	if err := json.Unmarshal(data, &encoded); err != nil {
+		return nil, err
+	}
+	oracle := &boardOracle{styles: encoded.Styles, frames: map[string]oracleFrame{}}
+	for _, frame := range encoded.Frames {
+		decoded := oracleFrame{State: frame.State, Look: frame.Look, Width: frame.Width, Height: frame.Height,
+			Hits: frame.Hits, Tabs: frame.Tabs, Selected: frame.Selected}
+		for _, index := range frame.Lines {
+			decoded.Lines = append(decoded.Lines, encoded.Lines[index])
+		}
+		for _, index := range frame.Styles {
+			decoded.Styles = append(decoded.Styles, encoded.StyleLines[index])
+		}
+		oracle.frames[oracleKey(frame.State, frame.Look, frame.Width, frame.Height)] = decoded
+	}
+	return oracle, nil
+})
+
+// cellDebug is ratatui's Debug text for a cell without its symbol.
+func cellDebug(cell tui.BufferCell) string {
+	return fmt.Sprintf("Cell { symbol: Some(\"\"), fg: %s, bg: %s, underline_color: Reset, modifier: %s, diff_option: None, skip: %t }",
+		colorDebug(cell.Fg), colorDebug(cell.Bg), modifierDebug(cell.Modifier), cell.Skip)
+}
+
+func colorDebug(color tui.Color) string {
+	switch color.Kind {
+	case tui.ColorRGB:
+		return fmt.Sprintf("Rgb(%d, %d, %d)", color.R, color.G, color.B)
+	case tui.ColorIndexed:
+		return fmt.Sprintf("Indexed(%d)", color.Index)
+	}
+	return [...]string{"Reset", "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "Gray", "DarkGray",
+		"LightRed", "LightGreen", "LightYellow", "LightBlue", "LightMagenta", "LightCyan", "White"}[color.Kind]
+}
+
+func modifierDebug(modifier tui.Modifier) string {
+	var names []string
+	for i, name := range []string{"BOLD", "DIM", "ITALIC", "UNDERLINED", "SLOW_BLINK", "RAPID_BLINK", "REVERSED", "HIDDEN", "CROSSED_OUT"} {
+		if modifier&(1<<i) != 0 {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "NONE"
+	}
+	return strings.Join(names, " | ")
+}
+
+// encodeFrame is the recorder's buffer_json: trimmed text lines and
+// "from:count=style" runs, styles named by their Debug text.
+func encodeFrame(buffer *tui.Buffer) (lines, runs []string) {
+	width := int(buffer.Area.Width)
+	for y := 0; y*width < len(buffer.Content); y++ {
+		cells := append([]tui.BufferCell(nil), buffer.Content[y*width:(y+1)*width]...)
+		// The recorder reads the TestBackend, which ratatui's diff never
+		// writes past a wide grapheme: those cells keep the blank default.
+		for index := 0; index < len(cells); index++ {
+			for skip := clistyle.DisplayWidth(cells[index].Symbol) - 1; skip > 0 && index+1 < len(cells); skip-- {
+				index++
+				cells[index] = tui.BufferCell{Symbol: " "}
+			}
+		}
+		var text strings.Builder
+		for _, cell := range cells {
+			text.WriteString(cell.Symbol)
+		}
+		lines = append(lines, strings.TrimRight(text.String(), " \t\n"))
+		var row []string
+		from := 0
+		for index := 1; index <= len(cells); index++ {
+			if index == len(cells) || cellDebug(cells[index]) != cellDebug(cells[from]) {
+				row = append(row, fmt.Sprintf("%d:%d=%s", from, index-from, cellDebug(cells[from])))
+				from = index
+			}
+		}
+		runs = append(runs, strings.Join(row, " "))
+	}
+	return lines, runs
+}
+
+// expandRuns names an oracle style row's ids by their Debug text.
+func (o *boardOracle) expandRuns(row string) string {
+	parts := strings.Fields(row)
+	for i, part := range parts {
+		at := strings.LastIndex(part, "=")
+		parts[i] = part[:at+1] + o.styles[part[at+1:]]
+	}
+	return strings.Join(parts, " ")
+}
+
+// assertFrame compares a painted buffer with the recorded frame.
+func assertFrame(t *testing.T, state, look string, buffer *tui.Buffer) {
+	t.Helper()
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, ok := oracle.frames[oracleKey(state, look, buffer.Area.Width, buffer.Area.Height)]
+	if !ok {
+		t.Fatalf("no recorded frame %s", oracleKey(state, look, buffer.Area.Width, buffer.Area.Height))
+	}
+	lines, runs := encodeFrame(buffer)
+	for y := range want.Lines {
+		if lines[y] != want.Lines[y] {
+			t.Fatalf("%s %s %dx%d line %d:\n got %q\nwant %q", state, look, buffer.Area.Width, buffer.Area.Height, y, lines[y], want.Lines[y])
+		}
+	}
+	for y := range want.Styles {
+		if expected := oracle.expandRuns(want.Styles[y]); runs[y] != expected {
+			t.Fatalf("%s %s %dx%d styles %d:\n got %s\nwant %s", state, look, buffer.Area.Width, buffer.Area.Height, y, runs[y], expected)
+		}
+	}
+}
+
+func TestBoardOracleDecodes(t *testing.T) {
+	oracle, err := loadBoardOracle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, ok := oracle.frames[oracleKey("empty", "tmt", 160, 36)]
+	if len(oracle.frames) != 9560 || !ok || !strings.HasPrefix(frame.Lines[0], " ▚ TMT   OPS / UI") {
+		t.Fatal(len(oracle.frames), frame.Lines)
+	}
+	blank := tui.EmptyBuffer(tui.NewRect(0, 0, 3, 1))
+	if _, runs := encodeFrame(blank); runs[0] != "0:3="+cellDebug(blank.Content[0]) || !strings.Contains(runs[0], "fg: Reset, bg: Reset") {
+		t.Fatal(runs)
+	}
+}
