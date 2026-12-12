@@ -166,3 +166,113 @@ func answerPagingCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	return app
 }
+
+const (
+	timelineViewer   = "33333333-3333-4333-8333-333333333333"
+	timelineOther    = "44444444-4444-4444-8444-444444444444"
+	timelineQuestion = "Ben asks about CI and savings"
+	timelineA        = "Answer A about CI and savings"
+	timelineDigest   = "Core asks about the next fix"
+	timelineB        = "Answer B about the next fix"
+	oracleNow        = uint64(1_791_600_000_000)
+)
+
+func incidentInput(id, sender, name, text string) *Object {
+	return Obj("entryId", id, "inputBatchId", "batch-g", "kind", "input", "requestId", id, "sender", Obj("identityId", sender, "name", name),
+		"delivery", "delivered", "availability", "retained", "text", text, "truncated", false, "originalBytes", Num(len(text)))
+}
+
+func timelineFinalEntry(id, response, actor, request string, revision uint64) *Object {
+	return Obj("entryId", id, "inputBatchId", "batch-g", "kind", "final", "responseId", response, "availability", "retained",
+		"acknowledgements", []any{Obj("identityId", actor, "requestId", request, "revision", Num(revision))}, "acknowledgementsTruncated", false)
+}
+
+func timelineResponse(id, text string, ended uint64) *Object {
+	return Obj("responseId", id, "text", text, "provider", "claude", "endedMs", Num(ended), "truncated", false, "originalBytes", Num(len(text)))
+}
+
+// timelineIncident is the committed page of the incident regression.
+func timelineIncident() *Object {
+	return Obj("identityId", sceneMember, "entries", []any{incidentInput("person", timelineViewer, "Ben", timelineQuestion),
+		timelineFinalEntry("stop-z", "rsp_A", timelineViewer, "person", 7), incidentInput("digest", timelineOther, "core-1", timelineDigest),
+		timelineFinalEntry("stop-a", "rsp_B", timelineOther, "digest", 8)},
+		"responses", []any{timelineResponse("rsp_A", timelineA, oracleNow-1000), timelineResponse("rsp_B", timelineB, oracleNow-5000)},
+		"coverage", Obj("olderDropped", false), "capture", Obj("enabled", true))
+}
+
+// timelineSetup is conversation/timeline/tests.rs setup without a live send.
+func timelineSetup(t *testing.T, look Look, document *Object) *boardApp {
+	app := sceneBoard(t, look)
+	app.view.me = ptr("Ben")
+	app.view.home.workspace.SquadLooks = nil
+	app.view.home.workspace.Rows[*app.workspace.Selected].Set("name", "tmt-infra-lead")
+	app.view.home.workspace.Roster.Members[sceneMember].Name = "tmt-infra-lead"
+	if app.references.agents == nil {
+		app.references.agents = map[string]inventoryAgent{}
+	}
+	app.references.agents[timelineOther] = inventoryAgent{name: "core-1", canonical: "core-1"}
+	app.focus = 1
+	drawScene(app)
+	owner := app.conversationFinals()
+	if owner == nil {
+		t.Fatal("the painted conversation has an owner")
+	}
+	send, _ := Decode([]byte(fmt.Sprintf(`{"requestId":"person","preparedAtMs":%d,"text":%q,"truncated":false,"mode":"passthrough",
+		"messageState":{"state":"delivered","reason":{"text":"delivered"}},
+		"passthrough":{"state":"answered","boundAtMs":%d,"settledAtMs":%d,
+			"answer":{"responseId":"rsp_A","text":%q,"truncated":false,"provider":"claude","endedMs":%d}}}`,
+		oracleNow-10000, timelineQuestion, oracleNow-9000, oracleNow-900, timelineA, oracleNow-1000)))
+	app.applySent(sentKey(*owner), []*Object{send.(*Object)}, nil)
+	for _, session := range app.conversation.sessions {
+		session.paneFresh = false
+	}
+	read := app.paneOutputPlan()
+	timeline := parseTimeline(sceneMember, document)
+	if read == nil || timeline == nil {
+		t.Fatal("the timeline page is admitted")
+	}
+	app.applyAnswerRead(*read, paneObservation{kind: observationObserved, page: timelineObservation(timeline)})
+	return app
+}
+
+// timelineCase is conversation/timeline/tests.rs capture_case.
+func timelineCase(t *testing.T, scene string, look Look) *boardApp {
+	document := timelineIncident()
+	entries := func() []any { list, _ := Arr(document.Get("entries")); return list }
+	entry := func(index int) *Object { return entries()[index].(*Object) }
+	switch scene {
+	case "timeline-pruned":
+		entry(1).Set("availability", "unavailable")
+		responses, _ := Arr(document.Get("responses"))
+		document.Set("responses", responses[1:])
+	case "timeline-uncertain":
+		entry(2).Set("delivery", "uncertain")
+	case "timeline-failure":
+		document.Set("entries", append(entries(), Obj("entryId", "failure", "inputBatchId", "batch-g", "kind", "failure", "failure", Obj("code", "budget_timeout"))))
+	case "timeline-input-unavailable":
+		input := entry(2)
+		input.Set("availability", "unavailable")
+		for _, field := range []string{"text", "truncated", "originalBytes"} {
+			input.Remove(field)
+		}
+		input.Set("sender", Obj())
+	case "timeline-mixed":
+		list := entries()
+		document.Set("entries", append([]any{list[0]}, list[2:]...))
+		acks, _ := Arr(entry(2).Get("acknowledgements"))
+		entry(2).Set("acknowledgements", append(acks, Obj("identityId", timelineViewer, "requestId", "person", "revision", Num(7))))
+	case "timeline-page-start":
+		document.Set("entries", entries()[1:])
+		entry(0).Set("acknowledgements", []any{})
+	}
+	if scene == "timeline-incident-live" {
+		t.Fatal("the live incident joins with Talk sends")
+	}
+	app := timelineSetup(t, look, document)
+	if scene == "timeline-page-start" {
+		for _, session := range app.conversation.sessions {
+			session.sent, session.stale = nil, true
+		}
+	}
+	return app
+}
