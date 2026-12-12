@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -297,6 +299,223 @@ func TestSendNowIsOfferedOnlyToTheOwnerBrowserAndLeavesAnAuditRow(t *testing.T) 
 			if audited := door.count(`SELECT count(*) FROM audit WHERE operation='requests.sendNow' AND client_id=?1
 				AND decision='dispatching' AND resources_json=?2`, door.grant.ClientID, `["`+request[4:]+`"]`); audited != 1 {
 				t.Fatalf("audited = %d", audited)
+			}
+		}
+	}
+}
+
+// assertUndispatched: a hold dispatches nothing; Core was at most asked who
+// the person is, when the send was frozen.
+func assertUndispatched(t *testing.T, core *coreFixture) {
+	t.Helper()
+	for _, call := range core.calls() {
+		if call["operation"] != "user.identity" {
+			t.Fatalf("calls = %v", core.calls())
+		}
+	}
+}
+
+func (c *coreFixture) asked(operation string) int {
+	count := 0
+	for _, call := range c.calls() {
+		if call["operation"] == operation {
+			count++
+		}
+	}
+	return count
+}
+
+func (c *coreFixture) create() map[string]any {
+	c.t.Helper()
+	for _, call := range c.calls() {
+		if call["operation"] == "dispatch.create" {
+			return call
+		}
+	}
+	c.t.Fatalf("no dispatch.create in %v", c.calls())
+	return nil
+}
+
+// Native only_the_owners_own_browser_is_attributed_and_no_other_grant_asks_core_who_it_is.
+func TestOnlyTheOwnersOwnBrowserIsAttributedAndNoOtherGrantAsksCoreWhoItIs(t *testing.T) {
+	for _, kind := range []string{"browser", "cli", "addon"} {
+		door := newOwnerDoor(t, doorOptions{kind: kind})
+		core := newCoreFixture(t)
+		session := door.open()
+		accepted := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "who sent this"))
+		create := core.create()
+		owner := kind == "browser"
+		if accepted["state"] != "accepted" || (core.asked("user.identity") == 1) != owner || (create["identity"] == person) != owner ||
+			has(create, "originator") == owner || !owner && (create["originator"] != "anonymous" || has(accepted, "identity")) {
+			t.Fatalf("%s: accepted %v, create %v", kind, accepted, create)
+		}
+	}
+}
+
+// Native a_held_send_is_attributed_when_it_is_frozen_and_replays_as_frozen.
+// The control socket's approve/confirm lines are R7's; this drives Approval.
+func TestAHeldSendIsAttributedWhenItIsFrozenAndReplaysAsFrozen(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{kind: "browser", mode: "hold"})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	session := door.open()
+	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+	if held := door.append(operations, door.sendWire(session, 1, id, recipient, "held for the owner")); !equalJSON(t, held,
+		object_("state", "held", "operationId", id)) {
+		t.Fatalf("held = %v", held)
+	}
+	assertUndispatched(t, core)
+	if core.asked("user.identity") != 1 {
+		t.Fatal("the person is read once, when the send is frozen")
+	}
+	// The person changes while the send waits: the hold replays what it froze.
+	core.identityRenamed()
+	approval := NewApproval(door.sessions, operations)
+	grant, preview, err := approval.Preview(t.Context(), id)
+	want := HeldPreview{"held", id, door.grant.ClientID, door.grant.Name, recipient, "[remote: Test device]\nheld for the owner"}
+	if err != nil || preview != want {
+		t.Fatalf("preview = %+v, %v", preview, err)
+	}
+	if got := mustJSON(preview); string(got) != `{"event":"held","operationId":"`+id+`","clientId":"`+door.grant.ClientID+
+		`","deviceName":"Test device","recipientId":"`+recipient+`","message":"[remote: Test device]\nheld for the owner"}` {
+		t.Fatalf("preview wire = %s", got)
+	}
+	confirmed, err := approval.Confirm(t.Context(), id, grant)
+	if err != nil || stateOf(confirmed) != "accepted" || core.asked("user.identity") != 1 {
+		t.Fatalf("confirm = %s, %v; identity asked %d", confirmed, err, core.asked("user.identity"))
+	}
+	if create := core.create(); create["identity"] != person || has(create, "originator") {
+		t.Fatalf("create = %v", create)
+	}
+}
+
+// Native a_user_identity_failure_keeps_the_send_anonymous_and_says_why_with_the_typed_error.
+func TestAUserIdentityFailureKeepsTheSendAnonymousAndSaysWhyWithTheTypedError(t *testing.T) {
+	for _, code := range []string{"USER_NAME_UNAVAILABLE", "USER_NAME_INVALID", "USER_NAME_TAKEN"} {
+		door := newOwnerDoor(t, doorOptions{kind: "browser"})
+		core := newCoreFixture(t)
+		message := code + ": set one with tmt config set user.name <name>"
+		core.identityFails(code, message)
+		session := door.open()
+		accepted := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "still sent"))
+		create := core.create()
+		if accepted["state"] != "accepted" || !equalJSON(t, accepted["identity"], object_("state", "anonymous", "reason", code, "message", message)) ||
+			create["originator"] != "anonymous" || has(create, "identity") || core.sends() != 1 {
+			t.Fatalf("%s: accepted %v, create %v", code, accepted, create)
+		}
+	}
+}
+
+// Native a_renamed_person_is_sent_as_that_identity_and_says_so.
+func TestARenamedPersonIsSentAsThatIdentityAndSaysSo(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{kind: "browser"})
+	core := newCoreFixture(t)
+	core.identityRenamed()
+	session := door.open()
+	accepted := door.append(core.operations(), door.sendWire(session, 1, remoteprotocol.NewID(), remoteprotocol.NewID(), "as the renamed person"))
+	if accepted["state"] != "accepted" || !equalJSON(t, accepted["identity"], object_("state", "person", "name", "owner-user", "renamedFrom", "owner")) ||
+		core.create()["identity"] != person {
+		t.Fatalf("accepted = %v", accepted)
+	}
+}
+
+// Native held_operation_waits_for_exact_local_confirmation_and_cannot_be_remotely_approved.
+func TestHeldOperationWaitsForExactLocalConfirmationAndCannotBeRemotelyApproved(t *testing.T) {
+	door := newOwnerDoor(t, doorOptions{mode: "hold"})
+	core := newCoreFixture(t)
+	operations := core.operations()
+	session := door.open()
+	id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+	if held := door.append(operations, door.sendWire(session, 1, id, recipient, "frozen")); !equalJSON(t, held, object_("state", "held", "operationId", id)) {
+		t.Fatalf("held = %v", held)
+	}
+	assertUndispatched(t, core)
+	denied := door.append(operations, door.wire(session, 2, "approve", mustJSON(object_("operationId", id))))
+	if path(denied, "error", "code") != "REMOTE_INPUT_INVALID" {
+		t.Fatalf("remote approve = %v", denied)
+	}
+	assertUndispatched(t, core)
+	approval := NewApproval(door.sessions, operations)
+	grant, preview, err := approval.Preview(t.Context(), id)
+	if err != nil || preview.ClientID != door.grant.ClientID || preview.RecipientID != recipient || preview.Message != "[remote: Test device]\nfrozen" {
+		t.Fatalf("preview = %+v, %v", preview, err)
+	}
+	assertUndispatched(t, core)
+	confirmed, err := approval.Confirm(t.Context(), id, grant)
+	request, _ := member(confirmed, "requestId")
+	if err != nil || stateOf(confirmed) != "accepted" || !strings.HasPrefix(string(request), `"req_`) || core.sends() != 1 {
+		t.Fatalf("confirm = %s, %v", confirmed, err)
+	}
+	if _, _, err := approval.Preview(t.Context(), id); err == nil {
+		t.Fatal("a confirmed send previewed again")
+	}
+	if _, err := approval.Confirm(t.Context(), id, grant); err == nil || core.sends() != 1 {
+		t.Fatalf("second confirm: %v, sends %d", err, core.sends())
+	}
+}
+
+// Native cancel_refuse_and_shutdown_never_dispatch_a_hold. Refuse and a
+// duplicate-member confirm line are the control socket's (R7); both end in
+// Cancel, and stop ends in CancelPending.
+func TestCancelAndShutdownNeverDispatchAHold(t *testing.T) {
+	for _, action := range []string{"cancel", "preview-cancel", "stop"} {
+		door := newOwnerDoor(t, doorOptions{mode: "hold"})
+		core := newCoreFixture(t)
+		operations := core.operations()
+		session := door.open()
+		id := remoteprotocol.NewID()
+		door.append(operations, door.sendWire(session, 1, id, remoteprotocol.NewID(), "not sent"))
+		approval := NewApproval(door.sessions, operations)
+		if action != "cancel" {
+			if _, _, err := approval.Preview(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if action == "stop" {
+			if err := approval.CancelPending(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		} else if cancelled, err := approval.Cancel(t.Context(), id); err != nil || stateOf(cancelled) != "cancelled" {
+			t.Fatalf("%s: %s, %v", action, cancelled, err)
+		}
+		assertUndispatched(t, core)
+		if phase := door.owned(id).Phase; phase != "cancelled" {
+			t.Fatalf("%s: phase %s", action, phase)
+		}
+		// Cancelling again is the same answer.
+		if again, err := approval.Cancel(t.Context(), id); err != nil || stateOf(again) != "cancelled" {
+			t.Fatalf("%s: repeat cancel %s, %v", action, again, err)
+		}
+	}
+}
+
+// Native lost_acceptance_and_definitive_absence_recover_only_the_same_operation.
+func TestLostAcceptanceAndDefinitiveAbsenceRecoverOnlyTheSameOperation(t *testing.T) {
+	for _, acceptedBeforeLoss := range []bool{true, false} {
+		door := newOwnerDoor(t, doorOptions{})
+		core := newCoreFixture(t)
+		operations := core.operations()
+		session := door.open()
+		id, recipient := remoteprotocol.NewID(), remoteprotocol.NewID()
+		marker := map[bool]string{true: "lost", false: "fault"}[acceptedBeforeLoss]
+		core.write(marker, "")
+		if sent := door.append(operations, door.sendWire(session, 1, id, recipient, "same intent")); sent["state"] != "uncertain" || core.sends() != 1 {
+			t.Fatalf("%s: %v", marker, sent)
+		}
+		os.Remove(filepath.Join(core.root, marker))
+		observed := door.append(operations, door.wire(session, 2, "operation.show", mustJSON(object_("operationId", id))))
+		want := map[bool]string{true: "accepted", false: "uncertain"}[acceptedBeforeLoss]
+		if observed["state"] != want || core.sends() != 1 {
+			t.Fatalf("%s: observation %v; read-only recovery must never send", marker, observed)
+		}
+		recovered := door.append(operations, door.sendWire(session, 3, id, recipient, "same intent"))
+		sends := map[bool]int{true: 1, false: 2}[acceptedBeforeLoss]
+		if recovered["state"] != "accepted" || recovered["operationId"] != id || core.sends() != sends {
+			t.Fatalf("%s: recovered %v, sends %d", marker, recovered, core.sends())
+		}
+		for _, call := range core.calls() {
+			if call["operation"] != "user.identity" && path(call, "input", "operationId") != id {
+				t.Fatalf("%s: foreign call %v", marker, call)
 			}
 		}
 	}
