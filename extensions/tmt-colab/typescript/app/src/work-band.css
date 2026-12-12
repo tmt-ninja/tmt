@@ -296,6 +296,9 @@ a.work-row-title:hover {
     padding-inline-start: calc(
       var(--tmt-ui-header-padding-inline) + var(--colab-block-inset) + 188px + 40px
     );
+  }
+  /* The outline's toggles move the title smoothly; its first lane is never eased into (#7519). */
+  .workspace[data-pin-settled]:has(.structured-layout) > .page-mobile-title {
     transition: padding-inline-start var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
   }
   /* A closed outline gives its column back to the title as well (#6611). */

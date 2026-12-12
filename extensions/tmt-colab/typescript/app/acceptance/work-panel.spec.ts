@@ -655,6 +655,47 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         }
     }
     colab(['page', 'set', created.pageId, '--clear-owner', '--priority', 'low']);
+    await test.step('the status line is in its column from its first frame', async () => {
+      // A page of blocks lays out its title's column before its blocks are read, so the status
+      // button never slides into place as the page opens (#7519, #7408).
+      await page.addInitScript(() => {
+        const scope = globalThis as unknown as { firstStatusX?: number };
+        const look = () => {
+          const button = [
+            ...document.querySelectorAll<HTMLElement>(
+              '.page-mobile-title .page-meta-line button.page-meta-state',
+            ),
+          ].find((node) => node.offsetParent !== null);
+          if (button) scope.firstStatusX = button.getBoundingClientRect().x;
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      const trigger = page.locator(
+        '.page-mobile-title:visible .page-meta-line button.page-meta-state',
+      );
+      const rest = page.viewportSize()!;
+      // A reader's pinned outline takes its own lane from the first frame too, on a wide screen.
+      for (const pinned of [false, true]) {
+        if (pinned) {
+          await page.evaluate(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
+          await page.setViewportSize({ width: 1440, height: rest.height });
+        }
+        await page.reload();
+        await expect(
+          page.locator('[data-block-id]').filter({ hasText: 'Ship the fix' }),
+        ).toBeVisible();
+        if (pinned) await expect(page.locator('.page-outline[data-inline-pinned]')).toHaveCount(1);
+        await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
+        await trigger.click({ trial: true });
+        const first = await page.evaluate(
+          () => (globalThis as unknown as { firstStatusX?: number }).firstStatusX,
+        );
+        expect(first).toBeCloseTo((await trigger.boundingBox())!.x, 0);
+      }
+      await page.evaluate(() => localStorage.removeItem('tmt:colab:outline-pin'));
+      await page.setViewportSize(rest);
+    });
     for (const press of [false, true]) {
       await test.step(press ? 'press across Work facts' : 'aim across Work facts', async () => {
         const factsPath = /\/api\/work-facts$/;
