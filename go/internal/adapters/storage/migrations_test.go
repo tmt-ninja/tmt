@@ -616,6 +616,8 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
+
+	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 }
 
 func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
@@ -672,11 +674,6 @@ func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
-		// remote/remote.db owns a separate migration ledger. The standalone
-		// TestRemoteMigrationSQLMatchesNative checks all 18 entries byte for byte.
-		if relative == storagePath+"remotestore/migrations.go" {
-			return nil
-		}
 		switch {
 		case strings.HasSuffix(path, ".sql"):
 			want[relative] = true
