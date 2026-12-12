@@ -86,7 +86,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 		}
 	}
 	reload()
-	refreshed := time.Now()
+	refreshed, lastInput := time.Now(), time.Now()
 	var previous *tui.Buffer
 	for {
 		actions.Submit(board.TakeJobs()...)
@@ -98,6 +98,11 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 			actions.Submit(job)
 		}
 		if board.Quit() {
+			return 0
+		}
+		// A due reload ends the session; the caller restores the terminal
+		// and runs the board again in this process.
+		if board.ReloadDue(time.Now(), lastInput) {
 			return 0
 		}
 		width, height, err := term.GetSize(int(out.Fd()))
@@ -123,6 +128,7 @@ func session(board *ops.BoardSession, in, out *os.File, signals <-chan os.Signal
 			if !ok {
 				return 0
 			}
+			lastInput = time.Now()
 			board.Input(event)
 		case event := <-actions.Events():
 			board.Apply(event)
