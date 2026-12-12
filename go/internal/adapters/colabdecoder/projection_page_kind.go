@@ -33,6 +33,27 @@ func validateContentPageKind(html string, meta map[string]any) error {
 			return ErrRejected
 		}
 	}
+	for _, key := range []string{"owner", "priority", "next", "blocked", "team"} {
+		if value, present := meta[key]; present && !validPageWorkField(key, value) {
+			return ErrRejected
+		}
+	}
+	if value, present := meta["pageState"]; present {
+		state, _ := value.(string)
+		if state != "todo" && state != "in-progress" && state != "done" {
+			return ErrRejected
+		}
+	}
+	for _, key := range []string{"publisherAgent", "originalAuthor"} {
+		if value, present := meta[key]; present && !validPublisherLabel(value) {
+			return ErrRejected
+		}
+	}
+	if value, present := meta["title"]; present {
+		if _, ok := value.(string); !ok {
+			return ErrRejected
+		}
+	}
 	switch pageType {
 	case "shell":
 		if html != "" || anyPageField(meta, "layout", "attachments", "work", "creator",
